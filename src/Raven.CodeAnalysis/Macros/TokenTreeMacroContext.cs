@@ -7,7 +7,7 @@ using Raven.CodeAnalysis.Text;
 
 namespace Raven.CodeAnalysis.Macros;
 
-public class TokenTreeMacroContext : MacroContext
+public partial class TokenTreeMacroContext : MacroContext, MacroFragmentParser
 {
     private static readonly DiagnosticDescriptor s_expectedSingleMemberDeclaration = DiagnosticDescriptor.Create(
         "RAVM022",
@@ -24,100 +24,17 @@ public class TokenTreeMacroContext : MacroContext
     private readonly ImmutableArray<MacroFileDependency>.Builder _fileDependencies =
         ImmutableArray.CreateBuilder<MacroFileDependency>();
 
-    public TokenTreeMacroContext(
-        Compilation compilation,
-        SemanticModel semanticModel,
-        FreestandingMacroExpressionSyntax syntax,
-        CancellationToken cancellationToken = default)
-        : this(
-            compilation,
-            semanticModel,
-            FreestandingMacroInvocation.Create(syntax),
-            tokenStreamProvider: null,
-            keywords: ImmutableArray<MacroKeyword>.Empty,
-            cancellationToken)
-    {
-    }
-
-    public TokenTreeMacroContext(
-        Compilation compilation,
-        SemanticModel semanticModel,
-        FreestandingMacroMemberDeclarationSyntax syntax,
-        CancellationToken cancellationToken = default)
-        : this(
-            compilation,
-            semanticModel,
-            FreestandingMacroInvocation.Create(syntax),
-            tokenStreamProvider: null,
-            keywords: ImmutableArray<MacroKeyword>.Empty,
-            cancellationToken)
-    {
-    }
-
-    public TokenTreeMacroContext(
-        Compilation compilation,
-        SemanticModel semanticModel,
-        FreestandingMacroDeclarationSyntax syntax,
-        CancellationToken cancellationToken = default)
-        : this(
-            compilation,
-            semanticModel,
-            FreestandingMacroInvocation.Create(syntax),
-            tokenStreamProvider: null,
-            keywords: ImmutableArray<MacroKeyword>.Empty,
-            cancellationToken)
-    {
-    }
+    private readonly MacroFragmentServices _services;
 
     internal TokenTreeMacroContext(
-        Compilation compilation,
-        SemanticModel semanticModel,
-        FreestandingMacroExpressionSyntax syntax,
-        IMacroDefinition macro,
-        CancellationToken cancellationToken = default)
-        : this(
-            compilation,
-            semanticModel,
-            FreestandingMacroInvocation.Create(syntax),
-            macro as IMacroTokenStreamProvider,
-            macro is IMacroKeywordProvider keywordProvider
-                ? keywordProvider.Keywords
-                : ImmutableArray<MacroKeyword>.Empty,
-            cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(macro);
-    }
-
-    internal TokenTreeMacroContext(
-        Compilation compilation,
-        SemanticModel semanticModel,
-        FreestandingMacroInvocation invocation,
-        IMacroDefinition macro,
-        CancellationToken cancellationToken = default)
-        : this(
-            compilation,
-            semanticModel,
-            invocation,
-            macro as IMacroTokenStreamProvider,
-            macro is IMacroKeywordProvider keywordProvider
-                ? keywordProvider.Keywords
-                : ImmutableArray<MacroKeyword>.Empty,
-            cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(macro);
-    }
-
-    private TokenTreeMacroContext(
-        Compilation compilation,
-        SemanticModel semanticModel,
+        MacroFragmentServices services,
         FreestandingMacroInvocation invocation,
         IMacroTokenStreamProvider? tokenStreamProvider,
         ImmutableArray<MacroKeyword> keywords,
         CancellationToken cancellationToken)
         : base(invocation.Syntax)
     {
-        Compilation = compilation ?? throw new ArgumentNullException(nameof(compilation));
-        SemanticModel = semanticModel ?? throw new ArgumentNullException(nameof(semanticModel));
+        _services = services ?? throw new ArgumentNullException(nameof(services));
         Syntax = invocation.Syntax;
         Invocation = invocation;
         Name = invocation.Name;
@@ -129,15 +46,11 @@ public class TokenTreeMacroContext : MacroContext
         TokenTree = invocation.TokenTree ?? throw new ArgumentException(
             "A token-tree macro context requires a token-tree invocation.",
             nameof(invocation));
-        Arguments = CreateArguments(invocation, semanticModel);
+        Arguments = CreateArguments(invocation, services.ArgumentServices);
         _tokenStreamProvider = tokenStreamProvider;
         _keywords = keywords.IsDefault ? ImmutableArray<MacroKeyword>.Empty : keywords;
         CancellationToken = cancellationToken;
     }
-
-    public Compilation Compilation { get; }
-
-    public SemanticModel SemanticModel { get; }
 
     public SyntaxNode Syntax { get; }
 
@@ -211,7 +124,7 @@ public class TokenTreeMacroContext : MacroContext
     /// </summary>
     public MacroFragmentRegion CreateExpressionFragmentRegion(
         TextSpan bodyRelativeSpan,
-        ITypeSymbol targetType)
+        TypeSymbol targetType)
     {
         ArgumentNullException.ThrowIfNull(targetType);
         return CreateFragmentRegion(
@@ -238,7 +151,7 @@ public class TokenTreeMacroContext : MacroContext
         MacroFragmentKind kind,
         TextSpan bodyRelativeSpan,
         ImmutableArray<MacroFragmentLocal> locals,
-        ITypeSymbol? targetType)
+        TypeSymbol? targetType)
     {
         if (!Enum.IsDefined(kind))
             throw new ArgumentOutOfRangeException(nameof(kind));
@@ -291,19 +204,19 @@ public class TokenTreeMacroContext : MacroContext
             throw new ArgumentOutOfRangeException(nameof(sourceExpressionSpan));
 
         var sourceExpression = ParseExpression(sourceExpressionSpan);
-        var sourceType = SemanticModel.GetMacroFragmentExpressionType(Syntax, sourceExpression);
+        var sourceType = _services.GetExpressionType(Syntax, sourceExpression);
         var elementType = sourceType is null
             ? null
-            : SequenceTypeUtilities.TryGetElementType(Compilation, sourceType);
+            : SequenceTypeUtilities.TryGetElementType(_services, sourceType);
         return declarationSpan is { } declaredAt
-            ? CreateFragmentLocal(name, elementType ?? Compilation.ErrorTypeSymbol, declaredAt)
-            : CreateFragmentLocal(name, elementType ?? Compilation.ErrorTypeSymbol);
+            ? CreateFragmentLocal(name, elementType ?? _services.ErrorType, declaredAt)
+            : CreateFragmentLocal(name, elementType ?? _services.ErrorType);
     }
 
     /// <summary>
     /// Creates an explicitly typed local that a macro can attach to selected fragments.
     /// </summary>
-    public MacroFragmentLocal CreateFragmentLocal(string name, ITypeSymbol type)
+    public MacroFragmentLocal CreateFragmentLocal(string name, TypeSymbol type)
         => CreateFragmentLocalCore(name, type, declarationSpan: null);
 
     /// <summary>
@@ -312,7 +225,7 @@ public class TokenTreeMacroContext : MacroContext
     /// </summary>
     public MacroFragmentLocal CreateFragmentParameter(
         string name,
-        ITypeSymbol type,
+        TypeSymbol type,
         TextSpan declarationSpan)
     {
         if (string.IsNullOrWhiteSpace(name))
@@ -334,13 +247,13 @@ public class TokenTreeMacroContext : MacroContext
     /// </summary>
     public MacroFragmentLocal CreateFragmentLocal(
         string name,
-        ITypeSymbol type,
+        TypeSymbol type,
         TextSpan declarationSpan)
         => CreateFragmentLocalCore(name, type, declarationSpan);
 
     private MacroFragmentLocal CreateFragmentLocalCore(
         string name,
-        ITypeSymbol type,
+        TypeSymbol type,
         TextSpan? declarationSpan)
     {
         if (string.IsNullOrWhiteSpace(name))
@@ -365,7 +278,7 @@ public class TokenTreeMacroContext : MacroContext
         SyntaxToken token,
         string? kindName = null,
         MacroTokenClassification classification = MacroTokenClassification.Default,
-        ISymbol? symbol = null)
+        Symbol? symbol = null)
     {
         if (!Enum.IsDefined(classification))
             throw new ArgumentOutOfRangeException(nameof(classification));
@@ -470,7 +383,7 @@ public class TokenTreeMacroContext : MacroContext
     public TypeInfo GetTypeInfo(ExpressionSyntax expression)
     {
         ArgumentNullException.ThrowIfNull(expression);
-        return SemanticModel.GetMacroFragmentTypeInfo(Syntax, expression);
+        return _services.GetTypeInfo(Syntax, expression);
     }
 
     /// <summary>
@@ -480,7 +393,7 @@ public class TokenTreeMacroContext : MacroContext
     public SymbolInfo GetSymbolInfo(ExpressionSyntax expression)
     {
         ArgumentNullException.ThrowIfNull(expression);
-        return SemanticModel.GetMacroFragmentSymbolInfo(Syntax, expression);
+        return _services.GetSymbolInfo(Syntax, expression);
     }
 
     /// <summary>
@@ -921,18 +834,34 @@ public class TokenTreeMacroContext : MacroContext
 
     private static ImmutableArray<MacroArgument> CreateArguments(
         FreestandingMacroInvocation invocation,
-        SemanticModel semanticModel)
+        MacroArgumentServices services)
     {
         if (invocation.ExpressionArgument is { } expression)
-            return [new MacroArgument(expression, semanticModel)];
+            return [new MacroArgument(expression, services)];
 
         if (invocation.ArgumentList is not { } argumentList)
             return [];
 
         var builder = ImmutableArray.CreateBuilder<MacroArgument>(argumentList.Arguments.Count);
         foreach (var argument in argumentList.Arguments)
-            builder.Add(new MacroArgument(argument, semanticModel));
+            builder.Add(new MacroArgument(argument, services));
 
         return builder.MoveToImmutable();
     }
+
+    MacroSyntaxParseResult<ExpressionSyntax> MacroFragmentParser.ParseExpression(IMacroTokenStream stream)
+        => ParseExpression(stream);
+
+    MacroSyntaxParseResult<StatementSyntax> MacroFragmentParser.ParseStatement(IMacroTokenStream stream)
+        => ParseStatement(stream);
+
+    MacroSyntaxParseResult<TypeSyntax> MacroFragmentParser.ParseType(IMacroTokenStream stream)
+        => ParseType(stream);
+
+    MacroSyntaxParseResult<PatternSyntax> MacroFragmentParser.ParsePattern(IMacroTokenStream stream)
+        => ParsePattern(stream);
+
+    MacroSyntaxParseResult<MemberDeclarationSyntax> MacroFragmentParser.ParseMemberDeclaration(IMacroTokenStream stream)
+        => ParseMemberDeclaration(stream);
+
 }

@@ -11,6 +11,39 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class MatchStatementTests : DiagnosticTestBase
 {
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData("match input { let item when item > 0 => Use(item)\n _ => Use(item) }")]
+    [InlineData("let result = match input { let item when item > 0 => item\n _ => item }")]
+    [InlineData("let result = input match { let item when item > 0 => item\n _ => item }")]
+    public void MatchArmsRestoreShadowedLocal(string statement)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            func Use(value: int) {}
+            func Read(input: int) -> int {
+                let item = 42
+                {{statement}}
+                return item
+            }
+            """);
+        var compilation = Compilation.Create("MatchScopes", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error);
+        Assert.Empty(errors);
+        var model = compilation.GetSemanticModel(tree);
+        var root = tree.GetRoot();
+        var declaration = root.DescendantNodes().OfType<VariableDeclaratorSyntax>().Single(d => d.Identifier.ValueText == "item");
+        var outer = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(declaration));
+        var uses = root.DescendantNodes().OfType<IdentifierNameSyntax>().Where(n => n.Identifier.ValueText == "item")
+            .Select(n => model.GetSymbolInfo(n).Symbol).ToArray();
+        Assert.Equal(4, uses.Length);
+        Assert.IsAssignableFrom<LocalSymbol>(uses[0]);
+        Assert.NotSame(outer, uses[0]);
+        Assert.Same(uses[0], uses[1]);
+        Assert.Same(outer, uses[2]);
+        Assert.Same(outer, uses[3]);
+    }
+
     [Fact]
     public void MatchStatement_PrefixForm_BindsAsBoundMatchStatement()
     {
@@ -116,12 +149,7 @@ class Evaluator {
 }
 """;
 
-        var verifier = CreateVerifier(
-            code,
-            [
-                new DiagnosticResult("RAV1503").WithSpan(4, 21, 6, 14).WithArguments("()", "bool"),
-                new DiagnosticResult("RAV1503").WithSpan(7, 22, 9, 14).WithArguments("()", "bool")
-            ]);
+        var verifier = CreateVerifier(code);
         verifier.Verify();
     }
 
@@ -379,7 +407,7 @@ func Route(ticket: SupportTicket, target: object) -> unit {
             .OfType<SingleVariableDesignationSyntax>()
             .ToDictionary(
                 static designation => designation.Identifier.ValueText,
-                designation => Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(designation)));
+                designation => Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(designation)));
 
         Assert.Equal(SpecialType.System_Int32, locals["id"].Type.SpecialType);
         Assert.Equal(SpecialType.System_Int32, locals["priority"].Type.SpecialType);

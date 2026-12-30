@@ -1,0 +1,15 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Metadata.*
+
+// The result is a backend-owned handle: callers never cast between CLR MethodInfo
+// and native metadata builders. A builder can represent a type or assembly owner.
+internal interface ICallableDefinitionBuilder<TMethod> {
+    func DefineMethod(metadataName: string, plan: SourceCallablePlan) -> TMethod
+}

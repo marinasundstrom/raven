@@ -1,0 +1,102 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class Compilation {
+    private readonly field _fileScopes: ConcurrentDictionary<SyntaxTree, FileScopeInfo> =
+        ConcurrentDictionary<SyntaxTree, FileScopeInfo>()
+
+    internal func GetFileScopeInfo(root: CompilationUnitSyntax) -> FileScopeInfo {
+        let tree: SyntaxTree = root.SyntaxTree else {
+            return FileScopeInfo.Collect(root)
+        }
+
+        return _fileScopes.GetOrAdd(tree, static func(_, unit) => FileScopeInfo.Collect(unit), root)
+    }
+
+    internal func GetBindableGlobalStatements(compilationUnit: CompilationUnitSyntax) -> IReadOnlyList<GlobalStatementSyntax> =>
+        GetBindableGlobalStatements(GetFileScopeInfo(compilationUnit))
+
+    internal func GetBindableGlobalStatements(scope: FileScopeInfo) -> IReadOnlyList<GlobalStatementSyntax> =>
+        if scope.HasMacroCandidates {
+            GetBindableGlobalStatements(scope, GetMacroRegistry())
+        } else {
+            scope.Globals
+        }
+
+    // FileScopeInfo separates functions from statements before macro filtering.
+    internal func HasRunnableFileScopeCode(compilationUnit: CompilationUnitSyntax) -> bool =>
+        GetBindableGlobalStatements(compilationUnit).Count != 0
+
+    internal func IsFileScopeLocalFunction(globalStatement: GlobalStatementSyntax) -> bool =>
+        !IsSubmission && IsInRunnableFileScope(globalStatement)
+
+    internal func IsInRunnableFileScope(globalStatement: GlobalStatementSyntax) -> bool {
+        // A block namespace has its own members even in a file with executable code.
+        let parent = globalStatement.Parent
+        let scope = if let ns: FileScopedNamespaceDeclarationSyntax = parent {
+            ns.Parent
+        } else {
+            parent
+        }
+        return scope is CompilationUnitSyntax unit && HasRunnableFileScopeCode(unit)
+    }
+
+    internal func HasNonGlobalMembers(compilationUnit: CompilationUnitSyntax) -> bool
+        => GetFileScopeInfo(compilationUnit).HasNonGlobalMembers
+
+    internal static func IsBindableGlobalStatement(globalStatement: GlobalStatementSyntax) -> bool
+        => globalStatement.Parent is CompilationUnitSyntax or FileScopedNamespaceDeclarationSyntax &&
+            globalStatement.Statement is not FunctionStatementSyntax
+
+    internal static func IsTopLevelFunctionMember(globalStatement: GlobalStatementSyntax) -> bool
+        => globalStatement.Parent is CompilationUnitSyntax or FileScopedNamespaceDeclarationSyntax or NamespaceDeclarationSyntax &&
+            globalStatement.Statement is FunctionStatementSyntax
+
+    internal static func ContainsAwaitExpressionOutsideNestedFunctions(statement: StatementSyntax) -> bool
+        => ContainsOutsideNestedFunctions(statement, BodyFeature.Await)
+
+    internal static func ContainsAwaitExpressionOutsideNestedFunctions(node: SyntaxNode) -> bool
+        => ContainsOutsideNestedFunctions(node, BodyFeature.Await)
+
+    internal static func ContainsYieldOutsideNestedFunctions(node: SyntaxNode) -> bool
+        => ContainsOutsideNestedFunctions(node, BodyFeature.Yield)
+
+    internal static func ContainsNonUnitReturnOutsideNestedFunctions(statement: StatementSyntax) -> bool
+        => ContainsOutsideNestedFunctions(statement, BodyFeature.ValueReturn)
+
+    private enum BodyFeature {
+        Await,
+        Yield,
+        ValueReturn
+    }
+
+    private static func ContainsOutsideNestedFunctions(node: SyntaxNode, feature: BodyFeature) -> bool {
+        if node is FunctionStatementSyntax or FunctionExpressionSyntax {
+            return false
+        }
+
+        if feature == BodyFeature.ValueReturn && node is ReturnStatementSyntax result {
+            return result.Expression is not (null or UnitExpressionSyntax)
+        }
+
+        if feature == BodyFeature.Await &&
+            (node.Kind == SyntaxKind.AwaitExpression || node is ForStatementSyntax { AwaitKeyword.Kind: SyntaxKind.AwaitKeyword }) {
+            return true
+        }
+
+        if feature == BodyFeature.Yield && node is YieldStatementSyntax or YieldExpressionSyntax {
+            return true
+        }
+
+        for child in node.ChildNodes() {
+            if ContainsOutsideNestedFunctions(child, feature) {
+                return true
+            }
+        }
+
+        return false
+    }
+}

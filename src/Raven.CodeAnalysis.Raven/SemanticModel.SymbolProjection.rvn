@@ -1,0 +1,133 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private static func HasTypeInfo(typeInfo: TypeInfo) -> bool =>
+        typeInfo.Type is not null || typeInfo.ConvertedType is not null
+
+    private static func HasNonErrorTypeInfo(typeInfo: TypeInfo) -> bool =>
+        typeInfo.Type is TypeSymbol { TypeKind: not TypeKind.Error } ||
+        typeInfo.ConvertedType is TypeSymbol { TypeKind: not TypeKind.Error }
+
+    private func TryGetCachedBoundSymbolInfo(node: SyntaxNode, out info: SymbolInfo) -> bool {
+        let boundNode: BoundNode = TryGetCachedBoundNode(node) else {
+            info = default
+            return false
+        }
+
+        info = boundNode match {
+            BoundExpression expression => expression.GetSymbolInfo()
+            BoundStatement statement => statement.GetSymbolInfo()
+            _ => default
+        }
+        if !HasSymbolInfo(info) {
+            return false
+        }
+
+        Compilation.PerformanceInstrumentation.SemanticQuery.RecordSymbolInfoBoundCacheHit()
+        info = ProjectBackingFieldSymbolsToAssociatedProperty(node, info)
+        StoreSymbolMapping(node, info)
+        return true
+    }
+
+    private static func HasSymbolInfo(info: SymbolInfo) -> bool =>
+        info.Symbol is not null || !info.CandidateSymbols.IsDefaultOrEmpty
+
+    private static func HasInvocationTargetSymbolInfo(info: SymbolInfo) -> bool {
+        if info.Symbol is MethodSymbol {
+            return true
+        }
+        if info.CandidateSymbols.IsDefaultOrEmpty {
+            return false
+        }
+
+        for candidate in info.CandidateSymbols {
+            if candidate is MethodSymbol {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private static func ProjectBackingFieldSymbolsToAssociatedProperty(node: SyntaxNode, info: SymbolInfo) -> SymbolInfo {
+        let projected: Symbol = GetSymbolProjection(node, info.Symbol) else {
+            return info
+        }
+
+        let candidates = info.CandidateSymbols
+        // A successful binding normally repeats the selected symbol as its only candidate.
+        if candidates.IsDefaultOrEmpty || (candidates.Length == 1 && object.ReferenceEquals(candidates[0], info.Symbol)) {
+            return SymbolInfo(projected, [projected], info.CandidateReason)
+        }
+
+        var changed = false
+        let builder = ImmutableArray.CreateBuilder<Symbol>(candidates.Length)
+        for candidate in candidates {
+            let replacement = if object.ReferenceEquals(candidate, info.Symbol) then projected else GetSymbolProjection(node, candidate)
+            if replacement is not null {
+                changed = true
+            }
+
+            let symbol = replacement ?? candidate
+            if !builder.Contains(symbol, SymbolEqualityComparer.Default) {
+                builder.Add(symbol)
+            }
+        }
+
+        if !changed && SymbolEqualityComparer.Default.Equals(info.Symbol, projected) {
+            return info
+        }
+
+        return SymbolInfo(projected, builder.ToImmutable(), info.CandidateReason)
+    }
+
+    private static func GetSymbolProjection(node: SyntaxNode, symbol: Symbol?) -> Symbol? {
+        if node is IdentifierNameSyntax identifier && !IsExplicitMemberName(identifier) {
+            if let parameter: ParameterSymbol = GetPrimaryConstructorCaptureParameter(symbol) {
+                return parameter
+            }
+        }
+
+        let associated: Symbol? = symbol match {
+            MethodSymbol method => method.AssociatedSymbol
+            FieldSymbol fieldSymbol when node is not IdentifierNameSyntax { Identifier: { Text: "field" } } =>
+                fieldSymbol.AssociatedSymbol
+            _ => null
+        }
+        return if associated is PropertySymbol or EventSymbol then associated else null
+    }
+
+    private static func IsExplicitMemberName(identifier: IdentifierNameSyntax) -> bool =>
+        identifier.Parent is MemberAccessExpressionSyntax memberAccess && object.ReferenceEquals(memberAccess.Name, identifier)
+
+    private static func GetPrimaryConstructorCaptureParameter(symbol: Symbol?) -> ParameterSymbol? {
+        var current = symbol
+        while let value: Symbol = current {
+            let initializer: BoundExpression? = value match {
+                SourceFieldSymbol fieldSymbol => fieldSymbol.Initializer
+                SourcePropertySymbol property => property.BackingField?.Initializer
+                _ => null
+            }
+            if let access: BoundParameterAccess = initializer {
+                for reference in value.DeclaringSyntaxReferences {
+                    if reference.GetSyntax() is ParameterSyntax {
+                        return access.Parameter
+                    }
+                }
+            }
+
+            let underlying = value.UnderlyingSymbol
+            if object.ReferenceEquals(underlying, value) {
+                break
+            }
+            current = underlying
+        }
+
+        return null
+    }
+}

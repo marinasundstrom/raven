@@ -1,0 +1,184 @@
+namespace Raven.CodeAnalysis.Operations
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Runtime.CompilerServices.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class OperationUtilities {
+    [Extension]
+    static func AddIfNotNull(builder: ImmutableArray<Operation>.Builder, operation: Operation?) -> ImmutableArray<Operation>.Builder {
+        if let value: Operation = operation {
+            builder.Add(value)
+        }
+
+        return builder
+    }
+
+    static func CreateChildOperations(semanticModel: SemanticModel, syntax: SyntaxNode) -> ImmutableArray<Operation> =>
+        CreateChildOperations(semanticModel, syntax.ChildNodes())
+
+    static func CreateChildOperations(semanticModel: SemanticModel, syntaxNodes: IEnumerable<SyntaxNode?>) -> ImmutableArray<Operation> {
+        let builder = ImmutableArray.CreateBuilder<Operation>()
+        for child in syntaxNodes {
+            if let node: SyntaxNode = child {
+                AddIfNotNull(builder, semanticModel.GetOperation(node))
+            }
+        }
+
+        return builder.DrainToImmutable()
+    }
+
+    static func CreateOperationFromBound(semanticModel: SemanticModel, boundNode: BoundNode?, fallbackSyntax: SyntaxNode) -> Operation? {
+        let node: BoundNode = boundNode else {
+            return null
+        }
+
+        return OperationFactory.Create(semanticModel, semanticModel.GetSyntax(node) ?? fallbackSyntax, node)
+    }
+
+    internal static func FirstChild(children: ImmutableArray<Operation>) -> Operation? =>
+        if children.IsEmpty {
+            null
+        } else {
+            children[0]
+        }
+
+    internal static func OneOrNone(operation: Operation?) -> ImmutableArray<Operation> =>
+        if let value: Operation = operation {
+            ImmutableArray.Create<Operation>(value)
+        } else {
+            ImmutableArray<Operation>.Empty
+        }
+
+    internal static func ExpressionChild(model: SemanticModel, expression: ExpressionSyntax?) -> ImmutableArray<Operation> =>
+        if let node: ExpressionSyntax = expression {
+            OneOrNone(model.GetOperation(node))
+        } else {
+            ImmutableArray<Operation>.Empty
+        }
+}
+
+internal class BlockOperationImplementation(
+    semanticModel: SemanticModel,
+    kind: OperationKind,
+    syntax: SyntaxNode,
+    locals: ImmutableArray<LocalSymbol>,
+    type: TypeSymbol?,
+    isImplicit: bool
+) : OperationBase(semanticModel, kind, syntax, type, isImplicit), BlockOperation {
+    val Operations: ImmutableArray<Operation> => ChildOperations
+
+    val Locals: ImmutableArray<LocalSymbol> { get; } = if locals.IsDefault {
+        ImmutableArray<LocalSymbol>.Empty
+    } else {
+        locals
+    }
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        OperationUtilities.CreateChildOperations(SemanticModel, Syntax)
+}
+
+internal class FunctionOperationImplementation(
+    semanticModel: SemanticModel,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.Function, syntax, null, isImplicit), FunctionOperation {
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        OperationUtilities.CreateChildOperations(SemanticModel, Syntax)
+}
+
+internal class ExpressionStatementOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundExpressionStatement,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.ExpressionStatement, syntax, bound.Expression.Type, isImplicit), ExpressionStatementOperation {
+    val Operation: Operation? => OperationUtilities.FirstChild(ChildOperations)
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        OperationUtilities.OneOrNone(OperationUtilities.CreateOperationFromBound(
+            SemanticModel, bound.Expression, if let statement: ExpressionStatementSyntax = Syntax {
+                statement.Expression
+            } else {
+                Syntax
+            }))
+}
+
+internal class VariableDeclarationOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundLocalDeclarationStatement,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.LocalDeclaration, syntax, null, isImplicit), VariableDeclarationOperation {
+    val Declarators: ImmutableArray<VariableDeclaratorOperation> => ChildOperations.As<VariableDeclaratorOperation>()
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> {
+        let builder = ImmutableArray.CreateBuilder<VariableDeclaratorOperation>()
+        let fallback: SeparatedSyntaxList<VariableDeclaratorSyntax> = Syntax match {
+            LocalDeclarationStatementSyntax local => local.Declaration.Declarators
+            UseDeclarationStatementSyntax resource => resource.Declaration.Declarators
+            _ => default
+        }
+        var index = 0
+        for declarator in bound.Declarators {
+            let operation = if let mapped: SyntaxNode = SemanticModel.GetSyntax(declarator) {
+                SemanticModel.GetOperation(mapped)
+            } else {
+                let source: SyntaxNode = if index < fallback.Count {
+                    fallback[index]
+                } else {
+                    Syntax
+                }
+                OperationFactory.Create(SemanticModel, source, declarator)
+            }
+            if let child: VariableDeclaratorOperation = operation {
+                builder.Add(child)
+            }
+
+            index += 1
+        }
+
+        return ImmutableArray<Operation>.CastUp<VariableDeclaratorOperation>(builder.DrainToImmutable())
+    }
+}
+
+internal class VariableDeclaratorOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundVariableDeclarator,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.VariableDeclarator, syntax, bound.Type, isImplicit), VariableDeclaratorOperation {
+    val Symbol: LocalSymbol => bound.Local
+
+    val IgnoredArguments: ImmutableArray<Operation> => ImmutableArray<Operation>.Empty
+
+    val Initializer: VariableInitializerOperation? => OperationUtilities.FirstChild(ChildOperations) as VariableInitializerOperation
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> {
+        let expression: BoundExpression = bound.Initializer else {
+            return ImmutableArray<Operation>.Empty
+        }
+        let declarator: VariableDeclaratorSyntax = Syntax else {
+            return ImmutableArray<Operation>.Empty
+        }
+        let initializer: EqualsValueClauseSyntax = declarator.Initializer else {
+            return ImmutableArray<Operation>.Empty
+        }
+
+        return ImmutableArray.Create<Operation>(VariableInitializerOperationImplementation(
+            SemanticModel, expression, initializer, expression.Reason != BoundExpressionReason.None))
+    }
+}
+
+internal class VariableInitializerOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundExpression,
+    syntax: EqualsValueClauseSyntax,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.VariableDeclarator, syntax, bound.Type, isImplicit), VariableInitializerOperation {
+    val Value: Operation? => OperationUtilities.FirstChild(ChildOperations)
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        OperationUtilities.ExpressionChild(SemanticModel, (Syntax as EqualsValueClauseSyntax)?.Value)
+}

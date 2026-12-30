@@ -10,6 +10,75 @@ namespace Raven.CodeAnalysis.Tests;
 
 public class FunctionExpressionCodeGenTests
 {
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("let action: System.Action = () => items.Remove(7)\n        action()")]
+    [InlineData("Apply(() => items.Remove(7))")]
+    public void DotNet_ActionDiscardsReturnValueAndEvaluatesBodyOnce(string invocation)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            class Calculator {
+                static func Apply(action: System.Action) -> unit { action() }
+
+                static func Run() -> int {
+                    let items: System.Collections.Generic.List<int> = [7, 7]
+                    {{invocation}}
+                    return items.Count
+                }
+            }
+            """);
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("lambda-discard", [tree], references,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var stream = new MemoryStream();
+        var result = compilation.Emit(stream);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        using var loaded = TestAssemblyLoader.LoadFromStream(stream, references);
+        var run = loaded.Assembly.GetType("Calculator", throwOnError: true)!.GetMethod("Run")!;
+        Assert.Equal(1, run.Invoke(null, null));
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DotNet_ReplayKeepsAnnotatedOptionalParameterAndCaptureAcrossOverloads(bool matchingFirst)
+    {
+        const string numbers = "static func Apply(f: System.Func<int, int>) -> int => f(7)";
+        const string words = "static func Apply(f: System.Func<string, int>) -> int => f(\"wrong\")";
+        var code = $$"""
+            class Calculator {
+                {{(matchingFirst ? numbers : words)}}
+                {{(matchingFirst ? words : numbers)}}
+
+                static func Run(offset: int) -> int {
+                    return Apply((x: int = 3) -> int => x + offset)
+                }
+            }
+            """;
+
+        var references = TestMetadataReferences.Default;
+        var tree = SyntaxTree.ParseText(code);
+        var compilation = Compilation.Create("lambda-replay", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(tree)
+            .AddReferences(references);
+        using var stream = new MemoryStream();
+        var result = compilation.Emit(stream);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        var syntax = tree.GetRoot().DescendantNodes().OfType<ParenthesizedFunctionExpressionSyntax>().Single();
+        var lambda = Assert.IsType<BoundFunctionExpression>(compilation.GetSemanticModel(tree).GetBoundNode(syntax));
+        var parameter = Assert.Single(lambda.Parameters);
+        Assert.True(parameter.HasExplicitDefaultValue);
+        Assert.Equal(3, parameter.ExplicitDefaultValue);
+
+        using var loaded = TestAssemblyLoader.LoadFromStream(stream, references);
+        var run = loaded.Assembly.GetType("Calculator", throwOnError: true)!.GetMethod("Run")!;
+        Assert.Equal(12, run.Invoke(null, [5]));
+        Assert.Equal(4, run.Invoke(null, [-3]));
+    }
+
     [Fact]
     public void Lambda_ExpressionBody_ReturnsSum()
     {

@@ -1,0 +1,44 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Reflection.*
+
+internal readonly record struct MethodIdentity(
+    ModuleName: string?,
+    ModuleVersionId: Guid,
+    MetadataToken: int,
+    DeclaringTypeName: string?,
+    Name: string,
+    GenericArity: int
+) {
+    static func Create(methodBase: MethodBase) -> MethodIdentity {
+        let method = match methodBase {
+            MethodInfo { IsGenericMethod: true, IsGenericMethodDefinition: false } generic => generic.GetGenericMethodDefinition()
+            _ => methodBase
+        }
+        let module = method.Module
+        let moduleName = module.ScopeName
+        var moduleVersionId = Guid.Empty
+        try {
+            moduleVersionId = module.ModuleVersionId
+        } catch {
+        }
+        var metadataToken = 0
+        try {
+            metadataToken = method.MetadataToken
+        } catch {
+        }
+        let genericArity = if let genericMethod: MethodInfo = method {
+            genericMethod.GetGenericArguments().Length
+        } else {
+            0
+        }
+        return MethodIdentity(moduleName, moduleVersionId, metadataToken,
+            method.DeclaringType?.FullName ?? method.DeclaringType?.Name,
+            method.Name, genericArity)
+    }
+
+    override func ToString() -> string {
+        return "MethodIdentity { ModuleName = ${ModuleName ?? string.Empty}, ModuleVersionId = ${ModuleVersionId}, MetadataToken = ${MetadataToken}, DeclaringTypeName = ${DeclaringTypeName ?? string.Empty}, Name = ${Name ?? string.Empty}, GenericArity = ${GenericArity} }"
+    }
+}

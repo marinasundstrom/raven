@@ -1,0 +1,110 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.IO.*
+import System.Text.*
+import System.Threading.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public class RemoveRedundantImportCodeFixProvider : CodeFixProvider {
+    private static readonly field FixableIds: ImmutableArray<string> = [
+        CompilerDiagnostics.ImportDirectiveRedundantWithGlobalImport.Id,
+        UnusedImportDirectiveAnalyzer.DiagnosticId
+    ]
+
+    override val FixableDiagnosticIds: IEnumerable<string> => FixableIds
+
+    override func GetFixAllProvider() -> FixAllProvider => WellKnownFixAllProviders.BatchFixer
+
+    override func RegisterCodeFixes(context: CodeFixContext) {
+        let document = context.Document
+        let root: SyntaxNode = document.SyntaxTree?.GetRoot(context.CancellationToken) else {
+            return
+        }
+        let directive: ImportDirectiveSyntax = FindImport(context.Diagnostic, root) else {
+            return
+        }
+        let span = directive.Span
+        let diagnostics = context.Diagnostics
+        for other in diagnostics {
+            if object.ReferenceEquals(other, context.Diagnostic) {
+                continue
+            }
+            if let candidate: ImportDirectiveSyntax = FindImport(other, root) {
+                if candidate.Span != span {
+                    context.RegisterCodeFix(CodeAction.Create(
+                        "Remove all redundant or unused imports",
+                        func(solution, token) => RemoveAll(solution, document, root, diagnostics, token)))
+                    break
+                }
+            }
+        }
+
+        let removal = LineRemoval.GetSpan(document.Text, span)
+        context.RegisterCodeFix(CodeAction.CreateTextChange(
+            "Remove redundant import", document.Id, TextChange(removal, string.Empty), nameof(RemoveRedundantImportCodeFixProvider)))
+    }
+
+    private static func RemoveAll(solution: Solution, document: Document, root: SyntaxNode,
+        diagnostics: ImmutableArray<Diagnostic>, token: CancellationToken) -> Solution {
+        let text = document.Text
+        if !object.ReferenceEquals(solution.GetDocument(document.Id)?.Text, text) {
+            return solution
+        }
+        let spans = SortedSet<TextSpan>()
+        for diagnostic in diagnostics {
+            token.ThrowIfCancellationRequested()
+            if let directive: ImportDirectiveSyntax = FindImport(diagnostic, root) {
+                spans.Add(LineRemoval.GetSpan(text, directive.Span))
+            }
+        }
+        if spans.Count == 0 {
+            return solution
+        }
+
+        let source = text.ToString()
+        let builder = StringBuilder()
+        let start = spans.Min!.Start
+        var position = start
+        for span in spans {
+            if position < span.Start {
+                builder.Append(source, position, span.Start - position)
+            }
+            position = Math.Max(position, span.End)
+        }
+        let change = TextChange(TextSpan.FromBounds(start, position), builder.ToString())
+        return solution.WithDocumentText(document.Id, text.WithChange(change))
+    }
+
+    private static func FindImport(diagnostic: Diagnostic, root: SyntaxNode) -> ImportDirectiveSyntax? {
+        let location = diagnostic.Location
+        if !location.IsInSource || (!string.Equals(diagnostic.Id, FixableIds[0], StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(diagnostic.Id, FixableIds[1], StringComparison.OrdinalIgnoreCase)) {
+            return null
+        }
+        let tree: SyntaxTree = root.SyntaxTree else {
+            return null
+        }
+        if !object.ReferenceEquals(location.SourceTree, tree) {
+            let path = location.GetLineSpan().Path
+            let current = tree.FilePath
+            if string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(current) ||
+                !string.Equals(Path.GetFullPath(path!), Path.GetFullPath(current!), StringComparison.OrdinalIgnoreCase) {
+                return null
+            }
+        }
+        let span = location.SourceSpan
+        if span.End > root.FullSpan.End {
+            return null
+        }
+        let directive: ImportDirectiveSyntax = root.FindToken(span.Start).Parent?.FirstAncestorOrSelf<ImportDirectiveSyntax>() else {
+            return null
+        }
+        let bounds = directive.Span
+        return if bounds.Start <= span.Start && bounds.End >= span.End { directive } else { null }
+    }
+}

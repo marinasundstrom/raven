@@ -1,0 +1,62 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Syntax.*
+
+public class ControlFlowRegion {
+    val FirstStatement: StatementSyntax { get; }
+
+    val LastStatement: StatementSyntax { get; }
+
+    val EnclosingBlock: BlockStatementSyntax? => FirstStatement.Parent as BlockStatementSyntax
+
+    init(singleStatement: StatementSyntax) {
+        FirstStatement = singleStatement
+        LastStatement = singleStatement
+    }
+
+    init(first: StatementSyntax, last: StatementSyntax) {
+        if !IsValidRange(first, last) {
+            throw ArgumentException("Region statements must occur in source order in the same block.")
+        }
+
+        FirstStatement = first
+        LastStatement = last
+    }
+
+    internal static func IsValidRange(first: StatementSyntax, last: StatementSyntax) -> bool =>
+        first.Parent is BlockStatementSyntax or BlockSyntax &&
+            SameNode(first.Parent, last.Parent) && first.Position <= last.Position
+
+    // Diagnostics and later queries can materialize separate wrappers for the same syntax.
+    private static func SameNode(left: SyntaxNode?, right: SyntaxNode?) -> bool {
+        if object.ReferenceEquals(left, right) {
+            return true
+        }
+
+        return left is SyntaxNode a && right is SyntaxNode b && a.Kind == b.Kind &&
+            a.SyntaxTree is SyntaxTree tree && object.ReferenceEquals(tree, b.SyntaxTree) && a.Span == b.Span
+    }
+
+    // Walk only the ancestors of a queried node. Most regions never need a membership test.
+    func Contains(node: SyntaxNode) -> bool => ContainsNode(FirstStatement, LastStatement, node)
+
+    private static func ContainsNode(first: StatementSyntax, last: StatementSyntax, node: SyntaxNode) -> bool {
+        let parent = first.Parent
+        var ancestor: SyntaxNode? = node
+        while let current: SyntaxNode = ancestor {
+            if SameNode(current.Parent, parent) {
+                if object.ReferenceEquals(first, last) {
+                    return SameNode(current, first)
+                }
+
+                return current is StatementSyntax &&
+                    current.Position >= first.Position && current.Position <= last.Position
+            }
+
+            ancestor = current.Parent
+        }
+
+        return false
+    }
+}

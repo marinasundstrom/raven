@@ -1,0 +1,56 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Linq.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal readonly record struct NodeInterestSymbolDescriptor(ReferencedSpan: TextSpan, ReferencedKind: SyntaxKind) {
+    internal static func TryCreate(tree: SyntaxTree, symbol: Symbol, out descriptor: NodeInterestSymbolDescriptor) -> bool {
+        descriptor = default
+        let references = symbol.DeclaringSyntaxReferences
+        if references.IsDefaultOrEmpty {
+            return false
+        }
+
+        for reference in references {
+            if !object.ReferenceEquals(reference.SyntaxTree, tree) {
+                continue
+            }
+
+            let node: SyntaxNode = reference.GetSyntax() else {
+                return false
+            }
+
+            // Resolving a parameter declaration yields the parameter, even when
+            // the source also declares a promoted property or capture field.
+            if node is ParameterSyntax && (symbol is not ParameterSymbol || node.Ancestors().OfType<FunctionExpressionSyntax>().Any()) {
+                return false
+            }
+
+            if let variable: VariableDeclaratorSyntax = node {
+                if variable.Initializer?.Value.DescendantNodesAndSelf().OfType<FunctionExpressionSyntax>().Any() == true {
+                    return false
+                }
+            }
+
+            descriptor = NodeInterestSymbolDescriptor(node.Span, node.Kind)
+            return true
+        }
+
+        return false
+    }
+
+    internal func FindDeclaration(tree: SyntaxTree) -> SyntaxNode? {
+        var current: SyntaxNode? = tree.GetRoot().FindNode(ReferencedSpan, getInnermostNodeForTie: true)
+        while let node: SyntaxNode = current {
+            if node.Kind == ReferencedKind && node.Span == ReferencedSpan {
+                return node
+            }
+
+            current = node.Parent
+        }
+
+        return null
+    }
+}

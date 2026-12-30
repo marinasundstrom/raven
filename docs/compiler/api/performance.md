@@ -12,6 +12,20 @@ state, workspace analyzer scheduling, and language-server request lanes.
 This is especially important for code that runs repeatedly while the user types,
 or for generators and analyzers that visit many nodes.
 
+## Known method-group lookup
+
+Once binding identifies a method group, collecting its overloads skips the final
+lexical type search: that result could only be a type and would be discarded.
+Ordinary symbol lookup still includes lexical types. Imports, local/static scope
+boundaries, inherited members, namespace/global members and overload filtering
+retain their existing order. Method/type lookup identity keys remain distinct.
+
+This is a local shared-binder optimization, not a new cache or a general method-only
+lookup implementation. It does not change target policy or metadata reader/writer
+contracts. Repeated-call allocation probes are evidence for this path only; they
+do not establish an end-to-end compiler speedup. The optimization must accompany
+the binder's eventual Raven translation.
+
 ## General rules
 
 - Start with syntax. Use `SyntaxKind`, node shape, names, modifiers, and trivia
@@ -92,7 +106,7 @@ symbol:
 if let invocation: InvocationExpressionSyntax = node {
     if let memberAccess: MemberAccessExpressionSyntax = invocation.Expression {
         if memberAccess.Name.Identifier.Text == "Add" {
-            let method = semanticModel.GetSymbolInfo(invocation).Symbol as IMethodSymbol
+            let method = semanticModel.GetSymbolInfo(invocation).Symbol as MethodSymbol
             // Compare containing type and method identity here.
         }
     }
@@ -200,3 +214,211 @@ The 11 added cases check edit boundaries/snapshot preservation and six newline
 forms with matching and nonmatching indentation. Compiler builds passed for
 net10.0 and net11.0; tests and allocation measurements ran on .NET 11. These
 results do not establish execution on neoCLR, .NET Framework or NanoFramework.
+
+## Workspace syntax diagnostics
+
+On 2026-12-29, the first syntax query for a valid file in a 32-file project
+allocated **99% less** in C# after the workspace stopped building the project
+compilation for that query. The first implementation increased allocations
+on repeated queries for a malformed file from 512 to 1,128 bytes. Reusing
+default options and tree-local pragma information and skipping sorting for
+a single diagnostic brought that down to **64 bytes**. The same fix reduced
+the Raven component's allocations from **1,232 to 88 bytes**. A cached valid
+query still allocated 24 bytes in Raven. Its cause has yet to be isolated.
+
+Each cell gives median **bytes per query** followed by median **microseconds**
+in parentheses. Compare revisions within one implementation. The first row
+predates the syntax-only path introduced in `44787a967`. Raven had no equivalent
+workspace query at that baseline. [Raw measurements](workspace-syntax-measurements.csv)
+include all rounds.
+
+| Implementation and revision | First valid | First malformed | Cached valid | Cached malformed |
+| --- | ---: | ---: | ---: | ---: |
+| C# `281dd5325` | 1,470,220 (2,720.787) | 1,494,060 (2,798.042) | 272 (0.956) | 512 (1.375) |
+| C# `e4183b7f6` | 14,504 (37.079) | 27,240 (61.700) | 0 (0.323) | 1,128 (1.328) |
+| C# `44103d102` | 14,504 (38.938) | 26,176 (60.587) | 0 (0.327) | 64 (0.495) |
+| Raven `e4183b7f6` | 11,520 (16.067) | 24,144 (28.371) | 24 (0.142) | 1,232 (0.861) |
+| Raven `44103d102` | 11,520 (15.825) | 23,000 (27.337) | 24 (0.143) | 88 (0.239) |
+
+### Repeating the measurement
+
+Build each compiler separately. From the checkout containing the probe, point
+`CompilerPath` at the chosen C# Debug/net11.0 assembly.
+
+```sh
+dotnet build tools/CompilerTextAllocationProbe -c Release -p:WarningLevel=0 \
+  -p:CompilerPath="$PWD/src/Raven.CodeAnalysis/bin/Debug/net11.0/Raven.CodeAnalysis.dll"
+DOTNET_PROCESSOR_COUNT=2 DOTNET_gcServer=0 DOTNET_TieredCompilation=0 \
+  dotnet tools/CompilerTextAllocationProbe/bin/Release/net11.0/CompilerTextAllocationProbe.dll --workspace-syntax
+```
+
+The recorded run used an Apple M1, arm64, .NET SDK 11.0.100 and runtime
+11.0.0. Each implementation used the same Release probe source across
+revisions. For Raven, the probe referenced the 45-source workspace component
+and the self-built library from `0b8c9fe37`. As in the parity tests, duplicate
+workspace definitions were excluded from the compile-time reference and the
+unmodified library was loaded at runtime. This measures a component, not a
+fresh self-build of the complete library.
+
+- Prebuild an open project with 31 unrelated classes and one valid or malformed
+  document. Check that `GetDocumentSyntaxDiagnostics` returns diagnostics only
+  for the malformed input. Project setup and forced collections are outside
+  the measured interval.
+- Warm each input with 10 fresh workspaces and 250 queries on a reused workspace.
+  Each of seven rounds measures 12 first queries on distinct workspaces and
+  2,000 queries on the reused workspace. A first query has a warm process.
+- Run all five configurations in table order, then reverse order in fresh
+  processes. Take the median of 14 batch averages per cell. The probe divides
+  current-thread allocated bytes by batch size using integer division.
+  Timings use `Stopwatch` and are indicative under concurrent machine load.
+
+All 8,337 shared cases passed on both implementations on .NET 11. These
+measurements do not establish end-to-end compile times or native neoCLR
+performance.
+
+## Instrumentation during compiler porting
+
+PerformanceInstrumentation is maintained in C# and Raven, with separate Raven
+files for the parent and its seven counter groups. Enabled owners keep independent
+counters; Disabled is a reusable no-op owner. Existing conditional recorder/reset
+methods retain Conditional("RAVEN_INSTRUMENTATION") metadata, so call-site symbol
+selection remains significant. Function-parameter timing retains its existing
+nonconditional entry points and runtime enabled check.
+
+Updates retain Interlocked operations and reads retain Volatile.Read. Snapshot
+records have value semantics, but a multi-field snapshot is not a transactional
+read of all counters. Concurrent reset likewise does not establish a common epoch
+across fields or dictionaries. Compare deltas over controlled intervals when a
+coherent measurement is needed. Binder keys preserve kind, file path, span and
+full span, rather than syntax-node reference identity. Summaries remain diagnostic
+views and may observe concurrent changes.
+
+Shared C# tests execute against both implementations, covering disabled paths,
+record equality, deltas, concurrent increments, binder keys, resets, summaries and
+conditional/readonly metadata. These are compiler-host tests on modern .NET;
+native neoCLR atomic/timing APIs remain a future hosting requirement.
+
+## LINQ code fix allocations
+
+On 2026-12-29, applying the RAV9014 fix for `xs.ElementAt(0)` in a
+16,447-character file saved **33,566 bytes per edit (4.3%)** in C#.
+In the 63-character file the saving was **512 bytes (0.3%)**. These
+are median allocated bytes per operation. This probe measures neither
+elapsed time nor whole-compiler performance.
+
+| Provider | 63 characters | 16,447 characters |
+| --- | ---: | ---: |
+| C# original, two edits | 162,218 | 773,372 |
+| C# trial, one edit starting before the identifier | 169,708 | 713,934 |
+| C# final, one edit starting after the identifier | 161,706 | 739,806 |
+| Raven component, final | 158,492 | 666,172 |
+
+The first trial saved more on the large file but regressed on the small
+one. Leaving the original method name outside the edit avoided that
+regression. An isolated comparison changed only the replacement start
+and the matching replacement text. Small-file allocations fell from
+169,708 to 161,650 bytes before adding the final name check. The experiment
+isolates the effect of the edit range, without identifying which parser
+or workspace allocations account for the difference.
+
+[Raw samples](linq-fix-measurements.csv) include three rounds per case.
+The first four runs follow the table order. The `isolated-` runs compiled
+the provider separately in Debug against one compiler assembly. They
+cover the original, the initial trial, a trial reducing token and separator
+lookups, and the narrower edit respectively. The lookup trial saved only
+480 bytes on the small file and did not resolve the regression.
+
+The C# baseline used the provider from `8c7bafa0d` and the final run used
+`66f5caf7d`. Both Debug builds included the in-progress workspace and
+event fixes. The intermediate trial was uncommitted. The Raven run used
+the 77-source component from the [LINQ port](../architecture/raven-port-progress.md#port-the-linq-error-and-optional-value-fixes-2026-12-29)
+with the self-built library at `0b8c9fe37`, using the same reference
+arrangement as the workspace syntax probe. There was no prior Raven
+provider to benchmark. Compare the C# revisions for the measured change.
+
+Run the Release probe on each .NET 11 compiler assembly. Measurements used
+Apple M1 arm64, SDK 11.0.100 and runtime 11.0.0.
+
+```sh
+dotnet build tools/CompilerTextAllocationProbe -c Release -p:WarningLevel=0 \
+  -p:CompilerPath="$PWD/src/Raven.CodeAnalysis/bin/Debug/net11.0/Raven.CodeAnalysis.dll"
+DOTNET_PROCESSOR_COUNT=2 DOTNET_gcServer=0 DOTNET_TieredCompilation=0 \
+  dotnet tools/CompilerTextAllocationProbe/bin/Release/net11.0/CompilerTextAllocationProbe.dll --linq-fix
+```
+
+The probe supplies the diagnostic, queries the fix and applies it to the
+same original solution each time. It checks the resulting text before
+warmup. The larger file adds 16,384 characters to a trailing comment.
+Each workload warms up for 100 operations, then measures thread-local
+allocation over three batches of 500, with forced collections outside
+the batches. The 17 shared analyzer and action tests passed in both
+implementations on .NET 11.
+
+## Built-in analyzer registration
+
+On .NET 11, registering the 11 default analyzers on a project with one
+existing type-based analyzer reference constructed that existing analyzer
+**11 times** in the C# implementation at `b828777fd`. Both updated
+implementations construct it **once**. The registration pass collects
+the concrete types from the existing references on the first eligible
+addition and adds each new type to the same set. All built-ins are
+sealed. The set belongs to that call and holds no analyzer instances
+across project snapshots.
+
+This is a deterministic constructor count, with one registration per
+test and no timing or memory measurement. The test resets its counter
+after project setup. The original C# run failed with 11 actual calls
+against one expected. Both updated implementations passed the same
+assertion and the tests for registration order, categories, exclusions
+and repeated registration. See the [port validation](../architecture/raven-port-progress.md#register-built-in-analyzers-2026-12-29).
+
+Run the shared test in each .NET 11 Debug parity project with the
+following filter. To reproduce the earlier count, use the same test
+with the C# registry from `b828777fd`.
+
+```sh
+dotnet test test/CompilerParity/CSharp/Raven.CompilerParity.CSharp.Tests.csproj -p:WarningLevel=0 \
+  --filter FullyQualifiedName~AddBuiltInAnalyzers_EnumeratesEachExistingReferenceOnce
+dotnet test test/CompilerParity/Raven/Raven.CompilerParity.Raven.Tests.csproj -p:WarningLevel=0 \
+  --filter FullyQualifiedName~AddBuiltInAnalyzers_EnumeratesEachExistingReferenceOnce
+```
+
+## Cached friend assembly access
+
+`FriendAssemblyAccess.IsGranted` first finds the declaring assembly's weak
+table, then looks up a lazy decision keyed by the requesting assembly.
+Use `GetOrCreateValue` for the outer lookup. Its value has a parameterless
+constructor. Supplying a factory lambda on every lookup allocated even on
+cache hits in the Raven implementation. The inner factory still runs on
+the miss path, where it needs both assembly identities.
+
+[FriendAssemblyAccessTests](../../../test/Raven.CodeAnalysis.Tests/Semantics/Diagnostics/FriendAssemblyAccessTests.cs)
+warms the cache, then measures current-thread allocated bytes across 100,000
+calls per case. It also checks concurrent reads and distinct compilation
+snapshots with the same assembly name.
+
+| .NET 11 implementation | Granted | Denied |
+| --- | ---: | ---: |
+| C# before and after | 0 B | 0 B |
+| Raven at `6e8be086a` | 8,000,000 B | 8,000,000 B |
+| Updated Raven component | 0 B | 0 B |
+| Raven whole library at `24711ed7b` | 0 B | 0 B |
+
+Both full libraries at `24711ed7b` passed the two allocation assertions in
+three fresh test processes per implementation on .NET 11. Each process
+ran 1,000 warmup calls before measuring 100,000 lookups for each decision.
+The Raven run loaded the standalone compiler library and reused the compiled
+C# tests from an earlier parity build with unchanged test source. The earlier
+component measurement used the same assertions.
+
+To repeat after building both parity projects, run the following three
+times for each test assembly.
+
+```bash
+dotnet vstest "$assembly" \
+  --TestCaseFilter:FullyQualifiedName~RepeatedFriendDecisionsDoNotAllocateOrChangeAcrossThreads
+```
+
+These are current-thread allocations for warm cache hits. The measurements
+exclude cache creation and misses. They establish neither an end-to-end
+speedup nor a native neoCLR result.

@@ -1,0 +1,58 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+
+internal partial class Lowerer {
+    override func VisitPropagateExpression(node: BoundPropagateExpression) -> BoundNode? {
+        let lowering: PropagateLowering = RewritePropagateExpression(node) else {
+            return node
+        }
+        lowering.Statements.Add(BoundExpressionStatement(lowering.SuccessExpression))
+        return BoundBlockExpression(lowering.Statements, _context.UnitTypeSymbol)
+    }
+
+    override func VisitAssignmentStatement(node: BoundAssignmentStatement) -> BoundNode? {
+        match node.Expression {
+            BoundIndexerAssignmentExpression indexer => {
+                let access = indexer.Left
+                let captures = access.Captures.ToImmutableArray()
+                if !captures.IsEmpty {
+                    let target = BoundIndexerAccessExpression(access.Receiver, access.Arguments, access.Indexer)
+                    let write = BoundIndexerAssignmentExpression(target, indexer.Right, indexer.UnitType)
+                    return VisitStatement(BoundBlockStatement(captures.Add(BoundAssignmentStatement(write))))
+                }
+            }
+            BoundLocalAssignmentExpression assignment => {
+                // A local target has no receiver or index to evaluate before the right-hand side.
+                if let lowering: PropagateLowering = PropagationInitializers(self, self).Rewrite(assignment.Right) {
+                    lowering.Statements.Add(BoundAssignmentStatement(
+                        BoundLocalAssignmentExpression(assignment.Local, assignment.LocalAccess,
+                            lowering.SuccessExpression, assignment.UnitType)))
+                    return BoundBlockStatement(lowering.Statements)
+                }
+            }
+            _ => {}
+        }
+        return base.VisitAssignmentStatement(node)
+    }
+
+    val PropagationInitializerServices.UnitType: TypeSymbol => _context.UnitTypeSymbol
+
+    func PropagationInitializerServices.RewritePropagation(node: BoundPropagateExpression) -> PropagateLowering? =>
+        RewritePropagateExpression(node)
+
+    private func RewritePropagateExpression(propagate: BoundPropagateExpression) -> PropagateLowering? {
+        return PropagationRewriter(self, self, _context.GetSpecialType(SpecialType.System_Unit),
+            _context.GetSpecialType(SpecialType.System_Exception), !_context.HasPropagationContract)
+            .Rewrite(propagate)
+    }
+
+    func PropagationServices.CreateLocal(name: string, type: TypeSymbol, isMutable: bool) -> LocalSymbol =>
+        CreateTempLocal(name, type, isMutable)
+
+    func PropagationServices.Classify(source: TypeSymbol, target: TypeSymbol, includeUserDefined: bool) -> Conversion =>
+        _context.Operators.ClassifyConversion(source, target, includeUserDefined)
+
+    func PropagationServices.ConvertIfNeeded(expression: BoundExpression, target: TypeSymbol) -> BoundExpression =>
+        ApplyConversionIfNeeded(expression, target, _context.Operators)
+}

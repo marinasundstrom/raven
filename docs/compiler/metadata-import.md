@@ -1,10 +1,417 @@
 # Explicit-only metadata import
 
+## .NET host lookup across compilations
+
+A host can reuse a registered path to resolve a dependency. Loading a library
+for one compilation does not make its types available to every later compilation.
+Only trusted platform assemblies seed implicit runtime type lookup. A compilation
+can still explicitly register an assembly and resolve its types.
+
+For example, a test library that declares `TopLevelAttribute` must not supply
+the marker for an unrelated assembly's namespace functions. Consumers without
+a reference to that test library would lose the functions on import. Explicit
+marker references continue to take precedence over host fallback.
+
+## Semantic-reference dispatch and compilation identity
+
+C# and Raven expose the same internal ISemanticMetadataReference boundary.
+CompositeSemanticDataLoader sends semantic references to their provider and other
+inputs to the supplied CLI loader. NativeSemanticDataLoader accepts semantic
+references exclusively and rejects other input before opening a file or creating
+a reflection context. Both pass through the exact owning compilation and provider
+failures; neither memoizes symbols or falls back after a semantic-provider failure.
+Validation remains in target configuration rather than being repeated by loading.
+
+CompilationReference wraps a compilation using its existing object equality/hash
+contract. Distinct wrappers around the same compilation compare equal; distinct
+compilation identities remain distinct. Its constructor stays internal, and loader
+primary-constructor captures stay private. Shared routing tests use inert compilation
+identity tokens only: they do not establish a completed Raven Compilation factory,
+semantic setup pipeline or native metadata execution.
+
+## Assembly and module ownership
+
+ReflectionTypeLoader consumes ReflectionTypeServices rather than concrete
+Compilation. The matching C# and Raven contract supplies intrinsic symbols,
+reference discovery, shape factories, host type resolution and target-selected
+import policies. Compilation implements the adapter without changing defaults or
+forcing source declaration completion. Structural function construction remains
+there because its symbols depend on source declaration services. Reflection and
+nullability caches, locks and method registrations remain in the loader; semantic
+consumers receive no new cache API. The Raven loader implements the same contract,
+including method registration, nested generics, nullable transforms, tuple names
+and metadata-reader fallback. Optional interface-metadata callbacks use a Raven
+function type with the existing .NET delegate boundary. Nullability read failures
+are annotated explicitly with nullable out values and NotNullWhen(true) in both
+sources; unsupported reflection still falls back to the usable CLI signature.
+Raven callers use explicit typed captures after success: NotNullWhen is metadata,
+not an implicit flow-narrowing rule in Raven.
+An implemented interface remains a nominal root even when the enclosing metadata
+nullable context is nullable. Normalize that root after applying flags, preserving
+nullable type arguments; do not silently discard the implemented interface.
+
+`ReflectionModuleTypeProvider` combines named-type/namespace services with the
+referenced-assembly view used for indirect lookup. `PEModuleSymbol` no longer reaches
+through the concrete reflection loader into Compilation. The C# and Raven modules
+retain their own type/metadata-name/namespace caches and creation gates; the loader
+supplies target selection and the compilation-wide reference fallback.
+
+Replacing an assembly's modules through AddModules invalidates its composed global
+namespace. Runtime-type lookup tries subsequent modules after a miss instead of
+returning the first null. Null module entries remain supported and are explicitly
+annotated in both sources. This does not introduce concurrent module replacement
+support or move caches outside their current owners.
+
+Friend-assembly access is ported with the assembly owner: weak per-symbol-pair
+caching, metadata-only grant reads and full-public-key matching remain unchanged.
+Missing or unsupported grants do not authorize internal access. These CLI-host
+contracts do not establish native neoCLR metadata support.
+
+## Named types, arrays and unions
+
+The C# and Raven named-type importers share ReflectionNamedTypeProvider ownership
+of runtime classification, generic-parameter/interface resolution, and array policy.
+The port includes the array, extension-receiver and closed-hierarchy partials plus
+array, union, union-case and union-companion symbols. Keep signature/member loading
+lazy and retain symbol identity across repeated named lookup. Union cases retain
+separate semantic union and physical metadata owners, including legacy case names.
+
+ExtensionMemberFacts shares static-extension classification with the public C#
+extension-property facade. Receiver discovery precedes member-level fallback; a
+known receiver does not force the latter. Attribute retrieval shares one MemberInfo
+helper in both sources, retaining ArgumentException recovery and deferred type
+attribute enumeration. Other exceptions propagate. These are ownership/local
+cleanup changes, not new target policy or native neoCLR runtime validation.
+
+## PE symbol host contracts
+
+The reflection symbol base uses ReflectionAssemblySymbol for assembly location
+and reflection identity, and ReflectionModuleSymbol for CLR type lookup. The
+concrete importers implement these internal contracts; they do not expose their
+cache organization to semantic consumers. PESymbol and its documentation adapter
+are ported to Raven without requiring placeholder assembly/module implementations.
+
+Documentation IDs belong to the concrete symbol that knows the reflection shape.
+Namespace, type, method, property, field and event IDs retain their existing form.
+Union cases retain their logical ID and lazy physical-carrier fallback. Explicit
+assembly paths still take precedence over reflection locations, and a symbol's
+first documentation lookup remains cached even if the sidecar later changes.
+
+## Lookup identity
+
+Reflection metadata caches use the full assembly identity rather than its simple
+name. Loader keys retain the runtime type's closed generic arguments, including
+arguments inherited from enclosing types. Open types and generic parameters do
+not receive context-independent metadata keys. Successful closed nested resolutions
+are cached; error results are not newly retained by that path. Existing cache
+ownership and assembly-selection policy remain unchanged.
+
+ReflectionMetadataCacheKey, MethodIdentity and nested type/argument helpers are
+maintained in C# and Raven. Method keys normalize constructed generic methods to
+their definitions. Nested lookup prefers the exact declared arity before its
+existing name-only fallback and reads each candidate name once. These are CLI-host
+import rules, including CLI-host imports used by neoCLR; native neoCLR metadata
+identity is owned by its native importer and is not validated by these tests.
+
+The C# and Raven SymbolExtensions.LookupIdentity partials share lookup-key rules.
+A provider-owned IMethodLookupIdentity declaration key avoids resolving parameter
+and return types during shallow method deduplication; generic arguments remain
+part of the key. The fallback uses declaration parameters, while full keys use
+view parameters and return types. Property shallow keys omit the property type.
+Type keys retain array rank, generic arguments, namespace/nesting, structural
+function signatures and tuple order. Union/intersection constituents are sorted
+ordinally so declaration order does not change a set-shaped key. These internal
+keys are neither public symbol equality nor persistent metadata identities.
+
+## Closed-hierarchy metadata
+
+PEClosedHierarchyMetadata is shared in C# and Raven before the full named-type
+importer port. It reads framework IsClosedTypeAttribute by discovering direct
+subclasses in the declaring module, and reads Raven's legacy
+ClosedHierarchyAttribute type-name payload. Preserve explicit assembly-path
+precedence, file/PE-reader disposal, and the filtered metadata-read failures;
+unexpected provider errors still propagate.
+
+Removing an outer assembly qualification must preserve bracketed generic argument
+qualifications and escaped commas in CLR names. Splitting on the first comma
+truncated constructed generic permitted subtypes; the reader now scans for an
+unescaped comma outside brackets. The symbol importer resolves that intact name
+through its declaring assembly and retains the constructed type arguments.
+
+## Imported namespaces
+
+PENamespaceSymbol is maintained in C# and Raven. ReflectionNamespaceTypeProvider
+owns the module-declaration flag and primitive-provider selection policy;
+ReflectionNamespaceModule exposes indexed type/namespace discovery and module-owned
+type interning. ReflectionAssemblySymbol supplies assembly completion and the
+ordinary assembly symbol lookup contract supplies fallback type resolution.
+These contracts keep concrete loader/module types out of namespace lookup.
+
+Named and full enumeration remain separate and synchronized. A failed enumeration
+or assembly completion releases waiters but does not mark that load successful;
+a later query retries. Already interned types remain owned by the module, avoiding
+duplicate symbols when a failure follows partial progress. Each load computes its
+namespace metadata name once for type and child-namespace queries. The optional
+stored module reference is explicitly nullable in both sources. These importer
+rules apply to both target policies; .NET remains the default namespace model.
+
+## Imported method resolution
+
+PEMethodSymbol uses ReflectionMethodTypeProvider in both compiler sources. The
+contract extends parameter/attribute resolution with method registration, generic
+parameter resolution and reflected interface-method lookup. ReflectionTypeLoader
+owns its existing method and generic-parameter caches, keyed by reflection identity
+and owning MethodSymbol rather than a concrete PE implementation.
+
+The method registers before querying its signature. Parameter metadata counts,
+usage flags and declaration identities remain available without resolving types.
+Return types, parameter symbols, generic arguments, attributes and explicit
+interface results retain their lazy caches and unreadable-signature fallbacks.
+Async classification reads the reflected return type once per query and preserves
+the existing Task/Task<T> rule; it does not resolve Raven type symbols.
+
+## Imported method classification
+
+Both PEMethodSymbol constructor paths use PEMethodKind, maintained in C# and Raven.
+Classification uses ordinal metadata-name prefixes and the required return modifier
+System.Runtime.CompilerServices.IsExternalInit for init-only setters. An unrelated
+modifier with the same short name does not establish init semantics. Constructors,
+operators, conversion operators, ordinary accessors, events and qualified explicit
+interface implementations keep their existing classifications. This removes a
+constructor-path discrepancy before porting the rest of the PE method importer.
+
+## Imported parameters
+
+PEParameterSymbol is maintained in C# and Raven behind ReflectionParameterTypeProvider.
+The contract extends attribute resolution with contextual parameter types, special
+types and structural function construction. The symbol retains reflection identity,
+ref/scoped/params flags, lazy binding patterns, attribute caches and explicit/type
+default distinctions, including missing Param-row handling and the Option.None
+sentinel. Shared RefKindFacts supplies the by-reference classification used by the
+public C# extension property and both parameter implementations.
+
+Only reserved RuntimeServices callbacks project standard CLI Func/Action transport
+into structural functions when the target capability enables it. Ordinary delegates
+and the default .NET target remain nominal. The provider creates the structural
+symbol with the same parameter ref-kinds and Action's no-result return type; it
+does not apply ordinary function-result rewriting to that transport signature.
+
+## Imported properties
+
+PEPropertySymbol is maintained in C# and Raven behind ReflectionPropertyTypeProvider,
+which extends attribute type resolution with property-type and property-symbol
+lookup. ReflectionTypeLoader remains the CLR adapter. Preserve nullable accessor
+references, required/indexer flags, getter-first index parameters (or setter
+parameters without the final value), original definition identity, attribute caches,
+extension-marker lookup and constructed-interface signature matching.
+
+## Imported events
+
+PEEventSymbol is maintained in C# and Raven behind ReflectionEventTypeProvider.
+The contract supplies contextual event-type resolution, the error-type fallback
+and resolution of an interface EventInfo to its EventSymbol. ReflectionTypeLoader
+remains the CLR host adapter. Event symbols retain nullable accessor references,
+lazy type/accessibility/name caches, explicit-interface name and signature matching,
+and cached explicit implementations (including an empty result). Generated visitors
+continue to dispatch through VisitEvent. These internal importer boundaries do not
+change shared event semantics or the default .NET target.
+
+## Imported fields
+
+Both compiler implementations keep PEFieldSymbol as an identity-bearing class.
+ReflectionFieldTypeProvider owns contextual field-type resolution, the error-type
+fallback and runtime-field lookup; ReflectionTypeLoader remains the concrete CLR
+host adapter. Field symbols cache their first resolved type (including the error
+fallback) and successful runtime-field lookup. An unavailable runtime field is
+not cached: subsequent requests can resolve it, while each miss returns the
+original metadata field. Constants, required/read-only flags, accessibility,
+documentation IDs and generated field-visitor dispatch retain their behavior.
+This is a CLR importer boundary, not a new target-specific language policy.
+
+## Imported generic parameters
+
+The C# and Raven PETypeParameterSymbol implementations retain reflection identity,
+owner/ordinal, variance and constraint behavior. Their contextual resolver contract
+extends attribute type resolution with the declaring MethodBase, preserving method
+generic substitution without depending on the concrete ReflectionTypeLoader.
+An imported method exposes its reflection identity through ReflectionMethodSymbol.
+These are CLR importer boundaries; native providers continue to own their metadata
+representation while returning the shared TypeParameterSymbol API. The port does
+not change nullability-attribute decoding or add new constraint rules.
+
+## Assembly-state caching and recovery
+
+PEMetadataAssemblyState is maintained in C# and Raven. It retains weak assembly
+keys, lazy publication and concurrent extension indexes, delegating immutable
+ordinary type lookup to PETypeIndex. Each PEAssemblySymbol retains the shared
+lazy state for its reflection assembly. Repeated lookups on that symbol skip
+the weak table. The first request for the index still triggers the type scan,
+even when multiple symbols refer to the same assembly.
+
+Missing or unsupported assembly locations
+fall back to reflection; partial type-load failures keep available types. Files
+and PE readers are disposed after metadata scans. Extension overloads contribute
+one container identity per result, with ordinal namespace/method matching.
+
+Extension conversion lookup reconstructs nested metadata names through their
+full declaring-type chain. This makes file-backed scans agree with reflection
+fallback; nested containers are not silently dropped. Ordinary extension-method
+namespace lookup continues to exclude nested types. This is CLR metadata-host
+behavior, separate from native neoCLR metadata acquisition and target policies.
+
+## Type and namespace index ownership
+
+The assembly host loads available reflection types and retains its existing
+cache lifetime. PETypeIndex builds the immutable type/namespace maps in matching
+C# and Raven sources. Namespace lookup accepts both stripped generic names and
+metadata names; simple-name lookup keys include the declaration's own arity.
+Nested types participate in simple-name lookup but not top-level namespace member
+lists. Parent namespaces are indexed even when they contain no direct types.
+Direct-child enumeration deduplicates names and does not promise sorting; matching
+is case-sensitive. Duplicate names from distinct declarations preserve identity
+and input order. The index introduces no symbol interning or target-policy changes.
+
+## Extension-property accessor grouping
+
+PE named types use ExtensionPropertyReflection to pair static special-name getter
+and setter methods. Matching requires the same explicit-interface prefix, property
+name, generic arity, receiver/index signatures and value type. Generic method
+parameter names do not affect pairing; their ordinal and owner do. Different array
+ranks, by-reference signatures, receivers, index types and value types remain
+separate groups. Getter-only and setter-only groups remain valid. The displayed
+property name omits the interface prefix without merging distinct prefixes.
+The C# and Raven implementations share reflection fixtures and retain record value
+equality for the grouped result. This describes the CLR representation only.
+
+When emitting CLR metadata for a generic extension, both compilers derive
+the property signature from its getter or, for a write-only property, its
+setter. The accessor declares method type parameters for the extension.
+The property descriptor belongs to the generic grouping type. During
+descriptor creation the emitter maps the accessor parameters to that
+type's parameters, including in index keys and nested generic results.
+It restores the previous mapping before emitting accessor methods.
+A method-owned parameter in a property signature can make the assembly
+unwritable or unreadable. This rule concerns the CLR encoding only.
+
+## Parameter-conversion shortcuts
+
+PEParameterConversions owns the primitive and rank-one array name mapping and
+known conversion table in both compiler sources. PEMethodSymbol owns reflection
+parameter lookup. A false result means the shortcut cannot decide: callers must
+continue through full symbol conversion. The table's absence of an entry is not
+proof that the language rejects a conversion. In particular, array covariance and
+interface conversions need type relationships, and character conversions need the
+compilation's character policy. Existing positive shortcut scores are preserved.
+
+## Imported overload-resolution priority
+
+The PEOverloadPriority helper owns CLR attribute decoding in both maintained
+compiler sources. PEMethodSymbol supplies its reflection method and exposes the
+result through IMethodOverloadPriority. Virtual overrides use their base definition;
+new-slot methods use their own declaration. MetadataLoadContext cannot resolve an
+override base definition, so that case retains the existing unavailable-priority
+fallback (false, zero), rather than treating a derived attribute as authoritative.
+This limitation is covered separately from ordinary runtime reflection.
+
+## Imported property and event accessibility
+
+A property's declared accessibility combines its getter and setter; an event's
+combines its add and remove methods. Missing accessors add no visibility. A public
+setter therefore keeps a property public even when its getter is private. The
+getter/setter and add/remove symbols retain their own restrictions, and use of a
+specific accessor still requires access to that accessor. Protected and internal
+accessibilities combine as protected internal. C# and Raven share tests for the
+CLR reflection mapper; compiler import tests also verify consumer assignment.
+
 Current composition: `CompilationTarget` selects .NET/CLI or explicit native
 semantic import. `DotNetCompilationServices` owns the .NET session, reflection
 projector and host handles. Native-only import does not open a .NET session.
 See [bootstrap target boundaries](architecture/bootstrap-target-boundaries.md).
 Historical checkpoints below retain their original implementation names.
+
+## Nullable generic base classes
+
+For .NET metadata, a derived class carries the nullable transform for its
+generic base signature. For example, emitting `Rewriter : Visitor<string?>`
+places the transform on `Rewriter`. The reflection loader applies the declared
+flags or enclosing nullable context to the resolved base type before exposing
+`BaseType`. The base itself remains nominal. The annotated arguments participate
+in substitution, so a consumer can override a method returning `T` with a
+`string?` return type. The loader keeps annotations specific to each declaration
+even when two classes share the same CLR base type.
+
+This also applies to CLI references used by neoCLR. Native neoCLR currently
+maps the base type without a separate nullable transform. Revisit this when
+native metadata can supply annotations for inheritance edges.
+
+## Nullable interface declarations
+
+The .NET metadata session captures each selected module's metadata image when it
+loads the assembly. InterfaceImpl rows are decoded from that snapshot, including
+NullableAttribute transforms and the enclosing NullableContext fallback. The
+session caches reflection declaration facts only; compiler symbols stay owned by
+each Compilation. Reopening a mutable reference path is not part of projection.
+
+Interface type signatures resolve through the same MetadataLoadContext, respecting
+assembly scope, nested names, generic substitution and forwarding. No interface
+is paired by an unqualified name or reflection enumeration position. Only metadata
+bytes are retained in the additional image store, rather than complete PE files.
+
+PE Interfaces now exposes the declared rows; AllInterfaces adds interface and
+base-class inheritance. Nullable arguments survive both paths, including nested
+generic/array annotations and constructed type parameters. StringComparer therefore
+exposes IEqualityComparer<string?>, allowing HashCode.Add with nullable strings.
+This does not weaken nullable conversions or variance checking in binding.
+
+The host-reference CLI path under neoCLR uses the same importer. The native adapter
+currently maps interface TypeInfo edges without an edge-specific nullable transform;
+its metadata contract needs a separate extension to represent those annotations.
+Native guest behavior is not validated by the host-reference tests.
+
+## Nullable generic declaration contexts
+
+CLI import reads explicit NullableAttribute flags first, then the nearest
+NullableContextAttribute on the declaring member or enclosing type. This keeps
+an unannotated generic `T` distinct from `T?`, including contexts used by LINQ's
+`FirstOrDefault`. Reflection's NullabilityInfo alone cannot distinguish these
+uses: it can report both as potentially nullable for an unconstrained parameter.
+Constructed reference results retain their annotation; annotation-only generic
+value results use the existing underlying-value invocation projection. Interface
+and abstract-member signature matching also ignores annotation-only decorations,
+including generic substitutions to structs, while preserving genuine Nullable<T>
+parameter distinctions. Synthesized method lookup and .NET interface-emission
+matching apply the same annotation-only rule, including record equality through
+IEquatable<T>.
+
+The same CLI importer serves explicit host-reference semantic queries under the
+neoCLR target. Native metadata uses its own explicit nullable-transform reader,
+which already preserves flag 2 on generic uses; it has no CLI context attribute
+to import. This change does not qualify native execution. The loader has not yet
+been translated to Raven and this rule must accompany its eventual direct port.
+No syntax, highlighting or language-server-specific protocol change is needed;
+semantic type queries expose the corrected imported type.
+
+## Explicit interface members in CLI metadata
+
+Reflection-backed import matches explicit implementation names against the
+constructed interface, retaining actual generic arguments instead of replacing
+them with definition parameters. It examines static as well as instance interface
+members. Imported method, property and event symbols retain their explicit
+interface relationships so ordinary concrete-type lookup can exclude them.
+For example, `int.MaxValue` binds the public constant field rather than the private
+implementation of `IMinMaxValue<int>.MaxValue`. This is a metadata-import correction,
+not a special case for numeric names in binding. Native semantic import and target
+selection are unchanged.
+
+## .NET consumer-facing collection scopes
+
+The .NET emitter normalizes runtime implementation identities back to the
+selected semantic declarations for collection types and `Monitor`. This preserves
+reference-assembly consumption: `List<T>` may belong to `System.Collections`,
+while `IEnumerable<T>` and `IEnumerator<T>` belong to `System.Runtime`. A blanket
+`System.Collections` namespace mapping to either core library would be wrong.
+When no selected declaration is available, the existing fallback is retained.
+Explicit target-core retargeting uses its existing separate path.
 
 ## .NET compilation preset
 
@@ -66,10 +473,32 @@ Compilation.
 
 Each `DotNetCompilationServices` instance owns one `DotNetHostRuntime`. The service holds
 per-compilation metadata-to-runtime assembly associations, local path registrations,
-and local runtime assembly caches. Existing process-wide path/runtime caches and
-trusted-platform discovery move with it, retaining their current lifetime,
-initialization and lookup order. This extraction does not introduce deterministic
-unloading or change default AssemblyLoadContext behavior.
+and local runtime assembly caches. Trusted-platform discovery and the shared
+path and assembly caches have process lifetime.
+
+For an explicit `Microsoft.AspNetCore.App.Ref` reference, the .NET host
+resolves the implementation before consulting caches keyed by simple name.
+When the host already supplies ASP.NET Core for its own major version, that
+version keeps the host's type identity. Otherwise each mapped
+`shared/Microsoft.AspNetCore.App/<version>` directory gets its own
+process-lifetime load context. It probes sibling assemblies first, so an
+initial lookup of just `Microsoft.AspNetCore.dll` can resolve the interfaces
+on `WebApplication`. Unrelated application assemblies still follow normal
+host resolution. Simple-name scans skip these isolated contexts.
+
+A .NET macro loaded from an image has no provider directory to probe.
+When the default host and the macro's own dependency resolution cannot
+supply a framework reference, the macro loader can reuse an assembly
+already loaded by these isolated contexts. It requires a version and
+compares the full assembly display name, including culture and public
+key token. It never picks a different version by simple name or searches
+new directories. Provider-local dependencies keep precedence over this
+fallback. The Raven plugin contract keeps its own identity checks.
+
+The semantic reference set stays unchanged. This isolation covers .NET
+host reflection and emission. It does not provide general package isolation,
+unloading, or a native neoCLR loader. Recheck mixed-version lookup in both
+orders when changing the reference-pack resolver or runtime caches.
 
 The service performs runtime assembly registration/loading, host type lookup and
 host emit-core discovery. The target injects this service directly into its loader;
@@ -196,7 +625,7 @@ collection-based lifetime is retained. Deterministic shared-session disposal is
 not introduced by this extraction.
 
 The loader interface returns semantic symbols rather than reflection assemblies.
-It currently uses the existing `MetadataReference`/`IAssemblySymbol` reference
+It currently uses the existing `MetadataReference`/`AssemblySymbol` reference
 surface; these shapes can be redesigned for neoCLR as needed. Selection is still
 fixed to .NET through the internal `DotNetCompilationTarget`, which composes the
 loader with its runtime contract and existing code generator. Core-library
@@ -211,7 +640,7 @@ of current scope.
 ### Imported assembly discovery
 
 Shared assembly discovery in `CompilationSymbolLookup` uses the internal
-`IImportedAssemblySymbol` contract for simple-name/arity lookup and extension
+`ImportedAssemblySymbol` contract for simple-name/arity lookup and extension
 conversion container discovery. The .NET implementation remains `PEAssemblySymbol`;
 its reflection metadata index is private to that implementation. The contract
 returns Raven symbols and exposes no reflection objects or cache-control APIs.
@@ -219,7 +648,7 @@ returns Raven symbols and exposes no reflection objects or cache-control APIs.
 Simple-name lookup still prefers matching source declarations, then the first
 matching imported assembly/type. Nested types participate by their own name and
 arity. Extension conversion discovery returns candidate containers; binding
-continues to decide applicability. Public `IAssemblySymbol` and semantic-model
+continues to decide applicability. Public `AssemblySymbol` and semantic-model
 APIs are unchanged in this slice, but they can be redesigned under
 [ADR-0003](https://github.com/marinasundstrom/raven/blob/main/docs/compiler/architecture/decisions/0003-target-owned-metadata-and-emission.md).
 Symbol creation and emitter reflection access remain boundaries to extract.
@@ -401,7 +830,7 @@ The detailed sequence is recorded in neoCLR's docs/design/extended-cli-metadata.
 “Direct native semantic import: implementation alignment (2026-10-02)”. This is an
 application of the existing direction and ADR-0003, not a replacement architecture.
 
-The audit found an existing ISemanticDataLoader/IImportedAssemblySymbol boundary, but
+The audit found an existing ISemanticDataLoader/ImportedAssemblySymbol boundary, but
 Compilation still owns DotNetCompilationTarget; target setup opens a .NET metadata
 session, and PE symbols require ReflectionTypeLoader/reflection objects. A native
 loader therefore also needs target composition and core-selection work. Do not route
@@ -727,7 +1156,7 @@ Native core loading and broader owner categories remain pending.
 
 ### Setter-only indexed access (2026-10-02)
 
-The shared binder resolves index arguments through IPropertySymbol.Parameters rather
+The shared binder resolves index arguments through PropertySymbol.Parameters rather
 than getter parameters. The property contract now exposes setter-only index parameters
 without the trailing value parameter; PEPropertySymbol caches this immutable list.
 NativePropertySymbol already provides the same contract. Hiding and overload comparison
@@ -900,7 +1329,7 @@ unchanged; existing execution evidence does not prove the proposed separation.
 ### First symbol-only emission slice (2026-10-02)
 
 Native namespace functions with primitive, method-parameter and single-vector signatures
-now reconstruct output references using IMethodSymbol and a compiler-owned
+now reconstruct output references using MethodSymbol and a compiler-owned
 ResolvedAssemblyArtifact value. The latter contains exact assembly identity and the
 selected input image's SHA-256, not a reader handle. The importer copies method flags
 into symbol state. The backend maps the signature from symbols, compares the host
@@ -1140,7 +1569,7 @@ main-line callers; no ordinary .NET behavior fix is inferred from native support
 
 ## Assembly ownership and qualified expressions (2026-10-08)
 
-`IAssemblySymbol.GetTypeByMetadataName` on a source assembly now searches that
+`AssemblySymbol.GetTypeByMetadataName` on a source assembly now searches that
 assembly's declarations only. It no longer returns a referenced CLI type as if it
 were source-owned. Call `Compilation.GetTypeByMetadataName` when reference lookup
 is intended. This is the same ownership distinction exposed by .NET/Roslyn's
@@ -1170,3 +1599,270 @@ their existing roles. A missing configured provider does not fall back to the or
 namespace candidate. The regression covers all three forms and both reference orders.
 
 Experimental native composition source and catalog configuration is documented in [the neoCLR bridge contract](neoclr-cli-bridge.md#source-structural-unions-2026-10-14-experiment).
+
+
+### Nested generic return types
+
+When a constructed method returns a nested type, the nested symbol carries its
+constructed containing type's substitutions into member signatures. For example,
+`ImmutableArray.CreateBuilder<int>()` returns a builder whose `Add` parameter is
+`int` and whose `MoveToImmutable` result is `ImmutableArray<int>`. This applies
+even when the nested type declares no type parameters of its own. Merely assigning
+a constructed `ContainingType` is insufficient: the member substitution map must
+include that owner's arguments. This is shared symbol behavior, with .NET metadata
+and runtime regression coverage; no target default or Runtime Contract changes.
+
+
+### Indexer metadata for CLI consumers
+
+Raven emits one `System.Reflection.DefaultMemberAttribute` naming the ordinary
+instance indexer's metadata name on its declaring type. Overloaded indexers share
+that attribute. Extension and explicit-interface-only indexers do not synthesize
+it, and an explicitly authored default-member attribute is retained without a
+duplicate. Resolution uses the selected compilation's attribute declaration and
+constructor, not an unconditional host type. If that attribute is absent from the
+selected runtime, synthesis is unavailable; this does not define native metadata.
+During .NET emission, the custom-attribute resolver maps the selected constructor
+and its string parameter to the types used by the attribute builder. This also
+works when the framework reference assembly and the execution runtime supply
+different reflection identities for the same parameter type.
+C# consumer compilation and reflected default-member discovery cover .NET classes
+and structs, alongside the existing indexer and interface-member regressions.
+
+
+### Relative file paths for .NET references
+
+`MetadataReference.CreateFromFile` accepts a relative path.
+`MetadataReference.CreateFromImage` also accepts a path and writes the supplied
+bytes there. The reference exposes the supplied spelling through `FilePath`.
+When a compilation loads the reference, it resolves that path against the
+current working directory and uses the absolute path for metadata and runtime
+assembly lookup.
+
+### Framework facade declarations
+
+Final .NET normalization consults the selected framework declaration for every
+core-library type reference currently scoped to `System.Private.CoreLib` or
+`System.Runtime`, not only collections. For example, .NET 11 declares
+`MemoryExtensions` in `System.Memory` and `LazyInitializer` in `System.Threading`.
+Writing their scopes as `System.Runtime` produces runtime type-load failures even
+when binding succeeds. The existing fallback remains when a selected declaration
+cannot be resolved; the explicit target-core retargeting path is unchanged.
+Regression coverage checks metadata scope and executes calls with framework
+reference assemblies, alongside span, generic-call and normalizer tests.
+
+### Exported parameter arrays
+
+Array collector parameters (`params items: T[]`) emit `System.ParamArrayAttribute`
+from the selected compilation references. This applies to methods, constructors,
+delegate `Invoke` parameters and extension metadata, allowing C# consumers and
+subsequent metadata imports to recognize expanded argument calls. An explicitly
+supplied attribute is not duplicated. Ordinary arrays and non-array collectors
+are not marked as parameter arrays. Non-array collectors instead export
+`System.Runtime.CompilerServices.ParamCollectionAttribute` from the selected
+references when available, including methods, constructors and delegate Invoke
+parameters. No marker is synthesized into older framework contracts. The PE
+importer recognizes both parameter-array and collection-parameter markers in
+parameter symbols and lightweight method signature facts, so expanded calls work
+before and after querying symbols. Unmarked collection parameters remain ordinary
+parameters. C#-produced IEnumerable<int> and IList<int> method/constructor imports
+are covered by compile-and-execute tests.
+
+Validation: `ParamsMetadataTests` checks binding and emitted method, constructor
+and delegate metadata; the diagnostic port's shared C# tests exercise empty and
+expanded calls to the Raven-produced `DiagnosticInfo.Create`.
+
+## Implicit value-type constructors
+
+A metadata value type without a declared instance parameterless constructor
+exposes a public synthesized constructor with `IsImplicitlyDeclared = true`.
+`Constructors`, `GetMembers()` and `GetMembers(".ctor")` expose the same canonical
+symbol, including its constructed generic owner. `GetSymbolInfo` and
+`ObjectCreationOperation.Constructor` retain that constructor; the written
+creation operation remains explicit. A declared parameterless constructor retains
+its metadata symbol and execution behavior. The PE adapter does not synthesize a
+constructor for physical `System.Void`.
+
+The implicit constructor represents value initialization and has no physical CLI
+method row. .NET emission initializes the value rather than referencing a missing
+constructor. Shared linear lowering uses the existing DefaultValue capability;
+unsupported targets must reject that capability rather than emit a phantom method
+reference. Object-initializer lowering retains the subsequent member assignments.
+
+Stable constructed-type member lookups share projections keyed by the original
+member's reference identity. Named and all-member enumeration therefore agree,
+and stable all-member requests reuse their cached array. Mutable source declaration
+states keep the existing uncached substitution path, including source unions.
+
+## Reflection type identity across load contexts
+
+CLI member matching compares generic definitions by nominal metadata name and
+assembly simple name before comparing constructed arguments. Definitions from
+separate reflection contexts must not recursively compare their own declaring
+type parameters. A definition remains distinct from a constructed type, and
+different constructed arguments remain distinct. Array identity retains both rank
+and CLR array shape: a vector (`T[]`) is distinct from a rank-one multidimensional
+array (`T[*]`), even when their element types match. Existing assembly-name matching
+is unchanged. This helper is shared by CLI method, property and event import,
+including neoCLR host-reference import; native metadata does not use reflection.
+
+The isolated direct Raven translation carries the same rule. Shared C# tests exercise
+separate assembly load contexts against both helper implementations on .NET.
+This is not evidence of native neoCLR execution.
+
+### .NET tuple element names
+
+The importer projects CLI tuple storage into the ordered elements visible to
+Raven. It reads names from `TupleElementNamesAttribute` on the member signature.
+Elements after the seventh retain their logical names and positions across
+nested `ValueTuple.Rest` fields. Reads, writes and deconstruction use that
+storage path. Emission writes the same naming convention for C# consumers.
+
+An attribute with an empty, short or excessive name list makes the member
+signature unusable (`RAV0384`). A null list or unreadable attribute blob leaves
+the underlying CLI signature available without aliases. The importer accepts
+non-null padding entries in a wide tuple, matching C#.
+
+### Member references in emitted .NET code
+
+The .NET emitter selects the two-argument `System.Index` constructor from the compilation’s symbols. Stored ranges and slices use the same target-defined integer and Boolean parameter types for ordinary and inclusive endpoints.
+
+Imported member references on nested generic types carry the enclosing type arguments followed by the nested type’s own arguments. This applies to builders such as `ImmutableArray<T>.Builder` and to types nested through multiple generic owners.
+
+The same ordering applies when a nested type appears as a parameter or return value. For example,
+`Outer<int>.Middle<string>.Inner<byte>` has three CLI arguments. Reflection can supply a primitive
+as a named type. The normalizer restores the primitive element at each position so the runtime
+can resolve the imported method by its exact signature.
+
+### Extension method attribute ownership
+
+For traditional CLI extension methods, `PEMethodSymbol.IsExtensionMethod` requires
+`ExtensionAttribute` on the static method itself. An attribute on the declaring
+type only identifies a container that may contain extensions. Ordinary static
+helpers in that container, such as `ImmutableArray.CreateRange`, remain ordinary
+methods. Extension-block marker discovery is handled separately and is unchanged.
+
+
+## Explicit-interface name formatter during porting
+
+The C# and Raven PE formatter preserves actual generic arguments in nested
+interface names, rather than substituting generic definition parameter names.
+It also preserves array ranks and uses dotted nested-type names. Tests cover
+both implementations through CLR reflection; native neoCLR identity remains
+owned by its metadata contracts.
+
+## Named-type provider boundary during porting
+
+`ReflectionNamedTypeProvider` owns imported named-type special-type policy,
+intrinsic access, interface and generic-parameter resolution, and runtime iteration
+contract/completion state. Named-type and array symbols no longer reach through
+the loader to Compilation for these decisions. `PESpecialTypeFacts`, maintained
+in C# and Raven, contains the ordinal metadata-name mapping and accepts an explicit
+runtime async-state-machine classification. The loader owns assembly selection,
+neoCLR CLI tuple-name normalization and the deferred array fallback. Assembly
+identity is read once per classification; no new cross-symbol cache is introduced.
+.NET remains the default. The full named-type symbol body is still to be ported.
+
+### Indexer arguments during CLI emission
+
+Indexer arguments must produce values even when an enclosing assignment discards
+its result. The CLI emitter preserves block-expression results for ordinary setters
+and by-ref getters such as Span<T>.Item, including side effects in argument order.
+
+### Union import helper parity
+
+UnionFacts and UnionFieldUtilities are maintained in C# and Raven. They retain
+ordinal legacy/separated case-name interpretation, backing-field normalization and
+public static provider factory validation. UnionCompanionSymbol remains the small
+metadata-independent association contract. This component port does not establish
+that the full Raven PE union importer or native neoCLR metadata loader is complete.
+
+## Semantic loader host boundary during porting
+
+`DotNetMetadataHost` separates metadata-path registration and runtime-assembly
+registration from `DotNetSemanticDataLoader`. `DotNetHostRuntime` implements the
+contract; the C# and Raven loaders retain per-loader assembly symbols while a
+matching input snapshot can reuse a metadata session. Host fallbacks remain limited
+to default host-assisted targeting; explicit import options do not add them.
+Fallback membership uses ordinal-ignore-case comparison without reordering paths
+or removing duplicates from the original explicit reference sequence.
+
+The Raven `MetadataReference` and `PortableExecutableReference` port preserves
+case-insensitive path equality, matching hashes, null-safe equality operators and
+image-backed file creation. Callers retain responsibility for temporary files.
+`CompilationReference` awaits the compilation port. The CLI-backed neoCLR path also uses this .NET metadata host; native semantic
+loading remains separate. These contracts do not establish native neoCLR execution.
+
+### Host runtime implementation path parity
+
+`DotNetRuntimeAssemblyPathResolver` is maintained in C# and Raven. Its shared
+filesystem contracts retain exact SDK-pack mappings, NuGet lib fallback ordering,
+and shared-framework preference for exact versions followed by stable numeric
+versions within the requested major. Prerelease ties retain ordinal-ignore-case
+path/version ordering. An unparseable requested major retains unrestricted fallback.
+These are existing host execution rules, not additions to semantic references.
+Candidate filename extraction occurs once per candidate; neither implementation
+caches filesystem results. The CLI-backed neoCLR path uses the same host services,
+while native API/runtime provisioning remains separate.
+
+### .NET host runtime port
+
+`DotNetHostRuntime` has matching C# and Raven implementations behind
+`DotNetMetadataHost`. Its per-host path, runtime-assembly and metadata-to-runtime
+maps retain their ownership; the existing process-wide path/runtime maps remain
+host services and contain no compiler symbols. Registration snapshots the assembly
+identity name once per call. The nullable registration parameter now describes its
+existing null-in/null-out behavior. Runtime type resolution continues to reject null
+inputs and empty metadata names; absent well-formed names return null.
+
+Shared host contracts exercise loaded-assembly reuse, local/shared path precedence,
+metadata-only core mapping, imported named-type resolution, emit-core selection and
+explicit interface dispatch. The component tests run the emitted Raven host with C#
+metadata/symbol dependencies; they do not prove a complete self-hosted compiler.
+The same host supplies CLI-backed neoCLR execution services. Native neoCLR APIs,
+Optional/Result policy and native assembly loading remain separate future work.
+
+### Metadata lifecycle and emitter composition
+
+`DotNetCompilationServices` composes a target emitter with `DotNetMetadataServices`.
+The latter is maintained in C# and Raven and takes references, import options and
+`ReflectionTypeServices`; it does not require the concrete Compilation type or an
+emitter. Construction and lazy projector access do not enumerate references.
+`BeginSetup` seeds runtime/emit handles before semantic setup can reenter queries;
+`InitializeSemanticData` opens or reuses the metadata session and creates a fresh
+semantic loader. Pre-setup assembly handles are explicitly nullable internally.
+Existing compilation-facing handles retain their setup-before-use contract.
+
+Reuse transfers only the previous metadata session. Hosts, reflection projectors
+and assembly-symbol maps remain owned by the new compilation. Changed inputs still
+pass through normal core validation before reuse. Target selection and native-only
+semantic-loading policy remain in CompilationTarget; this split introduces no new
+CLI encoding or native runtime rule.
+
+## Assembly-reference normalizer source parity (2026-12-03)
+
+AssemblyReferenceNormalizer is maintained in C# and Raven. The Raven translation
+preserves ordered proxy replacement, runtime/core scope retargeting, generic
+signature reconstruction, primitive/unit projection and portable PDB handling.
+Unchanged images retain exact PE/PDB copying. Assembly identity bytes are copied,
+not aliased. Both sources document that Cecil accepts null key/token assignments
+to clear identity state despite its legacy non-nullable metadata surface.
+
+Shared C# contracts verify unchanged bytes, resolved/unresolved scope callbacks,
+required core-library exceptions, version/culture/token identity, nested signature
+wrappers, method-proxy replacement and sequence points. Tests run on modern .NET;
+this port does not implement native neoCLR metadata persistence. Native persistence
+must supply equivalent semantic identities through its own target contracts.
+
+## Projected delegate reflection adapters (2026-12-03)
+
+The C# and Raven ProjectedDelegateConstructorInfo implementations retain the generic
+definition explicitly when Reflection.Emit wrappers contain element-shaped builder
+arguments. Constructor and selected Invoke wrappers expose the constructed owner
+while definition lookup preserves the original member identity. They forward
+reflection metadata and deliberately reject direct invocation. Ordinary runtime
+methods and ineligible builder shapes retain object identity. These adapters remain
+identity-bearing classes with private helper types and primary constructors, not
+value records. Shared tests cover constructor forwarding, emitted vector/pointer
+metadata shapes, definition lookup and negative normalization cases on modern .NET.
+The pointer case validates reflection metadata only, not executable generic pointers.

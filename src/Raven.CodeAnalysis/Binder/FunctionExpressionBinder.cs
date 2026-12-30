@@ -1,19 +1,20 @@
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 
+using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-class FunctionExpressionBinder : BlockBinder
+internal sealed class FunctionExpressionBinder(SourceLambdaSymbol containingSymbol, Binder parent, FunctionExpressionSyntax syntax) : BlockBinder(containingSymbol, parent)
 {
-    private readonly Dictionary<string, IParameterSymbol> _parameters = new();
-    private readonly Dictionary<string, IMethodSymbol> _declaredFunctions = new();
-    private readonly List<ILocalSymbol> _declaredLocals = [];
+    private readonly Dictionary<string, ParameterSymbol> _parameters = new();
+    private readonly string? _recursiveName = syntax is ParenthesizedFunctionExpressionSyntax
+    { Identifier: { Kind: not SyntaxKind.None } identifier } ? identifier.ValueText : null;
+    private readonly List<LocalSymbol> _declaredLocals = [];
 
-    public FunctionExpressionBinder(ISymbol containingSymbol, Binder parent) : base(containingSymbol, parent) { }
-
-    public void DeclareParameter(IParameterSymbol param)
+    public void DeclareParameter(ParameterSymbol param)
     {
         if (param.Name == "_" && !param.DeclaringSyntaxReferences.Any(reference =>
             reference.GetSyntax() is ParameterSyntax { Identifier.Text: not "_" }))
@@ -22,37 +23,39 @@ class FunctionExpressionBinder : BlockBinder
         _parameters[param.Name] = param;
     }
 
-    public IEnumerable<IParameterSymbol> GetParameters() => _parameters.Values;
+    public IEnumerable<ParameterSymbol> GetParameters() => _parameters.Values;
 
-    public void DeclareFunction(string name, IMethodSymbol method)
-    {
-        _declaredFunctions[name] = method;
-    }
+    internal MethodSymbol? LookupRecursiveFunction(string name) =>
+        name == _recursiveName ? (MethodSymbol)ContainingSymbol : null;
 
-    protected override void OnLocalDeclared(ILocalSymbol local, SyntaxNode declaringSyntax)
+    protected override void OnLocalDeclared(LocalSymbol local, SyntaxNode declaringSyntax)
     {
         base.OnLocalDeclared(local, declaringSyntax);
         _declaredLocals.Add(local);
     }
 
-    public override ISymbol? LookupSymbol(string name)
+    public override Symbol? LookupSymbol(string name) => LookupSymbolAt(name, null);
+
+    internal Symbol? LookupSymbolAt(string name, IdentifierNameSyntax? usage)
     {
         if (_parameters.TryGetValue(name, out var param))
-            return param;
+            return LookupShadowableParameter(param, usage);
 
-        if (_declaredFunctions.TryGetValue(name, out var function))
+        if (LookupRecursiveFunction(name) is { } function)
             return function;
 
         return base.LookupSymbol(name);
     }
 
-    public override ITypeSymbol? LookupType(string name)
+    public override TypeSymbol? LookupType(string name)
     {
-        if (ContainingSymbol is IMethodSymbol method)
+        if (ContainingSymbol is MethodSymbol method)
         {
-            var methodTypeParameter = method.TypeParameters.FirstOrDefault(tp => tp.Name == name);
-            if (methodTypeParameter is not null)
-                return methodTypeParameter;
+            foreach (var parameter in method.TypeParameters)
+            {
+                if (parameter.Name == name)
+                    return parameter;
+            }
         }
 
         return base.LookupType(name);
@@ -64,7 +67,10 @@ class FunctionExpressionBinder : BlockBinder
         // (including descendants) so bindings reflect the current lambda parameter scope.
         ClearCachedBoundNodes(expression);
 
-        if (expression is BlockSyntax block)
+        // Only the lambda body is a statement context. Nested block expressions
+        // must preserve their final value, including assignment and mutation values.
+        if (expression is BlockSyntax block &&
+            block.Parent is FunctionExpressionSyntax or ArrowExpressionClauseSyntax { Parent: FunctionExpressionSyntax })
             return BindBlock(block, allowReturn: true, isExpressionContext: false);
 
         return base.BindExpression(expression);
@@ -96,23 +102,18 @@ class FunctionExpressionBinder : BlockBinder
             CacheBinder(child);
     }
 
-    public IReadOnlyList<ISymbol> AnalyzeCapturedVariables()
+    public HashSet<Symbol> AnalyzeCapturedVariables(BoundExpression body)
+        => FunctionExpressionCapturedVariableWalker.Analyze(body, this);
+
+    public bool IsDeclaredInLambda(Symbol symbol)
     {
-        if (_lambdaBody is null)
-            return [];
-
-        return FunctionExpressionCapturedVariableWalker.Analyze(_lambdaBody, this);
-    }
-
-    public bool IsDeclaredInLambda(ISymbol symbol)
-    {
-        if (_parameters.Values.Contains(symbol))
-            return true;
-
-        if (symbol is IParameterSymbol parameter &&
-            _parameters.Values.Any(declaredParameter => HaveSameDeclaration(declaredParameter, parameter)))
+        if (symbol is ParameterSymbol parameter)
         {
-            return true;
+            foreach (var declared in _parameters.Values)
+            {
+                if (SymbolEqualityComparer.Default.Equals(declared, parameter) || HaveSameDeclaration(declared, parameter))
+                    return true;
+            }
         }
 
         foreach (var local in _locals.Values)
@@ -133,7 +134,7 @@ class FunctionExpressionBinder : BlockBinder
             }
         }
 
-        if (symbol is ILocalSymbol or IParameterSymbol)
+        if (symbol is LocalSymbol or ParameterSymbol)
         {
             if (IsDeclaredInsideCurrentLambda(symbol))
                 return true;
@@ -148,11 +149,12 @@ class FunctionExpressionBinder : BlockBinder
         return false;
     }
 
-    private bool IsDeclaredInsideCurrentLambda(ISymbol symbol)
+    private bool IsDeclaredInsideCurrentLambda(Symbol symbol)
     {
+        var lambdaReferences = ContainingSymbol.DeclaringSyntaxReferences;
         foreach (var symbolReference in symbol.DeclaringSyntaxReferences)
         {
-            foreach (var lambdaReference in ContainingSymbol.DeclaringSyntaxReferences)
+            foreach (var lambdaReference in lambdaReferences)
             {
                 if (symbolReference.SyntaxTree == lambdaReference.SyntaxTree &&
                     lambdaReference.Span.Contains(symbolReference.Span))
@@ -165,11 +167,12 @@ class FunctionExpressionBinder : BlockBinder
         return false;
     }
 
-    private static bool HaveSameDeclaration(ISymbol left, ISymbol right)
+    private static bool HaveSameDeclaration(Symbol left, Symbol right)
     {
+        var rightReferences = right.DeclaringSyntaxReferences;
         foreach (var leftReference in left.DeclaringSyntaxReferences)
         {
-            foreach (var rightReference in right.DeclaringSyntaxReferences)
+            foreach (var rightReference in rightReferences)
             {
                 if (leftReference.SyntaxTree == rightReference.SyntaxTree &&
                     leftReference.Span == rightReference.Span)
@@ -181,29 +184,18 @@ class FunctionExpressionBinder : BlockBinder
 
         return false;
     }
-
-    private BoundExpression? _lambdaBody;
-    public void SetLambdaBody(BoundExpression body) => _lambdaBody = body;
 }
 
-sealed class FunctionExpressionCapturedVariableWalker : BoundTreeWalker
+internal sealed class FunctionExpressionCapturedVariableWalker : BoundTreeWalker
 {
-    private readonly FunctionExpressionBinder _binder;
-    private readonly HashSet<ISymbol> _accessedSymbols = new();
+    private readonly HashSet<Symbol> _accessedSymbols = new(SymbolEqualityComparer.Default);
 
-    public FunctionExpressionCapturedVariableWalker(FunctionExpressionBinder binder)
+    public static HashSet<Symbol> Analyze(BoundExpression body, FunctionExpressionBinder binder)
     {
-        _binder = binder;
-    }
-
-    public static IReadOnlyList<ISymbol> Analyze(BoundExpression body, FunctionExpressionBinder binder)
-    {
-        var walker = new FunctionExpressionCapturedVariableWalker(binder);
+        var walker = new FunctionExpressionCapturedVariableWalker();
         walker.VisitExpression(body);
-        return walker._accessedSymbols
-            .Where(symbol => !binder.IsDeclaredInLambda(symbol))
-            .Distinct()
-            .ToList();
+        walker._accessedSymbols.RemoveWhere(binder.IsDeclaredInLambda);
+        return walker._accessedSymbols;
     }
 
     public override void VisitLocalAccess(BoundLocalAccess node)
@@ -230,7 +222,7 @@ sealed class FunctionExpressionCapturedVariableWalker : BoundTreeWalker
         base.VisitSelfExpression(node);
     }
 
-    private void AddSymbol(ISymbol? symbol)
+    private void AddSymbol(Symbol? symbol)
     {
         if (symbol is not null)
             _accessedSymbols.Add(symbol);
@@ -239,22 +231,50 @@ sealed class FunctionExpressionCapturedVariableWalker : BoundTreeWalker
 
 sealed class FunctionExpressionSelfCaptureCollector : BoundTreeWalker
 {
-    private readonly ISymbol _containingSymbol;
-    private readonly HashSet<ISymbol> _captures = new(SymbolEqualityComparer.Default);
+    private readonly Symbol _containingSymbol;
+    private readonly HashSet<Symbol> _captures = new(SymbolEqualityComparer.Default);
+    private HashSet<SourceMethodSymbol>? _dependencies;
 
-    private FunctionExpressionSelfCaptureCollector(ISymbol containingSymbol)
+    private FunctionExpressionSelfCaptureCollector(Symbol containingSymbol)
     {
         _containingSymbol = containingSymbol;
     }
 
-    public static IEnumerable<ISymbol> Collect(BoundExpression body, ISymbol containingSymbol)
+    public static IEnumerable<Symbol> Collect(BoundExpression body, Symbol containingSymbol)
     {
         if (body is null)
-            return Array.Empty<ISymbol>();
+            return Array.Empty<Symbol>();
 
         var collector = new FunctionExpressionSelfCaptureCollector(containingSymbol);
         collector.VisitExpression(body);
+        if (containingSymbol is SourceLambdaSymbol lambda)
+        {
+            var dependencies = collector._dependencies?.ToImmutableArray() ?? [];
+            lambda.SetLocalFunctionDependencies(dependencies);
+            // Include already bound callees in capture diagnostics as well.
+            if (!dependencies.IsEmpty)
+                return SourceMethodSymbol.ExpandCaptures(lambda, [.. collector._captures], dependencies);
+        }
         return collector._captures;
+    }
+
+    public override void VisitInvocationExpression(BoundInvocationExpression node)
+    {
+        AddDependency(node.Method);
+        base.VisitInvocationExpression(node);
+    }
+
+    public override void VisitMethodGroupExpression(BoundMethodGroupExpression node)
+    {
+        AddDependency(node.SelectedMethod);
+        base.VisitMethodGroupExpression(node);
+    }
+
+    private void AddDependency(MethodSymbol? method)
+    {
+        if (method?.OriginalDefinition is SourceMethodSymbol source &&
+            source.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is FunctionStatementSyntax)
+            (_dependencies ??= new(ReferenceEqualityComparer.Instance)).Add(source);
     }
 
     public override void VisitFunctionExpression(BoundFunctionExpression node)
@@ -285,21 +305,21 @@ sealed class FunctionExpressionSelfCaptureCollector : BoundTreeWalker
         base.VisitFunctionExpression(node);
     }
 
-    private bool ShouldPropagateCapture(ISymbol captured)
+    private bool ShouldPropagateCapture(Symbol captured)
     {
         if (SymbolEqualityComparer.Default.Equals(captured.ContainingSymbol, _containingSymbol))
             return true;
 
-        if (captured is ILocalSymbol or IParameterSymbol)
+        if (captured is LocalSymbol or ParameterSymbol)
             return true;
 
-        if (captured is ITypeSymbol typeSymbol && _containingSymbol.ContainingType is { } containingType)
+        if (captured is TypeSymbol typeSymbol && _containingSymbol.ContainingType is { } containingType)
             return SymbolEqualityComparer.Default.Equals(typeSymbol, containingType);
 
         return false;
     }
 
-    private static bool IsDeclaredInsideLambda(ISymbol captured, BoundFunctionExpression lambda)
+    private static bool IsDeclaredInsideLambda(Symbol captured, BoundFunctionExpression lambda)
     {
         foreach (var capturedReference in captured.DeclaringSyntaxReferences)
         {

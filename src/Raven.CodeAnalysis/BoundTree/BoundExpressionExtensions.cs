@@ -20,7 +20,7 @@ static class BoundExpressionExtensions
         if (expression is BoundDelegateCreationExpression delegateCreation)
         {
             var group = delegateCreation.MethodGroup;
-            var candidates = ImmutableArray.CreateRange(group.Methods, static method => (ISymbol)method);
+            var candidates = ImmutableArray.CreateRange(group.Methods, static method => (Symbol)method);
 
             if (delegateCreation.Reason is BoundExpressionReason.None)
                 return new SymbolInfo(delegateCreation.Method, candidates);
@@ -30,7 +30,7 @@ static class BoundExpressionExtensions
 
         if (expression is BoundMethodGroupExpression methodGroup)
         {
-            var candidates = ImmutableArray.CreateRange(methodGroup.Methods, static method => (ISymbol)method);
+            var candidates = ImmutableArray.CreateRange(methodGroup.Methods, static method => (Symbol)method);
 
             if (methodGroup.Reason is BoundExpressionReason.None)
                 return new SymbolInfo(methodGroup.SelectedMethod, candidates, CandidateReason.MemberGroup);
@@ -39,7 +39,7 @@ static class BoundExpressionExtensions
         }
 
         if (expression.Reason is BoundExpressionReason.None)
-            return new SymbolInfo(expression.Symbol!);
+            return new SymbolInfo(expression.Symbol);
 
         return new SymbolInfo(Convert(expression.Reason), expression.Symbol is not null ? [expression.Symbol] : []);
     }
@@ -62,7 +62,7 @@ static class BoundExpressionExtensions
             BoundExpressionReason.TypeMismatch => CandidateReason.None,
             BoundExpressionReason.MissingType => CandidateReason.NotFound,
             BoundExpressionReason.ConstantExpected => CandidateReason.None,
-            BoundExpressionReason.UnsupportedOperation => CandidateReason.None,
+            BoundExpressionReason.UnsupportedOperation or BoundExpressionReason.ConstantArithmeticError => CandidateReason.None,
             BoundExpressionReason.OtherError => CandidateReason.None,
             BoundExpressionReason.ArgumentBindingFailed => CandidateReason.OverloadResolutionFailure,
             _ => throw new ArgumentOutOfRangeException(nameof(reason), reason, null)

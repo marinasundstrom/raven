@@ -1,0 +1,62 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class MethodGroupCompatibility {
+    internal static func IsCompatible(methodGroup: BoundMethodGroupExpression, delegateType: NamedTypeSymbol, services: MethodGroupCompatibilityServices) -> bool {
+        if delegateType.TypeKind != TypeKind.Delegate {
+            return false
+        }
+        let invoke: MethodSymbol = delegateType.GetDelegateInvokeMethod() else {
+            return false
+        }
+        for candidate in methodGroup.Methods {
+            services.ThrowIfCancellationRequested()
+            if candidate is null {
+                continue
+            }
+            let constructed = services.ConstructCandidate(candidate, invoke)
+            if let method: MethodSymbol = constructed {
+                if HasCompatibleSignature(method, invoke, services) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    internal static func HasCompatibleSignature(method: MethodSymbol, invoke: MethodSymbol, services: MethodGroupCompatibilityServices) -> bool {
+        // Delegate invocation does not expand optional or params parameters.
+        if method.Parameters.Length != invoke.Parameters.Length {
+            return false
+        }
+        for i in 0..invoke.Parameters.Length {
+            services.ThrowIfCancellationRequested()
+            let invokeParameter = invoke.Parameters[i]
+            let methodParameter = method.Parameters[i]
+            if invokeParameter.RefKind != methodParameter.RefKind {
+                return false
+            }
+            if invokeParameter.RefKind != RefKind.None {
+                // Storage is invariant even when value conversion would be valid.
+                let source = OverloadInferenceTypes.GetByRefInferenceElementType(invokeParameter.Type)
+                let destination = OverloadInferenceTypes.GetByRefInferenceElementType(methodParameter.Type)
+                if !SymbolEqualityComparer.IgnoringNullability.Equals(source, destination) {
+                    return false
+                }
+                continue
+            }
+            let conversion = services.ClassifyConversion(invokeParameter.Type, methodParameter.Type, includeUserDefined: true)
+            if !conversion.Exists || !conversion.IsImplicit {
+                return false
+            }
+        }
+        let delegateReturn = invoke.ReturnType
+        let methodReturn = method.ReturnType
+        if delegateReturn.SpecialType == SpecialType.System_Void {
+            return methodReturn.SpecialType is SpecialType.System_Void or SpecialType.System_Unit
+        }
+        let returnConversion = services.ClassifyConversion(methodReturn, delegateReturn, includeUserDefined: true)
+        return returnConversion.Exists && returnConversion.IsImplicit
+    }
+}

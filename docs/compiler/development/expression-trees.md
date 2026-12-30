@@ -45,6 +45,12 @@ inspectable representation of an operation.
 
 ## Scope
 
+Lowering checks the destination with `ExpressionTreeTypes.TryGetDelegateType`
+before resolving factory methods. The lambda’s own delegate type describes
+how to invoke it. It cannot establish that the caller requested a tree.
+For example, returning a lambda as `object` preserves the delegate even
+though an expression tree could also be stored in an `object`.
+
 Current support is **stage 1**:
 
 - Target-typed lambda conversion to `System.Linq.Expressions.Expression<TDelegate>`.

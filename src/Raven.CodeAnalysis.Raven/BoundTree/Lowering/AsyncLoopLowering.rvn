@@ -1,0 +1,101 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+
+internal interface AsyncLoopLoweringServices {
+    func Temporary(name: string, type: TypeSymbol) -> LocalSymbol
+
+    func Label(name: string) -> LabelSymbol
+
+    func Convert(value: BoundExpression, type: TypeSymbol) -> BoundExpression
+}
+
+// Expose synchronous iteration state before async capture analysis. IL-only loop
+// temporaries cannot survive a MoveNext return. Cleanup must respect suspension.
+internal class AsyncLoopLowering : StateMachineLoopRewriter {
+    private val services: AsyncLoopLoweringServices
+
+    private val disposal: UseLoweringServices
+
+    private val useExceptionHandling: bool
+
+    internal init(services: AsyncLoopLoweringServices, operators: BinaryOperatorServices,
+        disposal: UseLoweringServices, useExceptionHandling: bool) : base(operators) {
+        self.services = services
+        self.disposal = disposal
+        self.useExceptionHandling = useExceptionHandling
+    }
+
+    override func CreateLoopLabel(prefix: string) -> LabelSymbol => services.Label(prefix)
+
+    override func CanExpand(node: BoundForStatement) -> bool {
+        let iteration = node.Iteration
+        match iteration.Kind {
+            ForIterationKind.Array => {
+                return iteration.ArrayType is not null
+            }
+            ForIterationKind.Range => {
+                return iteration.RangeStart is not null && iteration.RangeEnd is not null && iteration.RangeStep is not null
+            }
+            ForIterationKind.Generic or ForIterationKind.NonGeneric => {
+                let acquire: MethodSymbol = iteration.GetEnumeratorMethod else {
+                    return false
+                }
+                let count = if acquire.IsExtensionMethod { 1 } else { 0 }
+                return iteration.MoveNextMethod is not null && iteration.CurrentGetter is not null && acquire.Parameters.Length == count
+            }
+            _ => {
+                return false
+            }
+        }
+    }
+
+    private static func Declare(local: LocalSymbol, value: BoundExpression, dispose: bool = false) -> BoundStatement =>
+        BoundLocalDeclarationStatement(ImmutableArray.Create(BoundVariableDeclarator(local, value)), dispose)
+
+    protected override func Temporary(name: string, type: TypeSymbol) -> LocalSymbol => services.Temporary(name, type)
+
+    protected override func Read(local: LocalSymbol) -> BoundExpression => BoundLocalAccess(local)
+
+    protected override func ConvertValue(value: BoundExpression, type: TypeSymbol) -> BoundExpression => services.Convert(value, type)
+
+    protected override func Initialize(local: LocalSymbol, value: BoundExpression) -> BoundStatement => Declare(local, value)
+
+    protected override func Assign(local: LocalSymbol, value: BoundExpression) -> BoundStatement =>
+        BoundAssignmentStatement(BoundLocalAssignmentExpression(local, BoundLocalAccess(local), value, disposal.UnitTypeSymbol))
+
+    protected override func Enumeration(node: BoundForStatement, end: LabelSymbol, next: LabelSymbol) -> BoundStatement {
+        let body = VisitLoopBody(node.Body, end, next)
+        let iteration = node.Iteration
+        let method = iteration.GetEnumeratorMethod!
+        let iterator = services.Temporary("iterator", method.ReturnType)
+        let collection = VisitExpression(node.Collection)!
+        let acquire = EnumeratorLowering.Acquire(method, collection)
+        let receiver = BoundLocalAccess(iterator)
+        let scoped = !useExceptionHandling &&
+            UseDisposalUtilities.TryResolveUseDisposeMethod(disposal, iterator.Type, false, out _, out _)
+        let cleanup: BoundBlockStatement? = if useExceptionHandling {
+            EnumeratorLowering.Cleanup(disposal, receiver)
+        } else {
+            null
+        }
+        let declaration = Declare(iterator, acquire, scoped)
+        let condition = EnumeratorLowering.Call(iteration.MoveNextMethod!, receiver)
+        let current = EnumeratorLowering.Call(iteration.CurrentGetter!, receiver)
+        let statements = List<BoundStatement>(7)
+        let action: BoundBlockStatement = cleanup else {
+            statements.Add(declaration)
+            let resources = if scoped {
+                ImmutableArray.Create<LocalSymbol>(iterator)
+            } else {
+                ImmutableArray<LocalSymbol>.Empty
+            }
+            return Finish(statements, node.Local, body, end, next, condition, current, disposables: resources)
+        }
+
+        let expanded = Finish(statements, node.Local, body, end, next, condition, current)
+        return BoundBlockStatement([declaration, BoundTryStatement(expanded, ImmutableArray<BoundCatchClause>.Empty, action)])
+    }
+}

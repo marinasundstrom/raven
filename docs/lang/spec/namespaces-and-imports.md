@@ -16,6 +16,29 @@ namespace Foo
 The namespace name may contain several dot-separated parts, such as
 `Acme.Payments.Models`.
 
+Simple type names and leading relative namespace names follow the enclosing
+namespace hierarchy. A dotted declaration such as `App.Syntax.Internal` can refer
+to a type in `App.Syntax` without importing that parent namespace. At each lexical
+scope, direct types and that scope's imports are considered before more distant
+namespace scopes; a global type does not hide a nearer enclosing type or import.
+Once a qualified namespace segment has been selected, its remaining segments are
+resolved within that namespace rather than by searching its parents.
+
+A function inside a namespace block belongs to that namespace even when
+the same file contains executable statements. Outside the block, qualify
+the call or bring the function into scope with an import. A file-local
+function may have the same name and signature.
+
+```raven
+namespace Helpers {
+    public func Value() -> int => 42
+}
+
+func Value() -> int => 7
+let local = Value()          // 7
+let other = Helpers.Value()  // 42
+```
+
 ## neoCLR module declarations
 
 neoCLR uses `module` declarations where .NET code uses `namespace` declarations:
@@ -50,11 +73,30 @@ import System.Collections.*
 // Members here
 ```
 
+An import can select an open generic type by its number of type parameters.
+Use `<>` for one parameter, `<,>` for two, and one additional comma for
+each further parameter. Supply the actual types at the use site.
+
+```raven
+import System.Collections.Generic.Dictionary<,>
+
+let resolved = typeof(Dictionary<int, string>)
+```
+
+The empty slots select a definition. A missing type still produces an
+invalid import diagnostic. Lookup uses each identifier's value, so backticks
+around a namespace segment do not become part of the metadata name.
+
 For a simple type receiver such as `Task.Run`, a nongeneric type is preferred over
 same-name generic types in the same declaring scope. Metadata declaration order
 does not change that choice. Explicit type arguments such as `Task<int>` still
 select the generic type; local variables, parameters and aliases keep their
 normal precedence.
+
+For an unparameterized type name, a generic declaration in one imported
+namespace does not make a nongeneric match in another namespace ambiguous.
+Two distinct nongeneric matches still require qualification or an alias.
+Import order does not break the tie.
 
 Imports make existing names available; they do not create a new name. The
 wildcard may also be applied to a type name to bring its static members
@@ -188,6 +230,10 @@ let sb = SB()
 PrintLine("Hi")
 let tmp = IO.Path.GetTempPath()
 ```
+
+An alias changes the name used to refer to a symbol, not its member contract.
+Reference-field kinds, property index parameters, accessor associations and
+logical module identity remain those of the aliased target.
 
 Aliasing a method binds a specific overload. Multiple directives using the
 same alias name may appear to alias additional overloads, forming an overload

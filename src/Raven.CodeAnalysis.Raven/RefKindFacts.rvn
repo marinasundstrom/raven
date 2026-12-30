@@ -1,0 +1,6 @@
+namespace Raven.CodeAnalysis
+
+internal static class RefKindFacts {
+    internal static func IsByRef(refKind: RefKind) -> bool
+        => refKind is RefKind.Ref or RefKind.Out or RefKind.In or RefKind.RefReadOnly or RefKind.RefReadOnlyParameter
+}

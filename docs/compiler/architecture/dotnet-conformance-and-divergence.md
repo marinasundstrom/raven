@@ -103,6 +103,17 @@ and consumed metadata should follow the established .NET representation:
   signatures, and verifiable managed IL;
 - layout and marshalling information at native and unmanaged boundaries.
 
+When emitting a constructed .NET method, project its bound type arguments in
+the caller's generic context. Apply the callee's substitutions to its formal
+signature only. For example, when a method passes a nullable reference
+`T?` to `Volatile.Read`, the inner `T` still belongs to the caller even
+if the imported method also names its first type parameter `T`.
+
+Positional deconstruction on .NET uses the tuple elements exposed by the
+bound named type. An imported `System.ValueTuple` can expose these fields
+without element names or a separate tuple projection. The emitter must
+load those fields into the declared locals just as it does for a source tuple.
+
 The compiler already has focused metadata coverage for many of these surfaces,
 including nullable transform flags, tuples, ref structs, attributes, namespace
 members, and generic variance. Raven now emits and imports the conventional
@@ -138,7 +149,7 @@ to C#.
 | `unit` | `unit` is a real one-value source type. Unobserved callable results project to CLR `void`; observed and generic uses retain a value representation. Calls to metadata `void` can produce `Unit.Value` inside Raven expressions. | Gives “no meaningful result” a composable value and makes discards and expression blocks consistent. | Public `void` contracts must remain `void`, while genuine value positions may use the runtime `Unit` type. **Keep with strict round-trip tests**; do not leak `Unit` merely because the emitter is convenient. |
 | Expression-oriented control flow | Blocks, `if`, `match`, and `try` can produce values. Callable tails can return implicitly. `return` and `throw` have abrupt expression forms, while `break` and `continue` remain statement-only. | Enables concise composition without forcing effects and loop control into an artificial expression model. The split is internally coherent and toolable. | Lowering uses ordinary branches, returns, and exception instructions. **Keep**. Diagnostics must distinguish a discarded value from an intended implicit result. |
 | Immutable lexical bindings | `let` is the canonical immutable local binding and `var` makes mutation explicit; `val` primarily denotes read-only members/signatures. | Makes mutability locally visible and keeps declaration vocabulary consistent. | Locals and fields use normal CLR storage. **Keep**. |
-| Immutable collection defaults | A targetless bare collection expression infers `ImmutableList<T>` or `ImmutableDictionary<TKey, TValue>`; `![...]` requests the mutable default and `[|...|]` requests an array. Collection literals also support ranges and comprehensions. | Makes the inexpensive source spelling choose the safer data-processing default while keeping mutability and CLR arrays explicit. | Explicit target typing still constructs ordinary .NET collection types through their normal builder surface. **Keep**, with allocation and builder behavior measured rather than assumed. |
+| Target-owned collection defaults | Without an expected type, .NET infers mutable `List<T>` or `Dictionary<K,V>`; neoCLR selects readonly `List<T>`/`Map<K,V>` contracts, subject to runtime integration gaps. `[|...|]` remains explicit array syntax; `![...]` has no special collection meaning. | Keeps ordinary collection syntax contextual and target construction policy explicit. Readonly interfaces do not promise immutable storage. | Explicit target types retain array, immutable and builder-backed collection support. See [collection defaults](../../lang/proposals/collection-literal-defaults.md). |
 | Generic type construction inference | Calling a generic type without an authored type-argument list can infer its type arguments from constructor arguments. An explicit list always selects its exact arity, including for qualified and nested types; when generic and non-generic types share a name, an applicable non-generic constructor is preferred before generic inference. | Preserves concise, expression-oriented construction while keeping explicit source unambiguous and aligned with .NET arity identity. | The selected type is emitted as an ordinary constructed CLR generic type. **Keep the Raven inference rule and exact explicit-arity behavior**, with source/metadata and semantic-query parity. |
 | Properties and initialization | Type-body `val`/`var` declarations are property-first; explicit `field` provides storage. Type-header parameters and `init` blocks form Raven's initialization model. | Avoids treating raw storage as the default abstraction and removes constructor boilerplate. | Emit conventional properties, fields, and constructors. **Keep**, subject to metadata-shape and initialization-order conformance. |
 | Local type declarations | Function and block bodies may declare helper classes, structs, records, and enums. They are source-local and emitted as compiler-mangled nested types. | Allows implementation types to live at their narrowest meaningful scope without publishing a nominal container. | The emitted type is an ordinary nested CLR type with no stable public source name. **Keep**, with capture, accessibility, generic ownership, and debugger-name coverage. |

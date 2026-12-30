@@ -1,0 +1,23 @@
+namespace Raven.CodeAnalysis.Targets
+
+import System.*
+import System.Linq.*
+import Raven.CodeAnalysis.*
+
+internal readonly record struct DotNetExceptionDispatch(val Type: NamedTypeSymbol, val Capture: MethodSymbol, val Throw: MethodSymbol) {
+    internal static func Resolve(type: NamedTypeSymbol) -> DotNetExceptionDispatch {
+        let capture = type.GetMembers("Capture").OfType<MethodSymbol>()
+            .Single(static func(method) => method.IsStatic && method.Parameters.Length == 1)
+        let dispatchThrow = type.GetMembers("Throw").OfType<MethodSymbol>()
+            .Single(static func(method) => !method.IsStatic && method.Parameters.IsEmpty)
+        return DotNetExceptionDispatch(type, capture, dispatchThrow)
+    }
+
+    internal func Rethrow(dispatchInfo: LocalSymbol, exceptionType: TypeSymbol) -> BoundBlockStatement {
+        return BoundBlockStatement([
+            BoundExpressionStatement(BoundInvocationExpression(Throw, Array.Empty<BoundExpression>(), BoundLocalAccess(dispatchInfo))),
+            // ExceptionDispatchInfo.Throw never returns. Keep a terminal path for the verifier.
+            BoundThrowStatement(BoundDefaultValueExpression(exceptionType))
+        ])
+    }
+}

@@ -1,0 +1,40 @@
+namespace Raven.CodeAnalysis
+
+import System.Threading.*
+import Raven.CodeAnalysis.Symbols.*
+
+public open partial class Compilation {
+    private field _errorSymbol: ErrorSymbolImplementation?
+
+    private field _errorTypeSymbol: ErrorTypeSymbolImplementation?
+
+    private field _unitTypeSymbol: Raven.CodeAnalysis.Symbols.UnitTypeSymbol?
+
+    val ErrorSymbol: Symbol => GetIntrinsicSymbol(ref _errorSymbol,
+        static func(compilation) => ErrorSymbolImplementation("Error", compilation.GlobalNamespace, [], []))
+
+    val ErrorTypeSymbol: TypeSymbol => GetIntrinsicSymbol(ref _errorTypeSymbol,
+        static func(compilation) => ErrorTypeSymbolImplementation("Error", compilation.GlobalNamespace, [], []))
+
+    val UnitTypeSymbol: NamedTypeSymbol => GetIntrinsicSymbol(ref _unitTypeSymbol,
+        static func(compilation) => compilation.CreateUnitTypeSymbol())
+
+    private func GetIntrinsicSymbol<T>(ref slot: T?, create: (Compilation) -> T) -> T where T: class {
+        // Setup can request these symbols itself. Other threads must wait for its outcome.
+        EnsureSetup()
+        if let current: T = Volatile.Read(ref slot) {
+            return current
+        }
+
+        // Constructors can register namespace members, so only one may run.
+        lock _setupLock {
+            if let existing: T = slot {
+                return existing
+            }
+
+            let created = create(self)
+            Volatile.Write(ref slot, created)
+            return created
+        }
+    }
+}

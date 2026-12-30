@@ -7,29 +7,75 @@ namespace Raven.CodeAnalysis.Tests;
 
 public sealed class NeoClrProfileTests
 {
-    [Theory]
-    [InlineData(TargetPlatform.NeoCLR, "MapFixture", true)]
-    [InlineData(TargetPlatform.NeoCLR, "OtherLibrary", false)]
-    [InlineData(TargetPlatform.DotNet, "MapFixture", false)]
-    public void StringMapLiteralRequiresSelectedCollectionOwner(TargetPlatform platform, string owner, bool expected)
-    {
-        var tree = SyntaxTree.ParseText("""
+    private const string MapSource = """
             namespace System.Collections {
                 public interface Map<K, V> {}
+                public interface MutableMap<K, V> : Map<K, V> {}
                 public interface Iterable<T> {}
                 public interface EqualityComparer<T> {}
                 public class KeyValuePair<K, V>(key: K, value: V) {}
                 public class ArrayList<T> : Iterable<T> {
                     func Add(value: T) {}
                 }
-                public class HashMap<K, V>(pairs: Iterable<KeyValuePair<K, V>>, comparer: EqualityComparer<K>) : Map<K, V> {}
+                public class HashMap<K, V>(pairs: Iterable<KeyValuePair<K, V>>, comparer: EqualityComparer<K>) : MutableMap<K, V> {}
             }
             namespace System {
                 public class StringComparer : Collections.EqualityComparer<string> {
                     static val Ordinal: StringComparer => StringComparer()
                 }
             }
+            """;
+
+    [Theory, Trait("Target", "NeoCLR")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void NeoClrStringMapLiteralInfersReadOnlyMapWithCheckedConstructor(bool diagnosticsFirst)
+    {
+        var (model, literal) = CreateInferredMap("MapFixture", """["first": 10, "second": 11]""");
+        if (diagnosticsFirst)
+            _ = model.GetDiagnostics();
+
+        var type = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetTypeInfo(literal).Type);
+        Assert.Equal("System.Collections.Map`2", type.OriginalDefinition.ToFullyQualifiedMetadataName());
+        Assert.Equal(SpecialType.System_String, type.TypeArguments[0].SpecialType);
+        Assert.Equal(SpecialType.System_Int32, type.TypeArguments[1].SpecialType);
+        Assert.DoesNotContain(model.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+    }
+
+    [Theory, Trait("Target", "NeoCLR")]
+    [InlineData("OtherLibrary", "[\"first\": 10]")]
+    [InlineData("MapFixture", "[1: 10]")]
+    public void NeoClrInferredMapLiteralRequiresMatchingOwnerAndComparer(string owner, string entries)
+    {
+        var (model, literal) = CreateInferredMap(owner, entries);
+        Assert.Contains(model.GetDiagnostics(), d => d.Id == "RAV1503" && d.Location.SourceSpan == literal.Span);
+    }
+
+    private static (SemanticModel Model, CollectionExpressionSyntax Literal) CreateInferredMap(string owner, string entries)
+    {
+        var source = SyntaxTree.ParseText($$"""
+            class Example {
+                func Read() {
+                    let entries = {{entries}}
+                }
+            }
             """);
+        var options = new CompilationOptions(OutputKind.DynamicallyLinkedLibrary,
+            runtimeIterationContract: new RuntimeIterationContract(owner, "System.Collections.Iterable`1", "System.Collections.Iterator`1"))
+            .WithTargetPlatform(TargetPlatform.NeoCLR);
+        var compilation = Compilation.Create("MapFixture", [SyntaxTree.ParseText(MapSource), source], TestMetadataReferences.Default, options);
+        var literal = source.GetRoot().DescendantNodes().OfType<CollectionExpressionSyntax>().Single();
+        return (compilation.GetSemanticModel(source), literal);
+    }
+
+    [Theory]
+    [InlineData(TargetPlatform.NeoCLR, "MapFixture", true)]
+    [InlineData(TargetPlatform.NeoCLR, "OtherLibrary", false)]
+    [InlineData(TargetPlatform.DotNet, "MapFixture", false)]
+    [Trait("Target", "Shared")]
+    public void StringMapLiteralRequiresSelectedCollectionOwner(TargetPlatform platform, string owner, bool expected)
+    {
+        var tree = SyntaxTree.ParseText(MapSource);
         var options = new CompilationOptions(OutputKind.DynamicallyLinkedLibrary,
             runtimeIterationContract: new RuntimeIterationContract(owner, "System.Collections.Iterable`1", "System.Collections.Iterator`1"))
             .WithTargetPlatform(platform);
@@ -37,10 +83,43 @@ public sealed class NeoClrProfileTests
         var map = compilation.GetTypeByMetadataName("System.Collections.Map`2")!;
         var text = compilation.GetSpecialType(SpecialType.System_String);
         var number = compilation.GetSpecialType(SpecialType.System_Int32);
-        var binding = compilation.ResolveMapLiteral((INamedTypeSymbol)map.Construct(text, number));
+        var binding = compilation.ResolveMapLiteral((NamedTypeSymbol)map.Construct(text, number));
         Assert.Equal(expected, binding is not null);
         if (binding is not null) Assert.Equal("Ordinal", binding.Comparer.Name);
-        Assert.Null(compilation.ResolveMapLiteral((INamedTypeSymbol)map.Construct(number, text)));
+        Assert.Null(compilation.ResolveMapLiteral((NamedTypeSymbol)map.Construct(number, text)));
+    }
+
+    [Theory]
+    [Trait("Target", "NeoCLR")]
+    [InlineData("key: K, value: V", "key: K, value: K")]
+    [InlineData("func Add(value: T)", "func Add(value: int)")]
+    [InlineData("func Add(value: T)", "private func Add(value: T)")]
+    [InlineData("Iterable<KeyValuePair<K, V>>", "Iterable<KeyValuePair<V, K>>")]
+    [InlineData("comparer: EqualityComparer<K>", "comparer: EqualityComparer<V>")]
+    [InlineData("static val Ordinal: StringComparer => StringComparer()", "static val Ordinal: int => 0")]
+    public void NeoClrStringMapLiteralRejectsIncompatibleProviders(string original, string replacement)
+    {
+        Assert.Null(ResolveMutableMap(MapSource.Replace(original, replacement)));
+    }
+
+    [Fact]
+    [Trait("Target", "NeoCLR")]
+    public void NeoClrMutableStringMapLiteralSelectsTypedPairOverload()
+    {
+        var binding = ResolveMutableMap(MapSource.Replace("func Add(value: T)", "func Add(value: int) {}\nfunc Add(value: T)"));
+        Assert.NotNull(binding);
+        Assert.True(SymbolEqualityComparer.Default.Equals(binding.PairConstructor.ContainingType, binding.AddPair.Parameters.Single().Type));
+    }
+
+    private static MapLiteralBinding? ResolveMutableMap(string source)
+    {
+        var options = new CompilationOptions(OutputKind.DynamicallyLinkedLibrary,
+            runtimeIterationContract: new RuntimeIterationContract("MapFixture", "System.Collections.Iterable`1", "System.Collections.Iterator`1"))
+            .WithTargetPlatform(TargetPlatform.NeoCLR);
+        var compilation = Compilation.Create("MapFixture", [SyntaxTree.ParseText(source)], TestMetadataReferences.Default, options);
+        var map = compilation.GetTypeByMetadataName("System.Collections.MutableMap`2")!;
+        return compilation.ResolveMapLiteral((NamedTypeSymbol)map.Construct(
+            compilation.GetSpecialType(SpecialType.System_String), compilation.GetSpecialType(SpecialType.System_Int32)));
     }
 
     [Theory]
@@ -95,10 +174,12 @@ public sealed class NeoClrProfileTests
         Assert.Equal(SpecialType.System_Char, dotnet.ResolvePredefinedType(type).SpecialType);
     }
 
-    [Theory]
-    [InlineData("SourceTasks", "SourceTasks", true)]
-    [InlineData("SourceTasks", "OtherTasks", false)]
-    public void ExplicitAsyncProviderCanOwnSourceDeclarations(string assemblyName, string provider, bool selected)
+    [Theory, Trait("Target", "NeoCLR")]
+    [InlineData("SourceTasks", true, true)]
+    [InlineData("SourceTasks", true, false)]
+    [InlineData("OtherTasks", false, true)]
+    [InlineData("OtherTasks", false, false)]
+    public void ExplicitAsyncProviderCanOwnSourceDeclarations(string provider, bool selected, bool metadataFirst)
     {
         var syntax = SyntaxTree.ParseText("""
             namespace System.Concurrency.Tasks {
@@ -111,21 +192,30 @@ public sealed class NeoClrProfileTests
             """);
         var options = CompilationOptions.NeoCLR.WithOutputKind(OutputKind.DynamicallyLinkedLibrary)
             .WithMetadataImportOptions(new MetadataImportOptions("System.Runtime").WithAsyncAssemblyName(provider));
-        var compilation = Compilation.Create(assemblyName, [syntax], TestMetadataReferences.Default, options);
-        foreach (var special in new[] {
-            SpecialType.System_Threading_Tasks_Task_T,
-            SpecialType.System_Runtime_CompilerServices_AsyncTaskMethodBuilder_T,
-            SpecialType.System_Runtime_CompilerServices_IAsyncStateMachine })
+        var compilation = Compilation.Create("SourceTasks", [syntax], TestMetadataReferences.Default, options);
+        var contracts = new[]
         {
+            (SpecialType.System_Threading_Tasks_Task_T, "System.Concurrency.Tasks.Task`1"),
+            (SpecialType.System_Runtime_CompilerServices_AsyncTaskMethodBuilder_T, "System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1"),
+            (SpecialType.System_Runtime_CompilerServices_IAsyncStateMachine, "System.Runtime.CompilerServices.AsyncStateMachine")
+        };
+        foreach (var (special, name) in contracts)
+        {
+            var byName = metadataFirst ? compilation.GetTypeByMetadataName(name) : null;
             var type = compilation.GetSpecialType(special);
+            if (!metadataFirst)
+                byName = compilation.GetTypeByMetadataName(name);
+
             if (selected)
             {
                 Assert.Equal(special, type.SpecialType);
                 Assert.Same(compilation.Assembly, type.ContainingAssembly);
+                Assert.Same(type, byName);
             }
             else
             {
                 Assert.Equal(TypeKind.Error, type.TypeKind);
+                Assert.Null(byName);
             }
         }
     }

@@ -1,0 +1,105 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Reflection.*
+import System.IO.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.*
+import System.Runtime.CompilerServices.*
+import System.Linq.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Documentation.*
+import Raven.CodeAnalysis.Metadata.*
+import Raven.CodeAnalysis.Syntax.*
+import System.Threading.*
+
+internal partial open class PENamedTypeSymbol {
+    func IExtensionReceiverResolver.GetExtensionReceiverType(property: PropertySymbol) -> TypeSymbol? => (if property is PEPropertySymbol peProperty {
+        GetExtensionMarkerReceiverType(peProperty)
+    } else {
+        null
+    }
+    )
+
+    func IExtensionReceiverResolver.GetExtensionReceiverType(method: MethodSymbol) -> TypeSymbol? {
+        if method.OriginalDefinition is PEMethodSymbol peOriginal && method.ContainingType is ConstructedNamedTypeSymbol constructed {
+            let markerReceiverType = (if peOriginal.ContainingType is PENamedTypeSymbol peMarkerType {
+                peMarkerType.GetExtensionMarkerReceiverType(peOriginal)
+            } else {
+                null
+            }
+            )
+            if let markerReceiverType: TypeSymbol = markerReceiverType {
+                return constructed.Substitute(markerReceiverType)
+            }
+        }
+        if method is PEMethodSymbol peMethod && peMethod.ContainingType is PENamedTypeSymbol peContaining {
+            let markerReceiver = peContaining.GetExtensionMarkerReceiverType(peMethod)
+            if let markerReceiver: TypeSymbol = markerReceiver {
+                if !method.TypeParameters.IsDefaultOrEmpty {
+                    let map = Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default)
+                    MapReceiverTypeParameters(markerReceiver, method.TypeParameters, map)
+                    if map.Count > 0 {
+                        return SymbolExtensions.SubstituteTypeParameters(markerReceiver, map)
+                    }
+                }
+                return markerReceiver
+            }
+        }
+        if method.ContainingType is PENamedTypeSymbol peType && peType.GetExtensionReceiverType() is { } peReceiverType {
+            if !method.TypeParameters.IsDefaultOrEmpty {
+                let map = Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default)
+                MapReceiverTypeParameters(peReceiverType, method.TypeParameters, map)
+                if map.Count > 0 {
+                    return SymbolExtensions.SubstituteTypeParameters(peReceiverType, map)
+                }
+            }
+            return peReceiverType
+        }
+        return null
+    }
+
+    private static func MapReceiverTypeParameters(
+        receiverType: TypeSymbol,
+        methodParameters: ImmutableArray<TypeParameterSymbol>,
+        map: Dictionary<TypeParameterSymbol, TypeSymbol>
+    ) {
+        let methodOwner = (if methodParameters.IsDefaultOrEmpty {
+            null
+        } else {
+            methodParameters[0].ContainingSymbol
+        }
+        )
+        match receiverType {
+            TypeParameterSymbol parameter => {
+                if !Equals(parameter.ContainingSymbol, methodOwner) && parameter.Ordinal < methodParameters.Length {
+                    map.TryAdd(parameter, methodParameters[parameter.Ordinal])
+                }
+            }
+            NullableTypeSymbol nullableType => {
+                MapReceiverTypeParameters(nullableType.UnderlyingType, methodParameters, map)
+            }
+            RefTypeSymbol refType => {
+                MapReceiverTypeParameters(refType.ElementType, methodParameters, map)
+            }
+            AddressTypeSymbol address => {
+                MapReceiverTypeParameters(address.ReferencedType, methodParameters, map)
+            }
+            ArrayTypeSymbol arrayType => {
+                MapReceiverTypeParameters(arrayType.ElementType, methodParameters, map)
+            }
+            PointerTypeSymbol pointerType => {
+                MapReceiverTypeParameters(pointerType.PointedAtType, methodParameters, map)
+            }
+            NamedTypeSymbol namedType => {
+                for arg in namedType.TypeArguments {
+                    MapReceiverTypeParameters(arg, methodParameters, map)
+                }
+            }
+            _ => {
+            }
+        }
+    }
+}

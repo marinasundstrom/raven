@@ -1,0 +1,77 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+
+internal class BoundAwaitAnalysis : BoundTreeWalker {
+    private var _found = false
+
+    internal static func ContainsAwait(node: BoundNode) -> bool {
+        ArgumentNullException.ThrowIfNull(node, nameof(node))
+        let finder = BoundAwaitAnalysis()
+        finder.Visit(node)
+        return finder._found
+    }
+
+    override func VisitStatement(statement: BoundStatement) {
+        if !_found {
+            base.VisitStatement(statement)
+        }
+    }
+
+    override func VisitExpression(node: BoundExpression) {
+        if !_found {
+            base.VisitExpression(node)
+        }
+    }
+
+    override func VisitBlockStatement(node: BoundBlockStatement) {
+        for statement in node.Statements {
+            if _found {
+                break
+            }
+            VisitStatement(statement)
+        }
+    }
+
+    override func VisitLocalDeclarationStatement(node: BoundLocalDeclarationStatement) {
+        for declarator in node.Declarators {
+            if _found {
+                break
+            }
+            VisitVariableDeclarator(declarator)
+        }
+    }
+
+    // Nested functions have their own suspension points.
+    override func VisitFunctionExpression(node: BoundFunctionExpression) { }
+
+    override func VisitFunctionStatement(node: BoundFunctionStatement) { }
+
+    override func VisitAwaitExpression(node: BoundAwaitExpression) {
+        _found = true
+    }
+
+    override func VisitForStatement(node: BoundForStatement) {
+        if node.Iteration.Kind == ForIterationKind.Async {
+            _found = true
+        } else {
+            base.VisitForStatement(node)
+        }
+    }
+
+    override func VisitYieldStatement(node: BoundYieldStatement) {
+        if node.Iteration?.Kind == ForIterationKind.Async {
+            _found = true
+        } else {
+            base.VisitYieldStatement(node)
+        }
+    }
+
+    override func VisitYieldExpression(node: BoundYieldExpression) {
+        if node.Iteration?.Kind == ForIterationKind.Async {
+            _found = true
+        } else {
+            base.VisitYieldExpression(node)
+        }
+    }
+}

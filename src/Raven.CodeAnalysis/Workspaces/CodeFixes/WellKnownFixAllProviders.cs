@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+
 using Raven.CodeAnalysis.Text;
 
 namespace Raven.CodeAnalysis;
@@ -37,6 +39,8 @@ public static class WellKnownFixAllProviders
             CancellationToken cancellationToken)
         {
             var acceptedChanges = new Dictionary<DocumentId, List<TextChange>>();
+            Project? previousProject = null;
+            var projectDiagnostics = ImmutableArray<Diagnostic>.Empty;
             foreach (var (contextDocument, diagnostic) in fixAllContext.GetDiagnosticEntries()
                          .OrderBy(static entry => entry.Document.Id.ProjectId.ToString(), StringComparer.Ordinal)
                          .ThenBy(static entry => entry.Document.Id.ToString(), StringComparer.Ordinal)
@@ -47,10 +51,14 @@ public static class WellKnownFixAllProviders
                 if (document is null)
                     continue;
 
-                var projectDiagnostics = fixAllContext
-                    .GetProjectDiagnosticsAsync(contextDocument.Project)
-                    .GetAwaiter()
-                    .GetResult();
+                // Entries are grouped by project. Each callback sees the same diagnostic snapshot.
+                var project = contextDocument.Project;
+                if (!ReferenceEquals(previousProject, project))
+                {
+                    projectDiagnostics = fixAllContext.GetProjectDiagnosticsAsync(project).GetAwaiter().GetResult();
+                    previousProject = project;
+                }
+
                 var actions = new List<CodeAction>();
                 fixAllContext.CodeFixProvider.RegisterCodeFixes(new CodeFixContext(
                     document,
@@ -84,6 +92,7 @@ public static class WellKnownFixAllProviders
 
             foreach (var (documentId, changes) in acceptedChanges)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var document = solution.GetDocument(documentId);
                 if (document is null)
                     continue;
@@ -105,9 +114,14 @@ public static class WellKnownFixAllProviders
             var result = new Dictionary<DocumentId, IReadOnlyList<TextChange>>();
             foreach (var project in original.Projects)
             {
+                cancellationToken.ThrowIfCancellationRequested();
+                var next = updated.GetProject(project.Id);
+                if (next is null || next.Version == project.Version)
+                    continue;
+
                 foreach (var document in project.Documents)
                 {
-                    var updatedDocument = updated.GetDocument(document.Id);
+                    var updatedDocument = next.GetDocument(document.Id);
                     if (updatedDocument is null || updatedDocument.Version == document.Version)
                         continue;
 
@@ -129,8 +143,14 @@ public static class WellKnownFixAllProviders
                 if (!acceptedChanges.TryGetValue(documentId, out var accepted))
                     continue;
 
-                if (changes.Any(change => accepted.Any(existing => SpansConflict(change.Span, existing.Span))))
-                    return true;
+                foreach (var change in changes)
+                {
+                    foreach (var existing in accepted)
+                    {
+                        if (SpansConflict(change.Span, existing.Span))
+                            return true;
+                    }
+                }
             }
 
             return false;

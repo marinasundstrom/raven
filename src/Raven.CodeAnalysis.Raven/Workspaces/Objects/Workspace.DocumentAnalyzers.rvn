@@ -1,0 +1,137 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.*
+import System.Linq.*
+import System.Runtime.CompilerServices.*
+import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class Workspace {
+    private readonly record struct DocumentAnalyzerDiagnosticsCacheKey(
+        DocumentId: DocumentId, ProjectVersion: VersionStamp, DocumentVersion: VersionStamp,
+        ReportSuppressedDiagnostics: bool)
+
+    // A late result for an old compilation cannot keep that compilation alive.
+    private readonly field _documentAnalyzerDiagnosticsCache: ConditionalWeakTable<Compilation, ConcurrentDictionary<DocumentAnalyzerDiagnosticsCacheKey, ImmutableArray<Diagnostic>>> =
+        ConditionalWeakTable<Compilation, ConcurrentDictionary<DocumentAnalyzerDiagnosticsCacheKey, ImmutableArray<Diagnostic>>>()
+
+    internal func GetDocumentAnalyzerDiagnostics(projectId: ProjectId, documentId: DocumentId,
+        analyzerOptions: CompilationWithAnalyzersOptions? = null,
+        cancellationToken: CancellationToken = default) -> ImmutableArray<Diagnostic> {
+        return GetDocumentAnalyzerResult(projectId, documentId, analyzerOptions, cancellationToken).Diagnostics
+    }
+
+    internal func GetDocumentAnalyzerResult(projectId: ProjectId, documentId: DocumentId,
+        analyzerOptions: CompilationWithAnalyzersOptions? = null,
+        cancellationToken: CancellationToken = default) -> AnalyzerDiagnosticsResult {
+        cancellationToken.ThrowIfCancellationRequested()
+        let project: Project = CurrentSolution.GetProject(projectId) else {
+            throw ArgumentException("Project not found", nameof(projectId))
+        }
+        let document: Document = project.GetDocument(documentId) else {
+            throw ArgumentException("Document not found", nameof(documentId))
+        }
+        if document.SyntaxTree is null {
+            throw InvalidOperationException("Document does not have a syntax tree.")
+        }
+        if project.CompilationOptions?.RunAnalyzers == false {
+            return AnalyzerDiagnosticsResult([], true)
+        }
+
+        let compilation = GetCompilation(project, HashSet<ProjectId>(), _analysisProjectCompilations)
+        return GetDocumentAnalyzerResult(document, compilation, analyzerOptions, false, false, cancellationToken)
+    }
+
+    internal func GetDocumentAnalyzerDiagnostics(document: Document, compilation: Compilation,
+        analyzerOptions: CompilationWithAnalyzersOptions? = null, allowBusySkip: bool = false,
+        semanticAccessAlreadyHeld: bool = false,
+        cancellationToken: CancellationToken = default) -> ImmutableArray<Diagnostic> {
+        return GetDocumentAnalyzerResult(document, compilation, analyzerOptions, allowBusySkip,
+            semanticAccessAlreadyHeld, cancellationToken).Diagnostics
+    }
+
+    internal func GetDocumentAnalyzerResult(document: Document, compilation: Compilation,
+        analyzerOptions: CompilationWithAnalyzersOptions? = null, allowBusySkip: bool = false,
+        semanticAccessAlreadyHeld: bool = false,
+        cancellationToken: CancellationToken = default) -> AnalyzerDiagnosticsResult {
+        return AnalyzeDocumentSnapshot(document, compilation, analyzerOptions, allowBusySkip,
+            semanticAccessAlreadyHeld, cancellationToken, default)
+    }
+
+    private func AnalyzeDocumentSnapshot(document: Document, compilation: Compilation,
+        analyzerOptions: CompilationWithAnalyzersOptions?, allowBusySkip: bool, semanticAccessAlreadyHeld: bool,
+        cancellationToken: CancellationToken, projections: ImmutableArray<SyntaxTree>) -> AnalyzerDiagnosticsResult {
+        ArgumentNullException.ThrowIfNull(document, nameof(document))
+        ArgumentNullException.ThrowIfNull(compilation, nameof(compilation))
+        cancellationToken.ThrowIfCancellationRequested()
+        let tree: SyntaxTree = document.SyntaxTree else {
+            throw InvalidOperationException("Document does not have a syntax tree.")
+        }
+        let project = document.Project
+        let key = DocumentAnalyzerDiagnosticsCacheKey(document.Id, project.Version, document.Version,
+            analyzerOptions?.ReportSuppressedDiagnostics ?? false)
+        let cache = _documentAnalyzerDiagnosticsCache.GetOrCreateValue(compilation)
+        let sink = Services.WorkspaceEventSink
+        if cache.TryGetValue(key, out var cached) {
+            sink?.Report(WorkspaceEvent("documentAnalyzer.cacheHit", project.Name, tree.FilePath, 0.0,
+                "diagnostics=${cached.Length}"))
+            return AnalyzerDiagnosticsResult(cached, true)
+        }
+
+        let trees = if projections.IsDefault { compilation.GetDocumentSemanticTrees(tree) } else { projections }
+        if trees.IsEmpty {
+            throw InvalidOperationException("Document syntax tree is not part of the compilation.")
+        }
+        if project.CompilationOptions?.RunAnalyzers == false {
+            return AnalyzerDiagnosticsResult([], true)
+        }
+        let start = Stopwatch.GetTimestamp()
+        sink?.Report(WorkspaceEvent("documentAnalyzer.cacheMiss", project.Name, tree.FilePath, 0.0,
+            "projectVersion=${project.Version}, documentVersion=${document.Version}, allowBusySkip=${allowBusySkip}"))
+        var result: AnalyzerDiagnosticsResult = default
+        try {
+            result = RunDocumentAnalyzers(project, trees, compilation, analyzerOptions,
+                allowBusySkip, semanticAccessAlreadyHeld, cancellationToken)
+            cancellationToken.ThrowIfCancellationRequested()
+        } catch (OperationCanceledException) {
+            sink?.Report(WorkspaceEvent("documentAnalyzer.canceled", project.Name, tree.FilePath,
+                Stopwatch.GetElapsedTime(start).TotalMilliseconds, "allowBusySkip=${allowBusySkip}"))
+            throw
+        } catch (Exception ex) {
+            sink?.Report(WorkspaceEvent("documentAnalyzer.failure", project.Name, tree.FilePath,
+                Stopwatch.GetElapsedTime(start).TotalMilliseconds, "allowBusySkip=${allowBusySkip}, exception=${ex.GetType().Name}"))
+            throw
+        }
+        if result.Succeeded {
+            cache[key] = result.Diagnostics
+            sink?.Report(WorkspaceEvent("documentAnalyzer.cacheStore", project.Name, tree.FilePath,
+                Stopwatch.GetElapsedTime(start).TotalMilliseconds, "diagnostics=${result.Diagnostics.Length}, allowBusySkip=${allowBusySkip}"))
+        }
+        return result
+    }
+
+    private func RunDocumentAnalyzers(project: Project, trees: ImmutableArray<SyntaxTree>, compilation: Compilation,
+        analyzerOptions: CompilationWithAnalyzersOptions?, allowBusySkip: bool, semanticAccessAlreadyHeld: bool,
+        cancellationToken: CancellationToken) -> AnalyzerDiagnosticsResult {
+        if trees.Length == 1 {
+            return DocumentAnalyzerDriver.RunWithResult(project.Info, trees[0], compilation, analyzerOptions,
+                Services.WorkspaceEventSink, cancellationToken, allowBusySkip, semanticAccessAlreadyHeld)
+        }
+
+        let diagnostics = HashSet<Diagnostic>()
+        var succeeded = true
+        for tree in trees {
+            cancellationToken.ThrowIfCancellationRequested()
+            let result = DocumentAnalyzerDriver.RunWithResult(project.Info, tree, compilation, analyzerOptions,
+                Services.WorkspaceEventSink, cancellationToken, allowBusySkip, false)
+            succeeded = succeeded && result.Succeeded
+            AddDiagnostics(diagnostics, result.Diagnostics, cancellationToken)
+        }
+        return AnalyzerDiagnosticsResult(
+            diagnostics.OrderBy(static func(diagnostic) => diagnostic, DiagnosticComparer.Instance).ToImmutableArray(), succeeded)
+    }
+}

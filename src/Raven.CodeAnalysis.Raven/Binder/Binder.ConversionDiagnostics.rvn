@@ -1,0 +1,87 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+
+internal abstract partial class Binder {
+    protected func ReportCannotConvertFromTypeToType(fromType: object?, toType: object?, location: Location) {
+        if fromType is TypeSymbol source && toType is TypeSymbol target {
+            ReportTypeMismatch(source, target, location, assignment: false)
+            return
+        }
+
+        // Some callers already supply display text or another diagnostic argument.
+        let format = SymbolDisplayFormat.MinimallyQualifiedFormat
+        let fromArg: object? = if let input: TypeSymbol = fromType then input.ToDisplayStringForDiagnostics(format) else fromType
+        let toArg: object? = if let output: TypeSymbol = toType then output.ToDisplayStringForDiagnostics(format) else toType
+        DiagnosticBagExtensions.ReportCannotConvertFromTypeToType(_diagnostics, fromArg, toArg, location)
+    }
+
+    protected func ReportCannotAssignFromTypeToType(fromType: TypeSymbol, toType: TypeSymbol, location: Location) =>
+        ReportTypeMismatch(fromType, toType, location, assignment: true)
+
+    private func ReportTypeMismatch(source: TypeSymbol, target: TypeSymbol, location: Location, assignment: bool) {
+        let format = SymbolDisplayFormat.MinimallyQualifiedFormat
+        let toDisplay = target.ToDisplayStringForDiagnostics(format)
+        if assignment && source.TypeKind == TypeKind.Null {
+            DiagnosticBagExtensions.ReportCannotAssignNullToType(_diagnostics, toDisplay, location)
+            return
+        }
+
+        let fromDisplay = source.ToDisplayStringForDiagnostics(format)
+        if source is ArrayTypeSymbol fromArray && target is ArrayTypeSymbol { FixedLength: int toLength } {
+            let fromLength: int = fromArray.FixedLength else {
+                DiagnosticBagExtensions.ReportCannotConvertOpenArrayToFixedSizeArray(_diagnostics, fromDisplay, toDisplay, location)
+                return
+            }
+            if fromLength != toLength {
+                DiagnosticBagExtensions.ReportCannotConvertFixedSizeArrayToDifferentSize(_diagnostics,
+                    fromDisplay, toDisplay, fromLength, toLength, location)
+                return
+            }
+        }
+
+        if assignment {
+            DiagnosticBagExtensions.ReportCannotAssignFromTypeToType(_diagnostics, fromDisplay, toDisplay, location)
+        } else {
+            DiagnosticBagExtensions.ReportCannotConvertFromTypeToType(_diagnostics, fromDisplay, toDisplay, location)
+        }
+        if source.ContainsErrorType() || target.ContainsErrorType() {
+            return
+        }
+
+        let conversion = BindingRuntime.ClassifyConversion(source, target, true)
+        if conversion.Exists && !conversion.IsImplicit {
+            DiagnosticBagExtensions.ReportExplicitConversionExists(_diagnostics, fromDisplay, toDisplay, location)
+        }
+    }
+
+    protected func ReportCannotAssignExpressionToType(expression: BoundExpression, toType: TypeSymbol, location: Location) {
+        if IsNullValueExpression(expression) && !toType.IsNullable {
+            let toArg = toType.ToDisplayStringForDiagnostics(SymbolDisplayFormat.MinimallyQualifiedFormat)
+            DiagnosticBagExtensions.ReportCannotAssignNullToType(_diagnostics, toArg, location)
+            return
+        }
+
+        ReportCannotAssignFromTypeToType(expression.Type!, toType, location)
+    }
+
+    protected func ReportCannotConvertExpressionToType(expression: BoundExpression, toType: TypeSymbol, location: Location) {
+        if IsNullValueExpression(expression) && !toType.IsNullable {
+            let toArg = toType.ToDisplayStringForDiagnostics(SymbolDisplayFormat.MinimallyQualifiedFormat)
+            DiagnosticBagExtensions.ReportCannotAssignNullToType(_diagnostics, toArg, location)
+            return
+        }
+
+        ReportCannotConvertFromTypeToType(
+            expression.Type!.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            toType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), location)
+    }
+
+    private static func IsNullValueExpression(expression: BoundExpression) -> bool =>
+        expression match {
+            BoundLiteralExpression { Kind: BoundLiteralExpressionKind.NullLiteral } => true
+            BoundDefaultValueExpression { Type.IsNullable: true } => true
+            BoundParenthesizedExpression parenthesized => IsNullValueExpression(parenthesized.Expression)
+            _ => false
+        }
+}

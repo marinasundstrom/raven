@@ -60,9 +60,9 @@ public abstract class GreenNode
 
     public virtual bool IsMissing { get; }
 
-    public abstract GreenNode GetSlot(int index);
+    public abstract GreenNode? GetSlot(int index);
 
-    public T GetSlot<T>(int index) where T : GreenNode => (T)GetSlot(index);
+    public T GetSlot<T>(int index) where T : GreenNode? => (T)GetSlot(index);
 
     internal IEnumerable<GreenNode> GetChildren()
     {
@@ -278,7 +278,7 @@ public abstract class GreenNode
         return new SyntaxList(newNodes.ToArray());
     }
 
-    internal abstract GreenNode With(GreenNode[] children, DiagnosticInfo[]? diagnostics = null, SyntaxAnnotation[]? annotations = null);
+    internal abstract GreenNode With(GreenNode?[] children, DiagnosticInfo[]? diagnostics = null, SyntaxAnnotation[]? annotations = null);
 
     internal IEnumerable<DiagnosticInfo> GetDiagnostics()
     {
@@ -313,7 +313,15 @@ public abstract class GreenNode
 
     public SyntaxAnnotation? GetAnnotation(string kind)
     {
-        return _annotations?.FirstOrDefault(x => x.Kind == kind);
+        if (_annotations is null)
+            return null;
+
+        foreach (var annotation in _annotations)
+        {
+            if (annotation.Kind == kind)
+                return annotation;
+        }
+        return null;
     }
 
     public bool HasAnnotation(SyntaxAnnotation annotation)

@@ -1,0 +1,108 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : IfExpressionServices {
+    protected override func HasUnreachableEndPoint(block: BlockStatementSyntax) -> bool =>
+        RequiredSemanticModel.AnalyzeControlFlowInternal(ControlFlowRegion(block), block, analyzeJumpPoints: false) is
+            { Succeeded: true, EndPointIsReachable: false }
+
+    protected override func GetSequenceInputElementType(input: TypeSymbol) -> TypeSymbol? =>
+        SequencePatternTypes.Element(Compilation, input.GetNonNullableType())
+
+    protected override func EnsureMatchExhaustive(syntax: SyntaxNode, armSyntaxes: SyntaxList<MatchArmSyntax>,
+        scrutinee: BoundExpression, arms: ImmutableArray<BoundMatchArm>, type: TypeSymbol, catchAllIndex: int) {
+        let evaluator = MatchExhaustivenessEvaluator(Compilation, TryGetCachedBoundNode)
+        evaluator.ReportDiagnostics(syntax, armSyntaxes, scrutinee, arms, type, catchAllIndex, _diagnostics)
+    }
+
+    protected override func GetBranchBinder(syntax: SyntaxNode) -> BlockDeclarationBinder =>
+        FindEnclosingBlockBinder(RequiredSemanticModel.GetBinder(syntax, self)) ?? self
+
+    private static func FindEnclosingBlockBinder(binder: Binder?) -> BlockBinder? {
+        var current = binder
+        while let scope: Binder = current {
+            if let block: BlockBinder = scope {
+                return block
+            }
+            current = scope.ParentBinder
+        }
+        return null
+    }
+
+    val IfExpressionServices.BranchLocals: Dictionary<string, (Symbol: LocalSymbol, Depth: int)> => _locals
+
+    val IfExpressionServices.ErrorType: TypeSymbol => Compilation.ErrorTypeSymbol
+
+    val IfExpressionServices.ObjectType: TypeSymbol => Compilation.GetSpecialType(SpecialType.System_Object)
+
+    func IfExpressionServices.BindCondition(syntax: ExpressionSyntax) -> BoundExpression =>
+        if let test: IfExpressionSyntax = syntax {
+            BindBooleanCondition(BindExpression(test.Condition), test.Condition)
+        } else {
+            BindIfPatternCondition((IfPatternExpressionSyntax)syntax)
+        }
+
+    func IfExpressionServices.ConditionalTarget(syntax: ExpressionSyntax) -> TypeSymbol? => GetTargetType(syntax)
+
+    func IfExpressionServices.RegisterCondition(pattern: BoundPattern) => RegisterConditionLocals(pattern)
+
+    func IfExpressionServices.BindBranch(scope: SyntaxNode, expression: ExpressionSyntax, target: TypeSymbol?) -> BoundExpression {
+        let binder = FindEnclosingBlockBinder(RequiredSemanticModel.GetBinder(scope, self)) ?? self
+        let previous = _allowReturnsInBlockExpressionsOnly
+        _allowReturnsInBlockExpressionsOnly = false
+        try {
+            return binder.BindExpressionWithTargetType(expression, target,
+                allowReturn: _allowReturnsInExpression, allowReturnInBlockExpressionsOnly: false)
+        } finally {
+            _allowReturnsInBlockExpressionsOnly = previous
+        }
+    }
+
+    func IfExpressionServices.ConvertBranch(target: TypeSymbol, expression: BoundExpression, syntax: ExpressionSyntax) -> BoundExpression {
+        if target.TypeKind == TypeKind.Error || !ShouldAttemptConversion(expression) {
+            return expression
+        }
+
+        let source: TypeSymbol = expression.Type else {
+            return expression
+        }
+        if SymbolEqualityComparer.Default.Equals(source, target) {
+            return expression
+        }
+
+        if IsAssignable(target, source, out let conversion) {
+            return ApplyConversion(expression, target, conversion, syntax)
+        }
+
+        ReportCannotConvertFromTypeToType(
+            source.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            target.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            syntax.GetLocation())
+        return BoundErrorExpression(target, null, BoundExpressionReason.TypeMismatch)
+    }
+
+    protected override val EnableIsNotNullNarrowing: bool => Compilation.Options.EnableIsNotNullNarrowing
+
+    protected override func HasBranchErrors(expression: BoundExpression) -> bool => HasExpressionErrors(expression)
+
+    private func GetPatternTypeDisplay(type: TypeSymbol) -> string =>
+        if let literal: LiteralTypeSymbol = type {
+            literal.UnderlyingType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+        } else {
+            type.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat)
+        }
+
+    private func ReportSequenceDeconstructionRequiresSequenceType(type: TypeSymbol, location: Location) =>
+        _diagnostics.Report(Diagnostic.Create(CompilerDiagnostics.SequenceDeconstructionRequiresSequenceType,
+            location, GetPatternTypeDisplay(type)))
+
+    protected override func GetSequencePatternElementType(valueType: TypeSymbol, elementType: TypeSymbol,
+        elementWidths: ImmutableArray<int>, elementKinds: ImmutableArray<BoundPositionalPattern.SequenceElementKind>,
+        restIndex: int, elementIndex: int) -> TypeSymbol =>
+        SequencePatternTypes.PatternElement(self, valueType.GetNonNullableType(), elementType,
+            elementWidths, elementKinds, restIndex, elementIndex)
+}

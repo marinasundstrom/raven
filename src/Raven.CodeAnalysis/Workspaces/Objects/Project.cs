@@ -26,6 +26,8 @@ public sealed class Project
         _documentInfos = info.Documents.ToImmutableDictionary(d => d.Id);
     }
 
+    internal ProjectInfo Info => _info;
+
     /// <summary>The solution that contains this project.</summary>
     public Solution Solution => _solution;
 
@@ -62,6 +64,12 @@ public sealed class Project
     public Project WithCompilerGeneratedFilesOutputPath(string? path) =>
         Solution.WithCompilerGeneratedFilesOutputPath(Id, path).GetProject(Id)!;
 
+    /// <summary>Evaluated raw embedded resources owned by this project.</summary>
+    public IReadOnlyList<ProjectResourceInfo> EmbeddedResources => _info.EmbeddedResources;
+
+    public Project WithEmbeddedResources(IEnumerable<ProjectResourceInfo> resources) =>
+        Solution.WithEmbeddedResources(Id, resources).GetProject(Id)!;
+
     /// <summary>All documents in the project.</summary>
     public IEnumerable<Document> Documents => _documentInfos.Values.Select(info => GetDocument(info.Id)!);
 
@@ -83,14 +91,12 @@ public sealed class Project
     /// <summary>Gets a document by its identifier.</summary>
     public Document? GetDocument(DocumentId id)
     {
+        if (_documentCache.TryGetValue(id, out var doc))
+            return doc;
         if (!_documentInfos.TryGetValue(id, out var info))
             return null;
-        if (!_documentCache.TryGetValue(id, out var doc))
-        {
-            doc = new Document(info, this);
-            _documentCache = _documentCache.Add(id, doc);
-        }
-        return doc;
+
+        return ImmutableInterlocked.GetOrAdd(ref _documentCache, id, new Document(info, this));
     }
 
     /// <summary>

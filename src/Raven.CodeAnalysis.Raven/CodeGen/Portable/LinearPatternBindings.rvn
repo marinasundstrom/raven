@@ -1,0 +1,64 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal readonly struct LinearPatternBindings(private val types: LinearBodyTypes, private val locals: LinearBodyLocals,
+    private val builder: LinearBodyBuilder) {
+    internal func Deconstruct(pattern: BoundDeconstructPattern, members: LinearBodyMembers, syntax: SyntaxNode,
+        out firstOutput: int) -> string? {
+        firstOutput = default
+        let method = pattern.DeconstructMethod
+        let parameters = method.Parameters
+        let target: EmissionCapabilities = types.Capabilities else {
+            return "unsupported deconstruction contract"
+        }
+        if method.IsStatic || method.IsExtensionMethod || !members.SupportsInstanceCall(method) ||
+            parameters.Length != pattern.Arguments.Length ||
+            !types.TryType(pattern.ReceiverType, false, out let receiverType) || !target.Allows(receiverType) ||
+            !target.Allows(LinearInstructionKind.LocalAddress) {
+            return "unsupported deconstruction contract"
+        }
+
+        let receiver = LinearOperands.Store(builder, locals, receiverType, syntax)
+        let load = if pattern.ReceiverType.IsValueType { LinearInstructionKind.LocalAddress } else { LinearInstructionKind.LoadLocal }
+        builder.Emit(load, syntax, receiver)
+
+        // Reserve all outputs consecutively before recursive pattern matching can allocate more slots.
+        firstOutput = receiver + 1
+        for parameter in parameters {
+            if parameter.RefKind != RefKind.Out || !types.TryType(parameter.Type, false, out let storage) || !target.Allows(storage) {
+                return "unsupported deconstruction output"
+            }
+            builder.Emit(LinearInstructionKind.LocalAddress, syntax, locals.Reserve(storage))
+        }
+        builder.Emit(LinearBodyMembers.InstanceCallKind(method), syntax, method: method)
+        if types.ReturnsValue(method) {
+            builder.Emit(LinearInstructionKind.Pop, syntax)
+        }
+        return null
+    }
+
+    internal func TryBind(designator: BoundDesignator, input: TypeSymbol, syntax: SyntaxNode, out slot: int) -> bool {
+        slot = default
+        if designator is BoundDiscardDesignator {
+            builder.Emit(LinearInstructionKind.Pop, syntax)
+            return true
+        }
+        let variable: BoundSingleVariableDesignator = designator else {
+            return false
+        }
+        if !CallableSignature.SameStorageType(input, variable.Local.Type) ||
+            !types.TryType(input, false, out let storage) || types.Capabilities?.Allows(storage) != true {
+            return false
+        }
+
+        if !locals.TryGetSlot(variable.Local, out slot) {
+            slot = locals.Reserve(storage)
+            locals.Bind(variable.Local, slot)
+        }
+        builder.Emit(LinearInstructionKind.StoreLocal, syntax, slot)
+        return true
+    }
+}

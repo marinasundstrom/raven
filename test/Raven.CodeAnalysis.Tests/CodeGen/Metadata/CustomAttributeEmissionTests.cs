@@ -33,26 +33,34 @@ public class CustomAttributeEmissionTests
         var model = compilation.GetSemanticModel(tree);
         foreach (var syntax in tree.GetRoot().DescendantNodes().OfType<TypeParameterSyntax>())
         {
-            var symbol = Assert.IsAssignableFrom<ITypeParameterSymbol>(model.GetDeclaredSymbol(syntax));
+            var symbol = Assert.IsAssignableFrom<TypeParameterSymbol>(model.GetDeclaredSymbol(syntax));
             Assert.Equal("TagAttribute", Assert.Single(symbol.GetAttributes()).AttributeClass.Name);
-            Assert.Equal("TagAttribute", ((IMethodSymbol)model.GetSymbolInfo(syntax.AttributeLists.Single().Attributes.Single()).Symbol!).ContainingType.Name);
+            Assert.Equal("TagAttribute", ((MethodSymbol)model.GetSymbolInfo(syntax.AttributeLists.Single().Attributes.Single()).Symbol!).ContainingType.Name);
         }
         using var output = new MemoryStream();
         var emitted = compilation.Emit(output);
         Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics));
         var holder = Assembly.Load(output.ToArray()).GetType("Holder`1", true)!;
-        Assert.Equal("TagAttribute", Assert.Single(holder.GetGenericArguments().Single().GetCustomAttributesData()).AttributeType.Name);
+        AssertEmittedAttributes(holder.GetGenericArguments().Single());
         var method = holder.GetMethod("Read")!;
-        Assert.Equal("TagAttribute", Assert.Single(method.GetGenericArguments().Single().GetCustomAttributesData()).AttributeType.Name);
+        AssertEmittedAttributes(method.GetGenericArguments().Single());
         Assert.DoesNotContain(holder.GetCustomAttributesData(), a => a.AttributeType.Name == "TagAttribute");
         Assert.DoesNotContain(method.GetCustomAttributesData(), a => a.AttributeType.Name == "TagAttribute");
         var consumer = Compilation.Create("GenericAttributeConsumer", [],
             TestMetadataReferences.Default.Append(MetadataReference.CreateFromImage(output.ToArray())).ToArray(),
             new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         var imported = consumer.GetTypeByMetadataName("Holder`1")!;
-        Assert.Equal("TagAttribute", Assert.Single(imported.TypeParameters.Single().GetAttributes()).AttributeClass.Name);
-        var importedMethod = Assert.IsAssignableFrom<IMethodSymbol>(Assert.Single(imported.GetMembers("Read")));
-        Assert.Equal("TagAttribute", Assert.Single(importedMethod.TypeParameters.Single().GetAttributes()).AttributeClass.Name);
+        Assert.Single(imported.TypeParameters.Single().GetAttributes(), a => a.AttributeClass.Name == "TagAttribute");
+        var importedMethod = Assert.IsAssignableFrom<MethodSymbol>(Assert.Single(imported.GetMembers("Read")));
+        Assert.Single(importedMethod.TypeParameters.Single().GetAttributes(), a => a.AttributeClass.Name == "TagAttribute");
+
+        static void AssertEmittedAttributes(Type parameter)
+        {
+            var attributes = parameter.GetCustomAttributesData();
+            Assert.Single(attributes, a => a.AttributeType.Name == "TagAttribute");
+            var nullable = Assert.Single(attributes, a => a.AttributeType.FullName == "System.Runtime.CompilerServices.NullableAttribute");
+            Assert.Equal((byte)2, Assert.Single(nullable.ConstructorArguments).Value);
+        }
     }
 
     [Fact]
@@ -317,6 +325,38 @@ class Widget
         Assert.Contains(fieldAttributes, a => a.AttributeType == typeof(CompilerGeneratedAttribute));
         var debuggerBrowsable = Assert.Single(fieldAttributes, a => a.AttributeType == typeof(DebuggerBrowsableAttribute));
         Assert.Equal(DebuggerBrowsableState.Never, (DebuggerBrowsableState)debuggerBrowsable.ConstructorArguments[0].Value!);
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_OverloadedMethods_EmitDistinctClosureTypes()
+    {
+        const string source = """
+            class Overloads {
+                func Read(value: int) -> int {
+                    let getValue = () -> int => value
+                    return getValue()
+                }
+
+                func Read(value: string) -> string {
+                    let getValue = () -> string => value
+                    return getValue()
+                }
+            }
+            """;
+
+        var compilation = Compilation.Create("OverloadedClosures", [SyntaxTree.ParseText(source)],
+            TestMetadataReferences.Default, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var output = new MemoryStream();
+        var result = compilation.Emit(output);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        var type = Assembly.Load(output.ToArray()).GetType("Overloads", throwOnError: true)!;
+        var nested = type.GetNestedTypes(BindingFlags.NonPublic);
+        Assert.Equal(nested.Length, nested.Select(t => t.FullName).Distinct().Count());
+        var instance = Activator.CreateInstance(type);
+        Assert.Equal(42, type.GetMethod("Read", [typeof(int)])!.Invoke(instance, [42]));
+        Assert.Equal("text", type.GetMethod("Read", [typeof(string)])!.Invoke(instance, ["text"]));
     }
 
     [Fact]

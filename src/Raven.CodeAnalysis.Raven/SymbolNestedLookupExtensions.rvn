@@ -1,0 +1,23 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Linq.*
+import System.Runtime.CompilerServices.*
+
+internal static class SymbolNestedLookupExtensions {
+    [Extension]
+    static func FindNestedTypeForRuntime(containing: NamedTypeSymbol, runtimeNestedType: Type) -> NamedTypeSymbol? {
+        let (name, declaredArity) = runtimeNestedType.NestedNameAndDeclaredArity()
+        var bestNameOnly: NamedTypeSymbol? = null
+        for candidate in containing.GetMembers().OfType<NamedTypeSymbol>() {
+            if !string.Equals(candidate.Name, name, StringComparison.Ordinal) {
+                continue
+            }
+            if candidate.Arity == declaredArity {
+                return candidate
+            }
+            bestNameOnly ??= candidate
+        }
+        return bestNameOnly
+    }
+}

@@ -89,10 +89,16 @@ type. Members may be function declarations, computed properties, or instance ind
 synthesizes a `self` parameter whose type matches the receiver and passes it as
 the first argument whenever the member is invoked. The `self` parameter behaves
 like a `val` binding: it cannot be reassigned but may be used to access members
-or forwarded to other calls. Extension members default to `public`
-accessibility and may be marked `internal` to restrict their visibility; other
-modifiers are rejected. As a result, extensions cannot declare `protected` or
-`private` members.
+or forwarded to other calls. When an unqualified name resolves to an instance
+property of the same extension, the property receives the current `self`.
+For example, an instance getter can read its sibling as `Size` or `self.Size`.
+A static member has no implicit receiver for that read.
+
+Extension members default to `public`
+accessibility and may be marked `internal` to restrict their visibility.
+The compiler reports `RAV0332` for `private`, `protected` or `fileprivate`
+on an extension member. To limit an extension to one file, put `fileprivate`
+on the extension declaration.
 
 ### Extension methods
 
@@ -124,7 +130,10 @@ When calling a generic method (including extension methods), Raven permits suppl
 * Any remaining type parameters are inferred from the provided arguments.
 * Explicit type arguments provided at the call site are **right-aligned** with the method's type parameter list.
 
-This mirrors the common C# ergonomics for extension calls where the receiver type is already known.
+The same rule applies to a [target-typed call](invocations.md) such as
+`.Make<string>(21, "a")`. When the expected type provides a static
+`Make<T, U>(value: T, tag: U)`, the explicit argument fixes `U` to
+`string` and the value supplies `int` for `T`.
 
 ```raven
 import System.Console.*
@@ -153,7 +162,9 @@ If the supplied explicit type arguments do not match the method's trailing type 
 
 Extension methods participate in lookup through the same `import` mechanism used
 for types. Importing a namespace brings every extension method declared on the
-static types within that namespace into scope. Importing a specific static type
+static types within that namespace into scope. A child namespace requires its
+own import. A named lookup matches the extension member's name independently
+of its containing type's name. Importing a specific static type
 exposes only the extensions declared on that type. Metadata extensions contained
 in referenced assemblies, such as `System.Linq.Enumerable`, and Raven-authored
 extensions are surfaced uniformly by binding, so source and metadata callers see
@@ -196,6 +207,11 @@ extensions, mirroring the method rules. Extension properties are accessor-only:
 they cannot declare backing storage, and both accessors must be implemented
 with bodies or expression clauses.
 
+In a generic extension, each accessor binds the receiver and property type
+using its own type parameters. An `async get` follows the same return-type
+rules as an ordinary async getter. For example, on .NET a property declared
+as `Task<int>` can return an awaited integer from its getter.
+
 ```raven
 extension ListExt for List<int> {
     var CountPlusOne: int {
@@ -223,6 +239,23 @@ instance extensions and `Type.Member(...)`-style static extensions at the same
 time without forcing one model onto the other.
 
 Pipeline syntax is documented in [Pipe expressions](pipe-expressions.md).
+
+#### Static operators
+
+An in-scope extension can declare unary and binary operators. The extension
+declares the receiver type. All parameters of the operator are explicit
+operands, so the receiver type can appear on the right of a binary expression.
+
+```raven
+class Number(val Value: int) { }
+
+extension NumberOps for Number {
+    static func +(left: int, right: Number) -> Number => Number(left + right.Value)
+    static func -(value: Number) -> Number => Number(-value.Value)
+}
+
+let answer = 45 + -Number(3)
+```
 
 ### Extension indexers
 
@@ -256,12 +289,17 @@ diagnostic. A write requires an accessible setter. The receiver is passed by
 value; this does not supply ref-receiver mutation for structs. Static extension
 indexers are not supported and produce a modifier diagnostic.
 
+When a read has no applicable indexer, RAV0022 lists the distinct parameter
+signatures of accessible instance and in-scope extension indexers. RAV0021
+reports a receiver with no readable indexers. An extension receiver is
+not an index argument.
+
 Getter-only arrow bodies and accessor blocks are supported. A compound assignment
 captures the extension receiver and index arguments once, in source order, before
 invoking the getter, evaluating the right-hand side, and invoking the setter.
 
-The semantic API reports an `IPropertySymbol` with `IsIndexer` and
-`IsExtensionProperty`; `Parameters` contains only the index arguments. Operations
+The semantic API reports a `PropertySymbol` with `IsIndexer` and
+`IsExtensionProperty`. Its `Parameters` collection contains only the index arguments. Operations
 use the existing element-access operation and expose that same indexer symbol.
 This requires no new syntax node, operation kind, keyword, or TextMate token.
 Editor consumers use the shared semantic APIs for lookup and symbol presentation.
@@ -274,3 +312,16 @@ value type, keeping `Index` and `Range` overloads distinct. Runtime Contract
 configuration and ordinary .NET target selection are unchanged. Modern .NET
 source/import execution is covered by `ExtensionIndexerCodeGenTests`; this does
 not establish .NET Framework, NanoFramework, or neoCLR native execution support.
+
+### Explicit .NET extension attributes (.NET only)
+
+A static method with a receiver parameter and
+`System.Runtime.CompilerServices.ExtensionAttribute` is also recognized as an
+extension method. When emitted, its containing type receives the extension
+attribute required by C# consumers, including when the method is in another
+partial declaration. An explicitly supplied container attribute is preserved
+without adding a duplicate. Ordinary methods in the same container remain
+ordinary static methods.
+These explicitly attributed methods retain ordinary lexical access to their
+containing static class, including its private helpers. The attribute does not
+grant access to private members of the receiver type.

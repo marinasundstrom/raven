@@ -6,34 +6,36 @@ using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
 
-internal partial class BoundFunctionExpression : BoundExpression
+internal sealed partial class BoundFunctionExpression : BoundExpression
 {
-    public IEnumerable<IParameterSymbol> Parameters { get; }
+    public IEnumerable<ParameterSymbol> Parameters { get; }
     public BoundExpression Body { get; }
-    public ITypeSymbol ReturnType { get; }
-    public ITypeSymbol DelegateType { get; }
-    public IEnumerable<ISymbol> CapturedVariables { get; }
-    public ImmutableArray<INamedTypeSymbol> CandidateDelegates { get; }
+    public TypeSymbol ReturnType { get; }
+    public TypeSymbol DelegateType { get; }
+    private readonly IEnumerable<Symbol> _capturedVariables;
+    public IEnumerable<Symbol> CapturedVariables => Symbol is SourceLambdaSymbol { HasLocalFunctionDependencies: true } lambda
+        ? lambda.CapturedVariables : _capturedVariables;
+    public ImmutableArray<NamedTypeSymbol> CandidateDelegates { get; }
 
     public BoundFunctionExpression(
-        IEnumerable<IParameterSymbol> parameters,
-        ITypeSymbol returnType,
+        IEnumerable<ParameterSymbol> parameters,
+        TypeSymbol returnType,
         BoundExpression body,
-        ISymbol symbol,
-        ITypeSymbol delegateType,
-        IEnumerable<ISymbol> capturedVariables,
-        ImmutableArray<INamedTypeSymbol> candidateDelegates)
+        Symbol symbol,
+        TypeSymbol delegateType,
+        IEnumerable<Symbol> capturedVariables,
+        ImmutableArray<NamedTypeSymbol> candidateDelegates)
         : base(delegateType, symbol, BoundExpressionReason.None)
     {
         Parameters = parameters;
         ReturnType = returnType;
         Body = body;
         DelegateType = delegateType;
-        CapturedVariables = capturedVariables;
+        _capturedVariables = capturedVariables;
         CandidateDelegates = candidateDelegates;
     }
 
-    public bool IsCompatibleWithDelegate(INamedTypeSymbol delegateType, Compilation compilation)
+    public bool IsCompatibleWithDelegate(NamedTypeSymbol delegateType, FunctionExpressionServices services)
     {
         if (delegateType.TypeKind != TypeKind.Delegate)
             return false;
@@ -59,7 +61,7 @@ internal partial class BoundFunctionExpression : BoundExpression
             if (candidateInvoke is null)
                 continue;
 
-            if (!HaveCompatibleSignature(candidateInvoke, targetInvoke, lambdaParameters, ReturnType, compilation))
+            if (!HaveCompatibleSignature(candidateInvoke, targetInvoke, lambdaParameters, ReturnType, services))
                 continue;
 
             return true;
@@ -68,16 +70,16 @@ internal partial class BoundFunctionExpression : BoundExpression
         return false;
 
         static bool HaveCompatibleSignature(
-            IMethodSymbol source,
-            IMethodSymbol target,
-            ImmutableArray<IParameterSymbol> lambdaParameters,
-            ITypeSymbol lambdaReturnType,
-            Compilation compilation)
+            MethodSymbol source,
+            MethodSymbol target,
+            ImmutableArray<ParameterSymbol> lambdaParameters,
+            TypeSymbol lambdaReturnType,
+            FunctionExpressionServices services)
         {
-            var substitutions = new Dictionary<ITypeParameterSymbol, ITypeSymbol>(SymbolEqualityComparer.Default);
+            var substitutions = new Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default);
 
-            if (source.ContainingType is INamedTypeSymbol sourceDelegate &&
-                target.ContainingType is INamedTypeSymbol targetDelegate)
+            if (source.ContainingType is NamedTypeSymbol sourceDelegate &&
+                target.ContainingType is NamedTypeSymbol targetDelegate)
             {
                 if (!TryAddTypeMappings(sourceDelegate, targetDelegate, substitutions))
                     return false;
@@ -100,7 +102,7 @@ internal partial class BoundFunctionExpression : BoundExpression
                 if (i < lambdaParameters.Length)
                 {
                     var lambdaParameter = lambdaParameters[i];
-                    if (lambdaParameter.Type is ITypeSymbol lambdaType && lambdaType.TypeKind != TypeKind.Error)
+                    if (lambdaParameter.Type is TypeSymbol lambdaType && lambdaType.TypeKind != TypeKind.Error)
                     {
                         if (!TryAddTypeMappings(sourceParameter.Type, lambdaType, substitutions))
                             return false;
@@ -110,13 +112,13 @@ internal partial class BoundFunctionExpression : BoundExpression
                     }
                 }
 
-                var substitutedSource = SubstituteType(sourceParameter.Type, substitutions, compilation);
-                var substitutedTarget = SubstituteType(targetParameter.Type, substitutions, compilation);
+                var substitutedSource = SubstituteType(sourceParameter.Type, substitutions, services);
+                var substitutedTarget = SubstituteType(targetParameter.Type, substitutions, services);
 
                 if (SymbolEqualityComparer.Default.Equals(substitutedSource, substitutedTarget))
                     continue;
 
-                var conversion = compilation.ClassifyConversion(substitutedSource, substitutedTarget);
+                var conversion = services.ClassifyConversion(substitutedSource, substitutedTarget, includeUserDefined: true);
                 if (!conversion.Exists || !conversion.IsImplicit)
                     return false;
             }
@@ -133,24 +135,24 @@ internal partial class BoundFunctionExpression : BoundExpression
                     return false;
             }
 
-            var substitutedReturn = SubstituteType(source.ReturnType, substitutions, compilation);
-            var substitutedTargetReturn = SubstituteType(target.ReturnType, substitutions, compilation);
+            var substitutedReturn = SubstituteType(source.ReturnType, substitutions, services);
+            var substitutedTargetReturn = SubstituteType(target.ReturnType, substitutions, services);
 
             if (SymbolEqualityComparer.Default.Equals(substitutedReturn, substitutedTargetReturn))
                 return true;
 
-            var returnConversion = compilation.ClassifyConversion(substitutedReturn, substitutedTargetReturn);
+            var returnConversion = services.ClassifyConversion(substitutedReturn, substitutedTargetReturn, includeUserDefined: true);
             return returnConversion.Exists && returnConversion.IsImplicit;
 
             static bool TryAddTypeMappings(
-                ITypeSymbol sourceType,
-                ITypeSymbol targetType,
-                Dictionary<ITypeParameterSymbol, ITypeSymbol> substitutions)
+                TypeSymbol sourceType,
+                TypeSymbol targetType,
+                Dictionary<TypeParameterSymbol, TypeSymbol> substitutions)
             {
                 if (SymbolEqualityComparer.Default.Equals(sourceType, targetType))
                     return true;
 
-                if (sourceType is ITypeParameterSymbol typeParameter)
+                if (sourceType is TypeParameterSymbol typeParameter)
                 {
                     if (substitutions.TryGetValue(typeParameter, out var existing))
                         return SymbolEqualityComparer.Default.Equals(existing, targetType);
@@ -161,7 +163,7 @@ internal partial class BoundFunctionExpression : BoundExpression
 
                 switch (sourceType)
                 {
-                    case INamedTypeSymbol sourceNamed when targetType is INamedTypeSymbol targetNamed:
+                    case NamedTypeSymbol sourceNamed when targetType is NamedTypeSymbol targetNamed:
                         {
                             var sourceDefinition = sourceNamed.ConstructedFrom ?? sourceNamed;
                             var targetDefinition = targetNamed.ConstructedFrom ?? targetNamed;
@@ -187,7 +189,7 @@ internal partial class BoundFunctionExpression : BoundExpression
                             return true;
                         }
 
-                    case IArrayTypeSymbol sourceArray when targetType is IArrayTypeSymbol targetArray:
+                    case ArrayTypeSymbol sourceArray when targetType is ArrayTypeSymbol targetArray:
                         if (sourceArray.Rank != targetArray.Rank)
                             return true;
 
@@ -199,19 +201,19 @@ internal partial class BoundFunctionExpression : BoundExpression
                     case RefTypeSymbol sourceByRef when targetType is RefTypeSymbol targetByRef:
                         return TryAddTypeMappings(sourceByRef.ElementType, targetByRef.ElementType, substitutions);
 
-                    case IAddressTypeSymbol sourceAddress when targetType is IAddressTypeSymbol targetAddress:
+                    case AddressTypeSymbol sourceAddress when targetType is AddressTypeSymbol targetAddress:
                         return TryAddTypeMappings(sourceAddress.ReferencedType, targetAddress.ReferencedType, substitutions);
                 }
 
                 return true;
             }
 
-            static ITypeSymbol SubstituteType(
-                ITypeSymbol sourceType,
-                Dictionary<ITypeParameterSymbol, ITypeSymbol> substitutions,
-                Compilation compilation)
+            static TypeSymbol SubstituteType(
+                TypeSymbol sourceType,
+                Dictionary<TypeParameterSymbol, TypeSymbol> substitutions,
+                FunctionExpressionServices services)
             {
-                if (sourceType is ITypeParameterSymbol typeParameter &&
+                if (sourceType is TypeParameterSymbol typeParameter &&
                     substitutions.TryGetValue(typeParameter, out var mapped))
                 {
                     return mapped;
@@ -219,33 +221,33 @@ internal partial class BoundFunctionExpression : BoundExpression
 
                 switch (sourceType)
                 {
-                    case INamedTypeSymbol named when !named.TypeArguments.IsDefaultOrEmpty && named.TypeArguments.Length > 0:
+                    case NamedTypeSymbol named when !named.TypeArguments.IsDefaultOrEmpty && named.TypeArguments.Length > 0:
                         {
                             var typeArguments = named.TypeArguments;
-                            var substitutedArgs = new ITypeSymbol[typeArguments.Length];
+                            var substitutedArgs = new TypeSymbol[typeArguments.Length];
                             bool changed = false;
 
                             for (int i = 0; i < typeArguments.Length; i++)
                             {
-                                var substituted = SubstituteType(typeArguments[i], substitutions, compilation);
+                                var substituted = SubstituteType(typeArguments[i], substitutions, services);
                                 substitutedArgs[i] = substituted;
                                 changed |= !SymbolEqualityComparer.Default.Equals(substituted, typeArguments[i]);
                             }
 
-                            if (changed && named.ConstructedFrom is INamedTypeSymbol definition)
+                            if (changed && named.ConstructedFrom is NamedTypeSymbol definition)
                             {
-                                return (INamedTypeSymbol)definition.Construct(substitutedArgs);
+                                return (NamedTypeSymbol)definition.Construct(substitutedArgs);
                             }
 
                             return named;
                         }
 
-                    case IArrayTypeSymbol arrayType:
+                    case ArrayTypeSymbol arrayType:
                         {
-                            var substitutedElement = SubstituteType(arrayType.ElementType, substitutions, compilation);
+                            var substitutedElement = SubstituteType(arrayType.ElementType, substitutions, services);
                             if (!SymbolEqualityComparer.Default.Equals(substitutedElement, arrayType.ElementType))
                             {
-                                return compilation.CreateArrayTypeSymbol(substitutedElement, arrayType.Rank, arrayType.FixedLength);
+                                return services.CreateArrayTypeSymbol(substitutedElement, arrayType.Rank, arrayType.FixedLength);
                             }
 
                             return arrayType;
@@ -253,7 +255,7 @@ internal partial class BoundFunctionExpression : BoundExpression
 
                     case NullableTypeSymbol nullableType:
                         {
-                            var substitutedUnderlying = SubstituteType(nullableType.UnderlyingType, substitutions, compilation);
+                            var substitutedUnderlying = SubstituteType(nullableType.UnderlyingType, substitutions, services);
                             if (!SymbolEqualityComparer.Default.Equals(substitutedUnderlying, nullableType.UnderlyingType))
                             {
                                 return substitutedUnderlying.ApplySubstitutedNullability(nullableType);
@@ -264,7 +266,7 @@ internal partial class BoundFunctionExpression : BoundExpression
 
                     case RefTypeSymbol refTypeType:
                         {
-                            var substitutedElement = SubstituteType(refTypeType.ElementType, substitutions, compilation);
+                            var substitutedElement = SubstituteType(refTypeType.ElementType, substitutions, services);
                             if (!SymbolEqualityComparer.Default.Equals(substitutedElement, refTypeType.ElementType))
                             {
                                 return new RefTypeSymbol(substitutedElement);
@@ -273,15 +275,15 @@ internal partial class BoundFunctionExpression : BoundExpression
                             return refTypeType;
                         }
 
-                    case IAddressTypeSymbol addressType:
+                    case AddressTypeSymbol addressType:
                         {
-                            var substitutedElement = SubstituteType(addressType.ReferencedType, substitutions, compilation);
+                            var substitutedElement = SubstituteType(addressType.ReferencedType, substitutions, services);
                             if (!SymbolEqualityComparer.Default.Equals(substitutedElement, addressType.ReferencedType))
                             {
-                                return new AddressTypeSymbol(substitutedElement);
+                                return new AddressTypeSymbolImplementation(substitutedElement);
                             }
 
-                            return (ITypeSymbol)addressType;
+                            return (TypeSymbol)addressType;
                         }
                 }
 

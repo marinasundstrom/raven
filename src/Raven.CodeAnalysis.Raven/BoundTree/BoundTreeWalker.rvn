@@ -1,0 +1,131 @@
+namespace Raven.CodeAnalysis
+
+internal open partial class BoundTreeWalker : BoundTreeVisitor {
+    override func Visit(node: BoundNode) {
+        if node is null {
+            DefaultVisit(node)
+            return
+        }
+        match node {
+            BoundExpression expression => VisitExpression(expression)
+            BoundStatement statement => VisitStatement(statement)
+            _ => node.Accept(self)
+        }
+    }
+
+    override func VisitExpression(node: BoundExpression) {
+        match node {
+            BoundPattern pattern => VisitPattern(pattern)
+            BoundDesignator designator => VisitDesignator(designator)
+            _ => base.VisitExpression(node)
+        }
+    }
+
+    override func VisitParenthesizedExpression(node: BoundParenthesizedExpression) => VisitExpression(node.Expression)
+
+    override func VisitConversionExpression(node: BoundConversionExpression) => VisitExpression(node.Expression)
+
+    override func VisitAsExpression(node: BoundAsExpression) => VisitExpression(node.Expression)
+
+    override func VisitLiteralExpression(node: BoundLiteralExpression) { }
+
+    override func VisitVariableExpression(node: BoundVariableExpression) { }
+
+    override func VisitLocalAccess(node: BoundLocalAccess) { }
+
+    override func VisitExpressionStatement(node: BoundExpressionStatement) => VisitExpression(node.Expression)
+
+    override func VisitRequiredResultExpression(node: BoundRequiredResultExpression) => VisitExpression(node.Operand)
+
+    override func VisitFieldAccess(node: BoundFieldAccess) {
+        if let receiver: BoundExpression = node.Receiver {
+            VisitExpression(receiver)
+        }
+    }
+
+    override func VisitMemberAccessExpression(node: BoundMemberAccessExpression) {
+        if let receiver: BoundExpression = node.Receiver {
+            VisitExpression(receiver)
+        }
+    }
+
+    override func VisitAndPattern(node: BoundAndPattern) {
+        VisitPattern(node.Left)
+        VisitPattern(node.Right)
+    }
+
+    override func VisitOrPattern(node: BoundOrPattern) {
+        VisitPattern(node.Left)
+        VisitPattern(node.Right)
+    }
+
+    override func VisitNotPattern(node: BoundNotPattern) => VisitPattern(node.Pattern)
+
+    override func VisitDeclarationPattern(node: BoundDeclarationPattern) => VisitDesignator(node.Designator)
+
+    override func VisitCasePattern(node: BoundCasePattern) {
+        for argument in node.Arguments {
+            VisitPattern(argument)
+        }
+    }
+
+    override func VisitConstantPattern(node: BoundConstantPattern) {
+        if let expression: BoundExpression = node.Expression {
+            VisitExpression(expression)
+        }
+    }
+
+    override func VisitDeconstructPattern(node: BoundDeconstructPattern) {
+        for argument in node.Arguments {
+            VisitPattern(argument)
+        }
+    }
+
+    override func VisitPositionalPattern(node: BoundPositionalPattern) {
+        for element in node.Elements {
+            VisitPattern(element)
+        }
+    }
+
+    override func VisitPropertyPattern(node: BoundPropertyPattern) {
+        if let designator: BoundDesignator = node.Designator {
+            VisitDesignator(designator)
+        }
+        for property in node.Properties {
+            VisitPattern(property.Pattern)
+        }
+    }
+
+    override func VisitComparisonPattern(node: BoundComparisonPattern) => VisitExpression(node.Value)
+
+    override func VisitRangePattern(node: BoundRangePattern) {
+        if let lower: BoundExpression = node.LowerBound {
+            VisitExpression(lower)
+        }
+        if let upper: BoundExpression = node.UpperBound {
+            VisitExpression(upper)
+        }
+    }
+
+    override func VisitDictionaryPattern(node: BoundDictionaryPattern) {
+        if let designator: BoundDesignator = node.Designator {
+            VisitDesignator(designator)
+        }
+        for entry in node.Entries {
+            VisitExpression(entry.Key)
+            VisitPattern(entry.Pattern)
+        }
+    }
+
+    override func VisitUnionMemberPattern(node: BoundUnionMemberPattern) => VisitPattern(node.Pattern)
+
+    override func VisitGuardedPattern(node: BoundGuardedPattern) {
+        VisitPattern(node.Pattern)
+        if let pattern: BoundPattern = node.GuardPattern {
+            VisitPattern(pattern)
+        }
+        if let expression: BoundExpression = node.GuardExpression {
+            VisitExpression(expression)
+        }
+    }
+}

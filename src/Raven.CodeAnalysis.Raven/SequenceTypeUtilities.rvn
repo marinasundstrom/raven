@@ -1,0 +1,52 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class SequenceTypeUtilities {
+    static func TryGetElementType(services: SequenceTypeServices, type: TypeSymbol) -> TypeSymbol? {
+        var normalizedType = type.GetNonNullableType()
+        if let literal: LiteralTypeSymbol = normalizedType {
+            normalizedType = literal.UnderlyingType
+        }
+
+        if let arrayType: ArrayTypeSymbol = normalizedType {
+            return arrayType.ElementType
+        }
+
+        if normalizedType.SpecialType == SpecialType.System_String {
+            return services.CharacterType
+        }
+
+        let namedType: NamedTypeSymbol = normalizedType else {
+            return null
+        }
+
+        let synchronous = services.GetSequenceDefinition(asynchronous: false)
+        let asynchronous = services.GetSequenceDefinition(asynchronous: true)
+        var element = Match(namedType, synchronous, asynchronous)
+        for candidate in namedType.AllInterfaces {
+            let next: TypeSymbol = Match(candidate, synchronous, asynchronous) else {
+                continue
+            }
+
+            if element is not null && !SymbolEqualityComparer.Default.Equals(element, next) {
+                return null
+            }
+
+            element ??= next
+        }
+
+        return element
+    }
+
+    private static func Match(candidate: NamedTypeSymbol, synchronous: NamedTypeSymbol?, asynchronous: NamedTypeSymbol?) -> TypeSymbol? {
+        let arguments = candidate.TypeArguments
+        if arguments.Length != 1 {
+            return null
+        }
+
+        let definition = candidate.OriginalDefinition
+        return if (synchronous is not null && SymbolEqualityComparer.Default.Equals(definition, synchronous)) ||
+            (asynchronous is not null && SymbolEqualityComparer.Default.Equals(definition, asynchronous)) then arguments[0] else null
+    }
+}

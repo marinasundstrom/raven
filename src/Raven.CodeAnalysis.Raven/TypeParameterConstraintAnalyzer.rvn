@@ -1,0 +1,107 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class TypeParameterConstraintAnalyzer {
+    static func AnalyzeInline(parameter: TypeParameterSyntax) -> (kind: TypeParameterConstraintKind, typeRefs: ImmutableArray<SyntaxReference>) {
+        return AnalyzeConstraintList(parameter.Constraints)
+    }
+
+    static func AnalyzeClause(clause: TypeParameterConstraintClauseSyntax) -> (kind: TypeParameterConstraintKind, typeRefs: ImmutableArray<SyntaxReference>) {
+        return AnalyzeConstraintList(clause.Constraints)
+    }
+
+    private static func AnalyzeConstraintList(constraints: SeparatedSyntaxList<TypeParameterConstraintSyntax>)
+        -> (kind: TypeParameterConstraintKind, typeRefs: ImmutableArray<SyntaxReference>) {
+        var kind = TypeParameterConstraintKind.None
+        var typeRefs: ImmutableArray<SyntaxReference>.Builder? = null
+
+        for constraint in constraints {
+            constraint match {
+                FunctionConstraintSyntax => {
+                    kind = kind | TypeParameterConstraintKind.FunctionType
+                }
+                ClassConstraintSyntax => {
+                    kind = kind | TypeParameterConstraintKind.ReferenceType
+                }
+                StructConstraintSyntax => {
+                    kind = kind | TypeParameterConstraintKind.ValueType
+                }
+                TypeConstraintSyntax { Type: IdentifierNameSyntax { Identifier.Text: "notnull" } } => {
+                    kind = kind | TypeParameterConstraintKind.NotNull
+                }
+                TypeConstraintSyntax bound => {
+                    kind = kind | TypeParameterConstraintKind.TypeConstraint
+                    let builder = typeRefs ?? ImmutableArray.CreateBuilder<SyntaxReference>(constraints.Count)
+                    AddTypeReferences(bound.Type, builder)
+                    typeRefs = builder
+                }
+                ConstructorConstraintSyntax => {
+                    kind = kind | TypeParameterConstraintKind.Constructor
+                }
+                AllowsRefStructConstraintSyntax => {
+                    kind = kind | TypeParameterConstraintKind.AllowByRefLike
+                }
+            }
+        }
+
+        return (kind, typeRefs?.DrainToImmutable() ?? ImmutableArray<SyntaxReference>.Empty)
+    }
+
+    private static func AddTypeReferences(type: TypeSyntax, references: ImmutableArray<SyntaxReference>.Builder) -> () {
+        type match {
+            ParenthesizedTypeSyntax parenthesized => {
+                AddTypeReferences(parenthesized.Type, references)
+            }
+            IntersectionTypeSyntax intersection => {
+                for constituent in intersection.Types {
+                    AddTypeReferences(constituent, references)
+                }
+            }
+            _ => {
+                references.Add(type.GetReference())
+            }
+        }
+    }
+
+    internal static func ValidateStructuralConstraints(parameter: SourceTypeParameterSymbol, diagnostics: DiagnosticBag) -> () {
+        let kind = parameter.ConstraintKind
+        if kind.HasFlag(TypeParameterConstraintKind.FunctionType) &&
+            (parameter.ContainingSymbol?.ContainingAssembly is not SourceAssemblySymbol assembly ||
+                !assembly.Compilation.UsesStructuralFunctions || kind != TypeParameterConstraintKind.FunctionType) {
+            diagnostics.ReportInvalidFunctionConstraint(parameter.Locations.FirstOrDefault() ?? Location.None)
+        }
+
+        let references = parameter.ConstraintTypeReferences
+        if !references.Any(func(reference) => reference.GetSyntax().Parent?.FirstAncestorOrSelf<IntersectionTypeSyntax>() is not null) {
+            return
+        }
+
+        let types = parameter.ConstraintTypes
+        var classBound: TypeSymbol? = null
+        for i in 0..types.Length {
+            let type = types[i]
+            let syntax = references[i].GetSyntax()
+            if syntax is UnionTypeSyntax {
+                diagnostics.ReportInvalidIntersectionConstraint(syntax.GetLocation())
+                continue
+            }
+
+            if type.TypeKind is TypeKind.Error or TypeKind.Interface {
+                continue
+            }
+
+            if type is NamedTypeSymbol { TypeKind: TypeKind.Class, IsClosed: false } &&
+                !kind.HasFlag(TypeParameterConstraintKind.ValueType) &&
+                (classBound is null || SymbolEqualityComparer.Default.Equals(classBound, type)) {
+                classBound = type
+                continue
+            }
+
+            diagnostics.ReportInvalidIntersectionConstraint(syntax.GetLocation())
+        }
+    }
+}

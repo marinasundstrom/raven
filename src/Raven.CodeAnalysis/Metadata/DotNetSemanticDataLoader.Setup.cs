@@ -16,7 +16,7 @@ internal sealed partial class DotNetSemanticDataLoader
     internal static DotNetMetadataSession OpenSession(
         IEnumerable<MetadataReference> metadataReferences,
         MetadataImportOptions? importOptions,
-        DotNetHostRuntime hostRuntime,
+        DotNetMetadataHost hostRuntime,
         DotNetMetadataSession? previousSession)
     {
         List<string> paths = metadataReferences
@@ -35,14 +35,15 @@ internal sealed partial class DotNetSemanticDataLoader
         coreAssemblyName ??= typeof(object).Assembly.GetName().FullName;
         if (importOptions is null)
         {
+            var knownPaths = new HashSet<string>(paths, StringComparer.OrdinalIgnoreCase);
             var runtimeCorePath = typeof(object).Assembly.Location;
-            if (!string.IsNullOrEmpty(runtimeCorePath) && !paths.Contains(runtimeCorePath, StringComparer.OrdinalIgnoreCase))
+            if (!string.IsNullOrEmpty(runtimeCorePath) && knownPaths.Add(runtimeCorePath))
                 paths.Add(runtimeCorePath);
 
             // Default .NET targeting retains host-assisted transitive dependency lookup.
             foreach (var knownPath in hostRuntime.GetHostMetadataAssemblyPaths())
             {
-                if (!string.IsNullOrEmpty(knownPath) && File.Exists(knownPath) && !paths.Contains(knownPath, StringComparer.OrdinalIgnoreCase))
+                if (!string.IsNullOrEmpty(knownPath) && File.Exists(knownPath) && knownPaths.Add(knownPath))
                     paths.Add(knownPath);
             }
         }
@@ -55,7 +56,7 @@ internal sealed partial class DotNetSemanticDataLoader
         {
             // Host registration is distinct from resolver first-match policy.
             if (!string.IsNullOrWhiteSpace(reference.SimpleName))
-                DotNetHostRuntime.RegisterSharedMetadataAssemblyPath(reference.SimpleName, reference.Path);
+                hostRuntime.RegisterSharedMetadataAssemblyPath(reference.SimpleName, reference.Path);
         }
 
         try

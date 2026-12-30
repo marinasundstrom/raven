@@ -298,7 +298,6 @@ internal class StatementSyntaxParser : SyntaxParser
 
     private IncompleteStatementSyntax ParseIncompleteStatement()
     {
-        var peek = PeekToken();
         var span = GetSpanOfPeekedToken();
 
         var skippedTokens = ConsumeSkippedTokensUntil(static token =>
@@ -642,7 +641,7 @@ internal class StatementSyntaxParser : SyntaxParser
             pattern = new PatternSyntaxParser(this, allowTypeSyntaxConstantPatterns: false).ParsePatternWithoutTopLevelGuard();
             ConsumeTokenOrMissing(SyntaxKind.CloseParenToken, out closeParenToken);
         }
-        else if (PeekToken().Kind != SyntaxKind.OpenBraceToken)
+        else if (PeekToken().Kind is not SyntaxKind.OpenBraceToken and not SyntaxKind.WhenKeyword)
         {
             pattern = new PatternSyntaxParser(this, allowTypeSyntaxConstantPatterns: false).ParsePatternWithoutTopLevelGuard();
         }
@@ -1052,8 +1051,9 @@ internal class StatementSyntaxParser : SyntaxParser
                     if (token.IsKind(SyntaxKind.CloseParenToken) || token.IsKind(SyntaxKind.EndOfFileToken))
                         break;
 
-                    ReadToken();
-                    continue;
+                    // Preserve the parameter slot after its separator, including skipped text.
+                    var skipped = new SyntaxTrivia(new SkippedTokensTrivia(new SyntaxList([ReadToken()])));
+                    name = name.WithLeadingTrivia(name.LeadingTrivia.Add(skipped));
                 }
 
                 parameterList.Add(Parameter(attributeLists, onKeyword, Token(SyntaxKind.None), scopedKeyword, refKindKeyword, varParamsKeyword, bindingKeyword, name, pattern, typeAnnotation, dotDotDotToken, defaultValue));
@@ -1230,7 +1230,10 @@ internal class StatementSyntaxParser : SyntaxParser
 
         SetTreatNewlinesAsTokens(false);
 
-        var expression = new ExpressionSyntaxParser(this).ParseExpression();
+        ExpressionSyntax? expression = null;
+        if (!HasLineBreakBeforePeekToken() && PeekToken().Kind is not
+            (SyntaxKind.SemicolonToken or SyntaxKind.CloseBraceToken or SyntaxKind.EndOfFileToken or SyntaxKind.ElseKeyword))
+            expression = new ExpressionSyntaxParser(this).ParseExpression();
 
         SetTreatNewlinesAsTokens(true);
 
@@ -1278,11 +1281,12 @@ internal class StatementSyntaxParser : SyntaxParser
             case SyntaxKind.VarKeyword:
             case SyntaxKind.ConstKeyword:
                 if (token.Kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword &&
-                    PeekToken(1).Kind == SyntaxKind.IdentifierToken &&
-                    PeekToken(2).Kind == SyntaxKind.ColonToken &&
+                    (PeekToken(1).Kind == SyntaxKind.OpenBraceToken ||
+                     PeekToken(2).Kind == SyntaxKind.OpenBraceToken ||
+                     CanTokenBeIdentifier(PeekToken(1)) && PeekToken(2).Kind is SyntaxKind.ColonToken or SyntaxKind.LessThanToken) &&
                     HasTopLevelElseClauseAhead())
                 {
-                    return ParseCollectionPatternDeclarationAssignmentStatement();
+                    return ParseCollectionPatternDeclarationAssignmentStatement(guarded: true);
                 }
 
                 if (PeekToken(1).Kind == SyntaxKind.OpenBracketToken &&
@@ -1307,7 +1311,7 @@ internal class StatementSyntaxParser : SyntaxParser
                 if (PeekToken(1).Kind != SyntaxKind.OpenParenToken)
                 {
                     var declaration = ParseVariableDeclarationSyntax();
-                    var declarationTerminator = ConsumeTerminatorWithSkippedTokens(addSemicolonDiagnostic: true);
+                    var declarationTerminator = ConsumeTerminatorWithSkippedTokens();
 
                     return LocalDeclarationStatement(declaration, declarationTerminator);
                 }
@@ -1341,7 +1345,7 @@ internal class StatementSyntaxParser : SyntaxParser
             return EmptyStatement(terminatorToken2);
         }
 
-        var terminatorToken = ConsumeTerminatorWithSkippedTokens(addSemicolonDiagnostic: true);
+        var terminatorToken = ConsumeTerminatorWithSkippedTokens();
 
         if (expression is AssignmentExpressionSyntax assignment)
         {
@@ -1353,6 +1357,12 @@ internal class StatementSyntaxParser : SyntaxParser
         return ExpressionStatement(expression, terminatorToken);
     }
 
+    private static bool ContinuesInitializer(SyntaxKind previous, SyntaxKind current)
+        => current == SyntaxKind.QuestionQuestionToken ||
+           previous is SyntaxKind.EqualsToken or SyntaxKind.QuestionQuestionToken or
+               SyntaxKind.AmpersandAmpersandToken or SyntaxKind.BarBarToken ||
+           (previous != SyntaxKind.DotDotToken && SyntaxFacts.TryResolveOperatorPrecedence(previous, out _));
+
     private bool HasTopLevelElseClauseAhead()
     {
         var depth = 0;
@@ -1362,13 +1372,15 @@ internal class StatementSyntaxParser : SyntaxParser
         {
             var token = PeekToken(offset);
             var kind = token.Kind;
-            if (depth == 0 &&
-                kind != SyntaxKind.ElseKeyword &&
-                kind != SyntaxKind.DotToken &&
-                (HasLeadingEndOfLineTrivia(token) ||
-                 HasTrailingEndOfLineTrivia(PeekToken(offset - 1))))
+            if (depth == 0 && kind != SyntaxKind.ElseKeyword && kind != SyntaxKind.DotToken)
             {
-                return false;
+                var previous = PeekToken(offset - 1);
+                if (HasLeadingEndOfLineTrivia(token) || HasTrailingEndOfLineTrivia(previous))
+                {
+                    // An unfinished initializer can cross a statement boundary.
+                    if (!sawEquals || !ContinuesInitializer(previous.Kind, kind))
+                        return false;
+                }
             }
 
             switch (kind)
@@ -1399,8 +1411,9 @@ internal class StatementSyntaxParser : SyntaxParser
         return false;
     }
 
-    private PatternDeclarationAssignmentStatementSyntax ParseCollectionPatternDeclarationAssignmentStatement()
+    private PatternDeclarationAssignmentStatementSyntax ParseCollectionPatternDeclarationAssignmentStatement(bool guarded = false)
     {
+        var allowWholePatternDesignation = guarded || HasTopLevelElseClauseAhead();
         var bindingKeyword = ReadToken();
 
         SetTreatNewlinesAsTokens(false);
@@ -1408,7 +1421,7 @@ internal class StatementSyntaxParser : SyntaxParser
         var left = new PatternSyntaxParser(
             this,
             allowImplicitDeconstructionElementBindings: true,
-            allowWholePatternDesignation: false).ParsePattern();
+            allowWholePatternDesignation: allowWholePatternDesignation).ParsePattern();
 
         ConsumeTokenOrMissing(SyntaxKind.EqualsToken, out var operatorToken);
 
@@ -1424,7 +1437,7 @@ internal class StatementSyntaxParser : SyntaxParser
             elseClause = ElseClause(elseKeyword, statement);
         }
 
-        var terminatorToken = ConsumeTerminatorWithSkippedTokens(addSemicolonDiagnostic: true);
+        var terminatorToken = ConsumeTerminatorWithSkippedTokens();
 
         return PatternDeclarationAssignmentStatement(
             bindingKeyword,
@@ -1441,7 +1454,7 @@ internal class StatementSyntaxParser : SyntaxParser
         var matchExpression = new ExpressionSyntaxParser(
             this,
             parseAbruptTransfersInBlocksAsExpressions: false).ParseMatchExpressionKeywordFirst();
-        var terminatorToken = ConsumeTerminatorWithSkippedTokens(addSemicolonDiagnostic: true);
+        var terminatorToken = ConsumeTerminatorWithSkippedTokens();
         return MatchStatement(
             matchExpression.MatchKeyword,
             matchExpression.Expression,
@@ -1451,7 +1464,7 @@ internal class StatementSyntaxParser : SyntaxParser
             terminatorToken);
     }
 
-    public StatementSyntax? LastStatement { get; set; }
+    public StatementSyntax? LastStatement { get; set; } = null;
 
     private static SyntaxKind GetAssignmentStatementKind(SyntaxKind expressionKind, ExpressionOrPatternSyntax left)
     {
@@ -1481,95 +1494,53 @@ internal class StatementSyntaxParser : SyntaxParser
     {
         var declaration = ParseVariableDeclarationSyntax();
 
-        var terminatorToken = ConsumeTerminatorWithSkippedTokens(addSemicolonDiagnostic: true);
+        var terminatorToken = ConsumeTerminatorWithSkippedTokens();
 
         return LocalDeclarationStatement(declaration, terminatorToken);
     }
 
-    private SyntaxToken ConsumeTerminatorWithSkippedTokens(bool addSemicolonDiagnostic)
+    private SyntaxToken ConsumeTerminatorWithSkippedTokens()
     {
-        var skippedTokens = new List<SyntaxToken>();
-        bool reportedDiagnostic = false;
-
+        List<SyntaxToken>? skipped = null;
         while (true)
         {
             var current = PeekToken();
-
-            if (HasLineBreakBeforePeekToken())
+            // The enclosing conditional consumes else, including after an unbraced expression.
+            if (HasLineBreakBeforePeekToken() ||
+                current.Kind is SyntaxKind.EndOfFileToken or SyntaxKind.CloseBraceToken or SyntaxKind.ElseKeyword)
             {
-                return CreateMissingTerminatorWithSkippedTokens(skippedTokens);
+                if (skipped is null)
+                    return Token(SyntaxKind.None);
+
+                return new SyntaxToken(SyntaxKind.None, string.Empty,
+                    SyntaxTriviaList.Create([SkippedTrivia(skipped)]), SyntaxTriviaList.Empty);
             }
 
             if (current.Kind == SyntaxKind.SemicolonToken)
             {
                 var terminator = ReadToken();
-                var tokenWithTrivia = AttachSkippedTokens(terminator, skippedTokens);
-                return tokenWithTrivia;
+                if (skipped is null)
+                    return terminator;
+
+                var leading = terminator.LeadingTrivia.Add(SkippedTrivia(skipped));
+                var updated = new SyntaxToken(terminator.Kind, terminator.Text, terminator.GetValue(),
+                    terminator.Width, leading, terminator.TrailingTrivia);
+                UpdateLastToken(updated);
+                return updated;
             }
 
-            if (current.Kind == SyntaxKind.EndOfFileToken || current.Kind == SyntaxKind.CloseBraceToken)
+            if (skipped is null)
             {
-                if (addSemicolonDiagnostic && skippedTokens.Count > 0 && !reportedDiagnostic)
-                {
-                    AddDiagnostic(
-                        DiagnosticInfo.Create(
-                            CompilerDiagnostics.ConsecutiveStatementsMustBeSeparatedBySemicolon,
-                            GetEndOfLastToken()));
-                }
-
-                return CreateMissingTerminatorWithSkippedTokens(skippedTokens);
+                AddDiagnostic(DiagnosticInfo.Create(CompilerDiagnostics.ConsecutiveStatementsMustBeSeparatedBySemicolon,
+                    GetInsertionSpanBeforePeekedToken()));
+                skipped = [];
             }
 
-            if (addSemicolonDiagnostic && !reportedDiagnostic)
-            {
-                AddDiagnostic(
-                    DiagnosticInfo.Create(
-                        CompilerDiagnostics.ConsecutiveStatementsMustBeSeparatedBySemicolon,
-                        GetInsertionSpanBeforePeekedToken()));
-                reportedDiagnostic = true;
-            }
-
-            skippedTokens.Add(ReadToken());
+            skipped.Add(ReadToken());
         }
 
-        SyntaxToken AttachSkippedTokens(SyntaxToken terminator, List<SyntaxToken> skippedTokens)
-        {
-            if (skippedTokens.Count == 0)
-                return terminator;
-
-            var trivia = new SyntaxTrivia(
-                new SkippedTokensTrivia(new SyntaxList(skippedTokens.ToArray()))
-            );
-
-            var leadingTrivia = terminator.LeadingTrivia.Add(trivia);
-            var newToken = new SyntaxToken(
-                terminator.Kind,
-                terminator.Text,
-                terminator.GetValue(),
-                terminator.Width,
-                leadingTrivia,
-                terminator.TrailingTrivia);
-
-            UpdateLastToken(newToken);
-
-            return newToken;
-        }
-
-        SyntaxToken CreateMissingTerminatorWithSkippedTokens(List<SyntaxToken> skippedTokens)
-        {
-            if (skippedTokens.Count == 0)
-                return Token(SyntaxKind.None);
-
-            var trivia = new SyntaxTrivia(
-                new SkippedTokensTrivia(new SyntaxList(skippedTokens.ToArray()))
-            );
-
-            return new SyntaxToken(
-                SyntaxKind.None,
-                string.Empty,
-                SyntaxTriviaList.Create([trivia]),
-                SyntaxTriviaList.Empty);
-        }
+        static SyntaxTrivia SkippedTrivia(List<SyntaxToken> tokens)
+            => new(new SkippedTokensTrivia(new SyntaxList(tokens.ToArray())));
     }
 
     private SyntaxToken ConsumeTerminator()

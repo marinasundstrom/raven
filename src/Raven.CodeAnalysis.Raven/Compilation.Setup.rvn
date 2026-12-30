@@ -1,0 +1,160 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Concurrent.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Metadata.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal interface CompilationSetupServices : LocalMacroCompilationServices {
+    func BeginSetup(compilation: Compilation) -> ISemanticDataLoader
+
+    func InitializeBinders(compilation: Compilation) -> SourceContainerServices
+
+    func EnsureSourceTypesInitialized(compilation: Compilation)
+
+    func InitializePrograms(compilation: Compilation, registry: MacroRegistry)
+}
+
+public open partial class Compilation {
+    private readonly field _setupLock: object = object()
+
+    private field _settingUp: bool
+
+    private field _setupComplete: bool
+
+    private field _semanticDataLoader: ISemanticDataLoader?
+
+    private readonly field _metadataReferenceSymbols: ConcurrentDictionary<MetadataReference, AssemblySymbol> =
+        ConcurrentDictionary<MetadataReference, AssemblySymbol>()
+
+    private field _globalNamespace: NamespaceSymbol?
+
+    private field _activeMacroReferences: ImmutableArray<MacroReference>
+
+    private field _macroRegistry: MacroRegistry?
+
+    private field _sourceModule: SourceModuleSymbol?
+
+    private field _sourceGlobalNamespace: SourceNamespaceSymbol?
+
+    internal val SourceGlobalNamespace: SourceNamespaceSymbol =>
+        _sourceGlobalNamespace ?? throw InvalidOperationException("The source namespace is unavailable before module creation.")
+
+    internal val IsSetupComplete: bool => Volatile.Read(ref _setupComplete)
+
+    internal func GetMacroRegistry() -> MacroRegistry {
+        EnsureSetup()
+        if let registry: MacroRegistry = _macroRegistry {
+            return registry
+        }
+
+        let created = if _activeMacroReferences.IsDefault {
+            MacroRegistry.Create(_macroReferences)
+        } else {
+            MacroRegistry.Create(_activeMacroReferences)
+        }
+        _macroRegistry = created
+        return created
+    }
+
+    internal func EnsureSetup(services: CompilationSetupServices) {
+        if IsSetupComplete {
+            return
+        }
+
+        lock _setupLock {
+            // Only the owning thread can reenter this monitor during setup.
+            if _setupComplete || _settingUp {
+                return
+            }
+
+            _settingUp = true
+            try {
+                Setup(services)
+                Volatile.Write(ref _setupComplete, true)
+            } finally {
+                if !_setupComplete {
+                    // A retry starts a new metadata session. Discard the failed session before releasing the lock.
+                    _metadataReferenceSymbols.Clear()
+                    _semanticDataLoader = null
+                    _sourceModule = null
+                    _sourceGlobalNamespace = null
+                    _globalNamespace = null
+                    _errorSymbol = null
+                    _errorTypeSymbol = null
+                    _nullTypeSymbol = null
+                    _unitTypeSymbol = null
+                    _activeMacroReferences = default
+                    _macroRegistry = null
+                }
+
+                _settingUp = false
+            }
+        }
+    }
+
+    private func Setup(services: CompilationSetupServices) {
+        _semanticDataLoader = services.BeginSetup(self)
+        for reference in _references {
+            LoadReference(services, reference)
+        }
+
+        let containers = services.InitializeBinders(self)
+        let declarations = SyntaxTrees.Select(static func(tree) => tree.GetRoot().GetReference()).ToArray()
+        let assembly = SourceAssemblySymbol(containers, AssemblyName, declarations)
+        let sourceModule = SourceModuleSymbol(AssemblyName, assembly, _metadataReferenceSymbols.Values, [], declarations)
+        _sourceModule = sourceModule
+        _sourceGlobalNamespace = (SourceNamespaceSymbol)sourceModule.GlobalNamespace
+        _globalNamespace = null
+
+        _activeMacroReferences = GetActiveMacroReferences(InitializeLocalMacros(services))
+        let registry = MacroRegistry.Create(_activeMacroReferences)
+        _macroRegistry = registry
+        services.InitializePrograms(self, registry)
+    }
+
+    internal func GetSourceModule(services: CompilationSetupServices) -> SourceModuleSymbol {
+        EnsureSetup(services)
+        return _sourceModule ?? throw InvalidOperationException("The source module is unavailable during reference import.")
+    }
+
+    internal func GetAssemblyOrModuleSymbol(services: CompilationSetupServices, reference: MetadataReference) -> AssemblySymbol? {
+        EnsureSetup(services)
+        return LoadReference(services, reference)
+    }
+
+    private func LoadReference(services: CompilationSetupServices, reference: MetadataReference) -> AssemblySymbol? {
+        if _metadataReferenceSymbols.TryGetValue(reference, out let cached) {
+            return cached
+        }
+
+        let symbol = if let source: CompilationReference = reference {
+            let sourceModule = source.Compilation.GetSourceModule(services)
+            services.EnsureSourceTypesInitialized(source.Compilation)
+            sourceModule.ContainingAssembly
+        } else {
+            _semanticDataLoader?.LoadReference(reference)
+        }
+
+        return if let loaded: AssemblySymbol = symbol {
+            _metadataReferenceSymbols.GetOrAdd(reference, loaded)
+        } else {
+            null
+        }
+    }
+
+    internal func GetGlobalNamespace(services: CompilationSetupServices) -> NamespaceSymbol {
+        EnsureSetup(services)
+        if _sourceGlobalNamespace is null {
+            return MergedNamespaceSymbol(_metadataReferenceSymbols.Select(static func(pair) => pair.Value.GlobalNamespace), null)
+        }
+
+        return Volatile.Read(ref _globalNamespace) ?? LazyInitializer.EnsureInitialized(ref _globalNamespace,
+            func() => MergedNamespaceSymbol(_metadataReferenceSymbols.Select(static func(pair) => pair.Value.GlobalNamespace)
+                .Prepend(SourceGlobalNamespace).OfType<NamespaceSymbol>(), null))
+    }
+}

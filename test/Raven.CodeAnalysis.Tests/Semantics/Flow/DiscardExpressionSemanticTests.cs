@@ -3,6 +3,7 @@ using System.Linq;
 using Raven.CodeAnalysis;
 using Raven.CodeAnalysis.Syntax;
 using Raven.CodeAnalysis.Testing;
+using Raven.CodeAnalysis.Tests;
 
 using Xunit;
 
@@ -36,6 +37,54 @@ func Main() -> unit {
         Assert.Empty(analysis.DataFlowsOut);
 
         verifier.Verify();
+    }
+
+    [Theory]
+    [InlineData("let _: int[] = []")]
+    [InlineData("val _: byte = 42")]
+    public void AnnotatedDiscardAcceptsTheSameInitializerAsANamedLocal(string declaration)
+    {
+        var verifier = CreateVerifier("func Main() -> unit { " + declaration + " }");
+        verifier.Verify();
+    }
+
+    [Fact]
+    public void AnnotatedDiscardRejectsAnOutOfRangeConstant()
+    {
+        CreateVerifier("let _: byte = 256",
+            [
+                new DiagnosticResult(CompilerDiagnostics.CannotAssignFromTypeToType.Id).WithAnySpan().WithArguments("int", "byte"),
+                new DiagnosticResult(CompilerDiagnostics.ExplicitConversionExists.Id).WithAnySpan().WithArguments("int", "byte")
+            ]).Verify();
+    }
+
+    [Fact]
+    public void MixedGroupLookupBeforeDiagnosticsFindsTheNamedLocalOnly()
+    {
+        var tree = SyntaxTree.ParseText("""
+            class Probe {
+                func Run() -> int {
+                    let _ = 1, item = 2, _ = item
+                    return item
+                }
+            }
+            """);
+        var compilation = Compilation.Create("MixedLookup", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(tree)
+            .AddReferences(TestMetadataReferences.Default);
+        var model = compilation.GetSemanticModel(tree);
+        var nodes = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().ToArray();
+        var reference = tree.GetRoot().DescendantNodes().OfType<IdentifierNameSyntax>().Last();
+        var local = Assert.IsAssignableFrom<LocalSymbol>(model.GetSymbolInfo(reference).Symbol);
+        Assert.Null(model.GetDeclaredSymbol(nodes[0]));
+        Assert.Same(local, model.GetDeclaredSymbol(nodes[1]));
+        Assert.Null(model.GetDeclaredSymbol(nodes[2]));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+
+        // Diagnostics can rebuild the body. Compare declaration identity across that boundary.
+        var rebound = Assert.IsAssignableFrom<LocalSymbol>(model.GetSymbolInfo(reference).Symbol);
+        Assert.True(SymbolEqualityComparer.Default.Equals(local, rebound));
+        Assert.Same(rebound, model.GetDeclaredSymbol(nodes[1]));
     }
 
     [Fact]

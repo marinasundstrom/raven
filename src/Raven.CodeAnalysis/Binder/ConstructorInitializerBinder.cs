@@ -1,28 +1,21 @@
-using System.Collections.Generic;
 using System.Collections.Immutable;
-using System.Linq;
 
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal sealed class ConstructorInitializerBinder : MethodBodyBinder
+internal sealed class ConstructorInitializerBinder(SourceMethodSymbol constructor, Binder parent)
+    : MethodBodyBinder(constructor, parent)
 {
-    private readonly SourceMethodSymbol _constructor;
-
-    public ConstructorInitializerBinder(SourceMethodSymbol constructor, Binder parent)
-        : base(constructor, parent)
-    {
-        _constructor = constructor;
-    }
+    private readonly NamedTypeSymbol? _containingType = constructor.ContainingType;
 
     public BoundObjectCreationExpression? Bind(ConstructorInitializerSyntax initializerSyntax)
     {
         return initializerSyntax switch
         {
             BaseConstructorInitializerSyntax baseInitializer => BindBaseInitializer(baseInitializer.ArgumentList),
-            _ => null
+            SelfConstructorInitializerSyntax selfInitializer => BindInitializer(selfInitializer.ArgumentList, _containingType),
         };
     }
 
@@ -34,65 +27,128 @@ internal sealed class ConstructorInitializerBinder : MethodBodyBinder
         => BindBaseInitializer(argumentList);
 
     private BoundObjectCreationExpression? BindBaseInitializer(ArgumentListSyntax argumentList)
+        => BindInitializer(argumentList, _containingType?.BaseType);
+
+    private BoundObjectCreationExpression? BindInitializer(ArgumentListSyntax argumentList, NamedTypeSymbol? targetType)
     {
-        var baseType = _constructor.ContainingType?.BaseType;
-        if (baseType is null)
+        if (targetType is null || _containingType is null)
             return null;
 
-        var boundArguments = new List<BoundArgument>();
-        var hasErrors = false;
+        var constructors = targetType.InstanceConstructors;
+        var candidates = ConstructorCandidateLookup.ForBinding(this, constructors);
+        var arguments = argumentList.Arguments;
+        var bound = BindInvocationArgumentsWithCandidateTargetTypes(candidates, arguments, out var hasErrors);
 
-        foreach (var argument in argumentList.Arguments)
+        if (bound.Length > 0)
         {
-            var boundArgument = BindExpression(argument.Expression);
-            if (boundArgument is BoundErrorExpression)
-                hasErrors = true;
+            var walker = new InstanceUseWalker();
+            for (var i = 0; i < bound.Length; i++)
+            {
+                if (!walker.ReadsInstance(bound[i].Expression))
+                    continue;
 
-            var name = argument.NameColon?.Name.Identifier.ValueText;
-            if (string.IsNullOrEmpty(name))
-                name = null;
-            var isSpread = argument.DotDotDotToken.Kind == SyntaxKind.DotDotDotToken;
-            boundArguments.Add(new BoundArgument(boundArgument, RefKind.None, name, argument, isSpread));
+                _diagnostics.ReportConstructorInitializerCannotAccessInstance(arguments[i].GetLocation());
+                hasErrors = true;
+            }
         }
 
         if (hasErrors)
             return null;
 
-        var constructors = baseType.Constructors.Where(c => !c.IsStatic).ToImmutableArray();
-        var argumentArray = boundArguments.ToArray();
-        var resolution = OverloadResolver.ResolveOverload(constructors, argumentArray, Compilation, binder: this, callSyntax: argumentList);
-
-        if (!resolution.Success)
+        var resolution = OverloadResolver.ResolveOverload(candidates, bound, Compilation, binder: this, callSyntax: argumentList);
+        if (resolution.IsAmbiguous)
         {
-            if (resolution.IsAmbiguous)
-            {
-                _diagnostics.ReportCallIsAmbiguous(baseType.Name, resolution.AmbiguousCandidates, argumentList.GetLocation());
-                return null;
-            }
-
-            var matchingByArity = constructors
-                .Where(c => SupportsArgumentCount(c.Parameters, boundArguments.Count))
-                .ToImmutableArray();
-            if (matchingByArity.Length == 1)
-            {
-                var candidate = matchingByArity[0];
-                var converted = ConvertArguments(candidate.Parameters, argumentArray);
-                if (converted.Any(static argument => argument is BoundErrorExpression))
-                    return null;
-            }
-
-            _diagnostics.ReportNoOverloadForMethod("constructor for type", baseType.Name, boundArguments.Count, argumentList.GetLocation());
+            _diagnostics.ReportCallIsAmbiguous(targetType.Name, resolution.AmbiguousCandidates, argumentList.GetLocation());
             return null;
         }
 
-        var constructor = resolution.Method!;
-        constructor = EnsureConstructedConstructor(constructor, baseType);
-        var convertedArguments = ConvertArguments(constructor.Parameters, argumentArray);
-        if (convertedArguments.Any(static argument => argument is BoundErrorExpression))
+        if (resolution.Method is not { } selected)
+        {
+            // Recover a hidden match for its accessibility diagnostic only.
+            if (candidates.Length != constructors.Length)
+            {
+                var fallback = OverloadResolver.ResolveOverload(constructors, bound, Compilation, binder: this, callSyntax: argumentList);
+                if (!fallback.IsAmbiguous && fallback.Method is { } hidden &&
+                    !EnsureMemberAccessible(hidden, argumentList.GetLocation(), "constructor"))
+                    return null;
+            }
+
+            if (UniqueArityMatch(candidates, bound.Length) is { } candidate &&
+                HasError(ConvertArguments(candidate.Parameters, bound, argumentList)))
+                return null;
+
+            _diagnostics.ReportNoOverloadForMethod("constructor for type", targetType.Name, bound.Length, argumentList.GetLocation());
+            return null;
+        }
+
+        if (!EnsureMemberAccessible(selected, argumentList.GetLocation(), "constructor"))
             return null;
 
-        var receiver = new BoundSelfExpression(_constructor.ContainingType!);
+        var target = EnsureConstructedConstructor(selected, targetType);
+        var converted = ConvertArguments(target.Parameters, bound, argumentList);
+        if (HasError(converted))
+            return null;
 
-        return new BoundObjectCreationExpression(constructor, convertedArguments, receiver);
+        return new BoundObjectCreationExpression(target, converted, new BoundSelfExpression(_containingType));
+    }
+
+    private static MethodSymbol? UniqueArityMatch(ImmutableArray<MethodSymbol> candidates, int count)
+    {
+        MethodSymbol? match = null;
+        foreach (var candidate in candidates)
+        {
+            if (!SupportsArgumentCount(candidate.Parameters, count))
+                continue;
+            if (match is not null)
+                return null;
+            match = candidate;
+        }
+        return match;
+    }
+
+    private static bool HasError(BoundExpression[] arguments)
+    {
+        foreach (var argument in arguments)
+        {
+            if (argument is BoundErrorExpression)
+                return true;
+        }
+        return false;
+    }
+
+    private sealed class InstanceUseWalker : BoundTreeWalker
+    {
+        private bool _found;
+
+        internal bool ReadsInstance(BoundExpression expression)
+        {
+            _found = false;
+            VisitExpression(expression);
+            return _found;
+        }
+
+        public override void VisitSelfExpression(BoundSelfExpression node) => _found = true;
+
+        public override void VisitBaseExpression(BoundBaseExpression node) => _found = true;
+
+        public override void VisitPropertyAccess(BoundPropertyAccess node)
+        {
+            if (!node.Property.IsStatic)
+                _found = true;
+        }
+
+        public override void VisitFieldAccess(BoundFieldAccess node)
+        {
+            if (!node.Field.IsStatic && node.Receiver is null)
+                _found = true;
+            base.VisitFieldAccess(node);
+        }
+
+        public override void VisitInvocationExpression(BoundInvocationExpression node)
+        {
+            if (!node.Method.IsStatic && node.Receiver is null)
+                _found = true;
+            base.VisitInvocationExpression(node);
+        }
     }
 }

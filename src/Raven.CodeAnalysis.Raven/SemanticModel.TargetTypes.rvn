@@ -1,0 +1,273 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func TryGetMemberBindingTargetMemberSymbolInfo(memberBinding: MemberBindingExpressionSyntax,
+        out info: SymbolInfo) -> bool {
+        info = SymbolInfo.None
+        let memberName = memberBinding.Name.Identifier.ValueText
+        if string.IsNullOrEmpty(memberName) || !TryGetTargetTypeForExpression(memberBinding, out let target) ||
+            target is not TypeSymbol targetType || targetType.TypeKind == TypeKind.Error {
+            return false
+        }
+
+        if TryGetTargetTypedUnionCaseSymbolInfo(targetType, memberName, memberBinding, out info) {
+            return true
+        }
+
+        let members = targetType.GetMembers(memberName)
+            .Where(static func(member) => member is PropertySymbol or FieldSymbol or MethodSymbol)
+            .ToImmutableArray<Symbol>()
+        if members.IsDefaultOrEmpty {
+            return false
+        }
+
+        let preferred: Symbol = (members.OfType<PropertySymbol>().FirstOrDefault() as Symbol)
+            ?? (members.OfType<FieldSymbol>().FirstOrDefault() as Symbol)
+            ?? (members.OfType<MethodSymbol>().FirstOrDefault() as Symbol)
+            ?? members[0]
+        info = if members.Length == 1 {
+            SymbolInfo(preferred)
+        } else {
+            SymbolInfo(preferred, members, CandidateReason.MemberGroup)
+        }
+        return true
+    }
+
+    private static func TryGetTargetTypedUnionCaseSymbolInfo(targetType: TypeSymbol, memberName: string,
+        memberBinding: MemberBindingExpressionSyntax, out info: SymbolInfo) -> bool {
+        info = SymbolInfo.None
+        if !TryGetTargetTypedUnionCaseType(targetType, memberName, out let candidate) ||
+            candidate is not NamedTypeSymbol caseType {
+            return false
+        }
+
+        if memberBinding.Parent is InvocationExpressionSyntax invocation &&
+            IsSameSyntaxNode(invocation.Expression, memberBinding) &&
+            ChooseUnionCaseConstructor(caseType, invocation.ArgumentList.Arguments.Count) is MethodSymbol constructor {
+            info = SymbolInfo(constructor)
+        } else {
+            info = SymbolInfo(caseType)
+        }
+        return true
+    }
+
+    private static func TryGetTargetTypedUnionCaseType(targetType: TypeSymbol, memberName: string,
+        [NotNullWhen(true)] out caseType: NamedTypeSymbol?) -> bool {
+        caseType = null
+        let normalized = (targetType.UnwrapLiteralType() ?? targetType).GetNonNullableType()
+        return normalized is NamedTypeSymbol named && named.TryFindUnionCaseType(memberName, out caseType)
+    }
+
+    private static func ChooseUnionCaseConstructor(caseType: NamedTypeSymbol, argumentCount: int) -> MethodSymbol? {
+        let constructors = caseType.Constructors
+        for constructor in constructors {
+            if SupportsInvocationArgumentCount(constructor.Parameters, argumentCount) {
+                return constructor
+            }
+        }
+
+        return constructors.FirstOrDefault()
+    }
+
+    private static func SupportsInvocationArgumentCount(parameters: ImmutableArray<ParameterSymbol>, argumentCount: int) -> bool {
+        let hasParamsParameter = parameters.Length > 0 && parameters[parameters.Length - 1].IsVarParams
+        if !hasParamsParameter && argumentCount > parameters.Length {
+            return false
+        }
+
+        var required = parameters.Length
+        while required > 0 && (parameters[required - 1].HasExplicitDefaultValue || parameters[required - 1].IsVarParams) {
+            required -= 1
+        }
+
+        return argumentCount >= required
+    }
+
+    private func TryGetTargetTypeForExpression(expression: ExpressionSyntax, out targetType: TypeSymbol?) -> bool {
+        if TryGetArgumentTargetTypeForExpression(expression, out targetType) {
+            return true
+        }
+
+        if expression.Parent is ReturnStatementSyntax &&
+            TryGetEnclosingSourceMethod(expression) is SourceMethodSymbol method {
+            let result = method.ReturnType
+            let effective = if method.IsAsync {
+                AsyncReturnTypeUtilities.ExtractAsyncResultType(Compilation, result) ?? result
+            } else {
+                result
+            }
+            targetType = effective
+            return effective.TypeKind != TypeKind.Error
+        }
+
+        if expression.Parent is EqualsValueClauseSyntax initializer &&
+            GetInitializerTypeAnnotation(initializer) is TypeSyntax annotationType {
+            targetType = GetTypeInfo(annotationType).Type
+            return targetType is TypeSymbol annotated && annotated.TypeKind != TypeKind.Error
+        }
+
+        if expression.Parent is WithAssignmentSyntax assignment &&
+            TryGetWithAssignmentMemberSymbolInfo(assignment, out let assignmentInfo) {
+            targetType = assignmentInfo.Symbol match {
+                PropertySymbol property => property.Type
+                FieldSymbol fieldSymbol => fieldSymbol.Type
+                _ => null
+            }
+            return targetType is TypeSymbol memberType && memberType.TypeKind != TypeKind.Error
+        }
+
+        return false
+    }
+
+    private static func GetInitializerTypeAnnotation(initializer: EqualsValueClauseSyntax) -> TypeSyntax? =>
+        initializer.Parent match {
+            VariableDeclaratorSyntax variable => variable.TypeAnnotation?.Type
+            PropertyDeclarationSyntax property => property.Type?.Type
+            _ => null
+        }
+
+    internal func TryGetContextualTargetTypeForExpression(expression: ExpressionSyntax, out targetType: TypeSymbol?) -> bool =>
+        TryGetTargetTypeForExpression(expression, out targetType)
+
+    private func TryGetArgumentTargetTypeForExpression(expression: ExpressionSyntax, out targetType: TypeSymbol?) -> bool {
+        targetType = null
+        let contextualExpression: ExpressionSyntax = if expression.Parent is InvocationExpressionSyntax invocation &&
+            IsSameSyntaxNode(invocation.Expression, expression) {
+            invocation
+        } else {
+            expression
+        }
+
+        if contextualExpression.Parent is not ArgumentSyntax argument ||
+            !IsSameSyntaxNode(argument.Expression, contextualExpression) ||
+            argument.Parent is not ArgumentListSyntax argumentList ||
+            argumentList.Parent is not InvocationExpressionSyntax containingInvocation {
+            return false
+        }
+
+        let parameterType = TryGetCommonConstructorArgumentType(containingInvocation, argumentList.Arguments,
+            argument, allowSymbolLookup: true) ?? TryGetInvocationArgumentParameterType(containingInvocation, argumentList.Arguments, argument)
+        if parameterType is not TypeSymbol resolved || resolved.TypeKind == TypeKind.Error {
+            return false
+        }
+
+        targetType = resolved
+        return true
+    }
+
+    private func TryGetCommonConstructorArgumentType(invocation: InvocationExpressionSyntax,
+        arguments: SeparatedSyntaxList<ArgumentSyntax>, argument: ArgumentSyntax, allowSymbolLookup: bool) -> TypeSymbol? {
+        let expression = invocation.Expression
+        var typeSymbol: NamedTypeSymbol? = null
+        if expression is TypeSyntax typeSyntax && GetTypeInfo(typeSyntax).Type is NamedTypeSymbol directType {
+            typeSymbol = directType
+        } else if expression is IdentifierNameSyntax identifier &&
+            TryLookupAvailableNamedType(identifier.Identifier.ValueText, 0, out let availableType) &&
+            availableType is not null {
+            typeSymbol = availableType
+        } else if let generic: GenericNameSyntax = expression {
+            let typeArguments = ResolveAvailableTypeArguments(generic.TypeArgumentList)
+            if !typeArguments.IsDefault &&
+                TryLookupAvailableNamedType(generic.Identifier.ValueText, typeArguments.Length, out let candidate) &&
+                candidate is NamedTypeSymbol definition {
+                typeSymbol = if definition.TypeParameters.Length == typeArguments.Length {
+                    definition.Construct(typeArguments.ToArray()) as NamedTypeSymbol
+                } else {
+                    definition
+                }
+            }
+        } else if allowSymbolLookup && GetSymbolInfo(expression).Symbol is NamedTypeSymbol expressionType {
+            typeSymbol = expressionType
+        }
+
+        let owner: NamedTypeSymbol = typeSymbol else {
+            return null
+        }
+
+        return TryGetCommonConstructorArgumentType(owner, arguments, argument)
+    }
+
+    private static func TryGetCommonConstructorArgumentType(typeSymbol: NamedTypeSymbol,
+        arguments: SeparatedSyntaxList<ArgumentSyntax>, argument: ArgumentSyntax) -> TypeSymbol? {
+        var commonType: TypeSymbol? = null
+        for constructor in typeSymbol.Constructors {
+            let parameter: ParameterSymbol = GetParameterForArgument(constructor, arguments, argument) else {
+                continue
+            }
+
+            if commonType is null {
+                commonType = parameter.Type
+            } else if !SymbolEqualityComparer.Default.Equals(commonType, parameter.Type) {
+                return null
+            }
+        }
+
+        return commonType
+    }
+
+    private func TryGetInvocationArgumentParameterType(invocation: InvocationExpressionSyntax,
+        arguments: SeparatedSyntaxList<ArgumentSyntax>, argument: ArgumentSyntax) -> TypeSymbol? {
+        if !TryGetInvocationMethodSymbol(invocation, out let candidate) || candidate is not MethodSymbol method {
+            return null
+        }
+
+        return GetParameterForArgument(method, arguments, argument)?.Type
+    }
+
+    private func TryGetAvailableTargetTypeForUnionCaseInvocation(invocation: InvocationExpressionSyntax,
+        out targetType: TypeSymbol?) -> bool {
+        targetType = null
+        if invocation.Parent is ArgumentSyntax argument &&
+            IsSameSyntaxNode(argument.Expression, invocation) &&
+            argument.Parent is ArgumentListSyntax argumentList &&
+            argumentList.Parent is InvocationExpressionSyntax containingInvocation {
+            targetType = TryGetCommonConstructorArgumentType(containingInvocation, argumentList.Arguments,
+                argument, allowSymbolLookup: false)
+            return targetType is TypeSymbol common && common.TypeKind != TypeKind.Error
+        }
+
+        if invocation.Parent is EqualsValueClauseSyntax initializer &&
+            GetInitializerTypeAnnotation(initializer) is TypeSyntax annotationType {
+            targetType = GetTypeInfo(annotationType).Type
+            return targetType is TypeSymbol annotated && annotated.TypeKind != TypeKind.Error
+        }
+
+        return false
+    }
+
+    private static func GetParameterForArgument(method: MethodSymbol, arguments: SeparatedSyntaxList<ArgumentSyntax>,
+        argument: ArgumentSyntax) -> ParameterSymbol? {
+        let parameters = method.Parameters
+        if argument.NameColon?.Name.Identifier.ValueText is string name && name.Length > 0 {
+            for parameter in parameters {
+                if string.Equals(parameter.Name, name, StringComparison.OrdinalIgnoreCase) {
+                    return parameter
+                }
+            }
+
+            return null
+        }
+
+        for i in 0..arguments.Count {
+            if arguments[i] != argument {
+                continue
+            }
+
+            if i < parameters.Length {
+                return parameters[i]
+            }
+
+            let last = parameters.LastOrDefault()
+            return if last?.IsVarParams == true then last else null
+        }
+
+        return null
+    }
+}

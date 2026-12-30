@@ -1,0 +1,18 @@
+namespace Raven.CodeAnalysis
+
+import System.Diagnostics.CodeAnalysis.*
+
+internal static class ParameterCollectionTypes {
+    internal static func TryGetElementType(paramsTypeInput: TypeSymbol, [NotNullWhen(true)] out elementType: TypeSymbol?) -> bool {
+        let paramsType = paramsTypeInput.GetNonNullableType()
+        if let ArrayTypeSymbol { IsSZArray: true } arrayType = paramsType {
+            elementType = arrayType.ElementType
+            return true
+        }
+        elementType = paramsType match {
+            NamedTypeSymbol named => CollectionElementInference.EnumerableElement(named)
+            _ => null
+        }
+        return elementType is not null
+    }
+}

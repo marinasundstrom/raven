@@ -1,0 +1,50 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+
+internal class AsyncUseDeclarationLowerer(services: UseLoweringServices) : BoundTreeRewriter {
+    internal func Rewrite(body: BoundBlockStatement) -> BoundBlockStatement {
+        return (VisitBlockStatement(body) as BoundBlockStatement) ?? throw InvalidOperationException("Expected an async block.")
+    }
+
+    override func DefaultVisit(boundNode: BoundNode) -> BoundNode => boundNode
+
+    // Each callable chooses its own synchronous or asynchronous disposal protocol.
+    override func VisitFunctionExpression(node: BoundFunctionExpression) -> BoundNode? => node
+
+    override func VisitFunctionStatement(node: BoundFunctionStatement) -> BoundNode? => node
+
+    override func VisitBlockStatement(node: BoundBlockStatement) -> BoundNode? {
+        let scope = RewriteScope(node.Statements, node.LocalsToDispose)
+        return BoundBlockStatement(scope.Statements, scope.LocalsToDispose, node.IntroduceILScope)
+    }
+
+    override func VisitBlockExpression(node: BoundBlockExpression) -> BoundNode? {
+        let scope = RewriteScope(node.Statements, node.LocalsToDispose)
+        return BoundBlockExpression(scope.Statements, node.UnitType, scope.LocalsToDispose, node.IntroduceILScope)
+    }
+
+    private func RewriteScope(statements: IEnumerable<BoundStatement>, locals: ImmutableArray<LocalSymbol>) -> UseScope {
+        let items = statements.ToImmutableArray()
+        var changes: ImmutableArray<BoundStatement>.Builder? = null
+        for index in 0..items.Length {
+            let original = items[index]
+            let rewritten = VisitStatement(original) ?? original
+            if !Object.ReferenceEquals(rewritten, original) {
+                let builder = changes ?? items.ToBuilder()
+                builder[index] = rewritten
+                changes = builder
+            }
+        }
+
+        let updated = if let builder: ImmutableArray<BoundStatement>.Builder = changes {
+            builder.MoveToImmutable()
+        } else {
+            items
+        }
+        return UseDeclarationLowering(services, UseDisposalMode.Await).Rewrite(updated, locals)
+    }
+}

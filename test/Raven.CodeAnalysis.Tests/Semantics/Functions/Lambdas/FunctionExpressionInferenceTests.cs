@@ -12,6 +12,37 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class FunctionExpressionInferenceTests : CompilationTestBase
 {
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void ConstructorProbePreservesNestedArgumentDiagnostics(bool withFunction, bool genericAlternative)
+    {
+        var parameter = withFunction ? ", handler: int -> int" : "";
+        var argument = withFunction ? ", func (i: int) => i" : "";
+        var alternative = genericAlternative ? "class Box<T>(val Value: string, handler: T -> T)" : "";
+        var (compilation, tree) = CreateCompilation($$"""
+            class Box(val Value: string{{parameter}})
+            {{alternative}}
+
+            class Probe {
+                func Take(input: string) -> string => input
+
+                func Run(input: string?) -> string {
+                    let box = Box(Take(input){{argument}})
+                    return box.Value
+                }
+            }
+            """);
+
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+        Assert.Contains(errors, d => d.Id is "RAV1503" or "RAV1509" &&
+            tree.GetText().ToString(d.Location.SourceSpan) == "input");
+        using var image = new MemoryStream();
+        Assert.False(compilation.Emit(image).Success);
+    }
+
     [Fact]
     public void Lambda_WithoutParameterTypes_UsesTargetDelegateSignature()
     {
@@ -63,7 +94,7 @@ class Calculator {
             .DescendantNodes()
             .OfType<MethodDeclarationSyntax>()
             .First(f => f.Identifier.Text == "Transform");
-        var transformSymbol = Assert.IsAssignableFrom<IMethodSymbol>(model.GetDeclaredSymbol(transformSyntax));
+        var transformSymbol = Assert.IsAssignableFrom<MethodSymbol>(model.GetDeclaredSymbol(transformSyntax));
         var projectorParameter = Assert.Single(transformSymbol.Parameters, p => p.Name == "projector");
         Assert.True(SymbolEqualityComparer.Default.Equals(projectorParameter.Type, boundLambda.DelegateType));
     }
@@ -152,7 +183,7 @@ class Program {
 
         var boundLambda = Assert.IsType<BoundFunctionExpression>(model.GetBoundNode(lambdaSyntax));
         var boundArgsParameter = boundLambda.Parameters.ElementAt(1);
-        var argsParameter = Assert.IsAssignableFrom<IParameterSymbol>(model.GetDeclaredSymbol(argsParameterSyntax));
+        var argsParameter = Assert.IsAssignableFrom<ParameterSymbol>(model.GetDeclaredSymbol(argsParameterSyntax));
         var propertyChangedArgsType = compilation.GetTypeByMetadataName("System.ComponentModel.PropertyChangedEventArgs");
 
         Assert.True(
@@ -207,10 +238,10 @@ class Program {
         var boundLambda = Assert.IsType<BoundFunctionExpression>(model.GetBoundNode(lambdaSyntax));
         boundLambda.Parameters.Count().ShouldBe(2);
 
-        var senderParameter = Assert.IsAssignableFrom<IParameterSymbol>(model.GetDeclaredSymbol(lambdaParameters[0]));
-        var argsParameter = Assert.IsAssignableFrom<IParameterSymbol>(model.GetDeclaredSymbol(lambdaParameters[1]));
+        var senderParameter = Assert.IsAssignableFrom<ParameterSymbol>(model.GetDeclaredSymbol(lambdaParameters[0]));
+        var argsParameter = Assert.IsAssignableFrom<ParameterSymbol>(model.GetDeclaredSymbol(lambdaParameters[1]));
         var objectType = compilation.GetSpecialType(SpecialType.System_Object);
-        var changedArgsType = Assert.IsAssignableFrom<INamedTypeSymbol>(
+        var changedArgsType = Assert.IsAssignableFrom<NamedTypeSymbol>(
             compilation.GetTypeByMetadataName("ChangedArgs"));
 
         senderParameter.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat).ShouldBe("object?");
@@ -251,6 +282,26 @@ class Container {
 
         var boundLambda = Assert.IsType<BoundFunctionExpression>(model.GetBoundNode(lambdaSyntax));
         Assert.NotNull(boundLambda.Unbound);
+    }
+
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData("Project(1, x => x + 1, 2, 3)")]
+    [InlineData("1 |> Project(x => x + 1, 2, 3)")]
+    public void LambdaCandidateWithExpandedArgumentsInfersInput(string expression)
+    {
+        var (compilation, tree) = CreateCompilation($$"""
+            import System.*
+            func Project<T>(source: T, selector: Func<T, int>, tail: int ...) -> int => selector(source)
+            func Project<T>(source: T, selector: Func<T, T, int>) -> int => selector(source, source)
+            let result = {{expression}}
+            """);
+        var diagnostics = compilation.GetDiagnostics();
+        Assert.True(diagnostics.IsEmpty, string.Join(Environment.NewLine, diagnostics));
+        var syntax = tree.GetRoot().DescendantNodes().OfType<SimpleFunctionExpressionSyntax>().Single();
+        var model = compilation.GetSemanticModel(tree);
+        var lambda = Assert.IsType<BoundFunctionExpression>(model.GetBoundNode(syntax));
+        Assert.Equal(SpecialType.System_Int32, Assert.Single(lambda.Parameters).Type.SpecialType);
     }
 
     [Fact]
@@ -315,7 +366,7 @@ class Container {
             .Single();
 
         var boundLambda = Assert.IsType<BoundFunctionExpression>(model.GetBoundNode(lambdaSyntax));
-        var lambdaSymbol = Assert.IsAssignableFrom<IMethodSymbol>(boundLambda.Symbol);
+        var lambdaSymbol = Assert.IsAssignableFrom<MethodSymbol>(boundLambda.Symbol);
 
         var intType = compilation.GetSpecialType(SpecialType.System_Int32);
         Assert.True(SymbolEqualityComparer.Default.Equals(intType, boundLambda.ReturnType));
@@ -401,7 +452,7 @@ class Container {
         var lambdaSyntax = tree.GetRoot().DescendantNodes().OfType<ParenthesizedFunctionExpressionSyntax>().Single();
         var boundLambda = Assert.IsType<BoundFunctionExpression>(model.GetBoundNode(lambdaSyntax));
 
-        var enumerableType = Assert.IsAssignableFrom<INamedTypeSymbol>(boundLambda.ReturnType);
+        var enumerableType = Assert.IsAssignableFrom<NamedTypeSymbol>(boundLambda.ReturnType);
         Assert.Equal(SpecialType.System_Collections_Generic_IEnumerable_T, enumerableType.OriginalDefinition.SpecialType);
         Assert.Equal(SpecialType.System_Int32, enumerableType.TypeArguments[0].SpecialType);
     }
@@ -433,7 +484,7 @@ class Container {
         var lambdaSyntax = tree.GetRoot().DescendantNodes().OfType<ParenthesizedFunctionExpressionSyntax>().Single();
         var boundLambda = Assert.IsType<BoundFunctionExpression>(model.GetBoundNode(lambdaSyntax));
 
-        var enumerableType = Assert.IsAssignableFrom<INamedTypeSymbol>(boundLambda.ReturnType);
+        var enumerableType = Assert.IsAssignableFrom<NamedTypeSymbol>(boundLambda.ReturnType);
         Assert.Equal("IAsyncEnumerable`1", enumerableType.OriginalDefinition.MetadataName);
         Assert.Equal(SpecialType.System_Int32, enumerableType.TypeArguments[0].SpecialType);
     }
@@ -544,7 +595,7 @@ class Container {
 
         var model = compilation.GetSemanticModel(tree);
         var declarator = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().Single();
-        var local = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(declarator));
+        var local = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(declarator));
         Assert.Equal("(int, int) -> int", local.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
     }
 
@@ -572,11 +623,42 @@ class Container {
         var model = compilation.GetSemanticModel(tree);
         var lambdaSyntax = tree.GetRoot().DescendantNodes().OfType<ParenthesizedFunctionExpressionSyntax>().Single();
         var boundLambda = Assert.IsType<BoundFunctionExpression>(model.GetBoundNode(lambdaSyntax));
-        var lambdaSymbol = Assert.IsAssignableFrom<IMethodSymbol>(boundLambda.Symbol);
+        var lambdaSymbol = Assert.IsAssignableFrom<MethodSymbol>(boundLambda.Symbol);
 
         Assert.True(lambdaSymbol.IsGenericMethod);
         Assert.Single(lambdaSymbol.TypeParameters);
         Assert.NotEmpty(lambdaSymbol.TypeParameters[0].ConstraintTypes);
+    }
+
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RecursiveNameRemainsInBodyScopeAfterBinding(bool replay)
+    {
+        const string lambda = "func Step(n: int) -> int => Step(n)";
+        var value = replay ? $"Keep({lambda})" : lambda;
+        var (compilation, tree) = CreateCompilation($$"""
+            class Container {
+                func Keep(callback: (int) -> int) -> (int) -> int => callback
+
+                func Run() -> int {
+                    let f: (int) -> int = {{value}}
+                    return f(0)
+                }
+            }
+            """);
+        Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+
+        var model = compilation.GetSemanticModel(tree);
+        var calls = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().ToArray();
+        var recursive = calls.Single(call => call.Expression is IdentifierNameSyntax { Identifier.ValueText: "Step" });
+        var outside = calls.Single(call => call.Expression is IdentifierNameSyntax { Identifier.ValueText: "f" });
+        var symbol = Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(recursive).Symbol);
+        Assert.Equal(MethodKind.LambdaMethod, symbol.MethodKind);
+        Assert.Empty(model.GetBinder(outside).LookupSymbols("Step"));
+        var lookup = Assert.Single(model.GetBinder(recursive).LookupSymbols("Step"));
+        Assert.True(SymbolEqualityComparer.Default.Equals(symbol, lookup));
     }
 
     [Fact]
@@ -600,7 +682,7 @@ class Container {
             .OfType<InvocationExpressionSyntax>()
             .First(inv => inv.Expression is IdentifierNameSyntax identifier && identifier.Identifier.ValueText == "Fib");
 
-        var symbol = Assert.IsAssignableFrom<IMethodSymbol>(model.GetSymbolInfo(fibInvocation).Symbol);
+        var symbol = Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(fibInvocation).Symbol);
         Assert.Equal(MethodKind.LambdaMethod, symbol.MethodKind);
     }
 
@@ -629,7 +711,7 @@ class Container {
         var lambdaSyntax = tree.GetRoot().DescendantNodes().OfType<ParenthesizedFunctionExpressionSyntax>().Single();
         var captures = model.GetCapturedVariables(lambdaSyntax);
 
-        Assert.DoesNotContain(captures, static symbol => symbol is ITypeSymbol { Name: "Container" });
+        Assert.DoesNotContain(captures, static symbol => symbol is TypeSymbol { Name: "Container" });
     }
 
     [Fact]
@@ -675,11 +757,62 @@ class Container {
         var declarators = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().ToArray();
         Assert.Equal(2, declarators.Length);
 
-        var actionLocal = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(declarators[0]));
-        var handlerLocal = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(declarators[1]));
+        var actionLocal = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(declarators[0]));
+        var handlerLocal = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(declarators[1]));
 
         Assert.Equal("int -> ()", actionLocal.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
         Assert.StartsWith("delegate MyHandler(", handlerLocal.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
+    }
+
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData("ref", RefKind.Ref)]
+    [InlineData("in", RefKind.In)]
+    [InlineData("out", RefKind.Out)]
+    public void ExplicitLambdaModifierPreservesPassingMode(string modifier, RefKind expected)
+    {
+        var body = modifier == "out" ? "{ x = 1 }" : "x";
+        var (compilation, tree) = CreateCompilation($$"""
+            class Container {
+                func Provide() -> unit {
+                    let f = ({{modifier}} x: int) => {{body}}
+                }
+            }
+            """);
+        var diagnostics = compilation.GetDiagnostics();
+        Assert.True(diagnostics.IsEmpty, string.Join(Environment.NewLine, diagnostics));
+        var syntax = tree.GetRoot().DescendantNodes().OfType<ParenthesizedFunctionExpressionSyntax>().Single();
+        var lambda = Assert.IsType<BoundFunctionExpression>(compilation.GetSemanticModel(tree).GetBoundNode(syntax));
+        var parameter = Assert.Single(lambda.Parameters);
+        Assert.Equal(expected, parameter.RefKind);
+        var callable = Assert.IsAssignableFrom<NamedTypeSymbol>(lambda.DelegateType);
+        Assert.Equal(expected, Assert.Single(callable.GetDelegateInvokeMethod()!.Parameters).RefKind);
+        Assert.Equal(SpecialType.System_Int32, parameter.Type.SpecialType);
+    }
+
+    [Fact]
+    [Trait("Target", "Shared")]
+    public void ExplicitLambdaModifierReplayRequiresMatchingDelegate()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            delegate ByValue(x: int) -> int
+            delegate ByReference(ref x: int) -> int
+            class Container {
+                func Provide() -> unit {
+                    let f = (ref x: int) => x
+                }
+            }
+            """);
+        Assert.Empty(compilation.GetDiagnostics());
+        var model = compilation.GetSemanticModel(tree);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<ParenthesizedFunctionExpressionSyntax>().Single();
+        var lambda = Assert.IsType<BoundFunctionExpression>(model.GetBoundNode(syntax));
+        var host = Assert.IsAssignableFrom<LambdaBodyServices>(model.GetBinder(syntax));
+        var unbound = Assert.IsType<BoundUnboundFunctionExpression>(lambda.Unbound);
+        Assert.Null(LambdaBodyReplay.Bind(host, unbound, compilation.GetTypeByMetadataName("ByValue")!));
+        var replay = LambdaBodyReplay.Bind(host, unbound, compilation.GetTypeByMetadataName("ByReference")!);
+        Assert.NotNull(replay);
+        Assert.Equal(RefKind.Ref, Assert.Single(replay.Parameters).RefKind);
     }
 
     [Fact]
@@ -712,22 +845,33 @@ class Container {
         Assert.Equal(1, parameters[1].ExplicitDefaultValue);
     }
 
-    [Fact]
-    public void Lambda_LeadingAttribute_BindsToSingleParameter()
+    [Theory]
+    [InlineData("ParameterOnly", true)]
+    [InlineData("Obsolete", false)]
+    public void Lambda_LeadingAttribute_BindsToSingleParameter(string attributeName, bool validTarget)
     {
-        const string code = """
+        var code = $$"""
 import System.*
+
+[AttributeUsage(AttributeTargets.Parameter)]
+class ParameterOnlyAttribute : Attribute { }
 
 class Container {
     func Provide() -> unit {
-        let f = [Obsolete](content: string) => content
+        let f = [{{attributeName}}](content: string) => content
     }
 }
 """;
 
         var (compilation, tree) = CreateCompilation(code);
         var diagnostics = compilation.GetDiagnostics();
-        Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        var errors = diagnostics.Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        if (!validTarget)
+        {
+            Assert.Equal("RAV0502", Assert.Single(errors).Id);
+            return;
+        }
+        Assert.Empty(errors);
 
         var model = compilation.GetSemanticModel(tree);
         var lambdaSyntax = tree.GetRoot()
@@ -739,7 +883,8 @@ class Container {
         Assert.Single(syntaxParameter.AttributeLists);
 
         var boundLambda = Assert.IsType<BoundFunctionExpression>(model.GetBoundNode(lambdaSyntax));
-        Assert.Single(boundLambda.Parameters);
+        var parameter = Assert.Single(boundLambda.Parameters);
+        Assert.Equal("ParameterOnlyAttribute", Assert.Single(parameter.GetAttributes()).AttributeClass!.Name);
     }
 
     [Fact]
@@ -794,18 +939,18 @@ class Container {
         Assert.Equal(SpecialType.System_String, tupleLambda.ReturnType.SpecialType);
 
         var collectionLambda = Assert.IsType<BoundFunctionExpression>(model.GetBoundNode(lambdas[1]));
-        var collectionReturn = Assert.IsAssignableFrom<INamedTypeSymbol>(collectionLambda.ReturnType);
-        Assert.Equal("ImmutableList", collectionReturn.Name);
+        var collectionReturn = Assert.IsAssignableFrom<NamedTypeSymbol>(collectionLambda.ReturnType);
+        Assert.Equal("List", collectionReturn.Name);
         Assert.Equal(SpecialType.System_Int32, Assert.Single(collectionReturn.TypeArguments).SpecialType);
 
         var locals = root.DescendantNodes()
             .OfType<VariableDeclaratorSyntax>()
             .ToDictionary(
                 static declarator => declarator.Identifier.ValueText,
-                declarator => Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(declarator)));
+                declarator => Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(declarator)));
 
         Assert.Equal("IEnumerable<string>", locals["words"].Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
-        Assert.Equal("IEnumerable<ImmutableList<int>>", locals["tails"].Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
+        Assert.Equal("IEnumerable<List<int>>", locals["tails"].Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
     }
 
     [Fact]
@@ -842,11 +987,11 @@ class Container {
             .OfType<VariableDeclaratorSyntax>()
             .Single(d => d.Identifier.Text == "result");
 
-        var resultLocal = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(resultDeclarator));
-        var resultType = Assert.IsAssignableFrom<INamedTypeSymbol>(resultLocal.Type);
+        var resultLocal = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(resultDeclarator));
+        var resultType = Assert.IsAssignableFrom<NamedTypeSymbol>(resultLocal.Type);
         var elementType = Assert.Single(resultType.TypeArguments);
 
-        var expectedOption = Assert.IsAssignableFrom<INamedTypeSymbol>(
+        var expectedOption = Assert.IsAssignableFrom<NamedTypeSymbol>(
             compilation.GetTypeByMetadataName("Optional`1"))
             .Construct(compilation.GetSpecialType(SpecialType.System_Int32));
 
@@ -889,11 +1034,11 @@ class Container {
             .OfType<VariableDeclaratorSyntax>()
             .Single(d => d.Identifier.Text == "result");
 
-        var resultLocal = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(resultDeclarator));
-        var resultType = Assert.IsAssignableFrom<INamedTypeSymbol>(resultLocal.Type);
+        var resultLocal = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(resultDeclarator));
+        var resultType = Assert.IsAssignableFrom<NamedTypeSymbol>(resultLocal.Type);
         var elementType = Assert.Single(resultType.TypeArguments);
 
-        var expectedResult = Assert.IsAssignableFrom<INamedTypeSymbol>(
+        var expectedResult = Assert.IsAssignableFrom<NamedTypeSymbol>(
             compilation.GetTypeByMetadataName("Result`2"))
             .Construct(
                 compilation.GetSpecialType(SpecialType.System_Int32),
@@ -938,11 +1083,11 @@ class Container {
             .OfType<VariableDeclaratorSyntax>()
             .Single(d => d.Identifier.Text == "result");
 
-        var resultLocal = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(resultDeclarator));
-        var resultType = Assert.IsAssignableFrom<INamedTypeSymbol>(resultLocal.Type);
+        var resultLocal = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(resultDeclarator));
+        var resultType = Assert.IsAssignableFrom<NamedTypeSymbol>(resultLocal.Type);
         var elementType = Assert.Single(resultType.TypeArguments);
 
-        var expectedResponse = Assert.IsAssignableFrom<INamedTypeSymbol>(
+        var expectedResponse = Assert.IsAssignableFrom<NamedTypeSymbol>(
             compilation.GetTypeByMetadataName("Response`2"))
             .Construct(
                 compilation.GetSpecialType(SpecialType.System_Int32),
@@ -982,8 +1127,8 @@ class Container {
             .OfType<VariableDeclaratorSyntax>()
             .Single(d => d.Identifier.Text == "result");
 
-        var resultLocal = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(resultDeclarator));
-        var resultType = Assert.IsAssignableFrom<INamedTypeSymbol>(resultLocal.Type);
+        var resultLocal = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(resultDeclarator));
+        var resultType = Assert.IsAssignableFrom<NamedTypeSymbol>(resultLocal.Type);
         var elementType = Assert.Single(resultType.TypeArguments);
 
         var expectedException = compilation.GetTypeByMetadataName("System.Exception");
@@ -1026,8 +1171,8 @@ class Container {
             .OfType<VariableDeclaratorSyntax>()
             .Single(d => d.Identifier.Text == "result");
 
-        var resultLocal = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(resultDeclarator));
-        var resultType = Assert.IsAssignableFrom<INamedTypeSymbol>(resultLocal.Type);
+        var resultLocal = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(resultDeclarator));
+        var resultType = Assert.IsAssignableFrom<NamedTypeSymbol>(resultLocal.Type);
         var elementType = Assert.Single(resultType.TypeArguments);
         Assert.Equal("String", elementType.Name);
     }
@@ -1083,14 +1228,14 @@ class Container {
             .OfType<ParenthesizedFunctionExpressionSyntax>()
             .Single();
 
-        var localSymbol = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(declarator));
+        var localSymbol = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(declarator));
         var intType = compilation.GetSpecialType(SpecialType.System_Int32);
         var funcDefinition = compilation.GetTypeByMetadataName("System.Func`2");
         Assert.NotNull(funcDefinition);
-        INamedTypeSymbol expectedDelegateDefinition = Assert.IsAssignableFrom<INamedTypeSymbol>(funcDefinition);
-        INamedTypeSymbol expectedDelegate = (INamedTypeSymbol)expectedDelegateDefinition.Construct(intType, intType);
+        NamedTypeSymbol expectedDelegateDefinition = Assert.IsAssignableFrom<NamedTypeSymbol>(funcDefinition);
+        NamedTypeSymbol expectedDelegate = (NamedTypeSymbol)expectedDelegateDefinition.Construct(intType, intType);
 
-        INamedTypeSymbol actualDelegate = Assert.IsAssignableFrom<INamedTypeSymbol>(localSymbol.Type);
+        NamedTypeSymbol actualDelegate = Assert.IsAssignableFrom<NamedTypeSymbol>(localSymbol.Type);
         var actualArgs = string.Join(", ", actualDelegate.TypeArguments.Select(arg => arg.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)));
         var expectedArgs = string.Join(", ", expectedDelegate.TypeArguments.Select(arg => arg.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)));
         var actualDisplay = actualDelegate.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
@@ -1100,11 +1245,11 @@ class Container {
         Assert.Equal(expectedArgs, actualArgs);
 
         var lambdaTypeInfo = model.GetTypeInfo(lambdaSyntax);
-        INamedTypeSymbol lambdaType = Assert.IsAssignableFrom<INamedTypeSymbol>(lambdaTypeInfo.Type);
+        NamedTypeSymbol lambdaType = Assert.IsAssignableFrom<NamedTypeSymbol>(lambdaTypeInfo.Type);
         Assert.Equal(expectedDisplay, lambdaType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
 
         var boundLambda = Assert.IsType<BoundFunctionExpression>(model.GetBoundNode(lambdaSyntax));
-        INamedTypeSymbol boundDelegate = Assert.IsAssignableFrom<INamedTypeSymbol>(boundLambda.DelegateType);
+        NamedTypeSymbol boundDelegate = Assert.IsAssignableFrom<NamedTypeSymbol>(boundLambda.DelegateType);
         Assert.Equal(expectedDisplay, boundDelegate.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
     }
 
@@ -1133,24 +1278,24 @@ let result = projector(1)
             .OfType<ParenthesizedFunctionExpressionSyntax>()
             .Single();
 
-        var localSymbol = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(declarator));
+        var localSymbol = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(declarator));
         var intType = compilation.GetSpecialType(SpecialType.System_Int32);
         var funcDefinition = compilation.GetTypeByMetadataName("System.Func`2");
         Assert.NotNull(funcDefinition);
-        INamedTypeSymbol expectedDelegateDefinition = Assert.IsAssignableFrom<INamedTypeSymbol>(funcDefinition);
-        INamedTypeSymbol expectedDelegate = (INamedTypeSymbol)expectedDelegateDefinition.Construct(intType, intType);
+        NamedTypeSymbol expectedDelegateDefinition = Assert.IsAssignableFrom<NamedTypeSymbol>(funcDefinition);
+        NamedTypeSymbol expectedDelegate = (NamedTypeSymbol)expectedDelegateDefinition.Construct(intType, intType);
 
-        INamedTypeSymbol actualDelegate = Assert.IsAssignableFrom<INamedTypeSymbol>(localSymbol.Type);
+        NamedTypeSymbol actualDelegate = Assert.IsAssignableFrom<NamedTypeSymbol>(localSymbol.Type);
         var actualDisplay = actualDelegate.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
         var expectedDisplay = expectedDelegate.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
         Assert.Equal(expectedDisplay, actualDisplay);
 
         var lambdaTypeInfo = model.GetTypeInfo(lambdaSyntax);
-        INamedTypeSymbol lambdaType = Assert.IsAssignableFrom<INamedTypeSymbol>(lambdaTypeInfo.Type);
+        NamedTypeSymbol lambdaType = Assert.IsAssignableFrom<NamedTypeSymbol>(lambdaTypeInfo.Type);
         Assert.Equal(expectedDisplay, lambdaType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
 
         var boundLambda = Assert.IsType<BoundFunctionExpression>(model.GetBoundNode(lambdaSyntax));
-        INamedTypeSymbol boundDelegate = Assert.IsAssignableFrom<INamedTypeSymbol>(boundLambda.DelegateType);
+        NamedTypeSymbol boundDelegate = Assert.IsAssignableFrom<NamedTypeSymbol>(boundLambda.DelegateType);
         Assert.Equal(expectedDisplay, boundDelegate.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
     }
 
@@ -1185,14 +1330,14 @@ class Container {
             .Single(i => i.Expression is IdentifierNameSyntax { Identifier.ValueText: "Overloaded" });
 
         var invocation = Assert.IsType<BoundInvocationExpression>(model.GetBoundNode(invocationSyntax));
-        var method = Assert.IsAssignableFrom<IMethodSymbol>(invocation.Method);
+        var method = Assert.IsAssignableFrom<MethodSymbol>(invocation.Method);
 
         Assert.Equal("Overloaded", method.Name);
 
-        var funcDefinition = Assert.IsAssignableFrom<INamedTypeSymbol>(
+        var funcDefinition = Assert.IsAssignableFrom<NamedTypeSymbol>(
             compilation.GetTypeByMetadataName("System.Func`2"));
         var intType = compilation.GetSpecialType(SpecialType.System_Int32);
-        var expectedDelegate = Assert.IsAssignableFrom<INamedTypeSymbol>(funcDefinition.Construct(intType, intType));
+        var expectedDelegate = Assert.IsAssignableFrom<NamedTypeSymbol>(funcDefinition.Construct(intType, intType));
 
         var projectorParameter = Assert.Single(method.Parameters, p => p.Name == "projector");
         Assert.Equal(
@@ -1234,7 +1379,7 @@ class Calculator {
 
         Assert.NotNull(boundInvocation.Receiver);
         var receiver = boundInvocation.Receiver!;
-        var delegateType = Assert.IsAssignableFrom<INamedTypeSymbol>(receiver.Type);
+        var delegateType = Assert.IsAssignableFrom<NamedTypeSymbol>(receiver.Type);
         Assert.Equal(TypeKind.Delegate, delegateType.TypeKind);
         Assert.Same(delegateType.GetDelegateInvokeMethod(), boundInvocation.Method);
     }
@@ -1288,11 +1433,11 @@ class Container {
 
         var (compilation, _) = CreateCompilation(code);
 
-        var definition = Assert.IsAssignableFrom<INamedTypeSymbol>(
+        var definition = Assert.IsAssignableFrom<NamedTypeSymbol>(
             compilation.GetTypeByMetadataName("System.Func`2"));
         Assert.Equal(TypeKind.Delegate, definition.TypeKind);
 
-        var constructed = Assert.IsAssignableFrom<INamedTypeSymbol>(definition.Construct(
+        var constructed = Assert.IsAssignableFrom<NamedTypeSymbol>(definition.Construct(
             compilation.GetSpecialType(SpecialType.System_Int32),
             compilation.GetSpecialType(SpecialType.System_Int32)));
         Assert.Equal(TypeKind.Delegate, constructed.TypeKind);
@@ -1354,7 +1499,7 @@ func ForEach<T>(source: IEnumerable<T>, callback: T -> ()) -> () { }
             .OfType<IdentifierNameSyntax>()
             .Single(n => n.Identifier.ValueText == "WriteLine");
         var symbolInfo = model.GetSymbolInfo(writeLineNode);
-        var selectedMethod = Assert.IsAssignableFrom<IMethodSymbol>(symbolInfo.Symbol);
+        var selectedMethod = Assert.IsAssignableFrom<MethodSymbol>(symbolInfo.Symbol);
         Assert.Equal("WriteLine", selectedMethod.Name);
         Assert.Equal(SpecialType.System_Int32, selectedMethod.Parameters[0].Type.SpecialType);
     }
@@ -1503,7 +1648,7 @@ let endpoint = GET("/{id:int}", func (id: int) => id.ToString())
                                   identifier.Identifier.ValueText == "GET");
 
         var boundCreation = Assert.IsType<BoundObjectCreationExpression>(model.GetBoundNode(objectCreation));
-        var constructedGet = Assert.IsAssignableFrom<INamedTypeSymbol>(boundCreation.Type);
+        var constructedGet = Assert.IsAssignableFrom<NamedTypeSymbol>(boundCreation.Type);
         Assert.Equal("GET", constructedGet.Name);
         Assert.Equal(SpecialType.System_Int32, Assert.Single(constructedGet.TypeArguments).SpecialType);
 
@@ -1585,7 +1730,7 @@ let endpoint = GET("/{id:int}", func (id: int) => id.ToString())
                                   identifier.Identifier.ValueText == "GET");
 
         var boundCreation = Assert.IsType<BoundObjectCreationExpression>(model.GetBoundNode(objectCreation));
-        var constructedGet = Assert.IsAssignableFrom<INamedTypeSymbol>(boundCreation.Type);
+        var constructedGet = Assert.IsAssignableFrom<NamedTypeSymbol>(boundCreation.Type);
         Assert.Equal(SpecialType.System_Int32, Assert.Single(constructedGet.TypeArguments).SpecialType);
     }
 
@@ -1622,6 +1767,8 @@ class Container {
         var parameter = Assert.Single(boundLambda.Parameters);
         Assert.Equal("Builder", parameter.Type.Name);
         Assert.Equal(SpecialType.System_Unit, boundLambda.ReturnType.SpecialType);
+        Assert.Equal(SpecialType.System_Unit, boundLambda.Body.Type?.SpecialType);
+        Assert.Equal(SpecialType.System_Int32, model.GetTypeInfo(lambda.ExpressionBody!.Expression).Type?.SpecialType);
     }
 
     [Fact]
@@ -1677,7 +1824,7 @@ class Program {
 
         var action = Assert.IsType<BoundFunctionExpression>(model.GetBoundNode(lambdas[1]));
         var actionParameter = Assert.Single(action.Parameters);
-        var actionParameterType = Assert.IsAssignableFrom<INamedTypeSymbol>(actionParameter.Type);
+        var actionParameterType = Assert.IsAssignableFrom<NamedTypeSymbol>(actionParameter.Type);
         Assert.Equal("PropertyBuilder", actionParameterType.Name);
         Assert.Equal("VehicleStatus", Assert.Single(actionParameterType.TypeArguments).Name);
         Assert.Equal(SpecialType.System_Unit, action.ReturnType.SpecialType);
@@ -1708,7 +1855,7 @@ func Main() {
             .Single(n => n.Expression is MemberAccessExpressionSyntax m && m.Name.Identifier.Text == "ToDictionary");
 
         var boundInvocation = Assert.IsType<BoundInvocationExpression>(model.GetBoundNode(invocation));
-        var returnType = Assert.IsAssignableFrom<INamedTypeSymbol>(boundInvocation.Type);
+        var returnType = Assert.IsAssignableFrom<NamedTypeSymbol>(boundInvocation.Type);
         Assert.Equal("Dictionary", returnType.Name);
         Assert.Equal(2, returnType.TypeArguments.Length);
         Assert.Equal(SpecialType.System_Int32, returnType.TypeArguments[0].SpecialType);
@@ -1751,6 +1898,50 @@ class Container {
             diagnostic => ReferenceEquals(
                 diagnostic.Descriptor,
                 CompilerDiagnostics.NoOverloadForMethod));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void NestedClosureCapturesFactoryParameterWithoutCapturingItInFactory(bool isStatic)
+    {
+        var modifier = isStatic ? "static " : "";
+        var (compilation, tree) = CreateCompilation($$"""
+            import System.*
+
+            class Probe {
+                static func Run() -> int {
+                    let make: Func<int, Func<int>> = {{modifier}}func(key: int) => func() => key
+                    return make(7)()
+                }
+            }
+            """);
+        var diagnostics = compilation.GetDiagnostics();
+        Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        var model = compilation.GetSemanticModel(tree);
+        var functions = tree.GetRoot().DescendantNodes().OfType<ParenthesizedFunctionExpressionSyntax>().ToArray();
+        Assert.Equal(2, functions.Length);
+        Assert.Empty(model.GetCapturedVariables(functions[0]));
+        Assert.Equal("key", Assert.Single(model.GetCapturedVariables(functions[1])).Name);
+    }
+
+    [Fact]
+    public void StaticFactoryCannotForwardAnEnclosingLocalThroughANestedClosure()
+    {
+        var (compilation, _) = CreateCompilation("""
+            import System.*
+
+            class Probe {
+                static func Run() -> int {
+                    let outside = 7
+                    let make: Func<int, Func<int>> = static func(key: int) => func() => key + outside
+                    return make(1)()
+                }
+            }
+            """);
+        var diagnostic = Assert.Single(compilation.GetDiagnostics().Where(d =>
+            ReferenceEquals(d.Descriptor, CompilerDiagnostics.StaticFunctionExpressionCannotCapture)));
+        Assert.Contains("outside", diagnostic.GetMessage());
     }
 
     [Fact]
@@ -1809,13 +2000,13 @@ async func Main() -> Task {
             .OfType<MemberAccessExpressionSyntax>()
             .Single(access => access.Name is IdentifierNameSyntax { Identifier.ValueText: "Result" });
 
-        var resultSymbol = Assert.IsAssignableFrom<IPropertySymbol>(model.GetSymbolInfo(memberAccess).Symbol);
+        var resultSymbol = Assert.IsAssignableFrom<PropertySymbol>(model.GetSymbolInfo(memberAccess).Symbol);
         Assert.Equal("Result", resultSymbol.Name);
         Assert.Equal(SpecialType.System_Int32, resultSymbol.Type.SpecialType);
 
         var receiverIdentifier = Assert.IsType<IdentifierNameSyntax>(memberAccess.Expression);
-        var receiverSymbol = Assert.IsAssignableFrom<IParameterSymbol>(model.GetSymbolInfo(receiverIdentifier).Symbol);
-        var receiverType = Assert.IsAssignableFrom<INamedTypeSymbol>(receiverSymbol.Type);
+        var receiverSymbol = Assert.IsAssignableFrom<ParameterSymbol>(model.GetSymbolInfo(receiverIdentifier).Symbol);
+        var receiverType = Assert.IsAssignableFrom<NamedTypeSymbol>(receiverSymbol.Type);
         Assert.Equal("Task", receiverType.Name);
         Assert.Single(receiverType.TypeArguments);
         Assert.Equal(SpecialType.System_Int32, receiverType.TypeArguments[0].SpecialType);
@@ -1846,13 +2037,13 @@ class C {
         var boundLambda = Assert.IsType<BoundFunctionExpression>(model.GetBoundNode(lambdaSyntax));
 
         var tupleParameter = Assert.Single(boundLambda.Parameters);
-        Assert.IsAssignableFrom<ITupleTypeSymbol>(tupleParameter.Type);
+        Assert.IsAssignableFrom<TupleTypeSymbol>(tupleParameter.Type);
 
         var localNames = lambdaSyntax
             .DescendantNodes()
             .OfType<IdentifierNameSyntax>()
             .Select(id => model.GetSymbolInfo(id).Symbol)
-            .OfType<ILocalSymbol>()
+            .OfType<LocalSymbol>()
             .Select(local => local.Name)
             .ToHashSet(StringComparer.Ordinal);
         Assert.Contains("a", localNames);
@@ -1884,18 +2075,18 @@ class C {
         var boundLambda = Assert.IsType<BoundFunctionExpression>(model.GetBoundNode(lambdaSyntax));
 
         var arrayParameter = Assert.Single(boundLambda.Parameters);
-        Assert.IsAssignableFrom<IArrayTypeSymbol>(arrayParameter.Type);
+        Assert.IsAssignableFrom<ArrayTypeSymbol>(arrayParameter.Type);
 
         var restSymbols = lambdaSyntax
             .DescendantNodes()
             .OfType<IdentifierNameSyntax>()
             .Where(id => id.Identifier.ValueText == "rest")
             .Select(id => model.GetSymbolInfo(id).Symbol)
-            .OfType<ILocalSymbol>()
+            .OfType<LocalSymbol>()
             .Where(local => local.Name == "rest")
             .ToArray();
         Assert.NotEmpty(restSymbols);
-        Assert.All(restSymbols, local => Assert.IsAssignableFrom<IArrayTypeSymbol>(local.Type));
+        Assert.All(restSymbols, local => Assert.IsAssignableFrom<ArrayTypeSymbol>(local.Type));
     }
 
     [Fact]
@@ -1926,13 +2117,13 @@ class C {
         var boundLambda = Assert.IsType<BoundFunctionExpression>(model.GetBoundNode(lambdaSyntax));
 
         var parameter = Assert.Single(boundLambda.Parameters);
-        Assert.IsAssignableFrom<INamedTypeSymbol>(parameter.Type);
+        Assert.IsAssignableFrom<NamedTypeSymbol>(parameter.Type);
 
         var localNames = lambdaSyntax
             .DescendantNodes()
             .OfType<IdentifierNameSyntax>()
             .Select(id => model.GetSymbolInfo(id).Symbol)
-            .OfType<ILocalSymbol>()
+            .OfType<LocalSymbol>()
             .Select(local => local.Name)
             .ToHashSet(StringComparer.Ordinal);
         Assert.Contains("left", localNames);
@@ -1942,6 +2133,16 @@ class C {
 
 public class FunctionExpressionInferenceDiagnosticsTests : DiagnosticTestBase
 {
+    [Fact]
+    public void Lambda_DefaultWithIncompatibleType_ReportsConversionDiagnostic()
+    {
+        const string code = """let f = (age: int = "wrong") => age""";
+        CreateVerifier(code, [
+            new DiagnosticResult(CompilerDiagnostics.ParameterDefaultValueCannotConvert.Id)
+                .WithAnySpan().WithArguments("age", "int")
+        ]).Verify();
+    }
+
     [Fact]
     public void Lambda_RequiredParameterAfterOptionalParameter_ReportsDiagnostic()
     {
@@ -2055,6 +2256,34 @@ func parse(input: string) -> int {
         Assert.Equal(literalSpan, diagnostic.Location.SourceSpan);
         Assert.Contains("string", diagnostic.GetMessage(), StringComparison.Ordinal);
         Assert.Contains("int", diagnostic.GetMessage(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void GenericFallbackLambda_LocalFunctionReturnDoesNotDisplaceOuterDiagnostic()
+    {
+        const string code = """
+            import System.*
+
+            func parse(input: string) -> int {
+                let value = int.Parse(input).UnwrapOrElse(() => {
+                    func nested() -> int {
+                        return 42
+                    }
+                    return "wrong"
+                })
+                return value
+            }
+            """;
+
+        var compilation = Compilation.Create(
+            "nested_lambda_return",
+            [SyntaxTree.ParseText(code)],
+            TestMetadataReferences.DefaultWithRavenCore,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var diagnostic = Assert.Single(compilation.GetDiagnostics(),
+            d => d.Descriptor == CompilerDiagnostics.CannotConvertFromTypeToType);
+        var span = diagnostic.Location.SourceSpan;
+        Assert.Equal("\"wrong\"", code.Substring(span.Start, span.Length));
     }
 
     [Fact]

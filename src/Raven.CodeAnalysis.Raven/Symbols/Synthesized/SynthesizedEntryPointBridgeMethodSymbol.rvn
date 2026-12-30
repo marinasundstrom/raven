@@ -1,0 +1,30 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.Collections.Immutable.*
+
+internal class SynthesizedEntryPointBridgeMethodSymbol : SourceMethodSymbol, MethodSymbol {
+    init(containingType: SourceNamedTypeSymbol,
+        locations: Location[],
+        declaringSyntaxReferences: SyntaxReference[],
+        returnType: TypeSymbol,
+        asyncImplementation: MethodSymbol)
+        : base(name: "<Main>_EntryPoint", returnType: returnType,
+            parameters: ImmutableArray<SourceParameterSymbol>.Empty, containingType, containingType, containingType.ContainingNamespace, locations, declaringSyntaxReferences,
+            isStatic: true, methodKind: MethodKind.Ordinary) {
+        AsyncImplementation = asyncImplementation
+        if !asyncImplementation.Parameters.IsDefaultOrEmpty {
+            let parameters = ImmutableArray.CreateBuilder<SourceParameterSymbol>(asyncImplementation.Parameters.Length)
+            for parameter in asyncImplementation.Parameters {
+                parameters.Add(SourceParameterSymbol(parameter.Name, parameter.Type, self,
+                    containingType, containingType.ContainingNamespace, locations, declaringSyntaxReferences, parameter.RefKind))
+            }
+            SetParameters(parameters)
+        }
+    }
+
+    override val IsStatic: bool => true
+
+    override val IsImplicitlyDeclared: bool => true
+
+    val AsyncImplementation: MethodSymbol { get; }
+}

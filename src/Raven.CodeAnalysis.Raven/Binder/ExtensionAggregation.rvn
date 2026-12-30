@@ -1,0 +1,81 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal interface ExtensionSearch : ExtensionLookupServices {
+    func LookupExtensionMethodsByName(name: string) -> IEnumerable<MethodSymbol>
+}
+
+// The cache has already validated the request. Collect this scope before opening its parent.
+internal readonly struct ExtensionAggregation(
+    services: ExtensionScopeLookupServices,
+    parent: ExtensionSearch?,
+    currentNamespace: NamespaceSymbol?,
+    scopes: IReadOnlyList<NamespaceOrTypeSymbol>,
+    types: IReadOnlyList<TypeSymbol>) {
+    internal func MethodsByName(name: string) -> ImmutableArray<MethodSymbol> {
+        var candidates = ExtensionCandidateBuilder<MethodSymbol>()
+        if let ns: NamespaceSymbol = currentNamespace {
+            candidates.AddRange(ExtensionScopeLookup.MethodsByName(services, ns, name))
+        } else {
+            candidates.AddImports(scopes, types, (services, name), NamedInScope)
+        }
+
+        if let outer: ExtensionSearch = parent {
+            candidates.AddRange(outer.LookupExtensionMethodsByName(name))
+        }
+        return candidates.ToImmutable()
+    }
+
+    private static func NamedInScope(query: (Services: ExtensionScopeLookupServices, Name: string),
+        scope: NamespaceOrTypeSymbol) -> IEnumerable<MethodSymbol> =>
+        ExtensionScopeLookup.MethodsByName(query.Services, scope, query.Name)
+
+    internal func Methods(name: string?, receiver: TypeSymbol, partialMatch: bool, isStatic: bool) -> ImmutableArray<MethodSymbol> {
+        var candidates = ExtensionCandidateBuilder<MethodSymbol>()
+        if let ns: NamespaceSymbol = currentNamespace {
+            candidates.AddRange(ExtensionScopeLookup.Methods(services, ns, name, receiver, partialMatch, isStatic))
+        } else {
+            candidates.AddImports(scopes, types, (services, name, receiver, partialMatch, isStatic), MethodsInScope)
+        }
+
+        if let outer: ExtensionSearch = parent {
+            candidates.AddRange(if isStatic {
+                outer.LookupExtensionStaticMethods(name, receiver, partialMatch)
+            } else {
+                outer.LookupExtensionMethods(name, receiver, partialMatch)
+            })
+        }
+        return candidates.ToImmutable()
+    }
+
+    private static func MethodsInScope(
+        query: (Services: ExtensionScopeLookupServices, Name: string?, Receiver: TypeSymbol, PartialMatch: bool, IsStatic: bool),
+        scope: NamespaceOrTypeSymbol) -> IEnumerable<MethodSymbol> =>
+        ExtensionScopeLookup.Methods(query.Services, scope, query.Name, query.Receiver, query.PartialMatch, query.IsStatic)
+
+    internal func Properties(name: string?, receiver: TypeSymbol, partialMatch: bool, isStatic: bool) -> ImmutableArray<PropertySymbol> {
+        var candidates = ExtensionCandidateBuilder<PropertySymbol>()
+        if let ns: NamespaceSymbol = currentNamespace {
+            candidates.AddRange(ExtensionScopeLookup.Properties(services, ns, name, receiver, partialMatch, isStatic))
+        } else {
+            candidates.AddImports(scopes, types, (services, name, receiver, partialMatch, isStatic), PropertiesInScope)
+        }
+
+        if let outer: ExtensionSearch = parent {
+            candidates.AddRange(if isStatic {
+                outer.LookupExtensionStaticProperties(name, receiver, partialMatch)
+            } else {
+                outer.LookupExtensionProperties(name, receiver, partialMatch)
+            })
+        }
+        return candidates.ToImmutable()
+    }
+
+    private static func PropertiesInScope(
+        query: (Services: ExtensionScopeLookupServices, Name: string?, Receiver: TypeSymbol, PartialMatch: bool, IsStatic: bool),
+        scope: NamespaceOrTypeSymbol) -> IEnumerable<PropertySymbol> =>
+        ExtensionScopeLookup.Properties(query.Services, scope, query.Name, query.Receiver, query.PartialMatch, query.IsStatic)
+}

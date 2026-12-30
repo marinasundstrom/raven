@@ -1,0 +1,30 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import System.Runtime.CompilerServices.*
+
+internal static class ReflectionGenericArgumentExtensions {
+    [Extension]
+    static func SliceGenericArgumentsPerLevel(innermost: Type, chain: IReadOnlyList<Type>) -> Type[][] {
+        let arities = chain.Select(func(type) => type.DeclaredArity()).ToArray()
+        let flat = if innermost.IsGenericType || innermost.ContainsGenericParameters {
+            innermost.GetGenericArguments()
+        } else {
+            Type.EmptyTypes
+        }
+        let result = Type[][](arities.Length)
+        var position = 0
+        for index in 0..arities.Length {
+            let count = arities[index]
+            if count == 0 {
+                result[index] = Array.Empty<Type>()
+                continue
+            }
+            result[index] = flat.Skip(position).Take(count).ToArray()
+            position += count
+        }
+        return result
+    }
+}

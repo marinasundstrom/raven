@@ -23,13 +23,13 @@ public static class MacroFacts
             parameter.Role is MacroParameterRole.Value or MacroParameterRole.SyntaxInput);
         var hasMethodExpand = MethodMacroFacts.TryGetExpandMethod(macro.GetType(), out var methodExpand);
         var hasTokenBody = macro is IMacroExecutor { HasTokenBody: true } ||
-            hasMethodExpand && MethodMacroFacts.GetParameters(methodExpand)
+            hasMethodExpand && MethodMacroFacts.GetParameters(methodExpand!)
                 .Any(static parameter =>
                     parameter.Source == MacroParameterSource.TokenBody ||
                     typeof(TokenTreeMacroContext).IsAssignableFrom(parameter.RuntimeType));
         var hasDeclarationInput = macro is IMacroExecutor executor && executor.Parameters.Any(static parameter =>
                 parameter.Source == MacroParameterSource.DeclarationInput) ||
-            hasMethodExpand && MethodMacroFacts.GetParameters(methodExpand).Any(static parameter =>
+            hasMethodExpand && MethodMacroFacts.GetParameters(methodExpand!).Any(static parameter =>
                 parameter.Source == MacroParameterSource.DeclarationInput);
         var carrierKinds = GetCarrierKinds(macro, hasTokenBody, hasDeclarationInput);
         var acceptsArguments = acceptsDeclaredArguments ||
@@ -287,29 +287,5 @@ public static class MacroFacts
         };
 
     internal static string GetParameterTypeDisplay(Type type)
-    {
-        if (MacroExpressionTypeFacts.TryGetConstraint(type, out var expressionType))
-            return $"ExpressionSyntax<{GetParameterTypeDisplay(expressionType)}>";
-
-        var nullableType = Nullable.GetUnderlyingType(type);
-        if (nullableType is not null)
-            return GetParameterTypeDisplay(nullableType) + "?";
-
-        return type == typeof(bool) ? "bool"
-            : type == typeof(byte) ? "byte"
-            : type == typeof(sbyte) ? "sbyte"
-            : type == typeof(short) ? "short"
-            : type == typeof(ushort) ? "ushort"
-            : type == typeof(int) ? "int"
-            : type == typeof(uint) ? "uint"
-            : type == typeof(long) ? "long"
-            : type == typeof(ulong) ? "ulong"
-            : type == typeof(float) ? "float"
-            : type == typeof(double) ? "double"
-            : type == typeof(decimal) ? "decimal"
-            : type == typeof(char) ? "char"
-            : type == typeof(string) ? "string"
-            : type == typeof(object) ? "object"
-            : type.Name;
-    }
+        => MacroParameterTypeDisplay.Format(type);
 }

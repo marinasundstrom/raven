@@ -1,0 +1,79 @@
+namespace Raven.CodeAnalysis.Documentation
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+
+/// Represents documentation independently of its authored or projected format.
+public class RavenDocumentation : IEquatable<RavenDocumentation> {
+    internal init(sourceFormat: DocumentationFormat, sourceText: string, sections: ImmutableArray<DocumentationSection>, associations: ImmutableArray<DocumentationAssociation>, inheritedFrom: string?) {
+        SourceFormat = sourceFormat
+        SourceText = sourceText
+        Sections = sections
+        Associations = associations
+        InheritedFrom = inheritedFrom
+    }
+
+    /// Gets the format from which the documentation was loaded.
+    val SourceFormat: DocumentationFormat { get; }
+
+    /// Gets the original authored or loaded content.
+    val SourceText: string { get; }
+
+    /// Gets the ordered narrative sections.
+    val Sections: ImmutableArray<DocumentationSection> { get; }
+
+    /// Gets documentation associated with named or referenced subjects.
+    val Associations: ImmutableArray<DocumentationAssociation> { get; }
+
+    /// Gets the optional symbol reference from which documentation is inherited.
+    val InheritedFrom: string? { get; }
+
+    func Equals(other: RavenDocumentation?) -> bool {
+        let value: RavenDocumentation = other else {
+            return false
+        }
+        return SourceFormat == value.SourceFormat && SourceText == value.SourceText &&
+            InheritedFrom == value.InheritedFrom && Sections.SequenceEqual(value.Sections) &&
+            Associations.SequenceEqual(value.Associations)
+    }
+
+    override func Equals(obj: object?) -> bool {
+        if let value: RavenDocumentation = obj {
+            return Equals(value)
+        }
+        return false
+    }
+
+    override func GetHashCode() -> int {
+        var hash = HashCode()
+        hash.Add(SourceFormat)
+        hash.Add(SourceText)
+        hash.Add(InheritedFrom)
+        for section in Sections {
+            hash.Add(section)
+        }
+        for association in Associations {
+            hash.Add(association)
+        }
+        return hash.ToHashCode()
+    }
+
+    static func ==(left: RavenDocumentation?, right: RavenDocumentation?) -> bool {
+        if Object.ReferenceEquals(left, right) {
+            return true
+        }
+        if let value: RavenDocumentation = left {
+            return value.Equals(right)
+        }
+        return false
+    }
+
+    static func !=(left: RavenDocumentation?, right: RavenDocumentation?) -> bool => !(left == right)
+
+    /// Gets the content for the first section of the specified kind, or null.
+    func GetSection(kind: DocumentationSectionKind) -> string? => Sections.FirstOrDefault(func(section) => section.Kind == kind)?.Content
+
+    /// Gets matching subject associations in source order.
+    func GetAssociations(kind: DocumentationAssociationKind) -> ImmutableArray<DocumentationAssociation> => Associations.Where(func(association) => association.Kind == kind).ToImmutableArray()
+}

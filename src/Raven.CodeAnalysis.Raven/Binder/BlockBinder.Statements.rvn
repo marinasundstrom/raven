@@ -1,0 +1,60 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder {
+    protected override func BindMacroStatement(syntax: FreestandingMacroExpressionSyntax) -> BoundStatement =>
+        FreestandingMacroBinding.Statement(self, syntax)
+
+    protected override val HasLockMethods: bool => Compilation.GetLockMethods() is not null
+
+    protected override func ResolveLocalFunction(function: FunctionStatementSyntax) -> MethodSymbol? =>
+        if let binder: FunctionBinder = RequiredSemanticModel.GetBinder(function, self) {
+            binder.GetMethodSymbol()
+        } else {
+            null
+        }
+
+    protected override func ResolveLocalType(statement: TypeDeclarationStatementSyntax) -> SourceNamedTypeSymbol =>
+        RequiredSemanticModel.EnsureLocalTypeDeclarationBound(statement.Declaration, self)
+
+    protected override func ReportUnreachableStatements(block: SyntaxNode) {
+        let model = RequiredSemanticModel
+        if !model.IsCollectingBindingDiagnosticsForCurrentFlow {
+            return
+        }
+
+        let flow: ControlFlowAnalysis? = match block {
+            BlockStatementSyntax statementBlock =>
+                model.AnalyzeControlFlowInternal(ControlFlowRegion(statementBlock), statementBlock, analyzeJumpPoints: false)
+            BlockSyntax expressionBlock when expressionBlock.Statements.Count > 0 =>
+                model.AnalyzeControlFlowInternal(expressionBlock, analyzeJumpPoints: false)
+            _ => null
+        }
+
+        if let analysis: ControlFlowAnalysis = flow {
+            if !analysis.Succeeded {
+                return
+            }
+            for statement in analysis.UnreachableStatements {
+                DiagnosticBagExtensions.ReportUnreachableCodeDetected(_diagnostics, statement.GetLocation())
+            }
+        }
+    }
+
+    protected override func BindForStatement(statement: ForStatementSyntax) -> BoundStatement {
+        let model = SemanticModel
+        let loopBinder: BlockBinder = if model is null || statement.SyntaxTree is null {
+            self
+        } else if let binder: BlockBinder = model!.GetBinder(statement, self) {
+            binder
+        } else {
+            self
+        }
+        use scope = EnterNestedBinderExecutionScope(loopBinder)
+        return BindForLoop(statement, loopBinder)
+    }
+
+    protected override val AttributeServices: AttributeValidationServices => Compilation
+}

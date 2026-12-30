@@ -1,0 +1,38 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+
+internal abstract partial class BlockDeclarationBinder {
+    internal func CompletionDeclarations(origin: BlockDeclarationBinder) -> IEnumerable<Symbol> {
+        let includeLabels = ReferenceEquals(_containingSymbol, origin._containingSymbol)
+        if _locals.Count == 0 && _localTypes.Count == 0 && _functions.Count == 0 &&
+            (!includeLabels || _labelsByName.Count == 0) {
+            return Array.Empty<Symbol>()
+        }
+
+        return EnumerateDeclarations(includeLabels)
+    }
+
+    private func EnumerateDeclarations(includeLabels: bool) -> IEnumerable<Symbol> {
+        for local in _locals.Values {
+            yield local.Symbol
+        }
+
+        for type in _localTypes.Values {
+            yield type.Symbol
+        }
+
+        for overloads in _functions.Values {
+            for function in overloads {
+                yield function
+            }
+        }
+
+        if includeLabels {
+            for label in _labelsByName.Values {
+                yield label.Symbol
+            }
+        }
+    }
+}

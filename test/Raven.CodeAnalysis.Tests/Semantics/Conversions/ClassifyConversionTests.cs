@@ -11,6 +11,91 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class ClassifyConversionTests : CompilationTestBase
 {
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNetDefaultConversionPolicyUsesCompilationOptions()
+    {
+        var compilation = Compilation.Create("DefaultPolicy", new CompilationOptions()
+            .WithAllowArrayCovariance(false).WithGraphemeChar(true));
+        CompilationConversionServices policy = compilation;
+        Assert.False(policy.AllowArrayCovariance);
+        Assert.True(policy.UseGraphemeChar);
+        Assert.False(policy.SupportsFunctionReturnTypeProjection);
+        Assert.Null(policy.ErasedValueCarrierMetadataName);
+    }
+
+    [Fact, Trait("Target", "NeoCLR")]
+    public void NeoClrConversionPolicyUsesRuntimeProjectionAndErasedCarrier()
+    {
+        var compilation = Compilation.Create("NativePolicy", new CompilationOptions()
+            .WithTargetPlatform(TargetPlatform.NeoCLR).WithAllowArrayCovariance(true).WithGraphemeChar(false));
+        CompilationConversionServices policy = compilation;
+        Assert.True(policy.AllowArrayCovariance);
+        Assert.False(policy.UseGraphemeChar);
+        Assert.True(policy.SupportsFunctionReturnTypeProjection);
+        Assert.Equal("System.Runtime.Value", policy.ErasedValueCarrierMetadataName);
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(SpecialType.System_Int64, false)]
+    [InlineData(SpecialType.System_Int64, true)]
+    [InlineData(SpecialType.System_Object, false)]
+    [InlineData(SpecialType.System_Object, true)]
+    public void NullableDestinationPreservesExplicitConversion(SpecialType sourceType, bool nullable)
+    {
+        var compilation = CreateCompilation();
+        TypeSymbol source = compilation.GetSpecialType(sourceType);
+        if (nullable)
+            source = source.GetNullableType();
+        var target = compilation.GetSpecialType(SpecialType.System_Int32).GetNullableType();
+        var conversion = compilation.ClassifyConversion(source, target);
+        Assert.True(conversion.IsExplicit);
+        Assert.True(conversion.IsLifted);
+        Assert.Equal(sourceType == SpecialType.System_Object, conversion.IsUnboxing);
+        Assert.Equal(sourceType == SpecialType.System_Int64, conversion.IsNumeric);
+        Assert.False(conversion.IsReference);
+    }
+
+    [Fact]
+    [Trait("Target", "Shared")]
+    public void ClassConstrainedParameter_DoesNotConvertToUnrelatedClass()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            open class Root {}
+            open class Other {}
+            class Probe { static func Keep<T>(value: T) -> T where T: Root => value }
+            """);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var method = Assert.IsAssignableFrom<MethodSymbol>(compilation.GetSemanticModel(tree).GetDeclaredSymbol(
+            tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single()));
+        var other = compilation.GetTypeByMetadataName("Other")!;
+        Assert.False(compilation.ClassifyConversion(method.Parameters[0].Type, other, includeUserDefined: false).IsImplicit);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [Trait("Target", "Shared")]
+    public void ClassConstrainedParameter_ConvertsToEffectiveBase(bool cast, bool chained)
+    {
+        var source = $$"""
+            open class Root {}
+            open class Node : Root {}
+            class Probe {
+                static func Up<{{(chained ? "T, U" : "T")}}>(value: T) -> Root
+                    where T: {{(chained ? "U" : "Node")}} {{(chained ? "where U: Node" : "")}} => {{(cast ? "(Root)value" : "value")}}
+            }
+            """;
+        var (compilation, tree) = CreateCompilation(source);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var declaration = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
+        var method = Assert.IsAssignableFrom<MethodSymbol>(compilation.GetSemanticModel(tree).GetDeclaredSymbol(declaration));
+        var conversion = compilation.ClassifyConversion(method.Parameters[0].Type, method.ReturnType, includeUserDefined: false);
+        Assert.True(conversion.IsImplicit);
+        Assert.True(conversion.IsReference);
+    }
+
     [Theory]
     [InlineData(SpecialType.System_Int32, SpecialType.System_IntPtr, true)]
     [InlineData(SpecialType.System_UInt32, SpecialType.System_IntPtr, false)]
@@ -34,35 +119,8 @@ public sealed class ClassifyConversionTests : CompilationTestBase
     public void FixedWidthNumericConversions_MatchCSharpRangeRules()
     {
         var compilation = CreateCompilation();
-        (SpecialType Type, int Bits, bool Signed)[] integers =
-        [
-            (SpecialType.System_SByte, 8, true), (SpecialType.System_Byte, 8, false),
-            (SpecialType.System_Int16, 16, true), (SpecialType.System_UInt16, 16, false),
-            (SpecialType.System_Int32, 32, true), (SpecialType.System_UInt32, 32, false),
-            (SpecialType.System_Int64, 64, true), (SpecialType.System_UInt64, 64, false),
-            (SpecialType.System_Char, 16, false)
-        ];
-        SpecialType[] realTypes = [SpecialType.System_Single, SpecialType.System_Double, SpecialType.System_Decimal];
-        var all = integers.Select(x => x.Type).Concat(realTypes).ToArray();
-        foreach (var from in all)
-            foreach (var to in all)
-            {
-                var expected = from == to;
-                var sourceInteger = integers.SingleOrDefault(x => x.Type == from);
-                var targetInteger = integers.SingleOrDefault(x => x.Type == to);
-                if (sourceInteger.Bits != 0)
-                {
-                    expected |= realTypes.Contains(to);
-                    if (targetInteger.Bits != 0 && to != SpecialType.System_Char)
-                        expected |= sourceInteger.Signed == targetInteger.Signed
-                            ? sourceInteger.Bits <= targetInteger.Bits
-                            : !sourceInteger.Signed && targetInteger.Signed && sourceInteger.Bits < targetInteger.Bits;
-                }
-                expected |= from == SpecialType.System_Single && to == SpecialType.System_Double;
-                var conversion = compilation.ClassifyConversion(compilation.GetSpecialType(from),
-                    compilation.GetSpecialType(to), includeUserDefined: false);
-                Assert.True((conversion.Exists && conversion.IsImplicit) == expected, $"{from} -> {to}");
-            }
+        NumericConversionTests.AssertFixedWidth((from, to) => compilation.ClassifyConversion(
+            compilation.GetSpecialType(from), compilation.GetSpecialType(to), includeUserDefined: false));
     }
 
     [Theory]
@@ -86,6 +144,35 @@ public sealed class ClassifyConversionTests : CompilationTestBase
         Assert.False(conversion.IsUserDefined);
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("System.Func`1", "", false)]
+    [InlineData("System.Func`1", "where T: Root", true)]
+    [InlineData("System.Action`1", "", false)]
+    [InlineData("System.Action`1", "where T: Root", true)]
+    [InlineData("array", "", false)]
+    [InlineData("array", "where T: Root", true)]
+    public void VarianceRequiresKnownReference(string shape, string constraint, bool expected)
+    {
+        var (compilation, tree) = CreateCompilation($$"""
+            open class Root {}
+            class Probe {
+                static func Keep<T>(value: T) -> T {{constraint}} => value
+            }
+            """);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var method = Assert.IsAssignableFrom<MethodSymbol>(compilation.GetSemanticModel(tree).GetDeclaredSymbol(
+            tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single()));
+        var parameter = method.Parameters[0].Type;
+        var obj = compilation.GetSpecialType(SpecialType.System_Object);
+        var from = shape == "System.Action`1" ? obj : parameter;
+        var to = shape == "System.Action`1" ? parameter : obj;
+        TypeSymbol Construct(TypeSymbol type) => shape == "array"
+            ? compilation.CreateArrayTypeSymbol(type)
+            : compilation.GetTypeByMetadataName(shape)!.Construct(type);
+
+        Assert.Equal(expected, compilation.ClassifyConversion(Construct(from), Construct(to)).IsImplicit);
+    }
+
     [Theory]
     [InlineData("System.Func`1", SpecialType.System_String, SpecialType.System_Object, true)]
     [InlineData("System.Func`1", SpecialType.System_Object, SpecialType.System_String, false)]
@@ -97,7 +184,7 @@ public sealed class ClassifyConversionTests : CompilationTestBase
         string metadataName, SpecialType sourceArgument, SpecialType targetArgument, bool expected)
     {
         var compilation = CreateCompilation();
-        var definition = Assert.IsAssignableFrom<INamedTypeSymbol>(compilation.GetTypeByMetadataName(metadataName));
+        var definition = Assert.IsAssignableFrom<NamedTypeSymbol>(compilation.GetTypeByMetadataName(metadataName));
         var source = definition.Construct(compilation.GetSpecialType(sourceArgument));
         var target = definition.Construct(compilation.GetSpecialType(targetArgument));
 
@@ -114,7 +201,7 @@ public sealed class ClassifyConversionTests : CompilationTestBase
     public void DelegateCovariance_AllowsNullableReturnWideningOnly(bool reverse, bool expected)
     {
         var compilation = CreateCompilation();
-        var definition = Assert.IsAssignableFrom<INamedTypeSymbol>(compilation.GetTypeByMetadataName("System.Func`1"));
+        var definition = Assert.IsAssignableFrom<NamedTypeSymbol>(compilation.GetTypeByMetadataName("System.Func`1"));
         var text = compilation.GetSpecialType(SpecialType.System_String);
         var nonNullable = definition.Construct(text);
         var nullable = definition.Construct(text.GetNullableType());
@@ -282,7 +369,7 @@ enum Status : byte {
 
         var model = compilation.GetSemanticModel(tree);
         var enumDeclaration = tree.GetRoot().DescendantNodes().OfType<EnumDeclarationSyntax>().Single();
-        var enumType = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetDeclaredSymbol(enumDeclaration));
+        var enumType = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(enumDeclaration));
         var integralType = compilation.GetSpecialType(integralSpecialType);
 
         var enumToIntegral = compilation.ClassifyConversion(enumType, integralType);
@@ -316,7 +403,7 @@ enum DestinationKind : long {
         var enumTypes = tree.GetRoot()
             .DescendantNodes()
             .OfType<EnumDeclarationSyntax>()
-            .Select(declaration => Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetDeclaredSymbol(declaration)))
+            .Select(declaration => Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(declaration)))
             .ToArray();
 
         var conversion = compilation.ClassifyConversion(enumTypes[0], enumTypes[1]);
@@ -338,8 +425,8 @@ enum DestinationKind : long {
         Assert.Empty(compilation.GetDiagnostics());
         var model = compilation.GetSemanticModel(tree);
         var classes = tree.GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>().ToArray();
-        var animal = (INamedTypeSymbol)model.GetDeclaredSymbol(classes[0])!;
-        var dog = (INamedTypeSymbol)model.GetDeclaredSymbol(classes[1])!;
+        var animal = (NamedTypeSymbol)model.GetDeclaredSymbol(classes[0])!;
+        var dog = (NamedTypeSymbol)model.GetDeclaredSymbol(classes[1])!;
 
         var conversion = compilation.ClassifyConversion(dog, animal);
 
@@ -366,7 +453,7 @@ class Foo : IDisposable {
         Assert.Empty(compilation.GetDiagnostics());
         var model = compilation.GetSemanticModel(tree);
         var classDeclaration = tree.GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>().Single();
-        var foo = (INamedTypeSymbol)model.GetDeclaredSymbol(classDeclaration)!;
+        var foo = (NamedTypeSymbol)model.GetDeclaredSymbol(classDeclaration)!;
         var disposable = compilation.GetTypeByMetadataName("System.IDisposable")!;
 
         var conversion = compilation.ClassifyConversion(foo, disposable);
@@ -392,11 +479,11 @@ class Foo : IDisposable {
         var compilation = CreateCompilation();
         var text = compilation.GetSpecialType(SpecialType.System_String);
         var root = compilation.GetSpecialType(SpecialType.System_Object);
-        ITypeSymbol from = contravariant ? root : text;
-        ITypeSymbol to = contravariant ? text : root;
+        TypeSymbol from = contravariant ? root : text;
+        TypeSymbol to = contravariant ? text : root;
         if (fromNullable) from = from.GetNullableType();
         if (toNullable) to = to.GetNullableType();
-        var definition = (INamedTypeSymbol)compilation.GetTypeByMetadataName(contravariant
+        var definition = (NamedTypeSymbol)compilation.GetTypeByMetadataName(contravariant
             ? "System.Collections.Generic.IComparer`1"
             : "System.Collections.Generic.IEnumerable`1")!;
         var conversion = compilation.ClassifyConversion(definition.Construct(from), definition.Construct(to));
@@ -411,10 +498,10 @@ class Foo : IDisposable {
         var stringType = compilation.GetSpecialType(SpecialType.System_String);
         var objectType = compilation.GetSpecialType(SpecialType.System_Object);
 
-        var listDefinition = (INamedTypeSymbol)compilation.GetTypeByMetadataName("System.Collections.Generic.List`1")!;
-        var listOfString = (INamedTypeSymbol)listDefinition.Construct(stringType);
-        var enumerableDefinition = (INamedTypeSymbol)compilation.GetTypeByMetadataName("System.Collections.Generic.IEnumerable`1")!;
-        var enumerableOfObject = (INamedTypeSymbol)enumerableDefinition.Construct(objectType);
+        var listDefinition = (NamedTypeSymbol)compilation.GetTypeByMetadataName("System.Collections.Generic.List`1")!;
+        var listOfString = (NamedTypeSymbol)listDefinition.Construct(stringType);
+        var enumerableDefinition = (NamedTypeSymbol)compilation.GetTypeByMetadataName("System.Collections.Generic.IEnumerable`1")!;
+        var enumerableOfObject = (NamedTypeSymbol)enumerableDefinition.Construct(objectType);
 
         var conversion = compilation.ClassifyConversion(listOfString, enumerableOfObject);
 
@@ -429,8 +516,8 @@ class Foo : IDisposable {
         var compilation = CreateCompilation();
         var intType = compilation.GetSpecialType(SpecialType.System_Int32);
         var arrayType = compilation.CreateArrayTypeSymbol(intType);
-        var enumerableDefinition = (INamedTypeSymbol)compilation.GetTypeByMetadataName("System.Collections.Generic.IEnumerable`1")!;
-        var enumerableOfInt = (INamedTypeSymbol)enumerableDefinition.Construct(intType);
+        var enumerableDefinition = (NamedTypeSymbol)compilation.GetTypeByMetadataName("System.Collections.Generic.IEnumerable`1")!;
+        var enumerableOfInt = (NamedTypeSymbol)enumerableDefinition.Construct(intType);
 
         var conversion = compilation.ClassifyConversion(arrayType, enumerableOfInt);
 
@@ -519,9 +606,9 @@ class Widget : Producer<string> {}
         var interfaceSyntax = tree.GetRoot().DescendantNodes().OfType<InterfaceDeclarationSyntax>().Single();
         var classSyntax = tree.GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>().Single();
 
-        var producerDefinition = (INamedTypeSymbol)model.GetDeclaredSymbol(interfaceSyntax)!;
-        var widget = (INamedTypeSymbol)model.GetDeclaredSymbol(classSyntax)!;
-        var producerOfObject = (INamedTypeSymbol)producerDefinition.Construct(compilation.GetSpecialType(SpecialType.System_Object));
+        var producerDefinition = (NamedTypeSymbol)model.GetDeclaredSymbol(interfaceSyntax)!;
+        var widget = (NamedTypeSymbol)model.GetDeclaredSymbol(classSyntax)!;
+        var producerOfObject = (NamedTypeSymbol)producerDefinition.Construct(compilation.GetSpecialType(SpecialType.System_Object));
 
         var conversion = compilation.ClassifyConversion(widget, producerOfObject);
 
@@ -548,9 +635,9 @@ class Comparer : IComparer<object>
         Assert.Empty(compilation.GetDiagnostics());
         var model = compilation.GetSemanticModel(tree);
         var comparerDeclaration = tree.GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>().Single();
-        var comparer = (INamedTypeSymbol)model.GetDeclaredSymbol(comparerDeclaration)!;
-        var comparerDefinition = (INamedTypeSymbol)compilation.GetTypeByMetadataName("System.Collections.Generic.IComparer`1")!;
-        var comparerOfString = (INamedTypeSymbol)comparerDefinition.Construct(compilation.GetSpecialType(SpecialType.System_String));
+        var comparer = (NamedTypeSymbol)model.GetDeclaredSymbol(comparerDeclaration)!;
+        var comparerDefinition = (NamedTypeSymbol)compilation.GetTypeByMetadataName("System.Collections.Generic.IComparer`1")!;
+        var comparerOfString = (NamedTypeSymbol)comparerDefinition.Construct(compilation.GetSpecialType(SpecialType.System_String));
 
         var conversion = compilation.ClassifyConversion(comparer, comparerOfString);
 

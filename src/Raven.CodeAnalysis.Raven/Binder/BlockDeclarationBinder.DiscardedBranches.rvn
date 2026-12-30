@@ -1,0 +1,63 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Syntax.*
+
+internal abstract partial class BlockDeclarationBinder {
+    protected abstract func GetBranchBinder(syntax: SyntaxNode) -> BlockDeclarationBinder
+
+    protected func BindDiscardedBranchExpression(syntax: ExpressionSyntax) -> BoundExpression {
+        let expression: BoundExpression = match syntax {
+            IfExpressionSyntax test => BindDiscardedConditional(test, test.Expression, test.ElseClause)
+            IfPatternExpressionSyntax test => BindDiscardedConditional(test, test.Expression, test.ElseClause)
+            BlockSyntax block => BindBlock(block, allowReturn: true, isExpressionContext: false)
+            _ => BindExpressionWithTargetType(syntax, null)
+        }
+
+        // Semantic queries need the original value, before the enclosing branch discards it.
+        CacheBoundNode(syntax, expression)
+        if expression.Type?.SpecialType is (SpecialType.System_Unit or SpecialType.System_Void) ||
+            BoundNodeFacts.IsAbruptExpression(expression) {
+            return expression
+        }
+
+        let unitType = BindingRuntime.GetSpecialType(SpecialType.System_Unit)
+        return BoundBlockExpression(
+            [ExpressionToStatement(expression), BoundExpressionStatement(BoundUnitExpression(unitType))], unitType)
+    }
+
+    private func BindDiscardedConditional(syntax: ExpressionSyntax, body: ExpressionSyntax,
+        alternative: ElseExpressionClauseSyntax?) -> BoundExpression {
+        let branch = BindDiscardedThen(syntax, body)
+        let elseBranch: BoundExpression? = if let clause: ElseExpressionClauseSyntax = alternative {
+            GetBranchBinder(clause).BindDiscardedBranchExpression(clause.Expression)
+        } else {
+            null
+        }
+        return BoundIfExpression(branch.Condition, branch.Body, elseBranch)
+    }
+
+    private func BindDiscardedThen(syntax: ExpressionSyntax, body: ExpressionSyntax) ->
+        (Condition: BoundExpression, Body: BoundExpression) {
+        // Pattern binding can introduce locals before the condition has finished binding.
+        let scope: BlockScope? = if syntax is (IfPatternExpressionSyntax or IfExpressionSyntax { Condition: IsPatternExpressionSyntax }) {
+            EnterBlockScope()
+        } else {
+            null
+        }
+        try {
+            let condition = if let test: IfExpressionSyntax = syntax {
+                BindBooleanCondition(BindExpression(test.Condition), test.Condition)
+            } else {
+                BindIfPatternCondition((IfPatternExpressionSyntax)syntax)
+            }
+            if let pattern: BoundIsPatternExpression = condition {
+                RegisterConditionLocals(pattern.Pattern)
+            }
+            return (condition, GetBranchBinder(syntax).BindDiscardedBranchExpression(body))
+        } finally {
+            if let active: BlockScope = scope {
+                ExitBlockScope(active)
+            }
+        }
+    }
+}

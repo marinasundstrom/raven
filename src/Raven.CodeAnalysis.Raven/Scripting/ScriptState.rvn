@@ -1,0 +1,43 @@
+namespace Raven.CodeAnalysis.Scripting
+
+import System.*
+import System.Threading.*
+import System.Threading.Tasks.*
+
+/// Represents the executed state of a Raven script submission chain.
+public class ScriptState : IDisposable {
+    private readonly field _session: ScriptExecutionSession
+
+    internal init(session: ScriptExecutionSession, script: Script, compilation: Compilation,
+        emittedReference: MetadataReference, hasReturnValue: bool, returnValue: object?) {
+        _session = session
+        Script = script
+        Compilation = compilation
+        EmittedReference = emittedReference
+        HasReturnValue = hasReturnValue
+        ReturnValue = returnValue
+    }
+
+    /// Gets the script that produced this state.
+    val Script: Script { get; }
+
+    /// Gets the compilation for this submission.
+    val Compilation: Compilation { get; }
+
+    /// Gets whether this submission ended with a value-producing expression.
+    val HasReturnValue: bool { get; }
+
+    /// Gets the value of the trailing expression, if any.
+    val ReturnValue: object? { get; }
+
+    internal val EmittedReference: MetadataReference { get; }
+
+    /// Compiles and executes another submission in this state.
+    func ContinueWithAsync(code: string, cancellationToken: CancellationToken = default) -> Task<ScriptState> {
+        ArgumentNullException.ThrowIfNull(code, nameof(code))
+        return _session.ExecuteAsync(Raven.CodeAnalysis.Scripting.Script(code, Script.Options), self, cancellationToken)
+    }
+
+    /// Releases the execution resources for the entire submission chain.
+    func Dispose() => _session.Dispose()
+}

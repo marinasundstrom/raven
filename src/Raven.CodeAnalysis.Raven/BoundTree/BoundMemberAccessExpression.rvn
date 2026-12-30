@@ -1,0 +1,45 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+
+internal partial class BoundMemberAccessExpression : BoundExpression {
+    init(receiver: BoundExpression?, member: Symbol, reason: BoundExpressionReason = BoundExpressionReason.None)
+        : base(GetMemberType(member), member, reason) {
+        Receiver = receiver
+        Member = member
+    }
+
+    val Receiver: BoundExpression? { get; }
+
+    val Member: Symbol { get; }
+
+    private static func GetMemberType(member: Symbol) -> TypeSymbol => match member {
+        FieldSymbol fieldSymbol => fieldSymbol.Type
+        PropertySymbol property => property.Type
+        MethodSymbol method => method.ReturnType
+        EventSymbol eventSymbol => eventSymbol.Type
+        _ => throw InvalidOperationException("Unsupported member type: ${member.GetType()}")
+    }
+}
+
+internal partial class BoundLocalAccess : BoundExpression {
+    init(local: LocalSymbol, reason: BoundExpressionReason = BoundExpressionReason.None) : base(local.Type, local, reason) {
+        Local = local
+    }
+
+    val Local: LocalSymbol { get; }
+}
+
+internal partial class BoundFieldAccess : BoundExpression {
+    init(receiver: BoundExpression?, @field: FieldSymbol, reason: BoundExpressionReason = BoundExpressionReason.None)
+        : base(@field.Type, @field, reason) {
+        Field = @field
+        Receiver = receiver
+    }
+
+    init(@field: FieldSymbol, reason: BoundExpressionReason = BoundExpressionReason.None) : self(null, @field, reason) { }
+
+    val Field: FieldSymbol { get; }
+
+    val Receiver: BoundExpression? { get; }
+}

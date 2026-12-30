@@ -11,7 +11,7 @@ namespace Raven.CodeAnalysis.NeoClr;
 // Validate explicit bootstrap and native primitive providers before emission.
 internal static class NeoClrBindingContract
 {
-    internal static bool MatchesCore(IAssemblySymbol assembly, AssemblyIdentity core)
+    internal static bool MatchesCore(AssemblySymbol assembly, AssemblyIdentity core)
     {
         if (assembly is SourceAssemblySymbol source && source.Compilation.Options.TargetPlatform == TargetPlatform.NeoCLR &&
             source.Compilation.Options.MetadataImportOptions?.UseSourceCore == true)
@@ -25,17 +25,17 @@ internal static class NeoClrBindingContract
 
     // A separately selected Object provider can own ValueType without being the
     // bootstrap special-type assembly. Retain nominal foundation validation.
-    internal static bool IsSelectedValueTypeFoundation(Compilation compilation, INamedTypeSymbol type)
+    internal static bool IsSelectedValueTypeFoundation(Compilation compilation, NamedTypeSymbol type)
     {
         var root = compilation.GetSpecialType(SpecialType.System_Object);
         return compilation.Options.TargetPlatform == TargetPlatform.NeoCLR &&
             compilation.Options.MetadataImportOptions?.ObjectAssemblyName is { } provider &&
-            type.ContainingAssembly is IImportedAssemblySymbol { ResolvedArtifact: not null } &&
+            type.ContainingAssembly is ImportedAssemblySymbol { ResolvedArtifact: not null } &&
             type.ContainingAssembly.Name == provider &&
             SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, root.ContainingAssembly) &&
             type.ToFullyQualifiedMetadataName() == "System.ValueType" &&
             type.TypeKind == TypeKind.Class && type.IsAbstract && type.Arity == 0 && type.ContainingType is null &&
-            !type.GetMembers().OfType<IFieldSymbol>().Any(field => !field.IsStatic) &&
+            !type.GetMembers().OfType<FieldSymbol>().Any(field => !field.IsStatic) &&
             SymbolEqualityComparer.Default.Equals(type.BaseType, root);
     }
 
@@ -55,11 +55,11 @@ internal static class NeoClrBindingContract
             {
                 var primitive = compilation.GetSpecialType(special);
                 if (primitive.SpecialType != special || primitive.ContainingAssembly?.Name != provider ||
-                    primitive.ContainingAssembly is not IImportedAssemblySymbol { ResolvedArtifact: not null })
+                    primitive.ContainingAssembly is not ImportedAssemblySymbol { ResolvedArtifact: not null })
                     return "native primitive does not match its selected provider";
             }
 
-        IAssemblySymbol? core = null;
+        AssemblySymbol? core = null;
         foreach (var special in new[] { SpecialType.System_Object, SpecialType.System_Int32,
                      SpecialType.System_Int64, SpecialType.System_Boolean, SpecialType.System_String,
                      SpecialType.System_Unit })
@@ -70,7 +70,7 @@ internal static class NeoClrBindingContract
                 var representation = compilation.ResolveRuntimeUnitType();
                 if (representation?.ContainingAssembly?.Name != unit.AssemblyName ||
                     !SymbolEqualityComparer.Default.Equals(representation.ContainingAssembly, compilation.Assembly) &&
-                    representation.ContainingAssembly is not IImportedAssemblySymbol { ResolvedArtifact: not null })
+                    representation.ContainingAssembly is not ImportedAssemblySymbol { ResolvedArtifact: not null })
                     return "native unit does not match its selected source or artifact owner";
                 continue;
             }
@@ -84,18 +84,18 @@ internal static class NeoClrBindingContract
                     return "source core primitive or unit must belong to the output core identity";
                 continue;
             }
-            if (special == SpecialType.System_Object && compilation.UsesSourceObjectRoot && compilation.IsSourceObjectRoot((INamedTypeSymbol)type)) continue;
+            if (special == SpecialType.System_Object && compilation.UsesSourceObjectRoot && compilation.IsSourceObjectRoot((NamedTypeSymbol)type)) continue;
             if (special == SpecialType.System_Object && compilation.Options.MetadataImportOptions?.ObjectAssemblyName is { } objectProvider)
             {
                 if (type.SpecialType != SpecialType.System_Object || type.ContainingAssembly?.Name != objectProvider ||
-                    type.ContainingAssembly is not IImportedAssemblySymbol { ResolvedArtifact: not null })
+                    type.ContainingAssembly is not ImportedAssemblySymbol { ResolvedArtifact: not null })
                     return "native Object does not match its selected artifact owner";
                 continue;
             }
             if (compilation.Options.MetadataImportOptions?.PrimitiveAssemblies.TryGetValue(special, out var provider) == true)
             {
                 if (type.SpecialType != special || type.ContainingAssembly?.Name != provider ||
-                    type.ContainingAssembly is not IImportedAssemblySymbol { ResolvedArtifact: not null })
+                    type.ContainingAssembly is not ImportedAssemblySymbol { ResolvedArtifact: not null })
                     return "native primitive does not match its selected provider";
                 continue;
             }

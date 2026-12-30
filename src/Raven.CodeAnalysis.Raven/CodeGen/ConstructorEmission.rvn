@@ -1,0 +1,189 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Linq.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class ConstructorEmission {
+    internal static func EmitInitializers(host: MethodBodyGenerator) {
+        let method = host.MethodSymbol
+        let beforeBase = FieldInitializationPlan.RunsBeforeBaseConstructor(method)
+        if !method.IsStatic && !beforeBase {
+            EmitInitializer(host)
+        }
+
+        let assignments = FieldInitializationPlan.Create(method, host.Compilation.GetSpecialType(SpecialType.System_Unit))
+        let block = BoundBlockStatement(assignments)
+        let lowered = Lowerer.LowerBlock(method, block)
+        StatementGenerator(host.RootGenerator, lowered).Emit()
+
+        if !method.IsStatic && beforeBase {
+            EmitInitializer(host)
+        }
+    }
+
+    internal static func EmitInitializer(host: MethodBodyGenerator) {
+        let method = host.MethodSymbol
+        if let source: SourceMethodSymbol = method {
+            if let initializer: BoundObjectCreationExpression = source.ConstructorInitializer {
+                ExpressionGenerator(host.RootGenerator, initializer).Emit()
+                return
+            }
+
+            if source.HasConstructorInitializerSyntax {
+                return
+            }
+        }
+
+        // Explicit self delegation must not be followed by a second write to the receiver.
+        EmitDefaultPrelude(host, SourceDefinition(method.ContainingType))
+    }
+
+    private static func SourceDefinition(type: NamedTypeSymbol?) -> SourceNamedTypeSymbol? => type match {
+        SourceNamedTypeSymbol source => source
+        ConstructedNamedTypeSymbol constructed => constructed.OriginalDefinition as SourceNamedTypeSymbol
+        _ => null
+    }
+
+    internal static func EmitSynthesizedPrelude(host: MethodBodyGenerator) {
+        let method = host.MethodSymbol
+        let owner = method.ContainingType
+        let source = SourceDefinition(owner)
+        if source is SourceUnionSymbol && method.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
+            owner!.TryGetUnion() is not null {
+            EmitDefaultPrelude(host, source, unionCarrier: true)
+        }
+
+        if source is { IsRecord: true } && SynthesizedMemberSignatures.HasRecordSelfSignature(method, owner!) {
+            EmitRecordCopyPrelude(host, source!)
+        } else if source is SourceUnionCaseTypeSymbol {
+            EmitDefaultPrelude(host, source)
+        }
+    }
+
+    private static func EmitRecordCopyPrelude(host: MethodBodyGenerator, recordType: SourceNamedTypeSymbol) {
+        if recordType.TypeKind != TypeKind.Struct && recordType.BaseType is NamedTypeSymbol parent &&
+            (parent.OriginalDefinition is SourceNamedTypeSymbol { IsRecord: true } ||
+             SynthesizedMemberSignatures.FindRecordClone(parent, host.Compilation.RuntimeRecordCloneMethodName) is not null) &&
+            SynthesizedMemberSignatures.FindAccessibleRecordCopyConstructor(parent, host.MethodSymbol) is MethodSymbol copy {
+            let constructor = host.MethodGenerator.TypeGenerator.CodeGen.RuntimeSymbolResolver.GetConstructorInfo(copy)
+            let il = host.ILGenerator
+            il.Emit(OpCodes.Ldarg_0)
+            il.Emit(OpCodes.Ldarg_1)
+            il.Emit(OpCodes.Call, constructor)
+            return
+        }
+
+        EmitDefaultPrelude(host, recordType)
+    }
+
+    private static func EmitDefaultPrelude(host: MethodBodyGenerator, source: SourceNamedTypeSymbol?, unionCarrier: bool = false) {
+        let il = host.ILGenerator
+        il.Emit(OpCodes.Ldarg_0)
+        if source is { TypeKind: TypeKind.Struct } {
+            let type: Type = host.MethodGenerator.TypeGenerator.TypeBuilder ?? host.ResolveClrType(host.MethodSymbol.ContainingType!)
+            il.Emit(OpCodes.Initobj, Generator.InstantiateType(type))
+            return
+        }
+
+        let constructor = if unionCarrier {
+            typeof(object).GetConstructor(Type.EmptyTypes) ?? throw InvalidOperationException("Missing System.Object constructor.")
+        } else {
+            GetBaseConstructor(host)
+        }
+        il.Emit(OpCodes.Call, constructor)
+    }
+
+    private static func GetBaseConstructor(host: MethodBodyGenerator) -> ConstructorInfo {
+        let parent = host.MethodSymbol.ContainingType!.BaseType!
+        for constructor in parent.Constructors {
+            if !constructor.IsStatic && constructor.Parameters.Length == 0 {
+                return host.MethodGenerator.TypeGenerator.CodeGen.RuntimeSymbolResolver.GetConstructorInfo(constructor)
+            }
+        }
+
+        throw NotSupportedException("Base type requires a parameterless constructor")
+    }
+
+    internal static func EmitDeclaredBlocks(host: MethodBodyGenerator, model: SemanticModel, syntax: SyntaxNode) {
+        let method = host.MethodSymbol
+        let owner: TypeDeclarationSyntax = GetOwner(method, syntax) else {
+            return
+        }
+
+        let members = owner.Members
+        for member in members {
+            let declaration: ParameterlessConstructorDeclarationSyntax = member else {
+                continue
+            }
+            if declaration.Modifiers.Any(func(m) => m.Kind == SyntaxKind.StaticKeyword) != method.IsStatic {
+                continue
+            }
+
+            if declaration.Body is { } body && model.GetBoundNode(body, BoundTreeView.Lowered) is BoundBlockStatement block {
+                host.EmitBoundBlock(block)
+            } else if declaration.ExpressionBody?.Expression is { } expression &&
+                model.GetBoundNode(expression, BoundTreeView.Lowered) is BoundExpression bound {
+                host.EmitSequencePoint(expression)
+                FunctionBodyEmission.EmitExpression(host, bound, includeReturn: false)
+            }
+        }
+
+        // Lifecycle blocks precede primary initializer blocks regardless of source order.
+        if !IsPrimaryConstructor(method) {
+            return
+        }
+
+        for member in members {
+            if member is InitializerBlockDeclarationSyntax declaration &&
+                model.GetBoundNode(declaration.Body, BoundTreeView.Lowered) is BoundBlockStatement block {
+                host.EmitBoundBlock(block)
+            }
+        }
+    }
+
+    private static func GetOwner(method: MethodSymbol, syntax: SyntaxNode) -> TypeDeclarationSyntax? {
+        if let type: TypeDeclarationSyntax = syntax {
+            return type
+        }
+        if let source: SourceMethodSymbol = method {
+            return source.GetDeclaringTypeSyntax()
+        }
+
+        var parent = syntax.Parent as TypeDeclarationSyntax
+        let references = method.DeclaringSyntaxReferences
+        for i in 1..references.Length {
+            let node = references[i].GetSyntax()
+            if let owner: TypeDeclarationSyntax = node {
+                return owner
+            }
+            if node is MemberDeclarationSyntax {
+                parent ??= node.Parent as TypeDeclarationSyntax
+            }
+        }
+
+        return parent
+    }
+
+    private static func IsPrimaryConstructor(method: MethodSymbol) -> bool {
+        if let source: SourceMethodSymbol = method {
+            return source.IsPrimaryConstructorSymbol
+        }
+
+        if method.MethodKind != MethodKind.Constructor || method.IsStatic {
+            return false
+        }
+
+        for reference in method.DeclaringSyntaxReferences {
+            if reference.GetSyntax() is TypeDeclarationSyntax { ParameterList: not null } {
+                return true
+            }
+        }
+
+        return false
+    }
+}

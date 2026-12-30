@@ -1,0 +1,98 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public class ConvertIfElseToMatchRefactoringProvider : CodeRefactoringProvider {
+    override func RegisterRefactorings(context: CodeRefactoringContext) {
+        if !RefactoringSelectionHelper.TryGetSelectedNode(context, out _, out _, out var node) {
+            return
+        }
+
+        var current: SyntaxNode? = node
+        while let ancestor: SyntaxNode = current {
+            if ancestor is IfStatementSyntax or IfPatternStatementSyntax {
+                break
+            }
+            current = ancestor.Parent
+        }
+        let statement: SyntaxNode = current else {
+            return
+        }
+        if !RefactoringSelectionHelper.IntersectsSelection(context, statement.Span) {
+            return
+        }
+
+        let sourceText = context.Document.GetTextAsync(context.CancellationToken).GetAwaiter().GetResult()
+        if let binding: IfPatternStatementSyntax = statement {
+            let alternative: ElseClauseSyntax = binding.ElseClause else {
+                return
+            }
+            let rawPattern = sourceText.GetSubText(binding.Pattern.Span)
+            let pattern = if binding.BindingKeyword.Kind == SyntaxKind.None {
+                rawPattern
+            } else {
+                "${binding.BindingKeyword.Text} ${rawPattern}"
+            }
+            RegisterChange(context, sourceText, statement.Span, sourceText.GetSubText(binding.Expression.Span),
+                pattern, binding.ThenStatement, alternative.Statement)
+        } else if let conditional: IfStatementSyntax = statement {
+            let alternative: ElseClauseSyntax = conditional.ElseClause else {
+                return
+            }
+            let test: IsPatternExpressionSyntax = conditional.Condition else {
+                return
+            }
+            RegisterChange(context, sourceText, statement.Span, sourceText.GetSubText(test.Expression.Span),
+                sourceText.GetSubText(test.Pattern.Span), conditional.ThenStatement, alternative.Statement)
+        }
+    }
+
+    private static func RegisterChange(context: CodeRefactoringContext, sourceText: SourceText, span: TextSpan,
+        expression: string, pattern: string, thenStatement: StatementSyntax, elseStatement: StatementSyntax) {
+        let indent = GetIndentation(sourceText, span.Start)
+        let thenText = IndentStatementText(sourceText.GetSubText(thenStatement.Span), indent)
+        let elseText = IndentStatementText(sourceText.GetSubText(elseStatement.Span), indent)
+        let firstLf = sourceText.ToString().IndexOf('\n')
+        let newLine = if firstLf > 0 && sourceText[firstLf - 1] == '\r' {
+            "\r\n"
+        } else {
+            "\n"
+        }
+        let replacement = "match ${expression} {${newLine}" +
+            "${indent}    ${pattern} => ${thenText}${newLine}" +
+            "${indent}    _ => ${elseText}${newLine}" +
+            "${indent}}${newLine}"
+        context.RegisterRefactoring(CodeAction.CreateTextChange(
+            "Convert if/else to match", context.Document.Id, TextChange(span, replacement)))
+    }
+
+    private static func GetIndentation(sourceText: SourceText, position: int) -> string {
+        var lineStart = position
+        while lineStart > 0 {
+            if sourceText[lineStart - 1] is '\n' or '\r' {
+                break
+            }
+            lineStart -= 1
+        }
+        var indentEnd = lineStart
+        while indentEnd < sourceText.Length {
+            if sourceText[indentEnd] is not (' ' or '\t') {
+                break
+            }
+            indentEnd += 1
+        }
+        return sourceText.GetSubText(lineStart, indentEnd - lineStart)
+    }
+
+    private static func IndentStatementText(statementText: string, indent: string) -> string {
+        let newLine = if statementText.Contains("\r\n", StringComparison.Ordinal) {
+            "\r\n"
+        } else {
+            "\n"
+        }
+        return statementText.Replace(newLine, newLine + indent, StringComparison.Ordinal)
+    }
+}

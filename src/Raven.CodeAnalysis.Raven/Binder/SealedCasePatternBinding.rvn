@@ -1,0 +1,61 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class SealedCasePatternBinding {
+    internal static func TryBind(services: PositionalPatternServices, diagnostics: DiagnosticBag,
+        name: string, qualifier: TypeSymbol?, input: TypeSymbol?, nameLocation: Location, argumentsLocation: Location,
+        designation: VariableDesignationSyntax?, arguments: ImmutableArray<PatternSyntax>,
+        nominal: NominalDeconstructionPatternSyntax?) -> BoundPattern? {
+        let lookup: TypeSymbol = (qualifier ?? input)?.GetNonNullableType() else {
+            return null
+        }
+
+        var root: NamedTypeSymbol? = null
+        var definition: NamedTypeSymbol? = null
+        if !SealedHierarchyFacts.TryGetCaseDefinition(lookup, name, out root, out definition) &&
+            (qualifier is null || !SealedHierarchyFacts.TryGetCaseDefinition(input, name, out root, out definition)) {
+            return null
+        }
+
+        let sealedRoot: NamedTypeSymbol = root else {
+            return null
+        }
+        let caseType: NamedTypeSymbol = definition else {
+            // A nominal head may still name an ordinary type.
+            if nominal is not null {
+                return null
+            }
+
+            DiagnosticBagExtensions.ReportCasePatternCaseNotFound(diagnostics,
+                sealedRoot.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), name, nameLocation)
+            return BoundDiscardPattern(services.ErrorType, BoundExpressionReason.NotFound)
+        }
+
+        let hierarchy = (input as NamedTypeSymbol) ?? (lookup as NamedTypeSymbol) ?? sealedRoot
+        let projected = SealedHierarchyFacts.ProjectCaseTypeToHierarchyArguments(caseType, hierarchy)
+        let target = services.AccessibleType(projected, nameLocation)
+        let effectiveInput = input ?? lookup
+        let count = nominal?.ArgumentList.Arguments.Count ?? arguments.Length
+        var reason = BoundExpressionReason.None
+        if count > 0 {
+            if let method: MethodSymbol = services.FindMethod(target, count) {
+                if let syntax: NominalDeconstructionPatternSyntax = nominal {
+                    return DeconstructPatternBinding.Bind(services, diagnostics, syntax.ArgumentList.Arguments,
+                        method, effectiveInput, target, designation, null)
+                }
+
+                return PositionalPatternBinding.BindArguments(services, arguments, method, effectiveInput, target, designation)
+            }
+
+            DiagnosticBagExtensions.ReportNominalDeconstructionPatternRequiresDeconstructableType(diagnostics,
+                target.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), argumentsLocation)
+            reason = BoundExpressionReason.NotFound
+        }
+
+        let designator = services.BindDesignation(designation, target)
+        return BoundPropertyPattern(effectiveInput, target, target, designator, ImmutableArray<BoundPropertySubpattern>.Empty, reason)
+    }
+}

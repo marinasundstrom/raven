@@ -1,0 +1,41 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open class NamespaceBinder : Binder {
+    private readonly field _extensions: Lazy<ScopedExtensionSearch>
+
+    private readonly field _declaredTypes: List<SourceNamedTypeSymbol> = List<SourceNamedTypeSymbol>()
+
+    init(parent: Binder, ns: NamespaceSymbol) : base(parent) {
+        NamespaceSymbol = ns
+        _extensions = Lazy<ScopedExtensionSearch>(func() =>
+            ScopedExtensionSearch(self, ExtensionAggregation(self, ParentBinder, NamespaceSymbol, [], [])))
+    }
+
+    override val DeclaredNamespace: NamespaceSymbol? => NamespaceSymbol
+
+    override func LookupSymbol(name: string) -> Symbol? => LookupSymbols(name).FirstOrDefault()
+
+    override func LookupSymbols(name: string) -> IEnumerable<Symbol> => NamespaceScopeLookup.LookupSymbols(self, name)
+
+    override func LookupType(name: string) -> TypeSymbol? => NamespaceScopeLookup.LookupType(self, name)
+
+    override func LookupNamespace(name: string) -> NamespaceSymbol? => NamespaceScopeLookup.LookupNamespace(self, name)
+
+    override func BindDeclaredSymbol(node: SyntaxNode) -> Symbol? =>
+        if node is BaseNamespaceDeclarationSyntax then NamespaceSymbol else base.BindDeclaredSymbol(node)
+
+    func DeclareType(type: SourceNamedTypeSymbol) => _declaredTypes.Add(type)
+
+    val DeclaredTypes: IEnumerable<SourceNamedTypeSymbol> => _declaredTypes
+
+    val NamespaceSymbol: NamespaceSymbol { get; }
+
+    protected override func GetExtensionSource(cachedOnly: bool) -> ExtensionSearch? =>
+        ScopedExtensionSearch.Resolve(_extensions, cachedOnly)
+}

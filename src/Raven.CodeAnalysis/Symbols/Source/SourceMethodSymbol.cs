@@ -2,22 +2,24 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Threading;
 
 using Raven.CodeAnalysis;
 using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Symbols;
 
-internal partial class SourceMethodSymbol : SourceSymbol, IMethodSymbol
+internal partial class SourceMethodSymbol : SourceSymbol, MethodSymbol, MethodOverrideInfo, SourceMethodDeclarationIdentity
 {
-    internal override bool IsTerminalRuntimeCall => RuntimeFailureContract.IsTerminal(this, GetDeclaringCompilation()?.Options);
+    internal override bool IsTerminalRuntimeCall => GetDeclaringServices() is SourceMethodDeclarationServices services && services.IsTerminalRuntimeCall(this);
 
     private ImmutableArray<SourceParameterSymbol> _parameters = ImmutableArray<SourceParameterSymbol>.Empty;
-    private ITypeSymbol _returnType;
+    private TypeSymbol _returnType;
     private bool _isStatic;
-    private ImmutableArray<ITypeParameterSymbol> _typeParameters = ImmutableArray<ITypeParameterSymbol>.Empty;
-    private ImmutableArray<ITypeSymbol> _typeArguments = ImmutableArray<ITypeSymbol>.Empty;
-    private ImmutableArray<ISymbol> _capturedVariables = ImmutableArray<ISymbol>.Empty;
+    private ImmutableArray<TypeParameterSymbol> _typeParameters = ImmutableArray<TypeParameterSymbol>.Empty;
+    private ImmutableArray<TypeSymbol> _typeArguments = ImmutableArray<TypeSymbol>.Empty;
+    private sealed record LocalFunctionCaptures(ImmutableArray<Symbol> Direct, ImmutableArray<SourceMethodSymbol> Callees);
+    private LocalFunctionCaptures? _localFunctionCaptures;
     private bool _isOverride;
     private bool _isVirtual;
     private bool _isSealed;
@@ -30,7 +32,7 @@ internal partial class SourceMethodSymbol : SourceSymbol, IMethodSymbol
     private bool _lazyDeclaringTypeSyntaxComputed;
     private ImmutableArray<AttributeData> _lazyAugmentedAttributes;
     private IteratorMethodKind _iteratorKind;
-    private ITypeSymbol? _iteratorElementType;
+    private TypeSymbol? _iteratorElementType;
     private bool _isIterator;
     private SynthesizedIteratorTypeSymbol? _iteratorStateMachine;
     private bool _containsAwait;
@@ -39,6 +41,7 @@ internal partial class SourceMethodSymbol : SourceSymbol, IMethodSymbol
     private bool _requiresAsyncReturnTypeInference;
     private bool _asyncReturnTypeInferenceComplete;
     private bool _setsRequiredMembers;
+    private bool _isRecordCopyConstructor;
     private SourceNamedTypeSymbol? _closureFrameType;
     private bool? _lazyIsUnsafe;
     private bool _isPartialDefinition;
@@ -47,16 +50,16 @@ internal partial class SourceMethodSymbol : SourceSymbol, IMethodSymbol
     private int _signatureVersion;
 
     private bool IsAutoPropertyAccessor
-        => MethodKind is MethodKind.PropertyGet or MethodKind.PropertySet
+        => MethodKind is MethodKind.PropertyGet or MethodKind.PropertySet or MethodKind.InitOnly
            && ContainingSymbol is SourcePropertySymbol { IsAutoProperty: true };
 
     public SourceMethodSymbol(
         string name,
-        ITypeSymbol returnType,
+        TypeSymbol returnType,
         ImmutableArray<SourceParameterSymbol> parameters,
-        ISymbol containingSymbol,
-        INamedTypeSymbol? containingType,
-        INamespaceSymbol? containingNamespace,
+        Symbol containingSymbol,
+        NamedTypeSymbol? containingType,
+        NamespaceSymbol? containingNamespace,
         Location[] locations,
         SyntaxReference[] declaringSyntaxReferences,
         bool isStatic = true,
@@ -92,12 +95,12 @@ internal partial class SourceMethodSymbol : SourceSymbol, IMethodSymbol
     /// </summary>
     public override string MetadataName => Name;
 
-    public ITypeSymbol? DeclaredFunctionType { get; private set; }
-    internal void SetDeclaredFunctionType(ITypeSymbol type) => DeclaredFunctionType = type;
+    public TypeSymbol? DeclaredFunctionType { get; private set; }
+    internal void SetDeclaredFunctionType(TypeSymbol type) => DeclaredFunctionType = type;
 
-    public ITypeSymbol ReturnType => _returnType;
+    public TypeSymbol ReturnType => _returnType;
 
-    public ImmutableArray<IParameterSymbol> Parameters => _parameters.Cast<IParameterSymbol>().ToImmutableArray();
+    public ImmutableArray<ParameterSymbol> Parameters => ImmutableArray<ParameterSymbol>.CastUp<SourceParameterSymbol>(_parameters);
 
     public ImmutableArray<AttributeData> GetReturnTypeAttributes()
     {
@@ -113,7 +116,7 @@ internal partial class SourceMethodSymbol : SourceSymbol, IMethodSymbol
 
     public MethodKind MethodKind { get; }
 
-    public IMethodSymbol? OriginalDefinition => this;
+    public MethodSymbol? OriginalDefinition => this;
 
     public bool IsAbstract => _isAbstract;
 
@@ -142,34 +145,129 @@ internal partial class SourceMethodSymbol : SourceSymbol, IMethodSymbol
 
     public bool IsOverride => _isOverride;
 
-    public bool IsReadOnly { get; }
+    public bool IsReadOnly
+    {
+        get
+        {
+            if (IsStatic || ContainingType?.IsValueType != true ||
+                MethodKind is MethodKind.Constructor or MethodKind.StaticConstructor or MethodKind.InitOnly)
+                return false;
+            if (ContainingType.IsReadOnly)
+                return true;
+            if (MethodKind == MethodKind.PropertyGet && IsAutoPropertyAccessor)
+                return true;
+            if (!IsSynthesizedValueMember)
+                return false;
+            return Name switch
+            {
+                "Equals" or "GetHashCode" => true,
+                "Deconstruct" => ContainingType.GetMembers().OfType<PropertySymbol>()
+                    .Where(property => Parameters.Any(parameter => parameter.Name == property.Name))
+                    .All(property => property.GetMethod?.IsReadOnly == true),
+                "ToString" when ContainingType is SourceNamedTypeSymbol { IsRecord: true } =>
+                    ContainingType.GetMembers("PrintMembers").OfType<MethodSymbol>().FirstOrDefault()?.IsReadOnly == true,
+                "PrintMembers" => ContainingType.GetMembers().OfType<PropertySymbol>()
+                    .Where(property => !property.IsStatic && property.DeclaredAccessibility == Accessibility.Public &&
+                        property.Parameters.IsEmpty && property.GetMethod?.DeclaredAccessibility == Accessibility.Public)
+                    .All(property => property.GetMethod!.IsReadOnly),
+                "ToString" when ContainingType is SourceNamedTypeSymbol and UnionCaseTypeSymbol => true,
+                _ => false
+            };
+        }
+    }
+
+    private bool IsSynthesizedValueMember => ContainingType switch
+    {
+        SourceNamedTypeSymbol and UnionCaseTypeSymbol => true,
+        SourceNamedTypeSymbol and UnionSymbol => DeclaringSyntaxReferences.All(reference =>
+            reference.GetSyntax() is UnionDeclarationSyntax or CaseDeclarationSyntax),
+        SourceNamedTypeSymbol { IsRecord: true } => DeclaringSyntaxReferences.IsDefaultOrEmpty,
+        _ => false
+    };
 
     public bool IsFinal => _isSealed;
 
     public bool IsVirtual => _isVirtual;
 
-    public ISymbol? AssociatedSymbol => ContainingSymbol?.Kind is SymbolKind.Property or SymbolKind.Event ? ContainingSymbol : null;
+    public Symbol? AssociatedSymbol => ContainingSymbol?.Kind is SymbolKind.Property or SymbolKind.Event ? ContainingSymbol : null;
 
-    public IMethodSymbol? OverriddenMethod { get; private set; }
+    public MethodSymbol? OverriddenMethod { get; private set; }
 
-    public ImmutableArray<IMethodSymbol> ExplicitInterfaceImplementations { get; private set; } = ImmutableArray<IMethodSymbol>.Empty;
+    public ImmutableArray<MethodSymbol> ExplicitInterfaceImplementations { get; private set; } = ImmutableArray<MethodSymbol>.Empty;
 
-    public ImmutableArray<ITypeParameterSymbol> TypeParameters => _typeParameters;
+    public ImmutableArray<TypeParameterSymbol> TypeParameters => _typeParameters;
 
-    public ImmutableArray<ITypeSymbol> TypeArguments => _typeArguments;
+    public ImmutableArray<TypeSymbol> TypeArguments => _typeArguments;
 
-    public ImmutableArray<ISymbol> CapturedVariables => _capturedVariables;
+    public ImmutableArray<Symbol> CapturedVariables
+    {
+        get
+        {
+            var capturesForMethod = Volatile.Read(ref _localFunctionCaptures);
+            if (capturesForMethod is null)
+                return [];
+            return ExpandCaptures(this, capturesForMethod.Direct, capturesForMethod.Callees);
+        }
+    }
+
+    internal static ImmutableArray<Symbol> ExpandCaptures(MethodSymbol caller, ImmutableArray<Symbol> direct,
+        ImmutableArray<SourceMethodSymbol> callees)
+    {
+        if (callees.IsDefaultOrEmpty)
+            return direct;
+
+        // A call or method reference to a capturing sibling needs the same frame.
+        // Read the dependency graph lazily so forward and recursive calls see bound callees.
+        var captures = new HashSet<Symbol>(direct, SymbolEqualityComparer.Default);
+        var visited = new HashSet<SourceMethodSymbol>(ReferenceEqualityComparer.Instance);
+        if (caller is SourceMethodSymbol localFunction)
+            visited.Add(localFunction);
+        var pending = new Stack<SourceMethodSymbol>(callees);
+        while (pending.TryPop(out var function))
+        {
+            if (!visited.Add(function) || Volatile.Read(ref function._localFunctionCaptures) is not { } info)
+                continue;
+            foreach (var symbol in info.Direct)
+            {
+                if (CanForwardCapture(caller, symbol))
+                    captures.Add(symbol);
+            }
+            foreach (var callee in info.Callees)
+                pending.Push(callee);
+        }
+        return [.. captures];
+    }
+
+    private static bool CanForwardCapture(MethodSymbol caller, Symbol symbol)
+    {
+        if (symbol is not (LocalSymbol or ParameterSymbol))
+            return true;
+        if (LocalFunctionCaptureAnalysis.IsDeclaredWithin(symbol, caller))
+            return false;
+
+        // Local function symbols belong to their emitted type. Use the declaration
+        // range to distinguish the caller's outer scopes from a callee's own locals.
+        if (symbol.ContainingSymbol is MethodSymbol owner &&
+            owner.DeclaringSyntaxReferences.FirstOrDefault() is { } ownerSyntax &&
+            caller.DeclaringSyntaxReferences.FirstOrDefault() is { } functionSyntax)
+        {
+            return ReferenceEquals(ownerSyntax.SyntaxTree, functionSyntax.SyntaxTree) &&
+                ownerSyntax.Span.Contains(functionSyntax.Span) && ownerSyntax.Span != functionSyntax.Span;
+        }
+        return true;
+    }
+
     internal SourceNamedTypeSymbol? ClosureFrameType => _closureFrameType;
 
-    public bool HasCaptures => !_capturedVariables.IsDefaultOrEmpty && _capturedVariables.Length > 0;
+    public bool HasCaptures => !CapturedVariables.IsDefaultOrEmpty;
 
-    public IMethodSymbol? ConstructedFrom => this;
+    public MethodSymbol? ConstructedFrom => this;
 
     public bool IsIterator => _isIterator;
 
     public IteratorMethodKind IteratorKind => _iteratorKind;
 
-    public ITypeSymbol? IteratorElementType => _iteratorElementType;
+    public TypeSymbol? IteratorElementType => _iteratorElementType;
 
     public SynthesizedIteratorTypeSymbol? IteratorStateMachine => _iteratorStateMachine;
 
@@ -178,6 +276,7 @@ internal partial class SourceMethodSymbol : SourceSymbol, IMethodSymbol
     internal bool HasPartialDefinition => _isPartialDefinition;
     internal bool HasPartialImplementation => _isPartialImplementation;
     internal bool IsSignatureSkeleton => _isSignatureSkeleton;
+    bool SourceMethodDeclarationIdentity.IsSignatureSkeleton => IsSignatureSkeleton;
     internal int SignatureVersion => _signatureVersion;
 
     internal void MarkSignatureSkeleton() => _isSignatureSkeleton = true;
@@ -186,29 +285,157 @@ internal partial class SourceMethodSymbol : SourceSymbol, IMethodSymbol
 
     public void SetParameters(IEnumerable<SourceParameterSymbol> parameters)
     {
-        _parameters = parameters.ToImmutableArray();
+        var updated = parameters.ToImmutableArray();
+        if (!_parameters.IsDefault && updated.Length == _parameters.Length)
+        {
+            ImmutableArray<SourceParameterSymbol>.Builder? changes = null;
+            for (var i = 0; i < updated.Length; i++)
+            {
+                if (!CanReuseParameter(_parameters[i], updated[i]))
+                    (changes ??= _parameters.ToBuilder())[i] = updated[i];
+            }
+            if (changes is null)
+                return;
+            updated = changes.ToImmutable();
+        }
+        _parameters = updated;
         _signatureVersion++;
+
+        static bool CanReuseParameter(SourceParameterSymbol original, SourceParameterSymbol replacement)
+        {
+            if (ReferenceEquals(original, replacement))
+                return true;
+            if (!ReferenceEquals(original.ContainingSymbol, replacement.ContainingSymbol) ||
+                original.Name != replacement.Name ||
+                !HasSameParameterType(original.Type, replacement.Type) ||
+                original.RefKind != replacement.RefKind || original.ScopedKind != replacement.ScopedKind ||
+                original.IsMutable != replacement.IsMutable || original.IsVarParams != replacement.IsVarParams ||
+                original.HasImplicitName != replacement.HasImplicitName || original.MacroRole != replacement.MacroRole ||
+                original.HasExplicitDefaultValue != replacement.HasExplicitDefaultValue ||
+                !Equals(original.ExplicitDefaultValue, replacement.ExplicitDefaultValue))
+                return false;
+            var left = original.DeclaringSyntaxReferences;
+            var right = replacement.DeclaringSyntaxReferences;
+            if (left.IsDefaultOrEmpty || left.Length != right.Length)
+                return false;
+            for (var i = 0; i < left.Length; i++)
+                if (!ReferenceEquals(left[i].SyntaxTree, right[i].SyntaxTree) || left[i].Span != right[i].Span)
+                    return false;
+            return true;
+        }
     }
 
-    internal void SetOverriddenMethod(IMethodSymbol overriddenMethod) => OverriddenMethod = overriddenMethod;
+    // Rebinding can reconstruct a type wrapper. Keep the original parameter only
+    // when the wrapper also preserves the source-visible shape, including tuple labels.
+    private static bool HasSameParameterType(TypeSymbol original, TypeSymbol replacement)
+    {
+        if (ReferenceEquals(original, replacement))
+            return true;
 
-    internal void SetExplicitInterfaceImplementations(ImmutableArray<IMethodSymbol> implementations) => ExplicitInterfaceImplementations = implementations;
+        return (original, replacement) switch
+        {
+            (ArrayTypeSymbol left, ArrayTypeSymbol right) => left.Rank == right.Rank &&
+                left.FixedLength == right.FixedLength && HasSameParameterType(left.ElementType, right.ElementType),
+            (INullableTypeIdentity left, INullableTypeIdentity right) => HasSameParameterType(left.UnderlyingType, right.UnderlyingType),
+            (TupleTypeSymbol left, TupleTypeSymbol right) => HaveSameTupleShape(left, right),
+            (FunctionReturnTypeSymbol left, FunctionReturnTypeSymbol right) =>
+                HasSameParameterType(left.FunctionType, right.FunctionType),
+            (IStructuralFunctionIdentity left, IStructuralFunctionIdentity right) =>
+                left.ParameterRefKinds.SequenceEqual(right.ParameterRefKinds) &&
+                HaveSameParameterTypes(left.ParameterTypes, right.ParameterTypes) &&
+                HasSameParameterType(left.ReturnType, right.ReturnType),
+            (StructuralUnionTypeSymbol left, StructuralUnionTypeSymbol right) =>
+                HaveSameParameterTypes(left.ConstituentTypes, right.ConstituentTypes),
+            (IntersectionTypeSymbol left, IntersectionTypeSymbol right) =>
+                HaveSameParameterTypes(left.ConstituentTypes, right.ConstituentTypes),
+            (PointerTypeSymbol left, PointerTypeSymbol right) => HasSameParameterType(left.PointedAtType, right.PointedAtType),
+            (AddressTypeSymbol left, AddressTypeSymbol right) => HasSameParameterType(left.ReferencedType, right.ReferencedType),
+            (ConstructedNamedTypeSymbol left, ConstructedNamedTypeSymbol right) =>
+                ReferenceEquals(left.ConstructedFrom, right.ConstructedFrom) &&
+                ReferenceEquals(left.ContainingType, right.ContainingType) &&
+                HaveSameParameterTypes(left.TypeArguments, right.TypeArguments),
+            _ => false
+        };
+    }
+
+    private static bool HaveSameTupleShape(TupleTypeSymbol left, TupleTypeSymbol right)
+    {
+        if (!ReferenceEquals(left.UnderlyingTupleType, right.UnderlyingTupleType) &&
+            (left.UnderlyingTupleType is not { } leftCarrier || right.UnderlyingTupleType is not { } rightCarrier ||
+             !HasSameParameterType(leftCarrier, rightCarrier)))
+            return false;
+
+        var original = left.TupleElements;
+        var replacement = right.TupleElements;
+        if (original == replacement)
+            return true;
+        if (original.IsDefault || replacement.IsDefault || original.Length != replacement.Length)
+            return false;
+        for (var i = 0; i < original.Length; i++)
+        {
+            if (original[i].Name != replacement[i].Name || !HasSameParameterType(original[i].Type, replacement[i].Type))
+                return false;
+        }
+
+        return true;
+    }
+
+    private static bool HaveSameParameterTypes(ImmutableArray<TypeSymbol> original, ImmutableArray<TypeSymbol> replacement)
+    {
+        if (original == replacement)
+            return true;
+        if (original.IsDefault || replacement.IsDefault || original.Length != replacement.Length)
+            return false;
+        for (var i = 0; i < original.Length; i++)
+        {
+            if (!HasSameParameterType(original[i], replacement[i]))
+                return false;
+        }
+
+        return true;
+    }
+
+    internal void SetOverriddenMethod(MethodSymbol overriddenMethod) => OverriddenMethod = overriddenMethod;
+
+    internal void SetExplicitInterfaceImplementations(ImmutableArray<MethodSymbol> implementations) => ExplicitInterfaceImplementations = implementations;
 
     public BoundObjectCreationExpression? ConstructorInitializer { get; private set; }
 
     public bool HasConstructorInitializerSyntax { get; private set; }
-    public bool SetsRequiredMembers { get => _setsRequiredMembers; set => _setsRequiredMembers = value; }
+
+    internal bool DelegatesToSameTypeConstructor => ConstructorInitializer is { } initializer &&
+        SymbolEqualityComparer.Default.Equals(initializer.Constructor.ContainingType, ContainingType);
+    public bool SetsRequiredMembers
+    {
+        get => _setsRequiredMembers || _isRecordCopyConstructor && HasRequiredRecordMembers();
+        set => _setsRequiredMembers = value;
+    }
+
+    internal void MarkRecordCopyConstructor() => _isRecordCopyConstructor = true;
+
+    private bool HasRequiredRecordMembers()
+    {
+        // Record synthesis precedes completion of body properties. Inspect the
+        // completed members when the constructor contract is queried.
+        for (var current = ContainingType; current is not null; current = current.BaseType)
+        {
+            if (current.GetMembers().Any(member => member is FieldSymbol { IsRequired: true } or PropertySymbol { IsRequired: true }))
+                return true;
+        }
+
+        return false;
+    }
 
     internal void MarkConstructorInitializerSyntax() => HasConstructorInitializerSyntax = true;
 
     internal void SetConstructorInitializer(BoundObjectCreationExpression? initializer) => ConstructorInitializer = initializer;
 
-    internal void SetTypeParameters(IEnumerable<ITypeParameterSymbol> typeParameters)
+    internal void SetTypeParameters(IEnumerable<TypeParameterSymbol> typeParameters)
     {
         _typeParameters = typeParameters.ToImmutableArray();
         _typeArguments = _typeParameters.IsDefaultOrEmpty
-            ? ImmutableArray<ITypeSymbol>.Empty
-            : _typeParameters.Select(static tp => (ITypeSymbol)tp).ToImmutableArray();
+            ? ImmutableArray<TypeSymbol>.Empty
+            : _typeParameters.Select(static tp => (TypeSymbol)tp).ToImmutableArray();
         _signatureVersion++;
     }
 
@@ -217,9 +444,9 @@ internal partial class SourceMethodSymbol : SourceSymbol, IMethodSymbol
         _isStatic = isStatic;
     }
 
-    internal void SetCapturedVariables(IEnumerable<ISymbol> capturedVariables)
+    internal void SetLocalFunctionCaptures(ImmutableArray<Symbol> captures, ImmutableArray<SourceMethodSymbol> dependencies)
     {
-        _capturedVariables = capturedVariables.ToImmutableArray();
+        Volatile.Write(ref _localFunctionCaptures, captures.IsEmpty && dependencies.IsEmpty ? null : new(captures, dependencies));
     }
 
     internal void SetClosureFrameType(SourceNamedTypeSymbol? closureFrameType)
@@ -227,7 +454,7 @@ internal partial class SourceMethodSymbol : SourceSymbol, IMethodSymbol
         _closureFrameType = closureFrameType;
     }
 
-    internal void SetReturnType(ITypeSymbol returnType)
+    internal void SetReturnType(TypeSymbol returnType)
     {
         _returnType = returnType;
         _signatureVersion++;
@@ -241,7 +468,7 @@ internal partial class SourceMethodSymbol : SourceSymbol, IMethodSymbol
         _isSealed = isSealed;
     }
 
-    internal void MarkIterator(IteratorMethodKind kind, ITypeSymbol elementType)
+    internal void MarkIterator(IteratorMethodKind kind, TypeSymbol elementType)
     {
         if (kind == IteratorMethodKind.None)
             return;
@@ -336,8 +563,10 @@ internal partial class SourceMethodSymbol : SourceSymbol, IMethodSymbol
     public override ImmutableArray<AttributeData> GetAttributes()
     {
         var addSetsRequiredMembers = ShouldAddSetsRequiredMembersAttribute();
+        var addCompilerGenerated = IsAutoPropertyAccessor || IsSynthesizedValueMember;
+        var addReadOnly = IsReadOnly && ContainingType?.IsReadOnly != true;
 
-        if (!_declaredInExtension && !IsAutoPropertyAccessor && !addSetsRequiredMembers)
+        if (!_declaredInExtension && !addCompilerGenerated && !addReadOnly && !addSetsRequiredMembers)
             return base.GetAttributes();
 
         if (_lazyAugmentedAttributes.IsDefault)
@@ -345,11 +574,19 @@ internal partial class SourceMethodSymbol : SourceSymbol, IMethodSymbol
             var baseAttributes = base.GetAttributes();
             var builder = ImmutableArray.CreateBuilder<AttributeData>();
 
-            if (IsAutoPropertyAccessor)
+            if (addCompilerGenerated)
             {
                 var compilerGenerated = CreateCompilerGeneratedAttribute();
                 if (compilerGenerated is not null)
                     builder.Add(compilerGenerated);
+            }
+
+            if (addReadOnly && !baseAttributes.Any(attribute => attribute.AttributeClass.ToFullyQualifiedMetadataName() ==
+                "System.Runtime.CompilerServices.IsReadOnlyAttribute"))
+            {
+                var readOnly = CreateIsReadOnlyAttribute();
+                if (readOnly is not null)
+                    builder.Add(readOnly);
             }
 
             if (_declaredInExtension && IsExtensionMethod)
@@ -396,7 +633,7 @@ internal partial class SourceMethodSymbol : SourceSymbol, IMethodSymbol
 
         return HasRequiredMembers(containingType);
 
-        static bool HasRequiredMembers(INamedTypeSymbol type)
+        static bool HasRequiredMembers(NamedTypeSymbol type)
         {
             foreach (var member in type.GetMembers())
             {
@@ -409,7 +646,7 @@ internal partial class SourceMethodSymbol : SourceSymbol, IMethodSymbol
             return false;
         }
 
-        static bool IsRecordType(INamedTypeSymbol type)
+        static bool IsRecordType(NamedTypeSymbol type)
         {
             // Prefer a direct API if the symbol model provides it.
             var isRecordProperty = type.GetType().GetProperty("IsRecord");
@@ -441,7 +678,7 @@ internal partial class SourceMethodSymbol : SourceSymbol, IMethodSymbol
 
     private AttributeData? CreateSetsRequiredMembersAttributeData()
     {
-        var compilation = GetDeclaringCompilation();
+        var compilation = GetDeclaringServices();
         if (compilation is null)
             return null;
 
@@ -454,9 +691,6 @@ internal partial class SourceMethodSymbol : SourceSymbol, IMethodSymbol
             return null;
 
         var syntaxReference = DeclaringSyntaxReferences.FirstOrDefault();
-        if (syntaxReference is null)
-            return null;
-
         return new AttributeData(
             attributeType,
             constructor,
@@ -506,7 +740,7 @@ internal partial class SourceMethodSymbol : SourceSymbol, IMethodSymbol
         _asyncStateMachine = stateMachine;
     }
 
-    public IMethodSymbol Construct(params ITypeSymbol[] typeArguments)
+    public MethodSymbol Construct(params TypeSymbol[] typeArguments)
     {
         if (typeArguments is null)
             throw new ArgumentNullException(nameof(typeArguments));
@@ -515,75 +749,7 @@ internal partial class SourceMethodSymbol : SourceSymbol, IMethodSymbol
     }
 
     private ImmutableArray<AttributeData> ComputeReturnTypeAttributes()
-    {
-        if (DeclaringSyntaxReferences.IsDefaultOrEmpty)
-            return ImmutableArray<AttributeData>.Empty;
-
-        var compilation = GetDeclaringCompilation();
-        if (compilation is null)
-            return ImmutableArray<AttributeData>.Empty;
-
-        var builder = ImmutableArray.CreateBuilder<AttributeData>();
-        var seenAttributes = new Dictionary<AttributeTargets, HashSet<INamedTypeSymbol>>();
-        const AttributeTargets defaultTarget = AttributeTargets.ReturnValue;
-
-        foreach (var syntaxReference in DeclaringSyntaxReferences)
-        {
-            if (!TryGetCurrentDeclaringSyntax(compilation, syntaxReference, out var syntax, out var semanticModel))
-                continue;
-
-            var declarationReturnTargetLists = syntax switch
-            {
-                MethodDeclarationSyntax method => method.AttributeLists
-                    .Where(static list => string.Equals(list.Target?.Identifier.ValueText, "return", StringComparison.OrdinalIgnoreCase)),
-                FunctionStatementSyntax function => function.AttributeLists
-                    .Where(static list => string.Equals(list.Target?.Identifier.ValueText, "return", StringComparison.OrdinalIgnoreCase)),
-                _ => Enumerable.Empty<AttributeListSyntax>()
-            };
-
-            var returnClause = syntax switch
-            {
-                MethodDeclarationSyntax method => method.ReturnType,
-                FunctionStatementSyntax function => function.ReturnType,
-                ParenthesizedFunctionExpressionSyntax lambda => lambda.ReturnType,
-                _ => null
-            };
-
-            IEnumerable<AttributeSyntax> returnAttributes = declarationReturnTargetLists.SelectMany(static list => list.Attributes);
-            if (returnClause is not null && returnClause.AttributeLists.Count > 0)
-                returnAttributes = returnAttributes.Concat(returnClause.AttributeLists.SelectMany(static list => list.Attributes));
-
-            foreach (var attribute in returnAttributes)
-            {
-                if (attribute.IsMacroAttribute())
-                    continue;
-
-                var binderNode = (SyntaxNode?)attribute.Parent ?? attribute;
-                var binder = semanticModel.GetBinder(binderNode);
-                var attributeBinder = binder as AttributeBinder ?? new AttributeBinder(this, binder);
-                var boundAttribute = attributeBinder.BindAttribute(attribute);
-                var data = AttributeDataFactory.Create(boundAttribute, attribute);
-                if (data is null)
-                    continue;
-
-                if (AttributeUsageHelper.TryValidateAttribute(
-                        compilation,
-                        attributeBinder,
-                        this,
-                        attribute,
-                        data,
-                        defaultTarget,
-                        seenAttributes,
-                        out var appliedTarget) &&
-                    appliedTarget == AttributeTargets.ReturnValue)
-                {
-                    builder.Add(data);
-                }
-            }
-        }
-
-        return builder.ToImmutable();
-    }
+        => SourceMethodAttributeFacts.BindReturnTypeAttributes(this, DeclaringSyntaxReferences, GetDeclaringServices());
 
     private bool ComputeIsExtensionMethod()
     {
@@ -640,7 +806,7 @@ internal partial class SourceMethodSymbol : SourceSymbol, IMethodSymbol
 
     private AttributeData? CreateExtensionAttributeData()
     {
-        var compilation = GetDeclaringCompilation();
+        var compilation = GetDeclaringServices();
         if (compilation is null)
             return null;
 

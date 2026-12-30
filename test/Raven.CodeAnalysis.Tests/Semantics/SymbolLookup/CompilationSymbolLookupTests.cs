@@ -13,6 +13,184 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 public sealed class CompilationSymbolLookupTests : CompilationTestBase
 {
     [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(false, false, false)]
+    [InlineData(false, false, true)]
+    [InlineData(false, true, false)]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, false)]
+    [InlineData(true, true, true)]
+    public void PartialExplicitInterfaceUsesSourceIdentityWithBootstrapReference(bool reverseTrees, bool qualifiedBase, bool queryFirst)
+        => VerifyPartialInterface(reverseTrees, qualifiedBase, queryFirst, TargetPlatform.DotNet);
+
+    [Fact]
+    [Trait("Target", "NeoCLR")]
+    public void NeoClrPartialExplicitInterfaceUsesSourceIdentity()
+        => VerifyPartialInterface(true, true, true, TargetPlatform.NeoCLR);
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DotNetPartialInterfaceDispatchSurvivesRecursiveBaseBinding(bool reverseTrees)
+    {
+        var compilation = VerifyPartialInterface(reverseTrees, true, true, TargetPlatform.DotNet);
+        using var image = new System.IO.MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var instance = Activator.CreateInstance(loaded.Assembly.GetType("Shared.Symbols.Provider")!);
+        var contract = loaded.Assembly.GetType("Shared.Metadata.IProvider")!;
+        Assert.Equal(true, contract.GetProperty("Ready")!.GetValue(instance));
+        Assert.Equal(12, contract.GetMethod("GetValue")!.Invoke(instance, null));
+    }
+
+    private static Compilation VerifyPartialInterface(bool reverseTrees, bool qualifiedBase, bool queryFirst, TargetPlatform target)
+    {
+        const string definition = """
+            namespace Shared.Metadata
+            public interface IProvider {
+                val Ready: bool { get; }
+                func GetValue() -> int
+            }
+            """;
+        var metadata = TestMetadataFactory.CreateFileReferenceFromSource(definition, assemblyName: "Bootstrap.Provider");
+        var source = SyntaxTree.ParseText(definition, path: "provider.rvn");
+        var declaration = SyntaxTree.ParseText("namespace Shared.Symbols\nimport Shared.Metadata.*\n" +
+            "public open class Base { func Read() -> Provider? => null }\n" +
+            "public partial class Provider : Base, " + (qualifiedBase ? "Shared.Metadata.IProvider" : "IProvider") + " { }", path: "declaration.rvn");
+        var implementation = SyntaxTree.ParseText("""
+            namespace Shared.Symbols
+            import Shared.Metadata.*
+            public partial class Provider {
+                val IProvider.Ready: bool => true
+                func IProvider.GetValue() -> int => 12
+            }
+            """, path: "implementation.rvn");
+        var trees = new[] { declaration, implementation, source };
+        if (reverseTrees)
+            Array.Reverse(trees);
+        var compilation = Compilation.Create("SourceInterface", trees,
+            TestMetadataReferences.Default.Append(metadata).ToArray(), new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithTargetPlatform(target));
+        if (queryFirst)
+            _ = compilation.GetSemanticModel(implementation).GetDeclaredSymbol(
+                implementation.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single());
+        var diagnostics = target == TargetPlatform.NeoCLR
+            ? compilation.GetSemanticModel(implementation).GetDiagnostics()
+            : compilation.GetDiagnostics();
+        Assert.DoesNotContain(diagnostics, d => d.Severity == DiagnosticSeverity.Error);
+        var provider = compilation.GetTypeByMetadataName("Shared.Symbols.Provider")!;
+        var implemented = Assert.Single(provider.Interfaces);
+        Assert.Same(compilation.Assembly, implemented.ContainingAssembly);
+        var method = Assert.Single(provider.GetMembers().OfType<MethodSymbol>(), m => m.Name.EndsWith("GetValue"));
+        Assert.Same(implemented, Assert.Single(method.ExplicitInterfaceImplementations).ContainingType);
+        return compilation;
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [Trait("Target", "DotNet")]
+    public void SourceEnumConstantsWinOverBootstrapMetadataInDefaultsAndCollections(bool reverseTrees, bool queryFirst)
+    {
+        const string enumSource = "namespace Shared; public enum Kind { None = 0, Plus = 1 }";
+        var bootstrap = TestMetadataFactory.CreateFileReferenceFromSource(enumSource, "Bootstrap.Enum");
+        var enumTree = SyntaxTree.ParseText(enumSource);
+        var consumerTree = SyntaxTree.ParseText("""
+            namespace Shared
+            import System.Collections.Generic.*
+            public class Node {
+                init(kind: Kind = Kind.None) { }
+                static val Values: HashSet<Kind> = HashSet<Kind>([Kind.None, Kind.Plus])
+                static func Create() -> Node => Node()
+            }
+            """);
+        var trees = reverseTrees ? new[] { enumTree, consumerTree } : new[] { consumerTree, enumTree };
+        var compilation = Compilation.Create("EnumPort", trees, TestMetadataReferences.Default.Append(bootstrap).ToArray(),
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var model = compilation.GetSemanticModel(consumerTree);
+        if (!queryFirst)
+            Assert.DoesNotContain(compilation.GetDiagnostics(), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        foreach (var member in consumerTree.GetRoot().DescendantNodes().OfType<MemberAccessExpressionSyntax>())
+        {
+            var field = Assert.IsAssignableFrom<FieldSymbol>(model.GetSymbolInfo(member).Symbol);
+            Assert.Same(compilation.Assembly, field.ContainingAssembly);
+            Assert.True(field.IsConst);
+        }
+        Assert.DoesNotContain(compilation.GetDiagnostics(), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        var node = compilation.GetTypeByMetadataName("Shared.Node")!;
+        var parameter = Assert.Single(Assert.Single(node.Constructors).Parameters);
+        Assert.True(parameter.HasExplicitDefaultValue);
+        Assert.Equal(0, parameter.ExplicitDefaultValue);
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(false, false, true)]
+    [InlineData(false, true, false)]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, false)]
+    [InlineData(true, true, true)]
+    [Trait("Target", "Shared")]
+    public void CompilerPortAliases_PreserveSourceOwnershipInOverrideSignatures(
+        bool reverseTrees, bool fileScoped, bool sameName)
+    {
+        var alias = sameName ? "GreenNode" : "G";
+        var baseBody = "abstract class GreenNode { internal abstract func With(children: GreenNode?[]) -> GreenNode }";
+        var derivedBody = $"alias {alias} = Raven.CodeAnalysis.Syntax.GreenNode\n" +
+            $"class PortProbe : {alias} {{ internal override func With(children: {alias}?[]) -> {alias} => self }}";
+        string Namespace(string name, string body) => fileScoped
+            ? $"namespace {name}\n{body}"
+            : $"namespace {name} {{\n{body}\n}}";
+        var source = SyntaxTree.ParseText(Namespace("Raven.CodeAnalysis.Syntax", baseBody));
+        var consumer = SyntaxTree.ParseText(Namespace("Raven.CodeAnalysis.Syntax.InternalSyntax", derivedBody));
+        var references = TestMetadataReferences.Default.Append(
+            MetadataReference.CreateFromFile(typeof(Raven.CodeAnalysis.Syntax.GreenNode).Assembly.Location)).ToArray();
+        var compilation = Compilation.Create("PortSourceOwnership", reverseTrees ? [consumer, source] : [source, consumer],
+            references, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var declaration = consumer.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
+        var method = Assert.IsAssignableFrom<MethodSymbol>(compilation.GetSemanticModel(consumer).GetDeclaredSymbol(declaration));
+        Assert.Same(compilation.Assembly, method.ReturnType.ContainingAssembly);
+        var children = Assert.IsAssignableFrom<ArrayTypeSymbol>(method.Parameters[0].Type);
+        Assert.Same(compilation.Assembly, children.ElementType.GetNonNullableType().ContainingAssembly);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        Assert.True(method.IsOverride);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void QualifiedSourceBaseWinsOverBootstrapMetadataAcrossFiles(bool reverseTrees, bool useAlias)
+    {
+        const string definition = """
+            namespace Shared
+            public open class Node {
+                internal field marker: int = 7
+            }
+            """;
+        var metadata = TestMetadataFactory.CreateFileReferenceFromSource(definition, assemblyName: "Bootstrap.Node");
+        var source = SyntaxTree.ParseText(definition, path: "node.rvn");
+        var consumer = SyntaxTree.ParseText("namespace Client\n" +
+            (useAlias ? "alias Base = Shared.Node\n" : "") +
+            "class Derived : " + (useAlias ? "Base" : "Shared.Node") +
+            " { func Read() -> int => marker }", path: "derived.rvn");
+        var compilation = Compilation.Create("SourceBase", reverseTrees ? [source, consumer] : [consumer, source],
+            TestMetadataReferences.Default.Append(metadata).ToArray(), new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var derived = Assert.IsAssignableFrom<NamedTypeSymbol>(compilation.GetSemanticModel(consumer).GetDeclaredSymbol(
+            consumer.GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>().Single()));
+        Assert.Same(compilation.Assembly, derived.BaseType!.ContainingAssembly);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+    }
+
+    [Theory]
     [InlineData(false, "", "Shared.Api")]
     [InlineData(true, "", "Shared.Api")]
     [InlineData(false, "import Shared.*", "Api")]
@@ -78,7 +256,7 @@ public sealed class CompilationSymbolLookupTests : CompilationTestBase
         Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
         var receiver = tree.GetRoot().DescendantNodes().OfType<MemberAccessExpressionSyntax>()
             .Single(n => n.ToString() == "Queue.Current").Expression;
-        var type = Assert.IsAssignableFrom<INamedTypeSymbol>(compilation.GetSemanticModel(tree).GetSymbolInfo(receiver).Symbol);
+        var type = Assert.IsAssignableFrom<NamedTypeSymbol>(compilation.GetSemanticModel(tree).GetSymbolInfo(receiver).Symbol);
         Assert.Same(compilation.Assembly, type.ContainingAssembly);
         Assert.Same(type, compilation.GetTypeByMetadataName("Shared.Queue"));
     }
@@ -110,9 +288,9 @@ namespace Shared {
 
         var model = compilation.GetSemanticModel(sourceTree);
         var declaration = sourceTree.GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>().Single();
-        var sourceType = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetDeclaredSymbol(declaration));
+        var sourceType = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(declaration));
 
-        var resolved = Assert.IsAssignableFrom<INamedTypeSymbol>(compilation.GetTypeByMetadataName("Shared.Widget"));
+        var resolved = Assert.IsAssignableFrom<NamedTypeSymbol>(compilation.GetTypeByMetadataName("Shared.Widget"));
 
         Assert.Equal(sourceType, resolved, SymbolEqualityComparer.Default);
         Assert.Equal(compilation.Assembly, resolved.ContainingAssembly);
@@ -140,7 +318,7 @@ namespace Shared {
         var compilation = CreateCompilation(sourceTree, references: references);
         compilation.EnsureSetup();
 
-        var metadataType = Assert.IsAssignableFrom<INamedTypeSymbol>(
+        var metadataType = Assert.IsAssignableFrom<NamedTypeSymbol>(
             compilation.SymbolLookup.GetTypeByMetadataNameMetadataOnly("Shared.Widget"));
 
         Assert.Equal("Shared.Metadata", metadataType.ContainingAssembly?.Name);
@@ -162,9 +340,9 @@ func Main() {
 
         Assert.DoesNotContain(diagnostics, static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
 
-        var systemNamespace = Assert.IsAssignableFrom<INamespaceSymbol>(
+        var systemNamespace = Assert.IsAssignableFrom<NamespaceSymbol>(
             compilation.SymbolLookup.LookupNamespaceSourceFirst(null, "System"));
-        var dateTime = Assert.IsAssignableFrom<INamedTypeSymbol>(
+        var dateTime = Assert.IsAssignableFrom<NamedTypeSymbol>(
             compilation.SymbolLookup.LookupTypeSourceFirst(systemNamespace, "DateTime"));
 
         Assert.Equal("DateTime", dateTime.Name);
@@ -188,17 +366,32 @@ namespace Shared {
         compilation.EnsureSetup();
         compilation.EnsureSourceDeclarationsDeclared();
 
-        var first = Assert.IsAssignableFrom<INamedTypeSymbol>(
+        var first = Assert.IsAssignableFrom<NamedTypeSymbol>(
             compilation.SymbolLookup.GetTypeBySimpleName("Nested", 0));
-        var second = Assert.IsAssignableFrom<INamedTypeSymbol>(
+        var second = Assert.IsAssignableFrom<NamedTypeSymbol>(
             compilation.SymbolLookup.GetTypeBySimpleName("Nested", 0));
 
         Assert.Same(first, second);
         Assert.Equal("Container", first.ContainingType?.Name);
         Assert.Equal("Shared.Metadata", first.ContainingAssembly?.Name);
-        var importedAssembly = Assert.IsAssignableFrom<IImportedAssemblySymbol>(first.ContainingAssembly);
+        var importedAssembly = Assert.IsAssignableFrom<ImportedAssemblySymbol>(first.ContainingAssembly);
         Assert.Same(first, importedAssembly.GetTypeBySimpleName("Nested", 0));
         Assert.Null(importedAssembly.GetTypeBySimpleName("Nested", 1));
+    }
+
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNetSimpleNameLookup_ReconsidersMetadataHitAfterSourceDeclarations()
+    {
+        var compilation = CreateCompilation(SyntaxTree.ParseText("class StringBuilder { }"));
+        compilation.EnsureSetup();
+
+        var early = Assert.IsAssignableFrom<NamedTypeSymbol>(compilation.SymbolLookup.GetTypeBySimpleName("StringBuilder", 0));
+        Assert.NotSame(compilation.Assembly, early.ContainingAssembly);
+        compilation.EnsureSourceDeclarationsDeclared();
+
+        var declared = Assert.IsAssignableFrom<NamedTypeSymbol>(compilation.SymbolLookup.GetTypeBySimpleName("StringBuilder", 0));
+        Assert.Same(compilation.Assembly, declared.ContainingAssembly);
+        Assert.Same(declared, compilation.SymbolLookup.GetTypeBySimpleName("StringBuilder", 0));
     }
 
     [Fact]
@@ -246,7 +439,7 @@ func ReadNow() {
             instrumentation.SemanticQuery.CaptureSnapshot(),
             before);
 
-        var systemNamespace = Assert.IsAssignableFrom<INamespaceSymbol>(info.Symbol);
+        var systemNamespace = Assert.IsAssignableFrom<NamespaceSymbol>(info.Symbol);
         Assert.False(systemNamespace.IsGlobalNamespace);
         Assert.Equal("System", systemNamespace.ToDisplayString());
         Assert.Equal(0, delta.BoundNodeBindFallbacks);
@@ -279,7 +472,7 @@ extension WidgetExtensions for Widget {
 
         var model = compilation.GetSemanticModel(sourceTree);
         var widgetDeclaration = sourceTree.GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>().Single();
-        var widgetType = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetDeclaredSymbol(widgetDeclaration));
+        var widgetType = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(widgetDeclaration));
 
         var setupBefore = instrumentation.Setup.CaptureSnapshot();
         var result = model.LookupApplicableExtensionMembers(

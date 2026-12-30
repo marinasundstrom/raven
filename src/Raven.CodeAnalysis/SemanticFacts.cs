@@ -8,30 +8,35 @@ namespace Raven.CodeAnalysis;
 public static class SemanticFacts
 {
     public static bool IsDerivedFrom(
-        this ITypeSymbol? type,
-        ITypeSymbol? potentialBase,
+        this TypeSymbol? type,
+        TypeSymbol? potentialBase,
         SymbolEqualityComparer? comparer = null)
     {
         if (type is null || potentialBase is null)
             return false;
 
-        comparer ??= SymbolEqualityComparer.Default;
+        return type is TypeParameterSymbol typeParameter
+            ? IsDerivedFromTypeParameter(typeParameter, potentialBase, CreateVisitedSet(comparer ?? SymbolEqualityComparer.Default))
+            : HasBaseType(type, potentialBase);
+    }
 
-        if (type is ITypeParameterSymbol typeParameter)
-            return IsDerivedFromTypeParameter(typeParameter, potentialBase, comparer, CreateVisitedSet(comparer));
-
-        for (var current = type.BaseType; current is not null; current = current.BaseType)
+    private static bool HasBaseType(TypeSymbol type, TypeSymbol potentialBase)
+    {
+        HashSet<Symbol>? visited = null;
+        for (var current = type.BaseType; current is not null && !ReferenceEquals(current, type); current = current.BaseType)
         {
             if (current.MetadataIdentityEquals(potentialBase))
                 return true;
+            if (!(visited ??= new(ReferenceEqualityComparer.Instance)).Add(current))
+                break;
         }
 
         return false;
     }
 
     public static bool ImplementsInterface(
-        this ITypeSymbol? type,
-        INamedTypeSymbol? interfaceType,
+        this TypeSymbol? type,
+        NamedTypeSymbol? interfaceType,
         SymbolEqualityComparer? comparer = null)
     {
         if (type is null || interfaceType is null)
@@ -40,22 +45,37 @@ public static class SemanticFacts
         if (interfaceType.TypeKind != TypeKind.Interface)
             throw new ArgumentException("interfaceType must be an interface symbol.", nameof(interfaceType));
 
-        comparer ??= SymbolEqualityComparer.Default;
+        return ImplementsInterfaceCore(type, interfaceType, comparer ?? SymbolEqualityComparer.Default, visited: null);
+    }
 
+    private static bool ImplementsInterfaceCore(
+        TypeSymbol type, NamedTypeSymbol interfaceType, SymbolEqualityComparer comparer, HashSet<Symbol>? visited)
+    {
         if (type.MetadataIdentityEquals(interfaceType))
             return true;
 
-        if (type is INamedTypeSymbol typeInterface &&
+        if (type is NamedTypeSymbol typeInterface &&
             typeInterface.TypeKind == TypeKind.Interface &&
             IsVariantCompatible(typeInterface, interfaceType, comparer))
         {
             return true;
         }
 
-        if (type is ITypeParameterSymbol typeParameter)
-            return ImplementsInterfaceTypeParameter(typeParameter, interfaceType, comparer, CreateVisitedSet(comparer));
+        if (type is TypeParameterSymbol typeParameter)
+        {
+            visited ??= CreateVisitedSet(comparer);
+            if (!visited.Add(typeParameter))
+                return false;
+            foreach (var bound in typeParameter.ConstraintTypes)
+            {
+                var constraint = UnwrapReferenceAnnotation(bound);
+                if (ImplementsInterfaceCore(constraint, interfaceType, comparer, visited))
+                    return true;
+            }
+            return false;
+        }
 
-        foreach (var implementedInterface in GetAllInterfaces(type))
+        foreach (var implementedInterface in type.AllInterfaces)
         {
             if (implementedInterface.MetadataIdentityEquals(interfaceType))
                 return true;
@@ -67,18 +87,18 @@ public static class SemanticFacts
         return false;
     }
 
-    internal static bool SatisfiesFunctionTypeConstraint(ITypeSymbol type) =>
-        type is StructuralFunctionTypeSymbol ||
-        type is ITypeParameterSymbol parameter && parameter.ConstraintKind.HasFlag(TypeParameterConstraintKind.FunctionType);
+    internal static bool SatisfiesFunctionTypeConstraint(TypeSymbol type) =>
+        type is IStructuralFunctionIdentity ||
+        type is TypeParameterSymbol parameter && parameter.ConstraintKind.HasFlag(TypeParameterConstraintKind.FunctionType);
 
     public static bool SatisfiesConstraints(
-        this ITypeSymbol? typeArgument,
-        ITypeParameterSymbol? typeParameter)
+        this TypeSymbol? typeArgument,
+        TypeParameterSymbol? typeParameter)
     {
         if (typeArgument is null || typeParameter is null)
             return false;
 
-        if (typeArgument is IErrorTypeSymbol)
+        if (typeArgument is ErrorTypeSymbol)
             return true;
 
         var constraintKind = typeParameter.ConstraintKind;
@@ -120,7 +140,7 @@ public static class SemanticFacts
         {
             foreach (var constraintType in typeParameter.ConstraintTypes)
             {
-                if (constraintType is IErrorTypeSymbol)
+                if (constraintType is ErrorTypeSymbol)
                     continue;
 
                 if (!SatisfiesTypeConstraint(typeArgument, constraintType))
@@ -131,23 +151,23 @@ public static class SemanticFacts
         return true;
     }
 
-    public static bool MayBeRefLike(ITypeSymbol type)
-        => type is INamedTypeSymbol { IsRefLikeType: true } ||
-           type is ITypeParameterSymbol typeParameter &&
+    public static bool MayBeRefLike(TypeSymbol type)
+        => type is NamedTypeSymbol { IsRefLikeType: true } ||
+           type is TypeParameterSymbol typeParameter &&
            (typeParameter.ConstraintKind & TypeParameterConstraintKind.AllowByRefLike) != 0;
 
-    public static bool SatisfiesReferenceTypeConstraint(ITypeSymbol type)
+    public static bool SatisfiesReferenceTypeConstraint(TypeSymbol type)
     {
         if (type.IsReferenceType)
             return true;
 
-        if (type is ITypeParameterSymbol typeParameter)
+        if (type is TypeParameterSymbol typeParameter)
             return (typeParameter.ConstraintKind & TypeParameterConstraintKind.ReferenceType) != 0;
 
         return false;
     }
 
-    public static bool SatisfiesValueTypeConstraint(ITypeSymbol type)
+    public static bool SatisfiesValueTypeConstraint(TypeSymbol type)
     {
         if (type.TypeKind == TypeKind.Nullable)
             return false;
@@ -155,18 +175,18 @@ public static class SemanticFacts
         if (type.IsValueType)
             return true;
 
-        if (type is ITypeParameterSymbol typeParameter)
+        if (type is TypeParameterSymbol typeParameter)
             return (typeParameter.ConstraintKind & TypeParameterConstraintKind.ValueType) != 0;
 
         return false;
     }
 
-    public static bool SatisfiesNotNullConstraint(ITypeSymbol type)
+    public static bool SatisfiesNotNullConstraint(TypeSymbol type)
     {
         if (type.IsNullable)
             return false;
 
-        if (type is ITypeParameterSymbol typeParameter)
+        if (type is TypeParameterSymbol typeParameter)
         {
             return (typeParameter.ConstraintKind & TypeParameterConstraintKind.NotNull) != 0
                 || (typeParameter.ConstraintKind & TypeParameterConstraintKind.ValueType) != 0
@@ -176,18 +196,18 @@ public static class SemanticFacts
         return true;
     }
 
-    public static bool SatisfiesConstructorConstraint(ITypeSymbol type)
+    public static bool SatisfiesConstructorConstraint(TypeSymbol type)
     {
         if (type.IsValueType)
             return true;
 
-        if (type is ITypeParameterSymbol typeParameter)
+        if (type is TypeParameterSymbol typeParameter)
         {
             return (typeParameter.ConstraintKind & TypeParameterConstraintKind.Constructor) != 0
                 || (typeParameter.ConstraintKind & TypeParameterConstraintKind.ValueType) != 0;
         }
 
-        if (type is INamedTypeSymbol namedType)
+        if (type is NamedTypeSymbol namedType)
         {
             if (namedType.IsAbstract)
                 return false;
@@ -210,153 +230,73 @@ public static class SemanticFacts
     /// <summary>Checks type membership against nominal or structural generic bounds without value conversions.</summary>
     /// <remarks>Every alternative of a structural union argument must satisfy the bound. Union bounds are
     /// disjunctive and intersection bounds are conjunctive. Recursive structural proofs are bounded to 64 steps.</remarks>
-    public static bool SatisfiesTypeConstraint(ITypeSymbol typeArgument, ITypeSymbol constraintType)
+    public static bool SatisfiesTypeConstraint(TypeSymbol typeArgument, TypeSymbol constraintType)
         => SatisfiesTypeConstraintCore(typeArgument, constraintType, 0);
 
-    private static bool SatisfiesTypeConstraintCore(ITypeSymbol typeArgument, ITypeSymbol constraintType, int depth)
+    private static bool SatisfiesTypeConstraintCore(TypeSymbol typeArgument, TypeSymbol constraintType, int depth)
     {
         if (depth > 64)
             return false;
-        bool Satisfies(ITypeSymbol argument, ITypeSymbol bound) => SatisfiesTypeConstraintCore(argument, bound, depth + 1);
+        bool Satisfies(TypeSymbol argument, TypeSymbol bound) => SatisfiesTypeConstraintCore(argument, bound, depth + 1);
         // A union argument must be entirely covered, not merely overlap the bound.
-        if (typeArgument is IStructuralUnionTypeSymbol sourceUnion)
+        if (typeArgument is StructuralUnionTypeSymbol sourceUnion)
             return sourceUnion.ConstituentTypes.All(t => Satisfies(t, constraintType));
-        if (constraintType is IIntersectionTypeSymbol intersection)
+        if (constraintType is IntersectionTypeSymbol intersection)
             return intersection.ConstituentTypes.All(t => Satisfies(typeArgument, t));
-        if (typeArgument is ITypeParameterSymbol parameter &&
-            (constraintType is IStructuralUnionTypeSymbol || parameter.ConstraintTypes.Any(t => t is IStructuralUnionTypeSymbol or IIntersectionTypeSymbol)))
+        if (typeArgument is TypeParameterSymbol parameter &&
+            (constraintType is StructuralUnionTypeSymbol || parameter.ConstraintTypes.Any(t => t is StructuralUnionTypeSymbol or IntersectionTypeSymbol)))
             return parameter.ConstraintTypes.Any(t => Satisfies(t, constraintType));
-        if (constraintType is IStructuralUnionTypeSymbol union)
+        if (constraintType is StructuralUnionTypeSymbol union)
             return union.ConstituentTypes.Any(t => Satisfies(typeArgument, t));
-        if (typeArgument is IIntersectionTypeSymbol sourceIntersection)
+        if (typeArgument is IntersectionTypeSymbol sourceIntersection)
             return sourceIntersection.ConstituentTypes.Any(t => Satisfies(t, constraintType));
-        if (typeArgument is IErrorTypeSymbol || constraintType is IErrorTypeSymbol)
+        if (typeArgument is ErrorTypeSymbol || constraintType is ErrorTypeSymbol)
             return true;
 
-        if (typeArgument.MetadataIdentityEquals(constraintType))
-            return true;
-
-        if (constraintType is INamedTypeSymbol namedConstraint)
-            return SatisfiesNamedTypeConstraint(typeArgument, namedConstraint);
-
-        return true;
+        // Reference nullability does not change nominal CLR type membership.
+        // Keep nullable value types intact: they have distinct runtime storage.
+        typeArgument = UnwrapReferenceAnnotation(typeArgument);
+        constraintType = UnwrapReferenceAnnotation(constraintType);
+        return constraintType is not NamedTypeSymbol namedConstraint ||
+            SatisfiesNamedTypeConstraint(typeArgument, namedConstraint);
     }
 
-    public static bool SatisfiesNamedTypeConstraint(ITypeSymbol typeArgument, INamedTypeSymbol constraintType)
+    public static bool SatisfiesNamedTypeConstraint(TypeSymbol typeArgument, NamedTypeSymbol constraintType)
     {
-        if (typeArgument.MetadataIdentityEquals(constraintType))
-            return true;
-
         if (constraintType.TypeKind == TypeKind.Interface)
-        {
-            if (typeArgument is INamedTypeSymbol namedArgument &&
-                namedArgument.TypeKind == TypeKind.Interface &&
-                namedArgument.MetadataIdentityEquals(constraintType))
-            {
-                return true;
-            }
+            return ImplementsInterface(typeArgument, constraintType);
 
-            foreach (var implemented in typeArgument.AllInterfaces)
-            {
-                if (implemented.MetadataIdentityEquals(constraintType))
-                    return true;
-            }
-
-            return false;
-        }
-
-        if (typeArgument is INamedTypeSymbol namedType)
-        {
-            for (var current = namedType; current is not null; current = current.BaseType)
-            {
-                if (current.MetadataIdentityEquals(constraintType))
-                    return true;
-            }
-
-            return false;
-        }
-
-        if (typeArgument is ITypeParameterSymbol typeParameter)
-        {
-            foreach (var nestedConstraint in typeParameter.ConstraintTypes)
-            {
-                if (nestedConstraint is INamedTypeSymbol nestedNamed &&
-                    SatisfiesNamedTypeConstraint(nestedNamed, constraintType))
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        return false;
+        return typeArgument.MetadataIdentityEquals(constraintType) || IsDerivedFrom(typeArgument, constraintType);
     }
+
+    private static TypeSymbol UnwrapReferenceAnnotation(TypeSymbol type)
+        => type is INullableTypeIdentity { UnderlyingType.IsReferenceType: true } nullable
+            ? nullable.UnderlyingType : type;
 
     private static bool IsDerivedFromTypeParameter(
-        ITypeParameterSymbol typeParameter,
-        ITypeSymbol potentialBase,
-        SymbolEqualityComparer comparer,
-        HashSet<ISymbol> visited)
+        TypeParameterSymbol typeParameter,
+        TypeSymbol potentialBase,
+        HashSet<Symbol> visited)
     {
         if (!visited.Add(typeParameter))
             return false;
 
-        foreach (var constraint in typeParameter.ConstraintTypes)
+        potentialBase = UnwrapReferenceAnnotation(potentialBase);
+
+        foreach (var declaredConstraint in typeParameter.ConstraintTypes)
         {
+            // Reference annotations do not remove nominal base/interface bounds.
+            // Nullable value types retain their distinct runtime identity.
+            var constraint = UnwrapReferenceAnnotation(declaredConstraint);
             if (constraint.MetadataIdentityEquals(potentialBase))
                 return true;
 
-            if (constraint is ITypeParameterSymbol nestedTypeParameter &&
-                IsDerivedFromTypeParameter(nestedTypeParameter, potentialBase, comparer, visited))
+            if (constraint is TypeParameterSymbol nested)
             {
-                return true;
-            }
-
-            if (IsDerivedFrom(constraint, potentialBase, comparer))
-                return true;
-        }
-
-        return false;
-    }
-
-    private static bool ImplementsInterfaceTypeParameter(
-        ITypeParameterSymbol typeParameter,
-        INamedTypeSymbol interfaceType,
-        SymbolEqualityComparer comparer,
-        HashSet<ISymbol> visited)
-    {
-        if (!visited.Add(typeParameter))
-            return false;
-
-        foreach (var constraint in typeParameter.ConstraintTypes)
-        {
-            if (constraint is INamedTypeSymbol namedConstraint)
-            {
-                if (namedConstraint.MetadataIdentityEquals(interfaceType))
+                if (IsDerivedFromTypeParameter(nested, potentialBase, visited))
                     return true;
-
-                if (namedConstraint.TypeKind == TypeKind.Interface &&
-                    IsVariantCompatible(namedConstraint, interfaceType, comparer))
-                {
-                    return true;
-                }
-
-                foreach (var implementedInterface in namedConstraint.AllInterfaces)
-                {
-                    if (implementedInterface.MetadataIdentityEquals(interfaceType))
-                        return true;
-
-                    if (IsVariantCompatible(implementedInterface, interfaceType, comparer))
-                        return true;
-                }
             }
-            else if (constraint is ITypeParameterSymbol nestedTypeParameter &&
-                     ImplementsInterfaceTypeParameter(nestedTypeParameter, interfaceType, comparer, visited))
-            {
-                return true;
-            }
-            else if (constraint is not null && ImplementsInterface(constraint, interfaceType, comparer))
+            else if (HasBaseType(constraint, potentialBase))
             {
                 return true;
             }
@@ -365,21 +305,19 @@ public static class SemanticFacts
         return false;
     }
 
-    private static IEnumerable<INamedTypeSymbol> GetAllInterfaces(ITypeSymbol type) => type.AllInterfaces;
-
-    private static HashSet<ISymbol> CreateVisitedSet(SymbolEqualityComparer comparer)
+    private static HashSet<Symbol> CreateVisitedSet(SymbolEqualityComparer comparer)
         => new(SymbolEqualityComparerAdapter.Get(comparer));
 
     private static bool IsVariantCompatible(
-        INamedTypeSymbol implementedInterface,
-        INamedTypeSymbol targetInterface,
+        NamedTypeSymbol implementedInterface,
+        NamedTypeSymbol targetInterface,
         SymbolEqualityComparer comparer)
     {
         if (!implementedInterface.IsGenericType || !targetInterface.IsGenericType)
             return false;
 
-        if (implementedInterface.ConstructedFrom is not INamedTypeSymbol implementedDefinition ||
-            targetInterface.ConstructedFrom is not INamedTypeSymbol targetDefinition)
+        if (implementedInterface.ConstructedFrom is not NamedTypeSymbol implementedDefinition ||
+            targetInterface.ConstructedFrom is not NamedTypeSymbol targetDefinition)
         {
             return false;
         }
@@ -424,19 +362,19 @@ public static class SemanticFacts
     }
 
     private static bool AreAssignable(
-        ITypeSymbol source,
-        ITypeSymbol destination,
+        TypeSymbol source,
+        TypeSymbol destination,
         SymbolEqualityComparer comparer)
     {
         // Nullable references keep the same runtime representation, but variance
         // must preserve the direction of Raven's nullability contract.
-        if (source is NullableTypeSymbol { UnderlyingType.IsReferenceType: true } nullableSource)
+        if (source is INullableTypeIdentity { UnderlyingType.IsReferenceType: true } nullableSource)
         {
-            if (destination is not NullableTypeSymbol { UnderlyingType.IsReferenceType: true })
+            if (destination is not INullableTypeIdentity { UnderlyingType.IsReferenceType: true })
                 return false;
             source = nullableSource.UnderlyingType;
         }
-        if (destination is NullableTypeSymbol { UnderlyingType.IsReferenceType: true } nullableDestination)
+        if (destination is INullableTypeIdentity { UnderlyingType.IsReferenceType: true } nullableDestination)
             destination = nullableDestination.UnderlyingType;
 
         if (source.MetadataIdentityEquals(destination))
@@ -453,7 +391,7 @@ public static class SemanticFacts
         if (IsDerivedFrom(source, destination, comparer))
             return true;
 
-        if (destination is INamedTypeSymbol destinationInterface &&
+        if (destination is NamedTypeSymbol destinationInterface &&
             destinationInterface.TypeKind == TypeKind.Interface &&
             ImplementsInterface(source, destinationInterface, comparer))
         {
@@ -463,20 +401,20 @@ public static class SemanticFacts
         return false;
     }
 
-    private sealed class SymbolEqualityComparerAdapter : IEqualityComparer<ISymbol>
+    private sealed class SymbolEqualityComparerAdapter : IEqualityComparer<Symbol>
     {
         private readonly SymbolEqualityComparer _comparer;
 
         private SymbolEqualityComparerAdapter(SymbolEqualityComparer comparer)
             => _comparer = comparer;
 
-        public static IEqualityComparer<ISymbol> Get(SymbolEqualityComparer comparer)
-            => comparer as IEqualityComparer<ISymbol> ?? new SymbolEqualityComparerAdapter(comparer);
+        public static IEqualityComparer<Symbol> Get(SymbolEqualityComparer comparer)
+            => comparer as IEqualityComparer<Symbol> ?? new SymbolEqualityComparerAdapter(comparer);
 
-        public bool Equals(ISymbol? x, ISymbol? y)
+        public bool Equals(Symbol? x, Symbol? y)
             => _comparer.Equals(x, y);
 
-        public int GetHashCode(ISymbol obj)
+        public int GetHashCode(Symbol obj)
             => _comparer.GetHashCode(obj);
     }
 

@@ -43,6 +43,33 @@ public sealed class CommonTypeInferenceTests : DiagnosticTestBase
             $"Expected {expectedName}, got {inferred.ToDisplayString()}.");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NullableOperand_ParticipatesInCommonNominalInference(bool reverse)
+    {
+        var compilation = Compilation.Create("NullableCommonType", [], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        var text = compilation.GetSpecialType(SpecialType.System_String);
+        var value = compilation.GetSpecialType(SpecialType.System_Object).GetNullableType();
+        var inferred = TypeSymbolNormalization.GetBestCommonType(reverse ? [value, text] : [text, value]);
+        Assert.True(inferred.IsNullable);
+        Assert.Equal(SpecialType.System_Object, inferred.GetNonNullableType().SpecialType);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ArrayOperand_IsNotDroppedFromCommonNominalInference(bool reverse)
+    {
+        var compilation = Compilation.Create("ArrayCommonType", [], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        var text = compilation.GetSpecialType(SpecialType.System_String);
+        var array = compilation.CreateArrayTypeSymbol(compilation.GetSpecialType(SpecialType.System_Int32));
+        var inferred = TypeSymbolNormalization.GetBestCommonType(reverse ? [array, text] : [text, array]);
+        Assert.Equal(SpecialType.System_Object, inferred.SpecialType);
+    }
+
     [Fact]
     public void MatchExpression_WithAbruptArms_InfersNonAbruptValueType()
     {
@@ -65,7 +92,7 @@ func Test(y: int) -> int {
         var tree = result.Compilation.SyntaxTrees.Single();
         var model = result.Compilation.GetSemanticModel(tree);
         var local = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().Single(v => v.Identifier.Text == "r");
-        var symbol = (ILocalSymbol)model.GetDeclaredSymbol(local)!;
+        var symbol = (LocalSymbol)model.GetDeclaredSymbol(local)!;
 
         Assert.Equal(SpecialType.System_Int32, symbol.Type.SpecialType);
         verifier.Verify();
@@ -86,7 +113,7 @@ let value = if true { A() } else { B() }
         var tree = result.Compilation.SyntaxTrees.Single();
         var model = result.Compilation.GetSemanticModel(tree);
         var local = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().Single(v => v.Identifier.Text == "value");
-        var symbol = (ILocalSymbol)model.GetDeclaredSymbol(local)!;
+        var symbol = (LocalSymbol)model.GetDeclaredSymbol(local)!;
 
         Assert.Equal(SpecialType.System_Object, symbol.Type.SpecialType);
         verifier.Verify();
@@ -108,7 +135,7 @@ let value = match 1 {
         var tree = result.Compilation.SyntaxTrees.Single();
         var model = result.Compilation.GetSemanticModel(tree);
         var locals = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().ToArray();
-        var symbol = (ILocalSymbol)model.GetDeclaredSymbol(locals[1])!;
+        var symbol = (LocalSymbol)model.GetDeclaredSymbol(locals[1])!;
 
         Assert.Equal(SpecialType.System_Int32, symbol.Type.SpecialType);
         verifier.Verify();

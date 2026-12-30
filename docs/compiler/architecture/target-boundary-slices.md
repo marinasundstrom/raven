@@ -215,7 +215,7 @@ is claimed.
 
 The shared lookup audit found two concrete PE assembly dependencies: simple-name
 type discovery and extension-conversion container discovery. Both now consume
-`IImportedAssemblySymbol`, an internal extension of the existing assembly symbol
+`ImportedAssemblySymbol`, an internal extension of the existing assembly symbol
 contract. `PEAssemblySymbol` implements it using the unchanged metadata index.
 The boundary carries Raven symbols only; no reflection or cache helper APIs are
 added to public compiler or language-service surfaces.
@@ -1007,7 +1007,7 @@ display called IsUnion again. Marker detection now compares metadata names direc
 A dedicated AttributeUsageAttribute display/classification regression covers the
 cycle, and validation was broadened to the repository baseline after the crash.
 
-PE named types additionally classify unions using the loader-selected IUnionSymbol
+PE named types additionally classify unions using the loader-selected UnionSymbol
 shape, preserving validation of marked-but-unsupported CLI types and avoiding
 attribute decoding during routine classification. This restored demand-driven
 source declaration counts in the incremental regression. Documentation coverage
@@ -1844,7 +1844,7 @@ call returned a method group rather than its parameter receiver). Final operatio
 contract filter: 58 passed on .NET 11. Fresh-worktree codex-build completed; compiler
 builds succeeded for .NET 10/11. Touched C# whitespace formatting completed with
 workspace-load warnings. No syntax/bound schema, grammar or default emitter changes.
-The public interface gains members; custom IBinaryOperation implementations must adapt.
+The public interface gains members; custom BinaryOperation implementations must adapt.
 Native consumer results are recorded in its own subsequent slice.
 
 ## Signature-only parameter import correction (2026-09-30)

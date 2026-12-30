@@ -85,7 +85,7 @@ public class CarrierConditionalAccessTests
         Assert.Equal(8, declarations.Length);
         foreach (var declaration in declarations)
         {
-            var local = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(declaration));
+            var local = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(declaration));
             var operation = model.GetOperation(declaration.Initializer!.Value);
             Assert.Equal(OperationKind.ConditionalAccess, operation!.Kind);
             Assert.True(SymbolEqualityComparer.Default.Equals(local.Type, operation.Type));

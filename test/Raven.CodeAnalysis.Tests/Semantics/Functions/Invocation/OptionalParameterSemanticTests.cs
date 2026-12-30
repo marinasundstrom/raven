@@ -15,9 +15,34 @@ using Xunit;
 
 namespace Raven.CodeAnalysis.Semantics.Tests;
 
-public sealed class OptionalParameterSemanticTests : CompilationTestBase
+public sealed class OptionalParameterSemanticTests : CompilationTestBase, IDisposable
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("func Read(value: State = .Ready) -> State { value }")]
+    [InlineData("class Data(value: State = .Ready) {}")]
+    [InlineData("class Data { init(value: State = .Ready) {} }")]
+    [InlineData("class Data { static func Read(value: State = .Ready) -> State { value } }")]
+    [InlineData("delegate Read(value: State = .Ready) -> State")]
+    [InlineData("record struct Data(val Value: State = default) {}")]
+    [InlineData("union Data { case Item(value: State = default) }")]
+    public void QueryDefaultBeforeDiagnosticsUsesDeclaredParameterType(string declaration)
+    {
+        var tree = SyntaxTree.ParseText("enum State { Ready = 0 }\n" + declaration);
+        var compilation = Compilation.Create("DefaultType", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var model = compilation.GetSemanticModel(tree);
+        var parameter = tree.GetRoot().DescendantNodes().OfType<ParameterSyntax>().Single();
+        var expression = parameter.DefaultValue!.Value;
+
+        var type = model.GetTypeInfo(expression).Type;
+        Assert.Equal("State", type?.Name);
+        Assert.Equal(TypeKind.Enum, type!.TypeKind);
+        Assert.DoesNotContain(model.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        Assert.True(SymbolEqualityComparer.Default.Equals(type, model.GetTypeInfo(expression).Type));
+    }
+
     [Fact]
+    [Trait("Target", "Shared")]
     public void Invocation_OmitsOptionArgument_UsesNoneCase()
     {
         const string source = """
@@ -60,6 +85,7 @@ let result = Identity()
     [Theory]
     [InlineData("Optional<int>", ".Some(1)")]
     [InlineData("Mailbox", ".Bounded(100)")]
+    [Trait("Target", "Shared")]
     public void UnionCaseDefaults_OtherThanOptionNone_AreRejected(string parameterType, string defaultValue)
     {
         var source = $$"""
@@ -84,6 +110,7 @@ class Processor {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
     public void OptionNoneDefault_RoundTripsThroughMetadata()
     {
         var producerTree = SyntaxTree.ParseText(
@@ -144,6 +171,7 @@ public class Provider {
     }
 
     [Fact]
+    [Trait("Target", "Shared")]
     public void Invocation_OmitsOptionalArgument_UsesDefaultValue()
     {
         const string source = """
@@ -181,6 +209,7 @@ class Calculator {
     }
 
     [Fact]
+    [Trait("Target", "Shared")]
     public void Invocation_OmitsOptionalArgument_UsesDefaultLiteralValue()
     {
         const string source = """
@@ -215,7 +244,35 @@ class Calculator {
         Assert.Equal(0, parameter.ExplicitDefaultValue);
     }
 
+    [Theory]
+    [InlineData("byte", (byte)0)]
+    [InlineData("long", 0L)]
+    [Trait("Target", "Shared")]
+    public void EnumDefaultLiteralUsesUnderlyingStorage(string storage, object zero)
+    {
+        var source = $$"""
+            enum State : {{storage}} { Ready = 0 }
+
+            class Container {
+                static func Read(first: State = default, second: State = .Ready) -> State {
+                    return first
+                }
+            }
+            """;
+        var (compilation, tree) = CreateCompilation(source);
+        var model = compilation.GetSemanticModel(tree);
+        var parameters = tree.GetRoot().DescendantNodes().OfType<ParameterSyntax>().ToArray();
+        Assert.Equal(2, parameters.Length);
+        foreach (var syntax in parameters)
+        {
+            var parameter = Assert.IsAssignableFrom<ParameterSymbol>(model.GetDeclaredSymbol(syntax));
+            Assert.True(parameter.HasExplicitDefaultValue);
+            Assert.Equal(zero, parameter.ExplicitDefaultValue);
+        }
+    }
+
     [Fact]
+    [Trait("Target", "Shared")]
     public void Invocation_OmitsOptionalArgument_UsesTargetTypedEnumDefault()
     {
         const string source = """
@@ -260,6 +317,7 @@ class Calculator {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
     public void Invocation_UsesDefaultParameterValueAttribute_FromMetadata()
     {
         const string source = """
@@ -314,6 +372,7 @@ class C {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
     public void Invocation_UsesDefaultParameterValueAttribute_WithNamedArguments()
     {
         const string source = """
@@ -355,6 +414,7 @@ class C {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
     public void Invocation_UsesDefaultParameterValueAttribute_InOverloadResolution()
     {
         const string source = """
@@ -398,6 +458,7 @@ class C {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
     public void Invocation_UsesDefaultParameterValueAttribute_WithEnum()
     {
         const string source = """
@@ -446,6 +507,7 @@ class C {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
     public void Invocation_UsesOptionalAttribute_DefaultsToTypeDefault()
     {
         const string source = """
@@ -483,6 +545,7 @@ class C {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
     public void Invocation_UsesOptionalAttribute_DefaultStructUsesDefaultLiteral()
     {
         const string source = """
@@ -522,6 +585,7 @@ class C {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
     public void Invocation_UsesOptionalAttribute_DefaultReferenceUsesNullLiteral()
     {
         const string source = """
@@ -561,6 +625,7 @@ class C {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
     public void Invocation_UsesDefaultParameterValueAttribute_NotConvertible_ReportsDiagnostic()
     {
         const string source = """
@@ -600,13 +665,19 @@ class C {
         Assert.Equal(123, parameter.ExplicitDefaultValue);
     }
 
-    private static MetadataReference CreateFileReferenceFromImage(byte[] image)
+    private string? _fixturePath;
+
+    private MetadataReference CreateFileReferenceFromImage(byte[] image)
     {
-        var dir = Path.Combine(Path.GetTempPath(), "raven-metadata-fixtures");
-        Directory.CreateDirectory(dir);
-        var path = Path.Combine(dir, "DefaultParameterValueAttributeFixture.dll");
-        File.WriteAllBytes(path, image);
-        return MetadataReference.CreateFromFile(path);
+        // Valid and mismatched images share an assembly name. Keep each test's file private.
+        _fixturePath = Path.Combine(Path.GetTempPath(), $"raven-optional-{Guid.NewGuid():N}.dll");
+        return MetadataReference.CreateFromImage(image, _fixturePath);
+    }
+
+    public void Dispose()
+    {
+        if (_fixturePath is not null)
+            File.Delete(_fixturePath);
     }
 
     private static byte[] CreateDefaultParameterValueAttributeFixture()

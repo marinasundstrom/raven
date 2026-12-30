@@ -2,6 +2,7 @@ using Raven.CodeAnalysis.Targets;
 
 namespace Raven.CodeAnalysis.Tests;
 
+[Trait("Target", "DotNet")]
 public sealed class DotNetRuntimeAssemblyPathResolverTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "raven-host-paths", Guid.NewGuid().ToString("N"));
@@ -66,6 +67,25 @@ public sealed class DotNetRuntimeAssemblyPathResolverTests : IDisposable
         CreateFile("shared/Microsoft.NETCore.App/11.0.99-preview.1/Example.dll");
         CreateFile("shared/Microsoft.NETCore.App/12.0.0/Example.dll");
         CreateFile("shared/Microsoft.NETCore.App/11.0.20/Other.dll");
+        Assert.Equal(expected, ResolveShared(reference));
+    }
+
+    [Fact]
+    public void FrameworkPackagePrereleaseFallbackUsesNumericThenOrdinalVersionOrder()
+    {
+        var reference = CreateFile("packages/microsoft.netcore.app.ref/11.0.0/ref/net11.0/Example.dll");
+        CreateFile("shared/Microsoft.NETCore.App/11.0.2-preview.9/Example.dll");
+        CreateFile("shared/Microsoft.NETCore.App/11.0.10-preview.1/Example.dll");
+        var expected = CreateFile("shared/Microsoft.NETCore.App/11.0.10-preview.2/Example.dll");
+        Assert.Equal(expected, ResolveShared(reference));
+    }
+
+    [Fact]
+    public void UnparseableRequestedMajorRetainsUnrestrictedFallback()
+    {
+        var reference = CreateFile("packages/microsoft.netcore.app.ref/local/ref/net11.0/Example.dll");
+        CreateFile("shared/Microsoft.NETCore.App/11.0.0/Example.dll");
+        var expected = CreateFile("shared/Microsoft.NETCore.App/12.0.0/Example.dll");
         Assert.Equal(expected, ResolveShared(reference));
     }
 

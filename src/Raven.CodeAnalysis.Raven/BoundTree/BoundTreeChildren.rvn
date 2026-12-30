@@ -1,0 +1,102 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Reflection.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal readonly record struct BoundTreeChild(
+    val Name: string?,
+    val Node: BoundNode?,
+    val Children: IReadOnlyList<BoundTreeChild>?
+) {
+    val IsGroup: bool => Node is null
+}
+
+internal static class BoundTreeChildren {
+    internal static func GetChildren(node: BoundNode, includeChildPropertyNames: bool, groupChildCollections: bool, displayCollectionIndices: bool) -> List<BoundTreeChild> {
+        let result = List<BoundTreeChild>()
+        let visited = HashSet<object>(ReferenceEqualityComparer.Instance)
+        for property in node.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance) {
+            if property.GetIndexParameters().Length != 0 || ShouldSkipProperty(property.Name) {
+                continue
+            }
+
+            let value = property.GetValue(node)
+            if groupChildCollections && value is IEnumerable && value is not string {
+                let group = List<BoundTreeChild>()
+                Append(value, visited, null, displayCollectionIndices, group)
+                if group.Count > 0 {
+                    result.Add(BoundTreeChild(property.Name, null, group))
+                }
+            } else {
+                let name: string? = if includeChildPropertyNames { property.Name } else { null }
+                Append(value, visited, name, displayCollectionIndices, result)
+            }
+        }
+
+        return result
+    }
+
+    private static func Append(input: object?, visited: HashSet<object>, name: string?, indices: bool, result: List<BoundTreeChild>) -> unit {
+        let value: object = input else {
+            return
+        }
+
+        if value is string {
+            return
+        }
+
+        if let node: BoundNode = value {
+            result.Add(BoundTreeChild(name, node, null))
+            return
+        }
+
+        if let items: IEnumerable = value {
+            if IsDefaultImmutableArray(items) {
+                return
+            }
+
+            var index = 0
+            for item in items {
+                let itemName = if indices { "${name}[${index}]" } else { name }
+                Append(item, visited, itemName, indices, result)
+                index++
+            }
+
+            return
+        }
+
+        let type = value.GetType()
+        if type.IsPrimitive || value is Enum || value is Symbol || value is TypeSymbol ||
+            type.Namespace != typeof(BoundNode).Namespace ||
+            !type.Name.StartsWith("Bound", StringComparison.Ordinal) || !visited.Add(value) {
+            return
+        }
+
+        // Preserve the original edge name through wrapper objects.
+        for property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance) {
+            if property.GetIndexParameters().Length != 0 || ShouldSkipProperty(property.Name) {
+                continue
+            }
+
+            Append(property.GetValue(value), visited, name, indices, result)
+        }
+    }
+
+    internal static func IsDefaultImmutableArray(value: object) -> bool {
+        let type = value.GetType()
+        if !type.IsGenericType || type.GetGenericTypeDefinition() != typeof(ImmutableArray<>) {
+            return false
+        }
+
+        return type.GetProperty("IsDefault")?.GetValue(value) is true
+    }
+
+    internal static func ShouldSkipProperty(propertyName: string) -> bool =>
+        propertyName == nameof(BoundExpression.Type) ||
+        propertyName == nameof(BoundExpression.Symbol) ||
+        propertyName == nameof(BoundExpression.Reason)
+}

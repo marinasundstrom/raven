@@ -1,0 +1,9 @@
+namespace Raven.CodeAnalysis
+
+internal partial class BoundBreakStatement : BoundStatement {
+    init(targetLabel: LabelSymbol? = null) {
+        TargetLabel = targetLabel
+    }
+
+    val TargetLabel: LabelSymbol? { get; }
+}

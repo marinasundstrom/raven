@@ -1,0 +1,113 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Text.*
+
+public class PragmaWarningSuppressionCodeFixProvider : CodeFixProvider {
+    private static readonly field Directive: string = "pragma warning disable-next-line"
+
+    private static readonly field Separators: char[] = [',', ' ', '\t']
+
+    private static readonly field FixableIds: ImmutableArray<string> = ImmutableArray.Create<string>("*")
+
+    override val FixableDiagnosticIds: IEnumerable<string> => FixableIds
+
+    override func GetFixAllProvider() -> FixAllProvider => WellKnownFixAllProviders.BatchFixer
+
+    override func RegisterCodeFixes(context: CodeFixContext) {
+        let diagnostic = context.Diagnostic
+        if !diagnostic.Location.IsInSource || diagnostic.Severity == DiagnosticSeverity.Error ||
+            diagnostic.Id == CompilerDiagnostics.UnreachableCodeDetected.Id || string.IsNullOrWhiteSpace(diagnostic.Id) {
+            return
+        }
+
+        if let change: TextChange = CreateChange(context.Document.Text, diagnostic.Location.SourceSpan.Start, diagnostic.Id) {
+            context.RegisterCodeFix(CodeAction.CreateTextChange(
+                "Suppress ${diagnostic.Id} with pragma", context.Document.Id, change,
+                "${nameof(PragmaWarningSuppressionCodeFixProvider)}:${diagnostic.Id}"))
+        }
+    }
+
+    private static func CreateChange(text: SourceText, position: int, id: string) -> TextChange? {
+        if position < 0 || position > text.Length {
+            return null
+        }
+
+        let start = position - text.GetLineAndColumn(position).column + 1
+        var newline = "\n"
+        if start > 0 {
+            var end = start - 1
+            if text[end] == '\n' && end > 0 && text[end - 1] == '\r' {
+                end -= 1
+            }
+
+            let previousStart = end - text.GetLineAndColumn(end).column + 1
+            var cursor = previousStart
+            while cursor < end && text[cursor] is ' ' or '\t' {
+                cursor += 1
+            }
+
+            if cursor < end && text[cursor] is '#' or '/' {
+                let line = text.ToString(TextSpan.FromBounds(cursor, end))
+                let offset = GetIdsOffset(line)
+                if offset >= 0 {
+                    // Stacking directives would retarget the original one.
+                    let ids = line[offset..].Split(Separators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    var hasId = false
+                    for item in ids {
+                        let token = item.TrimEnd(';')
+                        if token == "*" || string.Equals(token, id, StringComparison.OrdinalIgnoreCase) {
+                            return null
+                        }
+                        if token.Length > 0 {
+                            hasId = true
+                        }
+                    }
+
+                    if !hasId {
+                        return null
+                    }
+                    return TextChange(TextSpan(cursor + offset, 0), " " + id)
+                }
+            }
+
+            newline = text.ToString(TextSpan.FromBounds(end, start))
+        } else {
+            var end = position
+            while end < text.Length && text[end] is not ('\r' or '\n') {
+                end += 1
+            }
+            if end < text.Length && text[end] == '\r' {
+                newline = if end + 1 < text.Length && text[end + 1] == '\n' { "\r\n" } else { "\r" }
+            }
+        }
+
+        var indentEnd = start
+        while indentEnd < text.Length && text[indentEnd] is ' ' or '\t' {
+            indentEnd += 1
+        }
+        let indent = text.ToString(TextSpan.FromBounds(start, indentEnd))
+        return TextChange(TextSpan(start, 0), "${indent}#${Directive} ${id}${newline}")
+    }
+
+    private static func GetIdsOffset(line: string) -> int {
+        if !line.StartsWith('#') && !line.StartsWith("//", StringComparison.Ordinal) {
+            return -1
+        }
+
+        let start = if line[0] == '#' { 1 } else { 2 }
+        var body = line[start..].TrimStart()
+        if body.StartsWith("raven ", StringComparison.OrdinalIgnoreCase) {
+            body = body["raven ".Length..].TrimStart()
+        }
+
+        return if body.StartsWith(Directive, StringComparison.OrdinalIgnoreCase) {
+            line.Length - body.Length + Directive.Length
+        } else {
+            -1
+        }
+    }
+}

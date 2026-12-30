@@ -24,61 +24,38 @@ public sealed class UnusedPropertyCodeFixProvider : CodeFixProvider
         if (!diagnostic.Location.IsInSource)
             return;
 
-        var syntaxTree = context.Document.GetSyntaxTreeAsync(context.CancellationToken).GetAwaiter().GetResult();
-        var root = syntaxTree?.GetRoot(context.CancellationToken);
-        if (root is null)
+        var root = context.Document.SyntaxTree?.GetRoot(context.CancellationToken);
+        var node = root?.FindNode(diagnostic.Location.SourceSpan, getInnermostNodeForTie: true);
+        var declaration = node?.FirstAncestorOrSelf<PropertyDeclarationSyntax>();
+        if (declaration is null || declaration.Identifier.Span != diagnostic.Location.SourceSpan)
             return;
 
-        var node = root.FindNode(diagnostic.Location.SourceSpan, getInnermostNodeForTie: true);
-        var propertyDecl = node?.FirstAncestorOrSelf<PropertyDeclarationSyntax>();
-        if (propertyDecl is null)
-            return;
-
-        var span = GetRemovalSpan(propertyDecl);
-        context.RegisterCodeFix(
-            CodeAction.CreateTextChange(
-                "Remove unused property",
-                context.Document.Id,
-                new TextChange(span, string.Empty),
-                EquivalenceKey));
+        var span = GetRemovalSpan(declaration, context.Document.Text);
+        context.RegisterCodeFix(CodeAction.CreateTextChange(
+            "Remove unused property", context.Document.Id, new TextChange(span, string.Empty), EquivalenceKey));
     }
 
-    private static TextSpan GetRemovalSpan(PropertyDeclarationSyntax propertyDecl)
+    private static TextSpan GetRemovalSpan(PropertyDeclarationSyntax declaration, SourceText text)
     {
-        if (propertyDecl.Parent is TypeDeclarationSyntax containingType &&
-            containingType.Members.Count == 1 &&
-            containingType.Members[0].Span == propertyDecl.Span &&
-            TryGetBodyTokens(containingType, out var openBraceToken, out var closeBraceToken))
+        var span = declaration.Span;
+        if (declaration.Parent is TypeDeclarationSyntax { Members.Count: 1 } owner)
         {
-            return TextSpan.FromBounds(openBraceToken.Span.End, closeBraceToken.FullSpan.Start);
+            var bodyStart = owner.OpenBraceToken.Span.End;
+            var bodyEnd = owner.CloseBraceToken.SpanStart;
+            if (IsWhitespace(text, bodyStart, span.Start) && IsWhitespace(text, span.End, bodyEnd))
+                return TextSpan.FromBounds(bodyStart, bodyEnd);
         }
 
-        return propertyDecl.FullSpan;
+        return LineRemoval.GetSpan(text, span);
     }
 
-    private static bool TryGetBodyTokens(
-        TypeDeclarationSyntax containingType,
-        out SyntaxToken openBraceToken,
-        out SyntaxToken closeBraceToken)
+    private static bool IsWhitespace(SourceText text, int start, int end)
     {
-        switch (containingType)
+        for (var i = start; i < end; i++)
         {
-            case ClassDeclarationSyntax classDeclaration:
-                openBraceToken = classDeclaration.OpenBraceToken;
-                closeBraceToken = classDeclaration.CloseBraceToken;
-                return true;
-            case StructDeclarationSyntax structDeclaration:
-                openBraceToken = structDeclaration.OpenBraceToken;
-                closeBraceToken = structDeclaration.CloseBraceToken;
-                return true;
-            case RecordDeclarationSyntax recordDeclaration:
-                openBraceToken = recordDeclaration.OpenBraceToken;
-                closeBraceToken = recordDeclaration.CloseBraceToken;
-                return true;
-            default:
-                openBraceToken = default;
-                closeBraceToken = default;
+            if (!char.IsWhiteSpace(text[i]))
                 return false;
         }
+        return true;
     }
 }

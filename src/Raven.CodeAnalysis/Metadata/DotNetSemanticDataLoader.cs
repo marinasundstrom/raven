@@ -11,21 +11,28 @@ namespace Raven.CodeAnalysis.Metadata;
 
 // Per-compilation symbol ownership; only the underlying metadata session may
 // be reused by another snapshot. Reflection and PE symbol construction stay here.
-internal sealed partial class DotNetSemanticDataLoader(DotNetMetadataSession session, ReflectionTypeLoader typeLoader, DotNetHostRuntime hostRuntime) : ISemanticDataLoader
+internal sealed partial class DotNetSemanticDataLoader(DotNetMetadataSession session, ReflectionTypeLoader typeLoader, DotNetMetadataHost hostRuntime) : ISemanticDataLoader
 {
     private readonly DotNetMetadataSession _session = session;
-    private readonly ConcurrentDictionary<Assembly, IAssemblySymbol> _assemblySymbols = new();
+    private readonly ConcurrentDictionary<Assembly, AssemblySymbol> _assemblySymbols = new();
     private readonly ConcurrentDictionary<string, Assembly> _lazyMetadataAssemblies = new();
 
-    public IAssemblySymbol? LoadReference(MetadataReference reference)
+    public AssemblySymbol? LoadReference(MetadataReference reference)
     {
         if (reference is not PortableExecutableReference portable)
             throw new InvalidOperationException();
 
-        Assembly assembly;
+        var fullPath = Path.GetFullPath(portable.FilePath);
+        Assembly? assembly = null;
         try
         {
-            assembly = LoadMetadataAssembly(portable.FilePath);
+            assembly = LoadMetadataAssembly(fullPath);
+        }
+        catch (IOException error) when (portable.IsRuntimeDiscovery &&
+            error is FileNotFoundException or DirectoryNotFoundException && !File.Exists(fullPath))
+        {
+            // A temporary host assembly may disappear after runtime discovery.
+            return null;
         }
         catch (BadImageFormatException)
         {
@@ -34,13 +41,12 @@ internal sealed partial class DotNetSemanticDataLoader(DotNetMetadataSession ses
             return null;
         }
 
-        hostRuntime.RegisterRuntimeAssembly(assembly, portable.FilePath);
-        return GetAssembly(assembly, portable.FilePath);
+        hostRuntime.RegisterRuntimeAssembly(assembly, fullPath);
+        return GetAssembly(assembly, fullPath);
     }
 
-    private Assembly LoadMetadataAssembly(string assemblyPath)
+    private Assembly LoadMetadataAssembly(string fullPath)
     {
-        var fullPath = Path.GetFullPath(assemblyPath);
         if (_lazyMetadataAssemblies.TryGetValue(fullPath, out var cachedByPath))
             return cachedByPath;
 
@@ -65,16 +71,16 @@ internal sealed partial class DotNetSemanticDataLoader(DotNetMetadataSession ses
         return assembly;
     }
 
-    private IAssemblySymbol GetAssembly(Assembly assembly, string? assemblyPathOverride = null)
+    private AssemblySymbol GetAssembly(Assembly assembly, string? assemblyPathOverride = null)
     {
         hostRuntime.RegisterRuntimeAssembly(assembly);
 
-        if (_assemblySymbols.TryGetValue(assembly, out var asss))
+        if (_assemblySymbols.TryGetValue(assembly, out var cachedAssembly))
         {
-            if (asss is PEAssemblySymbol peAssembly)
+            if (cachedAssembly is PEAssemblySymbol peAssembly)
                 peAssembly.SetAssemblyPath(assemblyPathOverride);
 
-            return asss;
+            return cachedAssembly;
         }
 
         string? assemblyPath = assemblyPathOverride;
@@ -97,9 +103,6 @@ internal sealed partial class DotNetSemanticDataLoader(DotNetMetadataSession ses
                     try
                     {
                         var loadedAssembly = _session.LoadFromAssemblyName(x);
-                        if (loadedAssembly is null)
-                            return null;
-
                         hostRuntime.RegisterRuntimeAssembly(loadedAssembly);
                         return GetAssembly(loadedAssembly);
                     }
@@ -107,7 +110,7 @@ internal sealed partial class DotNetSemanticDataLoader(DotNetMetadataSession ses
                     {
                         return null;
                     }
-                }).OfType<IAssemblySymbol>()));
+                }).OfType<AssemblySymbol>()));
 
         return assemblySymbol;
     }

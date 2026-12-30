@@ -34,7 +34,10 @@ static class SpecificationLoader
 
                 var accessibility = SyntaxUtilities.GetAccessibility(classDeclaration.Modifiers);
                 var isPartial = classDeclaration.Modifiers.Any(static m => m.IsKind(SyntaxKind.PartialKeyword));
-                var isAbstract = classDeclaration.Modifiers.Any(static m => m.IsKind(SyntaxKind.AbstractKeyword));
+                // Closed families are implicitly abstract in C# 15.
+#pragma warning disable RSEXPERIMENTAL006
+                var isAbstract = classDeclaration.Modifiers.Any(static m => m.IsKind(SyntaxKind.AbstractKeyword) || m.IsKind(SyntaxKind.ClosedKeyword));
+#pragma warning restore RSEXPERIMENTAL006
                 var baseTypeName = classDeclaration.BaseList?.Types
                     .Select(t => SyntaxUtilities.GetSimpleName(t.Type))
                     .FirstOrDefault(n => !string.IsNullOrEmpty(n) &&
@@ -49,9 +52,10 @@ static class SpecificationLoader
                     .OrderByDescending(c => c.ParameterList.Parameters.Count)
                     .FirstOrDefault();
 
-                var parameters = ctor is null
+                var parameterList = classDeclaration.ParameterList ?? ctor?.ParameterList;
+                var parameters = parameterList is null
                     ? new List<ParameterModel>()
-                    : ctor.ParameterList.Parameters.Select(CreateParameterModel).ToList();
+                    : parameterList.Parameters.Select(CreateParameterModel).ToList();
 
                 var model = new BoundNodeModel(
                     classDeclaration.Identifier.Text,
@@ -75,6 +79,7 @@ static class SpecificationLoader
     public static IReadOnlyList<SymbolClassModel> LoadSymbolClasses(string directory)
     {
         var models = new Dictionary<string, SymbolClassModel>(StringComparer.Ordinal);
+        var abstractTypes = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var file in Directory.EnumerateFiles(directory, "*.cs", SearchOption.AllDirectories))
         {
@@ -86,6 +91,16 @@ static class SpecificationLoader
 
             foreach (var classDeclaration in root.DescendantNodes().OfType<ClassDeclarationSyntax>())
             {
+                var namespaceName = SyntaxUtilities.GetNamespace(classDeclaration);
+                if (namespaceName is null)
+                    continue;
+
+                var key = $"{namespaceName}.{classDeclaration.Identifier.Text}";
+#pragma warning disable RSEXPERIMENTAL006
+                if (classDeclaration.Modifiers.Any(static m => m.IsKind(SyntaxKind.AbstractKeyword) || m.IsKind(SyntaxKind.ClosedKeyword)))
+                    abstractTypes.Add(key);
+#pragma warning restore RSEXPERIMENTAL006
+
                 if (!classDeclaration.Modifiers.Any(static m => m.IsKind(SyntaxKind.PartialKeyword)))
                     continue;
 
@@ -95,17 +110,13 @@ static class SpecificationLoader
                 if (!InheritsFromSymbol(classDeclaration))
                     continue;
 
-                var namespaceName = SyntaxUtilities.GetNamespace(classDeclaration);
-                if (namespaceName is null)
-                    continue;
-
                 var accessibility = SyntaxUtilities.GetAccessibility(classDeclaration.Modifiers);
                 var model = new SymbolClassModel(classDeclaration.Identifier.Text, namespaceName, accessibility);
                 models[$"{namespaceName}.{model.Name}"] = model;
             }
         }
 
-        return models.Values
+        return models.Where(pair => !abstractTypes.Contains(pair.Key)).Select(pair => pair.Value)
             .OrderBy(m => m.Namespace, StringComparer.Ordinal)
             .ThenBy(m => m.Name, StringComparer.Ordinal)
             .ToList();
@@ -126,7 +137,7 @@ static class SpecificationLoader
             foreach (var interfaceDeclaration in root.DescendantNodes().OfType<InterfaceDeclarationSyntax>())
             {
                 var name = interfaceDeclaration.Identifier.Text;
-                if (name.Equals("ISymbol", StringComparison.Ordinal))
+                if (name.Equals("Symbol", StringComparison.Ordinal))
                     continue;
 
                 if (!name.EndsWith("Symbol", StringComparison.Ordinal))
@@ -247,7 +258,9 @@ static class SpecificationLoader
     }
 
     private static bool IsSymbolType(string type)
-        => type.EndsWith("Symbol", StringComparison.Ordinal) || type.Equals("ISymbol", StringComparison.Ordinal);
+        => type.EndsWith("Symbol", StringComparison.Ordinal) ||
+           type.EndsWith("SymbolImplementation", StringComparison.Ordinal) ||
+           type.Equals("SymbolBase", StringComparison.Ordinal);
 
     private static bool IsBoundNodeClass(ClassDeclarationSyntax classDeclaration)
     {
@@ -289,7 +302,7 @@ static class SpecificationLoader
             if (name is null)
                 continue;
 
-            if (name.Equals("Symbol", StringComparison.Ordinal))
+            if (name.Equals("SymbolBase", StringComparison.Ordinal))
                 return true;
 
             if (name.EndsWith("Symbol", StringComparison.Ordinal) && !name.Equals("SymbolVisitor", StringComparison.Ordinal))

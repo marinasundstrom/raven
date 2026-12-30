@@ -1,0 +1,79 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal readonly struct LinearTypeTests(private val types: LinearBodyTypes, private val builder: LinearBodyBuilder) {
+    internal func SafeCast<T>(ref emitter: T, cast: BoundAsExpression, receiver: LinearPatternReceiver,
+        syntax: SyntaxNode, boundary: bool) -> bool where T: LinearOperandEmitter {
+        if types.Capabilities?.Allows(LinearInstructionKind.ReferenceConvert) != true ||
+            cast.Expression.Type is not {} input || cast.Type is not {} result || !receiver.CanTest(input, result) {
+            return emitter.RejectOperand("lowered expression " + cast.GetType().Name, syntax)
+        }
+        // Keep the original value across the test. Null and failed tests yield the nullable default.
+        if !emitter.OperandValue(cast.Expression, null, boundary) {
+            return false
+        }
+        let accepted = builder.DefineLabel()
+        let complete = builder.DefineLabel()
+        builder.Emit(LinearInstructionKind.Duplicate, syntax)
+        builder.Add(LinearInstruction(LinearInstructionKind.TypeTest, syntax, Type: result.GetNonNullableType()))
+        builder.Emit(LinearInstructionKind.BranchTrue, syntax, accepted)
+        builder.Emit(LinearInstructionKind.Pop, syntax)
+        builder.Add(LinearInstruction(LinearInstructionKind.DefaultValue, syntax, Type: result))
+        builder.Emit(LinearInstructionKind.Branch, syntax, complete)
+        builder.Emit(LinearInstructionKind.Label, syntax, accepted)
+        builder.Add(LinearInstruction(LinearInstructionKind.ReferenceConvert, syntax, Type: result))
+        builder.Emit(LinearInstructionKind.Label, syntax, complete)
+        return true
+    }
+
+    internal func Pattern<T>(ref emitter: T, test: BoundIsPatternExpression, receiver: LinearPatternReceiver,
+        syntax: SyntaxNode, boundary: bool) -> bool where T: LinearBranchEmitter & LinearOperandEmitter {
+        if test.Pattern is BoundDeclarationPattern { Designator: BoundDiscardDesignator } declaration &&
+            test.Expression.Type is {} input && receiver.CanTest(input, declaration.DeclaredType) {
+            if !emitter.BranchValue(test.Expression, boundary) {
+                return false
+            }
+            builder.Add(LinearInstruction(LinearInstructionKind.TypeTest, syntax, Type: declaration.DeclaredType))
+            return true
+        }
+        if types.Capabilities?.AllowsCasePatterns != true {
+            return emitter.RejectOperand("lowered expression " + test.GetType().Name, syntax)
+        }
+        let failed = builder.DefineLabel()
+        let complete = builder.DefineLabel()
+        if !emitter.BranchPattern(test, failed, syntax, boundary) {
+            return false
+        }
+        builder.Emit(LinearInstructionKind.Boolean, syntax, 1)
+        builder.Emit(LinearInstructionKind.Branch, syntax, complete)
+        builder.Emit(LinearInstructionKind.Label, syntax, failed)
+        builder.Emit(LinearInstructionKind.Boolean, syntax, 0)
+        builder.Emit(LinearInstructionKind.Label, syntax, complete)
+        return true
+    }
+
+    internal func RuntimeType<T>(ref emitter: T, expression: BoundTypeOfExpression, compilation: Compilation,
+        syntax: SyntaxNode) -> bool where T: LinearOperandEmitter {
+        if expression.SystemType.SpecialType == SpecialType.System_Int32 ||
+            types.Capabilities is not {} target || !target.Allows(LinearInstructionKind.LoadTypeToken) ||
+            compilation.ResolveRuntimeTypeOfContract() is not {} binding {
+            return emitter.RejectOperand("lowered expression " + expression.GetType().Name, syntax)
+        }
+        let resolver = binding.Resolver
+        let getter = binding.CurrentGetter
+        let operand = expression.OperandType
+        if resolver.IsVirtual || resolver.IsOverride || operand is NamedTypeSymbol { IsUnboundGenericType: true } ||
+            !types.TryType(operand, false, out let token) || !target.Allows(token) ||
+            !types.TrySignature(getter, out let current) || current is not {} currentSignature || !target.Allows(currentSignature) ||
+            !types.TrySignature(resolver, out let resolved) || resolved is not {} resolverSignature || !target.Allows(resolverSignature) {
+            return emitter.RejectOperand("unsupported runtime typeof contract or operand", syntax)
+        }
+        builder.Emit(LinearInstructionKind.Call, syntax, method: getter)
+        builder.Add(LinearInstruction(LinearInstructionKind.LoadTypeToken, syntax, Type: operand))
+        builder.Emit(LinearBodyMembers.InstanceCallKind(resolver), syntax, method: resolver)
+        return true
+    }
+}

@@ -1,0 +1,7 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal record class TaggedTemplateSite(val Syntax: InterpolatedStringExpressionSyntax, val Segments: ImmutableArray<string>, val RawSegments: ImmutableArray<string>, val Factory: MethodSymbol)

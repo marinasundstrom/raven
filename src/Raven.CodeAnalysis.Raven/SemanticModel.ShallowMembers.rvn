@@ -1,0 +1,73 @@
+namespace Raven.CodeAnalysis
+
+import System.Diagnostics.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func TryResolveShallowParameterlessConstructorSymbol(declaration: ParameterlessConstructorDeclarationSyntax,
+        [NotNullWhen(true)] out symbol: MethodSymbol?) -> bool {
+        if TryGetMethodSymbol(declaration, out symbol) {
+            return true
+        }
+
+        let type: TypeDeclarationSyntax = declaration.Parent else {
+            return false
+        }
+        if !TryGetClassSymbol(type, out let containingType) {
+            return false
+        }
+        let owner: SourceNamedTypeSymbol = containingType else {
+            return false
+        }
+
+        let name = if HasStaticModifier(declaration.Modifiers) then ".cctor" else ".ctor"
+        for member in owner.GetMembers(name) {
+            let candidate: MethodSymbol = member else {
+                continue
+            }
+            if candidate.Parameters.Length != 0 {
+                continue
+            }
+            if SymbolDeclarationUtilities.HasDeclaringSpan(candidate, declaration) {
+                symbol = candidate
+                return true
+            }
+            symbol ??= candidate
+        }
+        return symbol is not null
+    }
+
+    private static func HasStaticModifier(modifiers: SyntaxTokenList) -> bool {
+        for modifier in modifiers {
+            if modifier.Kind == SyntaxKind.StaticKeyword {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func TryResolveShallowPropertySymbol(declaration: BasePropertyDeclarationSyntax,
+        [NotNullWhen(true)] out symbol: PropertySymbol?) -> bool {
+        symbol = if declaration.Parent is SyntaxNode parent && Compilation.TryGetDeclaredTypeSymbol(parent, out let type) &&
+            type is SourceNamedTypeSymbol owner {
+            DeclaredSymbolLookup.LookupProperty(owner, declaration)
+        } else {
+            null
+        }
+        return symbol is not null
+    }
+
+    private func TryResolveShallowAccessorSymbol(accessor: AccessorDeclarationSyntax,
+        [NotNullWhen(true)] out symbol: MethodSymbol?) -> bool {
+        symbol = accessor.Parent?.Parent match {
+            BasePropertyDeclarationSyntax property when TryResolveShallowPropertySymbol(property, out let owner) =>
+                DeclaredSymbolLookup.LookupAccessor(accessor, owner)
+            EventDeclarationSyntax evt when evt.Parent is TypeDeclarationSyntax type &&
+                TryGetClassSymbol(type, out let eventType) && eventType is SourceNamedTypeSymbol eventOwner =>
+                DeclaredSymbolLookup.LookupAccessor(accessor, DeclaredSymbolLookup.LookupEvent(eventOwner, evt))
+            _ => null
+        }
+        return symbol is not null
+    }
+}

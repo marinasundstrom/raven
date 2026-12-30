@@ -7,12 +7,10 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Documentation;
 
-internal static class DocumentationCommentValidator
+internal static partial class DocumentationCommentValidator
 {
-    public static void Analyze(SemanticModel semanticModel, SyntaxNode root, DiagnosticBag diagnostics)
+    public static void Analyze(ParseOptions options, SyntaxNode root, DiagnosticBag diagnostics)
     {
-        var options = semanticModel.SyntaxTree.Options ?? new ParseOptions();
-
         if (!options.DocumentationMode)
             return;
 
@@ -29,11 +27,11 @@ internal static class DocumentationCommentValidator
             foreach (var item in trivia)
                 associatedTrivia.Add(item);
 
-            if (comment is null)
+            if (comment is not DocumentationComment attachedComment)
                 continue;
 
             var location = GetDocumentationLocation(node, trivia) ?? fallbackLocation;
-            ValidateContent(format, comment.Content, location, diagnostics);
+            ValidateContent(format, attachedComment.Content, location, diagnostics);
         }
 
         foreach (var trivia in root.DescendantTrivia())

@@ -17,6 +17,8 @@ public sealed class PortableEnumerationCleanupTests
     [InlineData("outer: for x in Items() { for y in Items() { break outer } }", 22)]
     [InlineData("outer: for x in Items() { for y in Items() { continue outer } }", 222)]
     [InlineData("for x in Items() { goto done }\ndone: return 7", 2)]
+    [InlineData("let missing: Items? = null\nlet items = missing ?? (if true { if true { return 7 }; Items() } else { Items() })\nfor x in items { break }", 0)]
+    [InlineData("let present: Items? = Items()\nlet items = present ?? (if true { if true { return 7 }; Items() } else { Items() })\nfor x in items { break }", 2)]
     [InlineData("let missing: Items? = null\nlet items = missing ?? return 7\nfor x in items { break }", 0)]
     [InlineData("for x in Items() { match x { _ => return 7 } }", 2)]
     public void ScopedProtocolDisposesInLifetimeOrder(string body, int expectedLog)
@@ -59,7 +61,7 @@ public sealed class PortableEnumerationCleanupTests
             TestMetadataReferences.DefaultWithRavenCore, options);
         var tree = compilation.SyntaxTrees.Single();
         var syntax = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single(method => method.Identifier.ValueText == "Run");
-        var symbol = (IMethodSymbol)compilation.GetSemanticModel(tree).GetDeclaredSymbol(syntax)!;
+        var symbol = (MethodSymbol)compilation.GetSemanticModel(tree).GetDeclaredSymbol(syntax)!;
         var capabilities = new EmissionCapabilities(Enum.GetValues<EmissionPrimitiveType>(), Enum.GetValues<LinearInstructionKind>(),
             Enum.GetValues<EmissionDeclarationKind>(), Enum.GetValues<Accessibility>(), Enum.GetValues<Accessibility>(), Enum.GetValues<Accessibility>(),
             allowsRootClassLocals: true, allowsRootClassSignatures: true, allowsInterfaceSignatures: true, allowsInterfaceDispatch: true,

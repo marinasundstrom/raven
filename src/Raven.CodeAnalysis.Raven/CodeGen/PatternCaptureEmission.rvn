@@ -1,0 +1,52 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+
+internal static class PatternCaptureEmission {
+    internal static func FromStack(host: Generator, designator: BoundDesignator, scope: Generator) =>
+        Store(host, designator, null, scope)
+
+    internal static func FromLocal(host: Generator, designator: BoundDesignator?, source: IILocal, scope: Generator) =>
+        Store(host, designator, source, scope)
+
+    private static func Store(host: Generator, designator: BoundDesignator?, source: IILocal?, scope: Generator) {
+        if designator is null or BoundDiscardDesignator {
+            if source is null {
+                host.ILGenerator.Emit(OpCodes.Pop)
+            }
+            return
+        }
+
+        let single: BoundSingleVariableDesignator = designator else {
+            throw InvalidOperationException("Unexpected bound designation type '${designator?.GetType()?.Name}'.")
+        }
+
+        let symbol = single.Local
+        let body = host.MethodBodyGenerator
+        let il = host.ILGenerator
+        if let capture: CapturedField = body.GetCapturedField(symbol) {
+            let value = source ?? il.DeclareLocal(host.ResolveClrType(symbol.Type))
+            if source is null {
+                il.Emit(OpCodes.Stloc, value)
+            }
+            body.EmitLoadCaptureOwner(capture)
+            il.Emit(OpCodes.Ldloc, value)
+            il.Emit(OpCodes.Stfld, capture.Field)
+            return
+        }
+
+        let existing = scope.GetLocal(symbol)
+        let target = existing ?? il.DeclareLocal(host.ResolveClrType(symbol.Type))
+        if existing is null {
+            target.SetLocalSymInfo(symbol.Name)
+            scope.AddLocal(symbol, target)
+        }
+
+        if let value: IILocal = source {
+            il.Emit(OpCodes.Ldloc, value)
+        }
+        il.Emit(OpCodes.Stloc, target)
+    }
+}

@@ -7,6 +7,32 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class SealedHierarchyDiagnosticsTests : CompilationTestBase
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("class", false)]
+    [InlineData("class", true)]
+    [InlineData("interface", false)]
+    [InlineData("interface", true)]
+    public void PermitsDistinguishesSameNamedTypesAcrossNamespaces(string kind, bool permitBoth)
+    {
+        var permits = permitBoth ? "Left.Item, Right.Item" : "Left.Item";
+        var root = SyntaxTree.ParseText($"sealed {kind} Root permits {permits} {{}}", path: "root.rvn");
+        var left = SyntaxTree.ParseText("namespace Left\nclass Item : Root {}", path: "left.rvn");
+        var right = SyntaxTree.ParseText("namespace Right\nclass Item : Root {}", path: "right.rvn");
+        var compilation = CreateCompilation([root, left, right], new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error);
+
+        if (permitBoth)
+        {
+            Assert.Empty(errors);
+        }
+        else
+        {
+            var diagnostic = Assert.Single(errors);
+            Assert.Equal(CompilerDiagnostics.SealedHierarchyInheritanceDeniedNotPermitted.Id, diagnostic.Id);
+            Assert.Same(right, diagnostic.Location.SourceTree);
+        }
+    }
+
     [Fact]
     public void SealedHierarchy_DifferentFile_ProducesRAV0334()
     {

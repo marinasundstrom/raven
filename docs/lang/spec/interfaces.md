@@ -22,8 +22,10 @@ Instance default implementations are implicitly virtual unless private or sealed
 These rules apply to methods and property, indexer, and event accessors.
 
 Implicit interface implementation requires public members on both the interface
-and the implementing type, including required property accessors. Non-public
-requirements use explicit interface implementations. Private default helpers are
+and the implementing type, including required property accessors. A matching
+public member inherited from a base class can satisfy the requirement when
+the derived class introduces the interface. Non-public requirements use
+explicit interface implementations. Private default helpers are
 not implementation requirements and do not become class virtual slots.
 
 ### Base interfaces
@@ -36,6 +38,11 @@ For example, `interface Child<T> : Parent<T> {}` passes Child's `T` to Parent.
 ```raven
 interface IAsyncLogger : ILogger, IDisposable {}
 ```
+
+Default interface bodies can refer to inherited accessible properties and methods
+by unqualified name, including members inherited through constructed generic
+interfaces. A shared ancestor in a diamond is one inherited contract. This does
+not make default interface members available as unqualified class members.
 
 ### Implementing interfaces
 
@@ -72,6 +79,17 @@ union LogFailure: ILogger {
 An **explicit interface implementation** qualifies the member name with the
 interface type: `ILogger.Log`. Explicit members are always instance members,
 ignore `virtual` and `override`, and are accessible only through the interface.
+
+An ordinary property and an explicit interface property may share a simple name.
+Explicit properties for different interfaces may also share that name: their
+qualified identities distinguish them. Repeating the same property identity
+still produces a duplicate-member diagnostic. This follows the foundational
+C#/.NET distinction between ordinary and explicit interface members.
+
+For an indexer, qualify `self`: `val IValues.self[index: int]: int => index`.
+Writable implementations use `var IValues.self[index: int]: int` with `get`
+and `set` accessor bodies. These explicit indexers are accessed through
+the interface, following the same rules as other explicit members.
 
 The qualifier must name an interface (`RAV0313`), the containing type must list
 that interface (`RAV0314`), and the interface must contain a member with the
@@ -114,3 +132,28 @@ without adding an interface type parameter. See the grouped
 [neoCLR-only features](neoclr-features.md#native-self-contracts) for semantics,
 examples and current native metadata limitations. Ordinary interface declarations
 remain part of the shared language reference.
+
+## Interface tests and explicit reference conversions
+
+An `open` or abstract class can be explicitly converted to an interface even when
+the class does not declare that interface: a derived runtime object may implement
+it. The reverse explicit reference conversion is also permitted. A closed class
+must actually implement the interface. Unrelated interfaces can be explicitly
+converted to each other because an object may implement both.
+
+Type patterns use the same compatibility rule. A compatible pattern tests the
+runtime object and can fail to match; compatibility does not establish that the
+object implements the interface. These are shared language semantics for .NET and
+neoCLR.
+
+An interface value can be explicitly cast to an array type that implements
+the interface. The cast tests the runtime type and preserves array identity.
+It cannot establish a fixed array length. On .NET, for example, if
+`values` has type `IEnumerable<int>`, then `values as int[]` returns the
+original array for an `int[]` and null for a `List<int>`.
+
+Explicit interface implementations do not participate in unqualified class-member
+lookup, including inside their own accessor or method bodies. A forwarding getter
+such as `val IValue.Value: int => Value` resolves `Value` to the ordinary class
+property. If no ordinary or inherited member is available, that unqualified name
+is unresolved; access to the explicit implementation requires an interface receiver.

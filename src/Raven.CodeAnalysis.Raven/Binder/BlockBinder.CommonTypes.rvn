@@ -1,0 +1,13 @@
+namespace Raven.CodeAnalysis
+
+internal open partial class BlockBinder : CommonTypeServices {
+    func CommonTypeServices.NumericType(kind: SpecialType) -> TypeSymbol => Compilation.GetSpecialType(kind)
+
+    func CommonTypeServices.CanAssign(target: TypeSymbol, source: TypeSymbol) -> bool => IsAssignable(target, source, out _)
+
+    protected override func TryInferBestCommonType(left: TypeSymbol, right: TypeSymbol, out bestCommonType: TypeSymbol) -> bool {
+        let inferred = CommonTypeBinding.Infer(self, left, right)
+        bestCommonType = inferred ?? Compilation.ErrorTypeSymbol
+        return inferred is not null
+    }
+}

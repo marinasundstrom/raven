@@ -1,4 +1,3 @@
-using System;
 using System.Linq;
 
 using Raven.CodeAnalysis.Symbols;
@@ -8,128 +7,86 @@ namespace Raven.CodeAnalysis;
 
 public partial class SemanticModel
 {
-    internal void EnsureAsyncLoweredForDeclaredMethod(MethodDeclarationSyntax methodDeclaration, IMethodSymbol methodSymbol)
+    internal void EnsureAsyncLoweredForDeclaredMethod(MethodDeclarationSyntax methodDeclaration, MethodSymbol methodSymbol)
     {
+        if (methodSymbol is not SourceMethodSymbol original ||
+            original.IsSignatureSkeleton || original.AsyncStateMachine is not null)
+            return;
+
+        var block = methodDeclaration.Body;
+        var body = (SyntaxNode?)block ?? methodDeclaration.ExpressionBody?.Expression;
         var methodKey = GetSyntaxNodeMapKey(methodDeclaration);
         if (!_asyncLoweringInProgress.TryAdd(methodKey, 0))
             return;
 
         try
         {
-            if (methodSymbol is not SourceMethodSymbol sourceMethod ||
-                sourceMethod.IsSignatureSkeleton ||
-                sourceMethod.AsyncStateMachine is not null)
-                return;
-
-            var hasAwaitSyntax = methodDeclaration.Body is not null
-                ? Compilation.ContainsAwaitExpressionOutsideNestedFunctions(methodDeclaration.Body)
-                : methodDeclaration.ExpressionBody is not null &&
-                  Compilation.ContainsAwaitExpressionOutsideNestedFunctions(methodDeclaration.ExpressionBody.Expression);
-            if (hasAwaitSyntax)
-                sourceMethod.SetContainsAwait(true);
-
+            var sourceMethod = original;
             if (!sourceMethod.IsAsync &&
                 methodDeclaration.Modifiers.Any(modifier => modifier.Kind == SyntaxKind.AsyncKeyword) &&
-                sourceMethod.ContainingType is INamedTypeSymbol containingType)
+                sourceMethod.ContainingType is NamedTypeSymbol containingType)
             {
-                var parameterCount = methodDeclaration.ParameterList?.Parameters.Count ?? 0;
-                var arity = methodDeclaration.TypeParameterList?.Parameters.Count ?? 0;
-                var asyncCandidate = containingType
-                    .GetMembers(sourceMethod.Name)
-                    .OfType<SourceMethodSymbol>()
-                    .FirstOrDefault(candidate =>
-                        candidate.IsAsync &&
-                        candidate.Parameters.Length == parameterCount &&
-                        candidate.TypeParameters.Length == arity &&
-                        candidate.DeclaringSyntaxReferences.Any(reference =>
-                            reference.SyntaxTree == methodDeclaration.SyntaxTree &&
-                            reference.Span == methodDeclaration.Span));
-
-                if (asyncCandidate is not null)
-                    sourceMethod = asyncCandidate;
-            }
-
-            if (methodDeclaration.Body is not null)
-            {
-                _ = GetBoundNode(methodDeclaration.Body, BoundTreeView.Lowered);
-
-                if (sourceMethod.AsyncStateMachine is null &&
-                    GetBinder(methodDeclaration.Body).ContainingSymbol is SourceMethodSymbol loweredMethod &&
-                    loweredMethod.AsyncStateMachine is not null)
+                foreach (var member in containingType.GetMembers(sourceMethod.Name))
                 {
-                    sourceMethod.SetAsyncStateMachine(loweredMethod.AsyncStateMachine);
-                }
-            }
-            else if (methodDeclaration.ExpressionBody is not null)
-            {
-                _ = GetBoundNode(methodDeclaration.ExpressionBody.Expression, BoundTreeView.Lowered);
-
-                if (sourceMethod.AsyncStateMachine is null &&
-                    GetBinder(methodDeclaration.ExpressionBody.Expression).ContainingSymbol is SourceMethodSymbol loweredMethod &&
-                    loweredMethod.AsyncStateMachine is not null)
-                {
-                    sourceMethod.SetAsyncStateMachine(loweredMethod.AsyncStateMachine);
-                }
-            }
-
-            if (sourceMethod.AsyncStateMachine is null)
-            {
-                BoundBlockStatement? originalBody = null;
-
-                if (methodDeclaration.Body is not null)
-                {
-                    originalBody = GetBoundNode(methodDeclaration.Body, BoundTreeView.Original) as BoundBlockStatement;
-
-                    if ((originalBody is null || !originalBody.Statements.Any()) &&
-                        methodDeclaration.Body.Statements.Count > 0 &&
-                        TryForceBindMethodBody(methodDeclaration, sourceMethod) is { } reboundBody)
+                    if (member is SourceMethodSymbol { IsAsync: true } candidate &&
+                        StateMachineIdentity.Matches(candidate, sourceMethod))
                     {
-                        originalBody = reboundBody;
+                        sourceMethod = candidate;
+                        break;
                     }
                 }
-                else if (methodDeclaration.ExpressionBody is not null &&
-                    GetBoundNode(methodDeclaration.ExpressionBody.Expression, BoundTreeView.Original) is BoundExpression expressionBody)
+            }
+
+            if (body is not null)
+            {
+                if (Compilation.ContainsAwaitExpressionOutsideNestedFunctions(body))
+                    sourceMethod.SetContainsAwait(true);
+
+                _ = GetBoundNode(body, BoundTreeView.Lowered);
+                if (sourceMethod.AsyncStateMachine is null &&
+                    GetBinder(body).ContainingSymbol is SourceMethodSymbol lowered &&
+                    lowered.AsyncStateMachine is { } machine &&
+                    StateMachineIdentity.Matches(machine.AsyncMethod, sourceMethod))
                 {
-                    originalBody = ConvertExpressionBodyToBlock(sourceMethod, expressionBody);
+                    sourceMethod.SetAsyncStateMachine(machine);
                 }
 
-                if (originalBody is not null && AsyncLowerer.ShouldRewrite(sourceMethod, originalBody))
-                    _ = AsyncLowerer.Rewrite(sourceMethod, originalBody);
+                if (sourceMethod.AsyncStateMachine is null)
+                {
+                    var bound = GetBoundNode(body, BoundTreeView.Original);
+                    var originalBody = bound as BoundBlockStatement;
+                    if (block is not null)
+                    {
+                        if (block.Statements.Count > 0 && (originalBody is null || !originalBody.Statements.Any()))
+                            originalBody = TryForceBindMethodBody(methodDeclaration, sourceMethod) ?? originalBody;
+                    }
+                    else if (bound is BoundExpression expression)
+                    {
+                        originalBody = ConvertExpressionBodyToBlock(sourceMethod, expression);
+                    }
+
+                    if (originalBody is not null && AsyncLowerer.ShouldRewrite(sourceMethod, originalBody))
+                        _ = AsyncLowerer.Rewrite(sourceMethod, originalBody);
+                }
             }
 
             if (sourceMethod.AsyncStateMachine is null &&
-                sourceMethod.ContainingAssembly is SourceAssemblySymbol sourceAssembly)
+                sourceMethod.ContainingAssembly is SourceAssemblySymbol { Services: Compilation owner })
             {
-                var targetTree = methodDeclaration.SyntaxTree;
-                var targetSpan = methodDeclaration.Span;
-
-                var matched = sourceAssembly.Compilation
-                    .GetSynthesizedAsyncStateMachineTypes()
-                    .FirstOrDefault(machine =>
-                        machine.AsyncMethod.DeclaringSyntaxReferences.Any(reference =>
-                            reference.SyntaxTree == targetTree && reference.Span == targetSpan));
-
-                matched ??= sourceAssembly.Compilation
-                    .GetSynthesizedAsyncStateMachineTypes()
-                    .FirstOrDefault(machine =>
-                        string.Equals(machine.AsyncMethod.Name, sourceMethod.Name, StringComparison.Ordinal) &&
-                        machine.AsyncMethod.Parameters.Length == sourceMethod.Parameters.Length &&
-                        string.Equals(machine.AsyncMethod.ContainingType?.Name, sourceMethod.ContainingType?.Name, StringComparison.Ordinal) &&
-                        string.Equals(
-                            machine.AsyncMethod.ContainingType?.ContainingNamespace?.ToMetadataName(),
-                            sourceMethod.ContainingType?.ContainingNamespace?.ToMetadataName(),
-                            StringComparison.Ordinal));
-
-                if (matched is not null)
-                    sourceMethod.SetAsyncStateMachine(matched);
+                foreach (var candidate in owner.GetSynthesizedAsyncStateMachineTypes())
+                {
+                    if (StateMachineIdentity.Matches(candidate.AsyncMethod, sourceMethod))
+                    {
+                        sourceMethod.SetAsyncStateMachine(candidate);
+                        break;
+                    }
+                }
             }
 
-            if (!ReferenceEquals(methodSymbol, sourceMethod) &&
-                methodSymbol is SourceMethodSymbol originalSourceMethod &&
-                originalSourceMethod.AsyncStateMachine is null &&
-                sourceMethod.AsyncStateMachine is not null)
+            if (!ReferenceEquals(original, sourceMethod) && original.AsyncStateMachine is null &&
+                sourceMethod.AsyncStateMachine is { } resolved)
             {
-                originalSourceMethod.SetAsyncStateMachine(sourceMethod.AsyncStateMachine);
+                original.SetAsyncStateMachine(resolved);
             }
         }
         finally
@@ -140,23 +97,15 @@ public partial class SemanticModel
 
     private BoundBlockStatement? TryForceBindMethodBody(MethodDeclarationSyntax methodDeclaration, SourceMethodSymbol sourceMethod)
     {
-        if (methodDeclaration.Body is null)
+        if (methodDeclaration.Body is not { } body || methodDeclaration.Parent is not { } parent)
             return null;
 
-        if (methodDeclaration.Parent is not { } parentSyntax)
-            return null;
-
-        var containingTypeSyntax = methodDeclaration.Parent as TypeDeclarationSyntax;
-        var parentBinder = containingTypeSyntax is not null
-            ? GetBinder(containingTypeSyntax)
-            : GetBinder(parentSyntax);
-
-        var methodBinder = new MethodBinder(sourceMethod, parentBinder);
+        var methodBinder = new MethodBinder(sourceMethod, GetBinder(parent));
         CacheBinder(methodDeclaration, methodBinder);
 
         var methodBodyBinder = new MethodBodyBinder(sourceMethod, methodBinder);
-        CacheBinder(methodDeclaration.Body, methodBodyBinder);
+        CacheBinder(body, methodBodyBinder);
 
-        return methodBodyBinder.GetOrBind(methodDeclaration.Body) as BoundBlockStatement;
+        return methodBodyBinder.GetOrBind(body) as BoundBlockStatement;
     }
 }

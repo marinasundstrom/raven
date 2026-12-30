@@ -1,0 +1,178 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Linq.*
+import Mono.Cecil.*
+import Mono.Cecil.Cil.*
+
+// Reflection.Emit uses a private intermediate Unit representation. The selected
+// target contract owns the emitted value type; CLI no-result returns remain void.
+internal static class RuntimeUnitProjection {
+    internal static func Apply(module: ModuleDefinition, contract: RuntimeUnitContract?, core: AssemblyNameReference) {
+        let selected: RuntimeUnitContract = contract else {
+            return
+        }
+        var scope: AssemblyNameReference? = module.AssemblyReferences.FirstOrDefault(func(reference) => reference.FullName == core.FullName)
+        if scope is null {
+            scope = core
+            module.AssemblyReferences.Add(core)
+        }
+        let separator = selected.TypeName.LastIndexOf('.')
+        let target = TypeReference(if separator < 0 { "" } else { selected.TypeName[..separator] }, selected.TypeName[(separator + 1)..], module, scope!, true)
+        let unit: TypeDefinition? = module.GetType("System.Unit")
+        if let intermediate: TypeDefinition = unit {
+            if !intermediate.IsValueType || intermediate.Fields.Any(func(fieldInfo) => !fieldInfo.IsStatic) || intermediate.Methods.Any(func(method) => method.IsConstructor && method.IsStatic) {
+                throw InvalidOperationException("The compiler Unit representation must be an empty value.")
+            }
+        }
+
+        func IsLocalScope(type: TypeReference) -> bool {
+            return object.ReferenceEquals(type.Scope, module) || type.Scope is AssemblyNameReference scope && scope.FullName == module.Assembly.Name.FullName
+        }
+
+        func IsUnit(type: TypeReference) -> bool {
+            return type.FullName == "System.Unit" && (object.ReferenceEquals(type, unit) || IsLocalScope(type))
+        }
+
+        func Map(type: TypeReference, storage: bool = true) -> TypeReference {
+            // Signature proxies may carry the semantic target name with the source
+            // unit symbol's provisional scope. It must resolve to the selected core.
+            // Wrappers can share the element's full name (for example pinned types).
+            // Project the element below without discarding the wrapper's semantics.
+            if type is not TypeSpecification && (IsUnit(type) || storage && type.MetadataType == MetadataType.Void || type.FullName == selected.TypeName && IsLocalScope(type) && module.GetType(selected.TypeName) is null) {
+                return target
+            }
+            if let generic: GenericInstanceType = type {
+                let mapped = GenericInstanceType(Map(generic.ElementType, false))
+                for argument in generic.GenericArguments {
+                    mapped.GenericArguments.Add(Map(argument))
+                }
+                return mapped
+            }
+            if let array: ArrayType = type {
+                if array.IsVector {
+                    return ArrayType(Map(array.ElementType))
+                }
+                let mapped = ArrayType(Map(array.ElementType), array.Rank)
+                var i = 0
+                while i < array.Dimensions.Count {
+                    mapped.Dimensions[i] = array.Dimensions[i]
+                    i += 1
+                }
+                return mapped
+            }
+            if let required: RequiredModifierType = type {
+                return RequiredModifierType(required.ModifierType, Map(required.ElementType, storage))
+            }
+            if let optional: OptionalModifierType = type {
+                return OptionalModifierType(optional.ModifierType, Map(optional.ElementType, storage))
+            }
+            if let pinned: PinnedType = type {
+                return PinnedType(Map(pinned.ElementType, storage))
+            }
+            if let byref: ByReferenceType = type {
+                return ByReferenceType(Map(byref.ElementType))
+            }
+            if let pointer: PointerType = type {
+                return PointerType(Map(pointer.ElementType, false))
+            }
+            return type
+        }
+
+        func MapMethod(method: MethodReference) {
+            if let generic: GenericInstanceMethod = method {
+                MapMethod(generic.ElementMethod)
+                var i = 0
+                while i < generic.GenericArguments.Count {
+                    generic.GenericArguments[i] = Map(generic.GenericArguments[i])
+                    i += 1
+                }
+                return
+            }
+            if IsUnit(method.DeclaringType) {
+                throw InvalidOperationException("Unit implementation members are not target API members.")
+            }
+            method.DeclaringType = Map(method.DeclaringType, false)
+            method.ReturnType = Map(method.ReturnType, false)
+            for parameter in method.Parameters {
+                parameter.ParameterType = Map(parameter.ParameterType)
+            }
+        }
+
+        for type in module.GetTypes().Where(func(type) => type != unit).ToArray() {
+            if type.BaseType is not null {
+                type.BaseType = Map(type.BaseType, false)
+            }
+            for implementation in type.Interfaces {
+                implementation.InterfaceType = Map(implementation.InterfaceType, false)
+            }
+            for fieldInfo in type.Fields {
+                fieldInfo.FieldType = Map(fieldInfo.FieldType)
+            }
+            for property in type.Properties {
+                property.PropertyType = Map(property.PropertyType)
+            }
+            for eventInfo in type.Events {
+                eventInfo.EventType = Map(eventInfo.EventType)
+            }
+            for method in type.Methods {
+                MapMethod(method)
+                for slot in method.Overrides {
+                    MapMethod(slot)
+                }
+                if !method.HasBody {
+                    continue
+                }
+                let body = method.Body
+                for local in body.Variables {
+                    local.VariableType = Map(local.VariableType)
+                }
+                for instruction in body.Instructions.ToArray() {
+                    // Materializing a value can grow a branch beyond its short range.
+                    instruction.OpCode = match instruction.OpCode.Code {
+                        Code.Br_S => OpCodes.Br
+                        Code.Brtrue_S => OpCodes.Brtrue
+                        Code.Brfalse_S => OpCodes.Brfalse
+                        Code.Beq_S => OpCodes.Beq
+                        Code.Bne_Un_S => OpCodes.Bne_Un
+                        Code.Bge_S => OpCodes.Bge
+                        Code.Bge_Un_S => OpCodes.Bge_Un
+                        Code.Bgt_S => OpCodes.Bgt
+                        Code.Bgt_Un_S => OpCodes.Bgt_Un
+                        Code.Ble_S => OpCodes.Ble
+                        Code.Ble_Un_S => OpCodes.Ble_Un
+                        Code.Blt_S => OpCodes.Blt
+                        Code.Blt_Un_S => OpCodes.Blt_Un
+                        Code.Leave_S => OpCodes.Leave
+                        _ => instruction.OpCode
+                    }
+                    if instruction.Operand is FieldReference literal && IsUnit(literal.DeclaringType) {
+                        if instruction.OpCode != OpCodes.Ldsfld || literal.Name != "Value" || unit?.Fields.Any(func(fieldInfo) => fieldInfo.Name == "Value" && fieldInfo.IsStatic && fieldInfo.IsInitOnly) != true {
+                            throw InvalidOperationException("Unsupported use of the compiler Unit representation.")
+                        }
+                        let local = VariableDefinition(target)
+                        body.Variables.Add(local)
+                        // Preserve incoming branches and sequence points on the first instruction.
+                        instruction.OpCode = OpCodes.Ldloca
+                        instruction.Operand = local
+                        let initialize = Instruction.Create(OpCodes.Initobj, target)
+                        let load = Instruction.Create(OpCodes.Ldloc, local)
+                        let il = body.GetILProcessor()
+                        il.InsertAfter(instruction, initialize)
+                        il.InsertAfter(initialize, load)
+                    } else if let called: MethodReference = instruction.Operand {
+                        MapMethod(called)
+                    } else if let fieldInfo: FieldReference = instruction.Operand {
+                        fieldInfo.DeclaringType = Map(fieldInfo.DeclaringType, false)
+                        fieldInfo.FieldType = Map(fieldInfo.FieldType)
+                    } else if let operand: TypeReference = instruction.Operand {
+                        instruction.Operand = Map(operand)
+                    }
+                }
+            }
+        }
+        if let retiredUnit: TypeDefinition = unit {
+            module.Types.Remove(retiredUnit)
+        }
+    }
+}

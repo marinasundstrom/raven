@@ -1,0 +1,64 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface NameResolutionHost : NameLookup {
+    val Diagnostics: DiagnosticBag { get; }
+
+    func LookupSymbol(name: string) -> Symbol?
+
+    func BindTypeSyntax(syntax: TypeSyntax, options: Binder.TypeResolutionOptions?) -> Binder.ResolveTypeResult
+}
+
+internal abstract partial class Binder {
+    internal static func ResolveName(host: NameResolutionHost, name: NameSyntax) -> Symbol? {
+        return name match {
+            IdentifierNameSyntax identifier => {
+                let text = identifier.Identifier.ValueText
+                let symbol: Symbol? = host.LookupSymbol(text) ?? host.LookupNamespace(text)
+                symbol ?? host.LookupType(text)
+            }
+            GenericNameSyntax or QualifiedNameSyntax => {
+                let result = ProbeType(host, name, null)
+                if result.Success {
+                    result.ResolvedType
+                } else {
+                    ResolveNamespace(host, name)
+                }
+            }
+            _ => null
+        }
+    }
+
+    internal static func ResolveNamespace(host: NameLookup, name: NameSyntax) -> NamespaceSymbol? {
+        return name match {
+            IdentifierNameSyntax identifier => host.LookupNamespace(identifier.Identifier.ValueText)
+            QualifiedNameSyntax qualified when qualified.Right is IdentifierNameSyntax right =>
+                ResolveNamespace(host, qualified.Left)?.LookupNamespace(right.Identifier.ValueText)
+            _ => null
+        }
+    }
+
+    internal static func BindNamedType(host: NameResolutionHost, syntax: TypeSyntax, options: TypeResolutionOptions?, reportDiagnostics: bool) -> NamedTypeSymbol? {
+        let result = if reportDiagnostics {
+            host.BindTypeSyntax(syntax, options)
+        } else {
+            ProbeType(host, syntax, options)
+        }
+
+        if result.Success && result.ResolvedType is NamedTypeSymbol named {
+            return named
+        }
+
+        if reportDiagnostics {
+            host.Diagnostics.Report(CreateTypeResolutionFailureDiagnostic(result, syntax))
+        }
+
+        return null
+    }
+
+    private static func ProbeType(host: NameResolutionHost, syntax: TypeSyntax, options: TypeResolutionOptions?) -> ResolveTypeResult {
+        use scope = host.Diagnostics.CreateNonReportingScope()
+        return host.BindTypeSyntax(syntax, options)
+    }
+}

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Immutable;
+using System.Collections.Generic;
 using System.Linq;
 
 using Raven.CodeAnalysis;
@@ -11,17 +12,20 @@ internal sealed class SynthesizedIteratorTypeSymbol : SourceNamedTypeSymbol
     private static readonly Location[] s_emptyLocations = Array.Empty<Location>();
     private static readonly SyntaxReference[] s_emptySyntax = Array.Empty<SyntaxReference>();
 
-    private ImmutableArray<SourceFieldSymbol> _hoistedLocals;
-    private readonly ImmutableDictionary<IParameterSymbol, SourceFieldSymbol> _parameterFieldMap;
-    private readonly IParameterSymbol? _enumeratorCancellationParameter;
+    private readonly Dictionary<TypeParameterSymbol, TypeParameterSymbol> _methodToStateTypeParameters = new(SymbolEqualityComparer.Default);
+    private ConstructedNamedTypeSymbol? _substitutionContext;
+    private readonly List<SourceFieldSymbol> _hoistedLocals = [];
+    private readonly Dictionary<LocalSymbol, SourceFieldSymbol> _hoistedLocalMap = new(SymbolEqualityComparer.Default);
+    private readonly ImmutableDictionary<ParameterSymbol, SourceFieldSymbol> _parameterFieldMap;
+    private readonly ParameterSymbol? _enumeratorCancellationParameter;
 
     public SynthesizedIteratorTypeSymbol(
-        Compilation compilation,
-        IMethodSymbol iteratorMethod,
+        StateMachineServices compilation,
+        MethodSymbol iteratorMethod,
         string name,
         IteratorMethodKind iteratorKind,
-        ITypeSymbol elementType,
-        ITypeSymbol? selfType = null)
+        TypeSymbol elementType,
+        TypeSymbol? selfType = null)
         : base(
             name,
             compilation.GetSpecialType(SpecialType.System_Object),
@@ -41,15 +45,20 @@ internal sealed class SynthesizedIteratorTypeSymbol : SourceNamedTypeSymbol
         if (elementType is null)
             throw new ArgumentNullException(nameof(elementType));
 
-        Compilation = compilation;
+        Services = compilation;
         IteratorMethod = iteratorMethod;
         IteratorKind = iteratorKind;
+        InitializeTypeParameters(iteratorMethod);
+        elementType = SubstituteMethodTypeParameters(elementType);
         ElementType = elementType;
 
         StateField = CreateField("_state", compilation.GetSpecialType(SpecialType.System_Int32));
         CurrentField = CreateField("_current", elementType);
 
-        if (!iteratorMethod.IsStatic && iteratorMethod is not SourceLambdaSymbol)
+        // Shared closure selection happens during emission, after iterator layout.
+        if (iteratorMethod is SourceLambdaSymbol { HasCaptures: true })
+            ClosureField = CreateField("<>closure", compilation.GetSpecialType(SpecialType.System_Object));
+        else if (!iteratorMethod.IsStatic && iteratorMethod is not SourceLambdaSymbol)
         {
             var thisType = selfType ??
                            iteratorMethod.ContainingType ??
@@ -62,7 +71,7 @@ internal sealed class SynthesizedIteratorTypeSymbol : SourceNamedTypeSymbol
             iteratorMethod,
             iteratorKind);
 
-        ParameterFields = CreateParameterFields(iteratorMethod, _enumeratorCancellationParameter, out _parameterFieldMap);
+        ParameterFields = CreateParameterFields(iteratorMethod, out _parameterFieldMap);
         if (_enumeratorCancellationParameter is not null)
         {
             EnumeratorCancellationOriginalParameterField = CreateField($"_{_enumeratorCancellationParameter.Name}Original", _enumeratorCancellationParameter.Type);
@@ -71,8 +80,6 @@ internal sealed class SynthesizedIteratorTypeSymbol : SourceNamedTypeSymbol
             if (cancellationTokenSourceType is not null)
                 CombinedTokensField = CreateField("_combinedTokens", cancellationTokenSourceType);
         }
-
-        _hoistedLocals = ImmutableArray<SourceFieldSymbol>.Empty;
 
         Constructor = CreateConstructor(compilation, iteratorMethod);
         MoveNextMethod = CreateMoveNextMethod(compilation, iteratorMethod);
@@ -103,13 +110,54 @@ internal sealed class SynthesizedIteratorTypeSymbol : SourceNamedTypeSymbol
         SetInterfaces(CreateInterfaceList(compilation, iteratorKind, elementType));
     }
 
-    public Compilation Compilation { get; }
+    private void InitializeTypeParameters(MethodSymbol method)
+    {
+        if (method.TypeParameters.IsDefaultOrEmpty)
+            return;
 
-    public IMethodSymbol IteratorMethod { get; }
+        var parameters = ImmutableArray.CreateBuilder<TypeParameterSymbol>(method.TypeParameters.Length);
+        foreach (var parameter in method.TypeParameters)
+        {
+            var source = parameter as SourceTypeParameterSymbol;
+            var synthesized = new SourceTypeParameterSymbol(
+                parameter.Name, this, this, ContainingNamespace, s_emptyLocations, s_emptySyntax,
+                parameter.Ordinal, source?.ConstraintKind ?? TypeParameterConstraintKind.None,
+                source?.ConstraintTypeReferences ?? ImmutableArray<SyntaxReference>.Empty, parameter.Variance);
+            parameters.Add(synthesized);
+            _methodToStateTypeParameters.Add(parameter, synthesized);
+        }
+        SetTypeParameters(parameters.MoveToImmutable());
+        _substitutionContext = new ConstructedNamedTypeSymbol(this, TypeParameters.Cast<TypeSymbol>().ToImmutableArray());
+        foreach (var parameter in method.TypeParameters)
+        {
+            if (parameter is SourceTypeParameterSymbol { HasResolvedConstraintTypes: true } source)
+                ((SourceTypeParameterSymbol)_methodToStateTypeParameters[parameter]).SetConstraintTypes(
+                    source.ConstraintTypes.Select(SubstituteMethodTypeParameters).ToImmutableArray());
+        }
+    }
+
+    private TypeSymbol SubstituteMethodTypeParameters(TypeSymbol type)
+        => _substitutionContext?.Substitute(type, _methodToStateTypeParameters) ?? type;
+
+    internal NamedTypeSymbol GetConstructedStateMachine(MethodSymbol method)
+    {
+        if (!StateMachineIdentity.Matches(IteratorMethod, method))
+            throw new ArgumentException("State machine constructed for different method.", nameof(method));
+        if (!TypeParameters.IsDefaultOrEmpty)
+            return new ConstructedNamedTypeSymbol(this, method.TypeParameters.Cast<TypeSymbol>().ToImmutableArray());
+        for (var owner = ContainingType; owner is not null; owner = owner.ContainingType)
+            if (!owner.TypeParameters.IsDefaultOrEmpty)
+                return new ConstructedNamedTypeSymbol(this, ImmutableArray<TypeSymbol>.Empty);
+        return this;
+    }
+
+    public StateMachineServices Services { get; }
+
+    public MethodSymbol IteratorMethod { get; }
 
     public IteratorMethodKind IteratorKind { get; }
 
-    public ITypeSymbol ElementType { get; }
+    public TypeSymbol ElementType { get; }
 
     public SourceFieldSymbol StateField { get; }
 
@@ -117,21 +165,27 @@ internal sealed class SynthesizedIteratorTypeSymbol : SourceNamedTypeSymbol
 
     public SourceFieldSymbol? ThisField { get; }
 
+    internal SourceFieldSymbol? ClosureField { get; }
+
     public ImmutableArray<SourceFieldSymbol> ParameterFields { get; }
 
-    public ImmutableDictionary<IParameterSymbol, SourceFieldSymbol> ParameterFieldMap => _parameterFieldMap;
+    public ImmutableDictionary<ParameterSymbol, SourceFieldSymbol> ParameterFieldMap => _parameterFieldMap;
 
-    public IParameterSymbol? EnumeratorCancellationParameter => _enumeratorCancellationParameter;
+    public ParameterSymbol? EnumeratorCancellationParameter => _enumeratorCancellationParameter;
 
     public SourceFieldSymbol? EnumeratorCancellationOriginalParameterField { get; }
 
     public SourceFieldSymbol? CombinedTokensField { get; }
 
-    public ImmutableArray<SourceFieldSymbol> HoistedLocals => _hoistedLocals;
+    public ImmutableArray<SourceFieldSymbol> HoistedLocals => _hoistedLocals.ToImmutableArray();
+
+    internal int HoistedLocalCount => _hoistedLocals.Count;
 
     public SourceMethodSymbol Constructor { get; }
 
     public SourceMethodSymbol MoveNextMethod { get; }
+
+    public BoundBlockStatement? OriginalBody { get; private set; }
 
     public BoundBlockStatement? MoveNextBody { get; private set; }
 
@@ -171,7 +225,7 @@ internal sealed class SynthesizedIteratorTypeSymbol : SourceNamedTypeSymbol
 
     public SourceMethodSymbol? AsyncGetEnumeratorMethod { get; }
 
-    public SourceFieldSymbol AddHoistedLocal(string name, ITypeSymbol type)
+    public SourceFieldSymbol AddHoistedLocal(string name, TypeSymbol type, LocalSymbol? local = null)
     {
         if (string.IsNullOrEmpty(name))
             throw new ArgumentException("Field name cannot be null or empty.", nameof(name));
@@ -179,8 +233,21 @@ internal sealed class SynthesizedIteratorTypeSymbol : SourceNamedTypeSymbol
             throw new ArgumentNullException(nameof(type));
 
         var field = CreateField(name, type);
-        _hoistedLocals = _hoistedLocals.Add(field);
+        if (local is not null)
+            _hoistedLocalMap[local] = field;
+        _hoistedLocals.Add(field);
         return field;
+    }
+
+    internal bool TryGetHoistedLocalField(LocalSymbol local, out SourceFieldSymbol field)
+        => _hoistedLocalMap.TryGetValue(local, out field!);
+
+    public void SetOriginalBody(BoundBlockStatement body)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        if (OriginalBody is not null && !ReferenceEquals(OriginalBody, body))
+            throw new InvalidOperationException("Original body already assigned.");
+        OriginalBody = body;
     }
 
     public void SetMoveNextBody(BoundBlockStatement body)
@@ -294,35 +361,35 @@ internal sealed class SynthesizedIteratorTypeSymbol : SourceNamedTypeSymbol
     }
 
     private ImmutableArray<SourceFieldSymbol> CreateParameterFields(
-        IMethodSymbol iteratorMethod,
-        IParameterSymbol? enumeratorCancellationParameter,
-        out ImmutableDictionary<IParameterSymbol, SourceFieldSymbol> parameterFieldMap)
+        MethodSymbol iteratorMethod,
+        out ImmutableDictionary<ParameterSymbol, SourceFieldSymbol> parameterFieldMap)
     {
-        if (iteratorMethod.Parameters.IsDefaultOrEmpty)
+        var parameters = iteratorMethod.Parameters;
+        if (parameters.IsDefaultOrEmpty)
         {
-            parameterFieldMap = ImmutableDictionary<IParameterSymbol, SourceFieldSymbol>.Empty;
+            parameterFieldMap = ImmutableDictionary<ParameterSymbol, SourceFieldSymbol>.Empty;
             return ImmutableArray<SourceFieldSymbol>.Empty;
         }
 
-        var orderedFields = ImmutableArray.CreateBuilder<SourceFieldSymbol>(iteratorMethod.Parameters.Length);
-        var mapBuilder = ImmutableDictionary.CreateBuilder<IParameterSymbol, SourceFieldSymbol>(SymbolEqualityComparer.Default);
+        var orderedFields = ImmutableArray.CreateBuilder<SourceFieldSymbol>(parameters.Length);
+        var mapBuilder = ImmutableDictionary.CreateBuilder<ParameterSymbol, SourceFieldSymbol>(SymbolEqualityComparer.Default);
 
-        foreach (var parameter in iteratorMethod.Parameters)
+        foreach (var parameter in parameters)
         {
-            var field = CreateField($"_{parameter.Name}", parameter.Type);
+            var field = CreateField($"<>param_{parameter.Name}", parameter.Type);
             orderedFields.Add(field);
             mapBuilder.Add(parameter, field);
         }
 
         parameterFieldMap = mapBuilder.ToImmutable();
-        return orderedFields.ToImmutable();
+        return orderedFields.MoveToImmutable();
     }
 
-    private SourceFieldSymbol CreateField(string name, ITypeSymbol type)
+    private SourceFieldSymbol CreateField(string name, TypeSymbol type)
     {
         return new SourceFieldSymbol(
             name,
-            type,
+            SubstituteMethodTypeParameters(type),
             isStatic: false,
             isMutable: true,
             isConst: false,
@@ -335,7 +402,7 @@ internal sealed class SynthesizedIteratorTypeSymbol : SourceNamedTypeSymbol
             declaredAccessibility: Accessibility.Internal);
     }
 
-    private SourceMethodSymbol CreateConstructor(Compilation compilation, IMethodSymbol iteratorMethod)
+    private SourceMethodSymbol CreateConstructor(StateMachineServices compilation, MethodSymbol iteratorMethod)
     {
         return new SourceMethodSymbol(
             ".ctor",
@@ -351,7 +418,7 @@ internal sealed class SynthesizedIteratorTypeSymbol : SourceNamedTypeSymbol
             declaredAccessibility: Accessibility.Public);
     }
 
-    private SourceMethodSymbol CreateMoveNextMethod(Compilation compilation, IMethodSymbol iteratorMethod)
+    private SourceMethodSymbol CreateMoveNextMethod(StateMachineServices compilation, MethodSymbol iteratorMethod)
     {
         var boolType = compilation.GetSpecialType(SpecialType.System_Boolean);
 
@@ -369,12 +436,12 @@ internal sealed class SynthesizedIteratorTypeSymbol : SourceNamedTypeSymbol
             declaredAccessibility: Accessibility.Public);
     }
 
-    private SourceMethodSymbol CreateAsyncMoveNextMethod(Compilation compilation, IMethodSymbol iteratorMethod)
+    private SourceMethodSymbol CreateAsyncMoveNextMethod(StateMachineServices compilation, MethodSymbol iteratorMethod)
     {
-        var valueTaskBool = compilation.GetTypeByMetadataName("System.Threading.Tasks.ValueTask`1") as INamedTypeSymbol
+        var valueTaskBool = compilation.GetTypeByMetadataName("System.Threading.Tasks.ValueTask`1") as NamedTypeSymbol
             ?? compilation.ErrorTypeSymbol;
         var boolType = compilation.GetSpecialType(SpecialType.System_Boolean);
-        var returnType = valueTaskBool is INamedTypeSymbol valueTaskBoolNamed
+        var returnType = valueTaskBool is NamedTypeSymbol valueTaskBoolNamed
             ? valueTaskBoolNamed.Construct(boolType)
             : compilation.ErrorTypeSymbol;
 
@@ -392,11 +459,11 @@ internal sealed class SynthesizedIteratorTypeSymbol : SourceNamedTypeSymbol
             isAsync: true,
             declaredAccessibility: Accessibility.Private);
 
-        var asyncEnumerator = compilation.GetTypeByMetadataName("System.Collections.Generic.IAsyncEnumerator`1") as INamedTypeSymbol;
+        var asyncEnumerator = compilation.GetTypeByMetadataName("System.Collections.Generic.IAsyncEnumerator`1") as NamedTypeSymbol;
         var interfaceMethod = asyncEnumerator?
             .Construct(ElementType)
             .GetMembers("MoveNextAsync")
-            .OfType<IMethodSymbol>()
+            .OfType<MethodSymbol>()
             .SingleOrDefault(m => !m.IsStatic && m.Parameters.Length == 0);
 
         if (interfaceMethod is not null)
@@ -405,9 +472,9 @@ internal sealed class SynthesizedIteratorTypeSymbol : SourceNamedTypeSymbol
         return method;
     }
 
-    private SourceMethodSymbol CreateAsyncDisposeMethod(Compilation compilation, IMethodSymbol iteratorMethod)
+    private SourceMethodSymbol CreateAsyncDisposeMethod(StateMachineServices compilation, MethodSymbol iteratorMethod)
     {
-        var valueTaskType = compilation.GetTypeByMetadataName("System.Threading.Tasks.ValueTask") as INamedTypeSymbol
+        var valueTaskType = compilation.GetTypeByMetadataName("System.Threading.Tasks.ValueTask") as NamedTypeSymbol
             ?? compilation.ErrorTypeSymbol;
 
         var method = new SourceMethodSymbol(
@@ -424,10 +491,10 @@ internal sealed class SynthesizedIteratorTypeSymbol : SourceNamedTypeSymbol
             methodKind: MethodKind.ExplicitInterfaceImplementation,
             declaredAccessibility: Accessibility.Private);
 
-        var asyncDisposable = compilation.GetTypeByMetadataName("System.IAsyncDisposable") as INamedTypeSymbol;
+        var asyncDisposable = compilation.GetTypeByMetadataName("System.IAsyncDisposable") as NamedTypeSymbol;
         var interfaceMethod = asyncDisposable?
             .GetMembers("DisposeAsync")
-            .OfType<IMethodSymbol>()
+            .OfType<MethodSymbol>()
             .SingleOrDefault(m => !m.IsStatic && m.Parameters.Length == 0);
 
         if (interfaceMethod is not null)
@@ -437,9 +504,9 @@ internal sealed class SynthesizedIteratorTypeSymbol : SourceNamedTypeSymbol
     }
 
     private SourcePropertySymbol CreateCurrentProperty(
-        Compilation compilation,
-        IMethodSymbol iteratorMethod,
-        ITypeSymbol elementType)
+        StateMachineServices compilation,
+        MethodSymbol iteratorMethod,
+        TypeSymbol elementType)
     {
         var property = new SourcePropertySymbol(
             "Current",
@@ -470,8 +537,8 @@ internal sealed class SynthesizedIteratorTypeSymbol : SourceNamedTypeSymbol
     }
 
     private SourcePropertySymbol CreateNonGenericCurrentProperty(
-        Compilation compilation,
-        IMethodSymbol iteratorMethod)
+        StateMachineServices compilation,
+        MethodSymbol iteratorMethod)
     {
         var objectType = compilation.GetSpecialType(SpecialType.System_Object);
 
@@ -503,7 +570,7 @@ internal sealed class SynthesizedIteratorTypeSymbol : SourceNamedTypeSymbol
         var enumerator = compilation.GetSpecialType(SpecialType.System_Collections_IEnumerator);
         var interfaceGetter = enumerator
             .GetMembers("Current")
-            .OfType<IPropertySymbol>()
+            .OfType<PropertySymbol>()
             .Single()
             .GetMethod;
 
@@ -514,7 +581,7 @@ internal sealed class SynthesizedIteratorTypeSymbol : SourceNamedTypeSymbol
         return property;
     }
 
-    private SourceMethodSymbol CreateDisposeMethod(Compilation compilation, IMethodSymbol iteratorMethod)
+    private SourceMethodSymbol CreateDisposeMethod(StateMachineServices compilation, MethodSymbol iteratorMethod)
     {
         var method = new SourceMethodSymbol(
             "Dispose",
@@ -532,7 +599,7 @@ internal sealed class SynthesizedIteratorTypeSymbol : SourceNamedTypeSymbol
         return method;
     }
 
-    private SourceMethodSymbol CreateResetMethod(Compilation compilation, IMethodSymbol iteratorMethod)
+    private SourceMethodSymbol CreateResetMethod(StateMachineServices compilation, MethodSymbol iteratorMethod)
     {
         var method = new SourceMethodSymbol(
             "Reset",
@@ -551,11 +618,11 @@ internal sealed class SynthesizedIteratorTypeSymbol : SourceNamedTypeSymbol
     }
 
     private SourceMethodSymbol CreateGetEnumeratorMethod(
-        Compilation compilation,
-        IMethodSymbol iteratorMethod,
-        ITypeSymbol elementType)
+        StateMachineServices compilation,
+        MethodSymbol iteratorMethod,
+        TypeSymbol elementType)
     {
-        var enumerator = (INamedTypeSymbol)compilation
+        var enumerator = (NamedTypeSymbol)compilation
             .GetSpecialType(SpecialType.System_Collections_Generic_IEnumerator_T)
             .Construct(elementType);
 
@@ -576,8 +643,8 @@ internal sealed class SynthesizedIteratorTypeSymbol : SourceNamedTypeSymbol
     }
 
     private SourceMethodSymbol CreateNonGenericGetEnumeratorMethod(
-        Compilation compilation,
-        IMethodSymbol iteratorMethod)
+        StateMachineServices compilation,
+        MethodSymbol iteratorMethod)
     {
         var method = new SourceMethodSymbol(
             "System.Collections.IEnumerable.GetEnumerator",
@@ -595,7 +662,7 @@ internal sealed class SynthesizedIteratorTypeSymbol : SourceNamedTypeSymbol
         var enumerable = compilation.GetSpecialType(SpecialType.System_Collections_IEnumerable);
         var interfaceMethod = enumerable
             .GetMembers("GetEnumerator")
-            .OfType<IMethodSymbol>()
+            .OfType<MethodSymbol>()
             .SingleOrDefault();
 
         if (interfaceMethod is not null)
@@ -605,17 +672,17 @@ internal sealed class SynthesizedIteratorTypeSymbol : SourceNamedTypeSymbol
     }
 
     private SourceMethodSymbol CreateAsyncGetEnumeratorMethod(
-        Compilation compilation,
-        IMethodSymbol iteratorMethod,
-        ITypeSymbol elementType)
+        StateMachineServices compilation,
+        MethodSymbol iteratorMethod,
+        TypeSymbol elementType)
     {
-        var asyncEnumeratorDefinition = compilation.GetTypeByMetadataName("System.Collections.Generic.IAsyncEnumerator`1") as INamedTypeSymbol
+        var asyncEnumeratorDefinition = compilation.GetTypeByMetadataName("System.Collections.Generic.IAsyncEnumerator`1") as NamedTypeSymbol
             ?? compilation.ErrorTypeSymbol;
-        var asyncEnumeratorType = asyncEnumeratorDefinition is INamedTypeSymbol asyncEnumeratorNamed
+        var asyncEnumeratorType = asyncEnumeratorDefinition is NamedTypeSymbol asyncEnumeratorNamed
             ? asyncEnumeratorNamed.Construct(elementType)
             : compilation.ErrorTypeSymbol;
 
-        var cancellationTokenType = compilation.GetTypeByMetadataName("System.Threading.CancellationToken") as INamedTypeSymbol
+        var cancellationTokenType = compilation.GetTypeByMetadataName("System.Threading.CancellationToken") as NamedTypeSymbol
             ?? compilation.ErrorTypeSymbol;
 
         var method = new SourceMethodSymbol(
@@ -643,11 +710,11 @@ internal sealed class SynthesizedIteratorTypeSymbol : SourceNamedTypeSymbol
             explicitDefaultValue: null);
         method.SetParameters([cancellationTokenParameter]);
 
-        var asyncEnumerable = compilation.GetTypeByMetadataName("System.Collections.Generic.IAsyncEnumerable`1") as INamedTypeSymbol;
+        var asyncEnumerable = compilation.GetTypeByMetadataName("System.Collections.Generic.IAsyncEnumerable`1") as NamedTypeSymbol;
         var interfaceMethod = asyncEnumerable?
             .Construct(elementType)
             .GetMembers("GetAsyncEnumerator")
-            .OfType<IMethodSymbol>()
+            .OfType<MethodSymbol>()
             .SingleOrDefault(m => !m.IsStatic && m.Parameters.Length == 1);
 
         if (interfaceMethod is not null)
@@ -656,19 +723,19 @@ internal sealed class SynthesizedIteratorTypeSymbol : SourceNamedTypeSymbol
         return method;
     }
 
-    private static ImmutableArray<INamedTypeSymbol> CreateInterfaceList(
-        Compilation compilation,
+    private static ImmutableArray<NamedTypeSymbol> CreateInterfaceList(
+        StateMachineServices compilation,
         IteratorMethodKind iteratorKind,
-        ITypeSymbol elementType)
+        TypeSymbol elementType)
     {
-        var builder = ImmutableArray.CreateBuilder<INamedTypeSymbol>();
+        var builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>();
 
         if (iteratorKind is IteratorMethodKind.Enumerable or IteratorMethodKind.Enumerator)
         {
             var enumerator = compilation.GetSpecialType(SpecialType.System_Collections_IEnumerator);
             builder.Add(enumerator);
 
-            var enumeratorGeneric = (INamedTypeSymbol)compilation
+            var enumeratorGeneric = (NamedTypeSymbol)compilation
                 .GetSpecialType(SpecialType.System_Collections_Generic_IEnumerator_T)
                 .Construct(elementType);
             builder.Add(enumeratorGeneric);
@@ -678,7 +745,7 @@ internal sealed class SynthesizedIteratorTypeSymbol : SourceNamedTypeSymbol
                 var enumerable = compilation.GetSpecialType(SpecialType.System_Collections_IEnumerable);
                 builder.Add(enumerable);
 
-                var enumerableGeneric = (INamedTypeSymbol)compilation
+                var enumerableGeneric = (NamedTypeSymbol)compilation
                     .GetSpecialType(SpecialType.System_Collections_Generic_IEnumerable_T)
                     .Construct(elementType);
                 builder.Add(enumerableGeneric);
@@ -686,19 +753,19 @@ internal sealed class SynthesizedIteratorTypeSymbol : SourceNamedTypeSymbol
         }
         else if (iteratorKind is IteratorMethodKind.AsyncEnumerable or IteratorMethodKind.AsyncEnumerator)
         {
-            var asyncEnumeratorDefinition = compilation.GetTypeByMetadataName("System.Collections.Generic.IAsyncEnumerator`1") as INamedTypeSymbol;
+            var asyncEnumeratorDefinition = compilation.GetTypeByMetadataName("System.Collections.Generic.IAsyncEnumerator`1") as NamedTypeSymbol;
             if (asyncEnumeratorDefinition is not null)
-                builder.Add((INamedTypeSymbol)asyncEnumeratorDefinition.Construct(elementType));
+                builder.Add((NamedTypeSymbol)asyncEnumeratorDefinition.Construct(elementType));
 
-            var asyncDisposable = compilation.GetTypeByMetadataName("System.IAsyncDisposable") as INamedTypeSymbol;
+            var asyncDisposable = compilation.GetTypeByMetadataName("System.IAsyncDisposable") as NamedTypeSymbol;
             if (asyncDisposable is not null)
                 builder.Add(asyncDisposable);
 
             if (iteratorKind == IteratorMethodKind.AsyncEnumerable)
             {
-                var asyncEnumerableDefinition = compilation.GetTypeByMetadataName("System.Collections.Generic.IAsyncEnumerable`1") as INamedTypeSymbol;
+                var asyncEnumerableDefinition = compilation.GetTypeByMetadataName("System.Collections.Generic.IAsyncEnumerable`1") as NamedTypeSymbol;
                 if (asyncEnumerableDefinition is not null)
-                    builder.Add((INamedTypeSymbol)asyncEnumerableDefinition.Construct(elementType));
+                    builder.Add((NamedTypeSymbol)asyncEnumerableDefinition.Construct(elementType));
             }
         }
 

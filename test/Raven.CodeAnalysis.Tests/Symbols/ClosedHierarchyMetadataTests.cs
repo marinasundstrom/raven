@@ -5,6 +5,19 @@ namespace Raven.CodeAnalysis.Tests.Symbols;
 public sealed class ClosedHierarchyMetadataTests
 {
     [Fact]
+    public void LegacyMetadataHierarchyImportsConstructedGenericSubtype()
+    {
+        var reference = MetadataReference.CreateFromFile(typeof(PEClosedHierarchyContractTests.LegacyRoot).Assembly.Location);
+        var compilation = CreateMetadataConsumer(reference);
+        var root = compilation.GetTypeByMetadataName(typeof(PEClosedHierarchyContractTests.LegacyRoot).FullName!)!;
+
+        Assert.True(root.IsSealedHierarchy);
+        var subtype = Assert.Single(root.PermittedDirectSubtypes);
+        Assert.Equal("GenericLeaf", subtype.Name);
+        Assert.Equal(SpecialType.System_Int32, Assert.Single(subtype.TypeArguments).SpecialType);
+    }
+
+    [Fact]
     public void MetadataHierarchy_ImportsPermittedDirectSubtypes()
     {
         var reference = TestMetadataFactory.CreateFromSource(
@@ -16,7 +29,7 @@ public sealed class ClosedHierarchyMetadataTests
             $"ClosedHierarchy.Metadata.{Guid.NewGuid():N}");
         var compilation = CreateMetadataConsumer(reference);
 
-        var expression = Assert.IsAssignableFrom<INamedTypeSymbol>(
+        var expression = Assert.IsAssignableFrom<NamedTypeSymbol>(
             compilation.GetTypeByMetadataName("Expr"));
 
         Assert.True(expression.IsSealedHierarchy);
@@ -73,7 +86,7 @@ public sealed class ClosedHierarchyMetadataTests
         var compilation = CreateMetadataConsumer(reference);
 
         var syntaxNode = GetType("SyntaxNode");
-        var expression = Assert.IsAssignableFrom<INamedTypeSymbol>(
+        var expression = Assert.IsAssignableFrom<NamedTypeSymbol>(
             compilation.GetTypeByMetadataName("Raven.CodeAnalysis.Syntax.ExpressionSyntax"));
         var statement = GetType("StatementSyntax");
 
@@ -112,8 +125,8 @@ public sealed class ClosedHierarchyMetadataTests
                 GetType(typeName).IsSealedHierarchy,
                 $"Expected {typeName} to publish closed-hierarchy metadata."));
 
-        INamedTypeSymbol GetType(string name) =>
-            Assert.IsAssignableFrom<INamedTypeSymbol>(
+        NamedTypeSymbol GetType(string name) =>
+            Assert.IsAssignableFrom<NamedTypeSymbol>(
                 compilation.GetTypeByMetadataName($"Raven.CodeAnalysis.Syntax.{name}"));
     }
 

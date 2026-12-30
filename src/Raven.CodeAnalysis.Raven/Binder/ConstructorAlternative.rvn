@@ -1,0 +1,159 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class ConstructorAlternative {
+    internal static func Bind(host: InvocationCalleeServices, type: NamedTypeSymbol,
+        name: string, syntax: InvocationExpressionSyntax) -> BoundExpression? {
+        let inputs = syntax.ArgumentList.Arguments
+        if !HasExplicitParameters(inputs) || Applicable(host, type, syntax) {
+            return null
+        }
+
+        var selected: NamedTypeSymbol? = null
+        for candidate in host.NamedTypes(name) {
+            if !ConstructorInference.IsOpen(candidate) {
+                continue
+            }
+
+            let constructors = Candidates(host, candidate, inputs.Count)
+            if constructors.IsDefaultOrEmpty {
+                continue
+            }
+
+            let arguments = InvocationArgumentBinding.Bind(host, constructors, inputs, out let failed, null, null, [])
+            if failed {
+                continue
+            }
+
+            let inferred: NamedTypeSymbol = ConstructorInference.FromArguments(host, candidate, arguments) else {
+                continue
+            }
+            if SymbolEqualityComparer.Default.Equals(inferred, candidate) {
+                continue
+            }
+
+            if let previous: NamedTypeSymbol = selected {
+                let format = SymbolDisplayFormat.MinimallyQualifiedFormat
+                host.Scope.Diagnostics.ReportCallIsAmbiguous(previous.ToDisplayString(format),
+                    inferred.ToDisplayString(format), syntax.GetLocation())
+                return BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.Ambiguous)
+            }
+
+            selected = inferred
+        }
+
+        if let result: NamedTypeSymbol = selected {
+            return host.Construct(result, syntax)
+        }
+        return null
+    }
+
+    private static func Candidates(host: InvocationCalleeServices, type: NamedTypeSymbol,
+        count: int) -> ImmutableArray<MethodSymbol> =>
+        MethodGroupBinding.Filter(host.Scope.Compilation,
+            ConstructorCandidateLookup.ForBinding(host, type.Constructors), count, null)
+
+    private static func HasExplicitParameters(inputs: SeparatedSyntaxList<ArgumentSyntax>) -> bool {
+        for input in inputs {
+            if input.Expression is FunctionExpressionSyntax function && ParameterCount(function) > 0 {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func ParameterCount(function: FunctionExpressionSyntax) -> int =>
+        match function {
+            ParenthesizedFunctionExpressionSyntax list => list.ParameterList.Parameters.Count
+            SimpleFunctionExpressionSyntax single when !single.Parameter.Identifier.IsMissing => 1
+            _ => 0
+        }
+
+    private static func Applicable(host: InvocationCalleeServices, type: NamedTypeSymbol,
+        syntax: InvocationExpressionSyntax) -> bool {
+        let scope = host.Scope
+        use probe = scope.Diagnostics.CreateNonReportingScope()
+        let inputs = syntax.ArgumentList.Arguments
+        var constructors = Candidates(host, type, inputs.Count)
+        if constructors.IsDefaultOrEmpty {
+            return false
+        }
+
+        // Keep the original array unless a signature is rejected.
+        var filtered: ImmutableArray<MethodSymbol>.Builder? = null
+        for i in 0..constructors.Length {
+            let constructor = constructors[i]
+            if Compatible(host, constructor, inputs) {
+                filtered?.Add(constructor)
+            } else if filtered == null {
+                let builder = ImmutableArray.CreateBuilder<MethodSymbol>(constructors.Length - 1)
+                builder.AddRange(constructors, i)
+                filtered = builder
+            }
+        }
+
+        if let builder: ImmutableArray<MethodSymbol>.Builder = filtered {
+            if builder.Count == 0 {
+                return false
+            }
+            constructors = builder.DrainToImmutable()
+        }
+
+        let arguments = InvocationArgumentBinding.Bind(host, constructors, inputs, out let failed, null, null, [])
+        if failed {
+            return false
+        }
+
+        return OverloadResolver.ResolveOverload(constructors, arguments, scope.Compilation,
+            binder: scope, canBindLambda: host.Compatible, callSyntax: syntax).Success
+    }
+
+    private static func Compatible(host: InvocationCalleeServices, constructor: MethodSymbol,
+        inputs: SeparatedSyntaxList<ArgumentSyntax>) -> bool {
+        for i in 0..inputs.Count {
+            let input = inputs[i]
+            let function: FunctionExpressionSyntax = input.Expression else {
+                continue
+            }
+
+            let position = InvocationTargetHints.Index(constructor, input, i, null, null)
+            if position < 0 {
+                return false
+            }
+
+            var target = InvocationTargetHints.Target(constructor, position, input, inputs.Count, null, null)
+            if let nullable: NullableTypeSymbol = target {
+                target = nullable.UnderlyingType
+            }
+            let signature: NamedTypeSymbol = target else {
+                return false
+            }
+            if signature.TypeKind != TypeKind.Delegate {
+                return false
+            }
+            let invoke: MethodSymbol = signature.GetDelegateInvokeMethod() else {
+                return false
+            }
+
+            let parameters = invoke.Parameters
+            if parameters.Length != ParameterCount(function) {
+                return false
+            }
+
+            for j in 0..parameters.Length {
+                let parameter = if let single: SimpleFunctionExpressionSyntax = function {
+                    single.Parameter
+                } else {
+                    ((ParenthesizedFunctionExpressionSyntax)function).ParameterList.Parameters[j]
+                }
+                if parameter.TypeAnnotation?.Type is TypeSyntax annotation && !host.AcceptsAnnotation(parameters[j].Type, annotation) {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+}

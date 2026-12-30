@@ -6,24 +6,20 @@ namespace Raven.CodeAnalysis.Syntax.Tests;
 
 public class QualifiedNameSyntaxTest
 {
-    [Fact]
-    public void QualifiedName_ToString_WithMissingRightIdentifier_DoesNotThrow()
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    public void MissingRightIdentifierKeepsNewlineInsideQualifiedName(string newline)
     {
-        var code = """
-class SessionsStorage(
-    private val file: System.IO.
-) {
-}
-""";
-
-        var tree = SyntaxTree.ParseText(code);
-        var root = tree.GetRoot();
-        var @class = Assert.IsType<ClassDeclarationSyntax>(root.Members[0]);
-        var parameter = Assert.Single(@class.ParameterList!.Parameters);
+        var code = $"class SessionsStorage(\n    private val file: System.IO.{newline}) {{\n}}";
+        var root = SyntaxTree.ParseText(code).GetRoot();
+        var declaration = Assert.IsType<ClassDeclarationSyntax>(root.Members[0]);
+        var parameter = Assert.Single(declaration.ParameterList!.Parameters);
         var qualified = Assert.IsType<QualifiedNameSyntax>(parameter.TypeAnnotation!.Type);
 
-        var text = qualified.ToString();
-
-        Assert.Equal("System.IO.", text);
+        Assert.True(qualified.GetLastToken(includeZeroWidth: true).IsMissing);
+        Assert.Empty(qualified.GetTrailingTrivia());
+        Assert.Equal("System.IO." + newline, qualified.ToString());
+        Assert.Equal(code.Substring(qualified.Span.Start, qualified.Span.Length), qualified.ToString());
     }
 }

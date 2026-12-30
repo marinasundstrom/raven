@@ -1,0 +1,21 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class MatchCaseDisplay {
+    static func ForDiscriminatedUnionCase(caseSymbol: UnionCaseTypeSymbol) -> string {
+        let definition = caseSymbol.OriginalDefinition as UnionCaseTypeSymbol ?? caseSymbol
+        return definition.Name
+    }
+
+    static func ForDiscriminatedUnionCasePayload(caseSymbol: UnionCaseTypeSymbol, payloadType: TypeSymbol) -> string =>
+        "${ForDiscriminatedUnionCase(caseSymbol)}(${ForPayload(payloadType)})"
+
+    private static func ForPayload(payloadType: TypeSymbol) -> string {
+        return if let payloadCase: UnionCaseTypeSymbol = payloadType.TryGetUnionCase() {
+            ".${ForDiscriminatedUnionCase(payloadCase)}"
+        } else {
+            payloadType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+        }
+    }
+}

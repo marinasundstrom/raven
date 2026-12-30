@@ -1,0 +1,50 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Linq.*
+import System.Reflection.*
+
+/// Shares a single lazy assembly scan across extension roles for this reference.
+internal class ExtensionCatalog {
+    private readonly field _types: Lazy<Type[]>
+
+    private readonly field _byContract: ConcurrentDictionary<Type, Type[]> = ConcurrentDictionary<Type, Type[]>()
+
+    internal init(assembly: Assembly) {
+        ArgumentNullException.ThrowIfNull(assembly, nameof(assembly))
+        _types = Lazy<Type[]>(func() => GetLoadableTypes(assembly))
+    }
+
+    internal static func FromType<T>(type: Type, parameterName: string) -> () -> IEnumerable<T> {
+        ArgumentNullException.ThrowIfNull(type, parameterName)
+        if !CanCreate(type, typeof(T)) {
+            throw ArgumentException("Type must be a concrete ${typeof(T).Name} with a public parameterless constructor.", parameterName)
+        }
+
+        return func() => [(T)Activator.CreateInstance(type)!]
+    }
+
+    internal func Create<T>() -> IEnumerable<T> {
+        let types = _byContract.GetOrAdd(typeof(T), static func(contract, catalog) => catalog.Discover(contract), self)
+        return types.Select(static func(type) => (T)Activator.CreateInstance(type)!)
+    }
+
+    private func Discover(contract: Type) -> Type[] =>
+        _types.Value.Where(func(type) => CanCreate(type, contract))
+            .OrderBy(static func(type) => type.FullName, StringComparer.Ordinal)
+            .ToArray()
+
+    private static func CanCreate(type: Type, contract: Type) -> bool =>
+        contract.IsAssignableFrom(type) && !type.IsAbstract && !type.ContainsGenericParameters &&
+        !type.IsByRefLike && (type.IsValueType || type.GetConstructor(Type.EmptyTypes) is not null)
+
+    private static func GetLoadableTypes(assembly: Assembly) -> Type[] {
+        try {
+            return assembly.GetTypes()
+        } catch (ReflectionTypeLoadException exception) {
+            return exception.Types.OfType<Type>().ToArray()
+        }
+    }
+}

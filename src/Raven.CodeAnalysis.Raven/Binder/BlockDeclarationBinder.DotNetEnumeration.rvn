@@ -1,0 +1,210 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+
+internal abstract partial class BlockDeclarationBinder {
+    protected abstract func CreateOptionalArgument(parameter: ParameterSymbol) -> BoundExpression
+
+    // Selected runtime contracts are resolved before entering the .NET pattern lookup.
+    protected func FindDotNetEnumerator(receiver: TypeSymbol, asynchronous: bool) -> ForIterationInfo? {
+        return receiver match {
+            TypeParameterSymbol parameter => FindConstrainedEnumerator(parameter, asynchronous, HashSet<TypeParameterSymbol>())
+            NamedTypeSymbol named => FindNamedEnumerator(named, asynchronous)
+            _ => null
+        }
+    }
+
+    private func FindConstrainedEnumerator(parameter: TypeParameterSymbol, asynchronous: bool,
+        visited: HashSet<TypeParameterSymbol>) -> ForIterationInfo? {
+        if !visited.Add(parameter) {
+            return null
+        }
+
+        for constraint in parameter.ConstraintTypes {
+            let result: ForIterationInfo? = constraint match {
+                TypeParameterSymbol nested => FindConstrainedEnumerator(nested, asynchronous, visited)
+                NamedTypeSymbol named => FindNamedEnumerator(named, asynchronous)
+                _ => null
+            }
+            if result is not null {
+                return result
+            }
+        }
+        return null
+    }
+
+    private func FindNamedEnumerator(receiver: NamedTypeSymbol, asynchronous: bool) -> ForIterationInfo? {
+        if asynchronous {
+            if let direct: ForIterationInfo = FindAsyncFactory(receiver, null) {
+                return direct
+            }
+            for contract in receiver.AllInterfaces {
+                if contract.TypeArguments.Length == 1 && IteratorAnalysis.Kind(contract) == IteratorMethodKind.AsyncEnumerable {
+                    return FindAsyncFactory(contract, contract.TypeArguments[0])
+                }
+            }
+            return null
+        }
+
+        let standard = IsGenericEnumerable(receiver) || receiver.SpecialType == SpecialType.System_Collections_IEnumerable
+        if standard {
+            if let known: ForIterationInfo = FindInterfaceFactory(receiver) {
+                return known
+            }
+        }
+        if let instance: ForIterationInfo = FindSyncFactory(receiver, false) {
+            return instance
+        }
+
+        var fallback: ForIterationInfo? = null
+        for extension in LookupExtensionMethods("GetEnumerator", receiver) {
+            if !extension.IsExtensionMethod || extension.Parameters.Length != 1 || !IsSymbolAccessible(extension) {
+                continue
+            }
+            let candidate: ForIterationInfo = BindSyncFactory(extension, null) else {
+                continue
+            }
+            if candidate.ElementType.SpecialType != SpecialType.System_Object {
+                return candidate
+            }
+            if fallback is null {
+                fallback = candidate
+            }
+        }
+        return fallback ?? (if standard then null else FindInterfaceFactory(receiver))
+    }
+
+    private func FindInterfaceFactory(receiver: NamedTypeSymbol) -> ForIterationInfo? {
+        if receiver.TypeArguments.Length == 1 && IsGenericEnumerable(receiver) {
+            if let own: ForIterationInfo = FindSyncFactory(receiver, true) {
+                return own
+            }
+        }
+
+        var nonGeneric: NamedTypeSymbol? = if receiver.SpecialType == SpecialType.System_Collections_IEnumerable then receiver else null
+        for contract in receiver.AllInterfaces {
+            if contract.SpecialType == SpecialType.System_Collections_IEnumerable {
+                if nonGeneric is null {
+                    nonGeneric = contract
+                }
+            } else if contract.TypeArguments.Length == 1 && IsGenericEnumerable(contract) {
+                if let generic: ForIterationInfo = FindSyncFactory(contract, true) {
+                    return generic
+                }
+            }
+        }
+        return if let source: NamedTypeSymbol = nonGeneric then FindSyncFactory(source, true) else null
+    }
+
+    private static func IsGenericEnumerable(receiver: NamedTypeSymbol) -> bool {
+        if receiver.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T {
+            return true
+        }
+        let definition = receiver.OriginalDefinition as NamedTypeSymbol ?? receiver.ConstructedFrom as NamedTypeSymbol ?? receiver
+        return definition.MetadataName == "IEnumerable`1" && definition.ContainingNamespace is {
+            Name: "Generic",
+            ContainingNamespace: { Name: "Collections", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } }
+        }
+    }
+
+    private func FindSyncFactory(receiver: NamedTypeSymbol, fromInterface: bool) -> ForIterationInfo? {
+        var fallback: ForIterationInfo? = null
+        for member in receiver.GetMembers("GetEnumerator") {
+            let method: MethodSymbol = member else {
+                continue
+            }
+            if !IsCallableEnumeratorMember(method) {
+                continue
+            }
+            let candidate: ForIterationInfo = BindSyncFactory(method, if fromInterface then receiver else null) else {
+                continue
+            }
+            if candidate.ElementType.SpecialType != SpecialType.System_Object {
+                return candidate
+            }
+            if fallback is null {
+                fallback = candidate
+            }
+        }
+        return fallback
+    }
+
+    private func BindSyncFactory(method: MethodSymbol, contract: NamedTypeSymbol?) -> ForIterationInfo? {
+        let members = ResolveEnumeratorMembers(method.ReturnType, false)
+        let advance: MethodSymbol = members.Advance else {
+            return null
+        }
+        let getter: MethodSymbol = members.Current else {
+            return null
+        }
+        if contract is NamedTypeSymbol source && source.TypeArguments.Length == 1 &&
+            source.TypeArguments[0].TypeKind != TypeKind.Error && method.ReturnType is NamedTypeSymbol cursor {
+            return ForIterationInfo.ForGeneric(source, cursor, method, advance, getter)
+        }
+        if contract is not null || getter.ReturnType.SpecialType == SpecialType.System_Object {
+            return ForIterationInfo.ForNonGeneric(getter.ReturnType, method, advance, getter)
+        }
+        return ForIterationInfo(ForIterationKind.Generic, getter.ReturnType,
+            GetEnumeratorMethod: method, MoveNextMethod: advance, CurrentGetter: getter)
+    }
+
+    private func FindAsyncFactory(receiver: NamedTypeSymbol, element: TypeSymbol?) -> ForIterationInfo? {
+        let members = receiver.GetMembers("GetAsyncEnumerator")
+        // Resolve exact calls before considering candidates that require defaults.
+        for member in members {
+            if member is MethodSymbol method && IsCallableEnumeratorMember(method) {
+                if let exact: ForIterationInfo = BindAsyncFactory(method, element) {
+                    return exact
+                }
+            }
+        }
+        for member in members {
+            let method: MethodSymbol = member else {
+                continue
+            }
+            if method.IsStatic || method.IsGenericMethod || method.Parameters.IsEmpty || !IsSymbolAccessible(method) {
+                continue
+            }
+            if AllOptional(method.Parameters) {
+                if let result: ForIterationInfo = BindAsyncFactory(method, element) {
+                    return result
+                }
+            }
+        }
+        return null
+    }
+
+    private static func AllOptional(parameters: ImmutableArray<ParameterSymbol>) -> bool {
+        for parameter in parameters {
+            if !parameter.IsOptional {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func BindAsyncFactory(method: MethodSymbol, element: TypeSymbol?) -> ForIterationInfo? {
+        let members = ResolveEnumeratorMembers(method.ReturnType, true)
+        let advance: MethodSymbol = members.Advance else {
+            return null
+        }
+        let getter: MethodSymbol = members.Current else {
+            return null
+        }
+        let parameters = method.Parameters
+        var arguments: ImmutableArray<BoundExpression> = default
+        if !parameters.IsEmpty {
+            let builder = ImmutableArray.CreateBuilder<BoundExpression>(parameters.Length)
+            for parameter in parameters {
+                builder.Add(if parameter.HasExplicitDefaultValue {
+                    CreateOptionalArgument(parameter)
+                } else {
+                    BoundDefaultValueExpression(parameter.Type)
+                })
+            }
+            arguments = builder.MoveToImmutable()
+        }
+        return ForIterationInfo.ForAsync(element ?? getter.ReturnType, method, advance, getter, members.Dispose, arguments)
+    }
+}

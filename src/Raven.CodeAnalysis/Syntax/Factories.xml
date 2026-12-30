@@ -214,6 +214,11 @@
       <Default Slot="ThrowKeyword" Token="ThrowKeyword" />
       <Default Slot="TerminatorToken" Token="None" />
     </Overload>
+    <Overload Summary="Creates a rethrow statement with no exception operand.">
+      <Default Slot="ThrowKeyword" Token="ThrowKeyword" />
+      <Default Slot="Expression" Null="true" />
+      <Default Slot="TerminatorToken" Token="None" />
+    </Overload>
   </Factory>
 
   <Factory Node="Parameter">

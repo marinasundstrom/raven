@@ -22,11 +22,13 @@ internal static class AssemblyReferenceNormalizer
         Stream peOutput,
         IAssemblyResolver? assemblyResolver = null,
         IReadOnlyDictionary<string, AssemblyNameReference>? targetReferences = null,
-        IReadOnlyDictionary<string, IMethodSymbol>? metadataMethodProxies = null,
+        IReadOnlyDictionary<string, MetadataMethodProxy>? metadataMethodProxies = null,
         Stream? pdbInput = null,
         Stream? pdbOutput = null,
-        IReadOnlyDictionary<string, IFieldSymbol>? metadataFieldProxies = null,
-        RuntimeUnitContract? unitContract = null)
+        IReadOnlyDictionary<string, FieldSymbol>? metadataFieldProxies = null,
+        RuntimeUnitContract? unitContract = null,
+        Func<string, AssemblyNameReference?>? resolveTargetTypeScope = null,
+        bool restoreArrayAccessors = false)
     {
         if (peInput is null)
             throw new ArgumentNullException(nameof(peInput));
@@ -57,14 +59,17 @@ internal static class AssemblyReferenceNormalizer
         var rewroteMetadataMethods = metadataMethodProxies is { Count: > 0 } || metadataFieldProxies is { Count: > 0 };
         RewriteMetadataMethodProxies(module, metadataMethodProxies, targetReferences);
         RewriteMetadataFieldProxies(module, metadataFieldProxies, targetReferences);
+        if (restoreArrayAccessors)
+            RestoreArrayAccessors(module);
         RetargetKeptCoreLibraryTypeScopes(module, targetReferences);
+        var retargetedRuntimeTypes = RetargetRuntimeTypesToDeclaredScopes(module, resolveTargetTypeScope);
         var coreLibRefs = module.AssemblyReferences
             .Where(reference => string.Equals(reference.Name, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase))
             .ToArray();
 
         if (coreLibRefs.Length == 0)
         {
-            if (repairedEnumFields || rewroteMetadataMethods || unitContract is not null || targetReferences is { Count: > 0 })
+            if (restoreArrayAccessors || repairedEnumFields || rewroteMetadataMethods || retargetedRuntimeTypes || unitContract is not null || targetReferences is { Count: > 0 })
             {
                 RetargetAssemblyIdentities(module, targetReferences);
                 assembly.Write(peOutput, CreateWriterParameters(pdbOutput));
@@ -129,11 +134,12 @@ internal static class AssemblyReferenceNormalizer
         AssemblyNameReference targetCoreLibrary,
         IAssemblyResolver? assemblyResolver = null,
         IReadOnlyDictionary<string, AssemblyNameReference>? targetReferences = null,
-        IReadOnlyDictionary<string, IMethodSymbol>? metadataMethodProxies = null,
+        IReadOnlyDictionary<string, MetadataMethodProxy>? metadataMethodProxies = null,
         Stream? pdbInput = null,
         Stream? pdbOutput = null,
-        IReadOnlyDictionary<string, IFieldSymbol>? metadataFieldProxies = null,
-        RuntimeUnitContract? unitContract = null)
+        IReadOnlyDictionary<string, FieldSymbol>? metadataFieldProxies = null,
+        RuntimeUnitContract? unitContract = null,
+        bool restoreArrayAccessors = false)
     {
         ArgumentNullException.ThrowIfNull(peInput);
         ArgumentNullException.ThrowIfNull(peOutput);
@@ -155,6 +161,8 @@ internal static class AssemblyReferenceNormalizer
         RestoreEnumBackingFieldFlags(module);
         RewriteMetadataMethodProxies(module, metadataMethodProxies, targetReferences);
         RewriteMetadataFieldProxies(module, metadataFieldProxies, targetReferences);
+        if (restoreArrayAccessors)
+            RestoreArrayAccessors(module);
         RuntimeUnitProjection.Apply(module, unitContract, targetCoreLibrary);
         RetargetAssemblyIdentities(module, targetReferences);
         var targetReference = module.AssemblyReferences.FirstOrDefault(reference =>
@@ -182,9 +190,27 @@ internal static class AssemblyReferenceNormalizer
         assembly.Write(peOutput, CreateWriterParameters(pdbOutput));
     }
 
+    // PersistedAssemblyBuilder encodes rank-one ARRAY as SZARRAY. Raven emits
+    // these accessor calls only for non-vectors. Never mutate a shared TypeSpec.
+    private static void RestoreArrayAccessors(ModuleDefinition module)
+    {
+        foreach (var member in EnumerateMemberReferences(module))
+        {
+            if (member is MethodReference { Name: "Get" or "Set" or "Address", DeclaringType: ArrayType { IsVector: true } array })
+                member.DeclaringType = NonVectorArray(array.ElementType);
+        }
+    }
+
+    private static ArrayType NonVectorArray(TypeReference element)
+    {
+        var result = new ArrayType(element);
+        result.Dimensions[0] = new ArrayDimension(0, null);
+        return result;
+    }
+
     private static void RewriteMetadataFieldProxies(
         ModuleDefinition module,
-        IReadOnlyDictionary<string, IFieldSymbol>? proxies,
+        IReadOnlyDictionary<string, FieldSymbol>? proxies,
         IReadOnlyDictionary<string, AssemblyNameReference>? targetReferences)
     {
         if (proxies is null || proxies.Count == 0)
@@ -196,6 +222,7 @@ internal static class AssemblyReferenceNormalizer
             while (original is SubstitutedFieldSymbol substituted)
                 original = substituted.OriginalField;
             var field = module.ImportReference(((PEFieldSymbol)original).GetFieldInfo());
+            field.FieldType = NormalizeImportedSignature(module, field.FieldType, original.Type);
             field.DeclaringType = CreateTypeReference(module, pair.Value.ContainingType!, targetReferences);
             return field;
         }, StringComparer.Ordinal);
@@ -212,7 +239,7 @@ internal static class AssemblyReferenceNormalizer
 
     private static void RewriteMetadataMethodProxies(
         ModuleDefinition module,
-        IReadOnlyDictionary<string, IMethodSymbol>? proxies,
+        IReadOnlyDictionary<string, MetadataMethodProxy>? proxies,
         IReadOnlyDictionary<string, AssemblyNameReference>? targetReferences)
     {
         if (proxies is null || proxies.Count == 0)
@@ -227,7 +254,8 @@ internal static class AssemblyReferenceNormalizer
         var replacements = new List<MethodReference>();
         MethodReference Replacement(string key, MethodDefinition context)
         {
-            var reference = CreateMethodReference(module, proxies[key], targetReferences, context);
+            var proxy = proxies[key];
+            var reference = CreateMethodReference(module, proxy.Method, targetReferences, new ProxyContext(context, proxy));
             replacements.Add(reference);
             return reference;
         }
@@ -271,35 +299,30 @@ internal static class AssemblyReferenceNormalizer
         RetargetHostTypeScopesFromMetadataMethods(module, replacements);
     }
 
+    private sealed record ProxyContext(MethodDefinition Definition, MetadataMethodProxy Proxy);
+
     private static MethodReference CreateMethodReference(
         ModuleDefinition module,
-        IMethodSymbol method,
-        IReadOnlyDictionary<string, AssemblyNameReference>? targetReferences, MethodDefinition? context = null)
+        MethodSymbol method,
+        IReadOnlyDictionary<string, AssemblyNameReference>? targetReferences, ProxyContext? context = null)
     {
-        if (method is not PEMethodSymbol && method.OriginalDefinition is PEMethodSymbol definition)
+        if (method.OriginalDefinition is PEMethodSymbol definition)
         {
+            // Preserve metadata signature modifiers, including init-only setters.
             // A MemberRef on a constructed owner still uses the definition's !n
             // signature; substituting concrete arguments changes the member identity.
             var metadataDefinition = definition.GetMethodBase();
             var imported = module.ImportReference(metadataDefinition);
             // Modified metadata reflection types can import as named value types
             // instead of CLI primitive elements. Preserve wrappers and !n signatures.
-            var primitiveReturn = metadataDefinition is System.Reflection.MethodInfo info &&
-                info.ReturnType.FullName == "System.Void"
-                ? module.TypeSystem.Void
-                : GetPrimitiveTypeReference(module, definition.ReturnType.SpecialType);
-            if (primitiveReturn is not null)
-                imported.ReturnType = ReplacePrimitiveSignatureElement(imported.ReturnType, primitiveReturn);
+            imported.ReturnType = metadataDefinition is System.Reflection.MethodInfo info && info.ReturnType.FullName == "System.Void"
+                ? ReplacePrimitiveSignatureElement(imported.ReturnType, module.TypeSystem.Void)
+                : NormalizeImportedSignature(module, imported.ReturnType, definition.ReturnType);
             for (var index = 0; index < definition.Parameters.Length; index++)
-            {
-                if (GetPrimitiveTypeReference(module, definition.Parameters[index].Type.SpecialType) is { } primitiveParameter)
-                {
-                    imported.Parameters[index].ParameterType = ReplacePrimitiveSignatureElement(
-                        imported.Parameters[index].ParameterType, primitiveParameter);
-                }
-            }
+                imported.Parameters[index].ParameterType = NormalizeImportedSignature(module,
+                    imported.Parameters[index].ParameterType, definition.Parameters[index].Type);
             imported.DeclaringType = CreateTypeReference(module, method.ContainingType!, targetReferences, context);
-            if (method.IsGenericMethod)
+            if (method is not PEMethodSymbol && method.IsGenericMethod)
             {
                 var constructed = new GenericInstanceMethod(imported);
                 foreach (var argument in method.TypeArguments)
@@ -329,6 +352,60 @@ internal static class AssemblyReferenceNormalizer
         }
 
         return reference;
+    }
+
+    internal static TypeReference NormalizeImportedSignature(ModuleDefinition module, TypeReference signature, TypeSymbol type)
+    {
+        if (signature is GenericParameter)
+            return signature;
+        if (type is TupleTypeSymbol { UnderlyingTupleType: { } physical })
+            type = physical;
+        if (type is NullableTypeSymbol annotation && annotation.GetNullableAbiProjection() != NullableAbiProjection.NullableValueType)
+            type = annotation.UnderlyingType;
+        switch (signature)
+        {
+            case ArrayType array when type is ArrayTypeSymbol arraySymbol:
+                var element = NormalizeImportedSignature(module, array.ElementType, arraySymbol.ElementType);
+                if (array.IsVector && arraySymbol is { Rank: 1, IsSZArray: false })
+                    return NonVectorArray(element);
+                if (ReferenceEquals(element, array.ElementType))
+                    return array;
+                var result = new ArrayType(element, array.Rank);
+                for (int i = 0; i < array.Dimensions.Count; i++)
+                    result.Dimensions[i] = array.Dimensions[i];
+                return result;
+            case ByReferenceType byRef:
+                return new ByReferenceType(NormalizeImportedSignature(module, byRef.ElementType,
+                    type is RefTypeSymbol reference ? reference.ElementType : type));
+            case PointerType pointer when type is PointerTypeSymbol pointerSymbol:
+                return new PointerType(NormalizeImportedSignature(module, pointer.ElementType, pointerSymbol.PointedAtType));
+            case RequiredModifierType required:
+                return new RequiredModifierType(required.ModifierType, NormalizeImportedSignature(module, required.ElementType, type));
+            case OptionalModifierType optional:
+                return new OptionalModifierType(optional.ModifierType, NormalizeImportedSignature(module, optional.ElementType, type));
+            case PinnedType pinned:
+                return new PinnedType(NormalizeImportedSignature(module, pinned.ElementType, type));
+            case SentinelType sentinel:
+                return new SentinelType(NormalizeImportedSignature(module, sentinel.ElementType, type));
+        }
+        if (signature is GenericInstanceType generic)
+        {
+            if (type is NullableTypeSymbol nullable && nullable.GetNullableAbiProjection() == NullableAbiProjection.NullableValueType)
+                generic.GenericArguments[0] = NormalizeImportedSignature(module, generic.GenericArguments[0], nullable.UnderlyingType);
+            else if (type is NamedTypeSymbol named)
+            {
+                // A nested CLI signature includes the enclosing arguments before the local ones.
+                var arguments = named is ConstructedNamedTypeSymbol constructed
+                    ? constructed.GetAllTypeArguments()
+                    : named.TypeArguments;
+                if (arguments.Length == generic.GenericArguments.Count)
+                    for (var i = 0; i < arguments.Length; i++)
+                        generic.GenericArguments[i] = NormalizeImportedSignature(module, generic.GenericArguments[i], arguments[i]);
+            }
+            return generic;
+        }
+        return GetPrimitiveTypeReference(module, type.SpecialType) is { } primitive
+            ? ReplacePrimitiveSignatureElement(signature, primitive) : signature;
     }
 
     private static TypeReference ReplacePrimitiveSignatureElement(TypeReference signature, TypeReference primitive)
@@ -371,19 +448,25 @@ internal static class AssemblyReferenceNormalizer
 
     private static TypeReference CreateTypeReference(
         ModuleDefinition module,
-        ITypeSymbol symbol,
-        IReadOnlyDictionary<string, AssemblyNameReference>? targetReferences, MethodDefinition? context = null,
+        TypeSymbol symbol,
+        IReadOnlyDictionary<string, AssemblyNameReference>? targetReferences, ProxyContext? context = null,
         bool asGenericArgument = false)
     {
-        if (symbol is ITupleTypeSymbol { UnderlyingTupleType: { } tuple })
+        if (symbol is TupleTypeSymbol { UnderlyingTupleType: { } tuple })
             return CreateTypeReference(module, tuple, targetReferences, context, asGenericArgument);
-        if (symbol is ITypeParameterSymbol parameter)
+        if (symbol is TypeParameterSymbol parameter)
         {
-            var parameters = parameter.OwnerKind == TypeParameterOwnerKind.Method
-                ? context?.GenericParameters : context?.DeclaringType.GenericParameters;
-            if (parameters is null || parameter.Ordinal < 0 || parameter.Ordinal >= parameters.Count)
-                throw new NotSupportedException($"No emitting generic context for '{parameter}'.");
-            return parameters[parameter.Ordinal];
+            var methodSlot = parameter.OwnerKind == TypeParameterOwnerKind.Method;
+            var ordinal = parameter.Ordinal;
+            if (context?.Proxy.Aliases.TryGetValue(RuntimeTypeParameterKey.Create(parameter), out var alias) == true)
+            {
+                methodSlot = alias.IsMethod;
+                ordinal = alias.Ordinal;
+            }
+            var parameters = methodSlot ? context?.Definition.GenericParameters : context?.Definition.DeclaringType.GenericParameters;
+            if (parameters is null || ordinal < 0 || ordinal >= parameters.Count)
+                throw new NotSupportedException($"No emitting generic context for '{parameter}' in {context?.Definition.FullName}.");
+            return parameters[ordinal];
         }
         if (symbol.SpecialType == SpecialType.System_Unit)
             return module.GetType("System.Unit")
@@ -398,7 +481,7 @@ internal static class AssemblyReferenceNormalizer
             if (nullable.GetNullableAbiProjection() != NullableAbiProjection.NullableValueType)
                 return underlying;
 
-            var nullableDefinition = new TypeReference("System", "Nullable`1", module, underlying.Scope)
+            var nullableDefinition = new TypeReference("System", "Nullable`1", module, module.TypeSystem.CoreLibrary)
             {
                 IsValueType = true
             };
@@ -414,25 +497,29 @@ internal static class AssemblyReferenceNormalizer
         if (primitive is not null)
             return primitive;
 
-        if (symbol is IPointerTypeSymbol pointer)
+        if (symbol is PointerTypeSymbol pointer)
             return new PointerType(pointer.PointedAtType.SpecialType == SpecialType.System_Unit
                 ? module.TypeSystem.Void
                 : CreateTypeReference(module, pointer.PointedAtType, targetReferences, context));
 
-        if (symbol is IArrayTypeSymbol array)
-            return new ArrayType(CreateTypeReference(module, array.ElementType, targetReferences, context), array.Rank);
+        if (symbol is ArrayTypeSymbol array)
+        {
+            var element = CreateTypeReference(module, array.ElementType, targetReferences, context);
+            return array is { Rank: 1, IsSZArray: false } ? NonVectorArray(element) : new ArrayType(element, array.Rank);
+        }
 
         if (symbol is ConstructedNamedTypeSymbol constructed &&
-            constructed.ConstructedFrom is INamedTypeSymbol definition &&
+            constructed.ConstructedFrom is NamedTypeSymbol definition &&
             !SymbolEqualityComparer.Default.Equals(constructed, definition))
         {
             var generic = new GenericInstanceType(CreateTypeReference(module, definition, targetReferences, context));
-            foreach (var argument in constructed.TypeArguments)
+            // A CLI nested type carries its enclosing generic arguments before its own.
+            foreach (var argument in constructed.GetAllTypeArguments())
                 generic.GenericArguments.Add(CreateTypeReference(module, argument, targetReferences, context, asGenericArgument: true));
             return generic;
         }
 
-        if (symbol is not INamedTypeSymbol named)
+        if (symbol is not NamedTypeSymbol named)
             throw new NotSupportedException($"Metadata emission does not yet support type '{symbol}'.");
 
         IMetadataScope scope = module;
@@ -453,7 +540,7 @@ internal static class AssemblyReferenceNormalizer
             scope = existing;
         }
 
-        var metadataContainingType = named is IUnionCaseTypeSymbol { IsUnionCase: true } unionCase
+        var metadataContainingType = named is UnionCaseTypeSymbol { IsUnionCase: true } unionCase
             ? unionCase.MetadataContainingType
             : named.ContainingType;
         if (metadataContainingType is { } containingType)
@@ -499,7 +586,7 @@ internal static class AssemblyReferenceNormalizer
             return;
 
         var replacedScopes = new HashSet<AssemblyNameReference>();
-        foreach (var typeReference in module.GetTypeReferences())
+        foreach (var typeReference in EnumerateTypeReferences(module))
         {
             var innermost = GetInnermostTypeReference(typeReference);
             if (!targetScopes.TryGetValue(innermost.FullName, out var targetScope) ||
@@ -518,6 +605,46 @@ internal static class AssemblyReferenceNormalizer
             if (!ModuleStillUsesReference(module, replacedScope))
                 module.AssemblyReferences.Remove(replacedScope);
         }
+    }
+
+    private static bool RetargetRuntimeTypesToDeclaredScopes(
+        ModuleDefinition module,
+        Func<string, AssemblyNameReference?>? resolveTargetTypeScope)
+    {
+        if (resolveTargetTypeScope is null)
+            return false;
+
+        var replacedScopes = new HashSet<AssemblyNameReference>();
+        foreach (var type in EnumerateTypeReferences(module))
+        {
+            var definition = GetInnermostTypeReference(type);
+            if (definition.Scope is not AssemblyNameReference currentScope ||
+                (currentScope.Name != "System.Runtime" &&
+                 !currentScope.Name.StartsWith("System.Private.", StringComparison.Ordinal)))
+                continue;
+
+            // Host implementation types can live behind target reference facades,
+            // including XML as well as core-library types. Use the selected semantic
+            // declaration rather than leaking a private runtime assembly into metadata.
+            var target = resolveTargetTypeScope(definition.FullName.Replace('/', '+'));
+            if (target is null || target.FullName == currentScope.FullName)
+                continue;
+
+            var scope = module.AssemblyReferences.FirstOrDefault(reference => reference.FullName == target.FullName);
+            if (scope is null)
+            {
+                scope = CloneAssemblyReference(target);
+                module.AssemblyReferences.Add(scope);
+            }
+            definition.Scope = scope;
+            replacedScopes.Add(currentScope);
+        }
+
+        foreach (var scope in replacedScopes)
+            if (!ModuleStillUsesReference(module, scope))
+                module.AssemblyReferences.Remove(scope);
+
+        return replacedScopes.Count > 0;
     }
 
     private static void RetargetKeptCoreLibraryTypeScopes(
@@ -546,7 +673,7 @@ internal static class AssemblyReferenceNormalizer
 
         foreach (var runtimeReference in runtimeReferences)
         {
-            foreach (var typeReference in module.GetTypeReferences())
+            foreach (var typeReference in EnumerateTypeReferences(module))
                 RetargetKeptCoreLibraryTypeScope(typeReference, runtimeReference, coreLibraryReference);
 
             foreach (var memberReference in EnumerateMemberReferences(module))
@@ -636,6 +763,8 @@ internal static class AssemblyReferenceNormalizer
             reference.IsRetargetable = targetReference.IsRetargetable;
             reference.IsWindowsRuntime = targetReference.IsWindowsRuntime;
             reference.HasPublicKey = targetReference.HasPublicKey;
+            // Cecil uses null to clear a key/token; its legacy metadata does not
+            // express nullable setters. These assignments intentionally clear state.
             if (targetReference.HasPublicKey)
             {
                 reference.PublicKey = [.. targetReference.PublicKey];
@@ -644,8 +773,8 @@ internal static class AssemblyReferenceNormalizer
             else
             {
                 reference.PublicKey = null;
-                reference.PublicKeyToken = targetReference.PublicKeyToken is { Length: > 0 }
-                    ? [.. targetReference.PublicKeyToken]
+                reference.PublicKeyToken = targetReference.PublicKeyToken is { Length: > 0 } token
+                    ? [.. token]
                     : null;
             }
         }
@@ -671,7 +800,9 @@ internal static class AssemblyReferenceNormalizer
             : new WriterParameters
             {
                 WriteSymbols = true,
-                SymbolWriterProvider = new PortablePdbWriterProvider(),
+                SymbolWriterProvider = pdbOutput is FileStream file && !string.IsNullOrWhiteSpace(file.Name)
+                    ? new PdbFileWriterProvider(Path.GetFileName(file.Name))
+                    : new PortablePdbWriterProvider(),
                 SymbolStream = pdbOutput
             };
 
@@ -720,15 +851,9 @@ internal static class AssemblyReferenceNormalizer
         AssemblyNameReference newReference,
         bool rewriteAll = false)
     {
-        foreach (var typeReference in module.GetTypeReferences())
+        foreach (var typeReference in EnumerateTypeReferences(module))
         {
             RewriteTypeReferenceScope(typeReference, oldReference, newReference, rewriteAll);
-        }
-
-        foreach (var memberReference in EnumerateMemberReferences(module))
-        {
-            if (memberReference.DeclaringType is { } declaringType)
-                RewriteTypeReferenceScope(declaringType, oldReference, newReference, rewriteAll);
         }
     }
 
@@ -798,18 +923,75 @@ internal static class AssemblyReferenceNormalizer
         }
     }
 
+    private static IEnumerable<TypeReference> EnumerateTypeReferences(ModuleDefinition module)
+    {
+        foreach (var type in module.GetTypeReferences())
+            foreach (var nested in EnumerateSignatureTypes(type))
+                yield return nested;
+
+        // Proxy replacements are new references, absent from the original metadata tables.
+        foreach (var member in EnumerateMemberReferences(module))
+        {
+            if (member.DeclaringType is { } owner)
+                foreach (var type in EnumerateSignatureTypes(owner))
+                    yield return type;
+            if (member is MethodReference method)
+            {
+                foreach (var type in EnumerateSignatureTypes(method.ReturnType))
+                    yield return type;
+                foreach (var parameter in method.Parameters)
+                    foreach (var type in EnumerateSignatureTypes(parameter.ParameterType))
+                        yield return type;
+                if (method is GenericInstanceMethod generic)
+                    foreach (var argument in generic.GenericArguments)
+                        foreach (var type in EnumerateSignatureTypes(argument))
+                            yield return type;
+            }
+            else if (member is FieldReference field)
+            {
+                foreach (var type in EnumerateSignatureTypes(field.FieldType))
+                    yield return type;
+            }
+        }
+    }
+
+    private static IEnumerable<TypeReference> EnumerateSignatureTypes(TypeReference type)
+    {
+        // Cecil derives a generic parameter’s scope from its declaring type or method.
+        if (type is GenericParameter)
+            yield break;
+        if (type is FunctionPointerType pointer)
+        {
+            foreach (var nested in EnumerateSignatureTypes(pointer.ReturnType))
+                yield return nested;
+            foreach (var parameter in pointer.Parameters)
+                foreach (var nested in EnumerateSignatureTypes(parameter.ParameterType))
+                    yield return nested;
+            yield break;
+        }
+        if (type is GenericInstanceType generic)
+            foreach (var argument in generic.GenericArguments)
+                foreach (var nested in EnumerateSignatureTypes(argument))
+                    yield return nested;
+        if (type is IModifierType modifier)
+            foreach (var nested in EnumerateSignatureTypes(modifier.ModifierType))
+                yield return nested;
+        if (type is TypeSpecification specification)
+        {
+            foreach (var nested in EnumerateSignatureTypes(specification.ElementType))
+                yield return nested;
+        }
+        else
+        {
+            yield return type;
+        }
+    }
+
     private static bool ModuleStillUsesReference(ModuleDefinition module, AssemblyNameReference reference)
     {
-        foreach (var typeReference in module.GetTypeReferences())
+        foreach (var typeReference in EnumerateTypeReferences(module))
         {
             if (ReferenceEquals(GetInnermostTypeReference(typeReference).Scope, reference))
-                return true;
-        }
-
-        foreach (var memberReference in EnumerateMemberReferences(module))
-        {
-            if (memberReference.DeclaringType is { } declaringType &&
-                ReferenceEquals(GetInnermostTypeReference(declaringType).Scope, reference))
                 return true;
         }
 

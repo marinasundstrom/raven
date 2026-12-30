@@ -1,0 +1,136 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface InvocationOperandServices : AddressServices {
+    func BindStorage(identifier: IdentifierNameSyntax, target: TypeSymbol?) -> BoundExpression
+
+    func BindValue(expression: ExpressionSyntax, target: TypeSymbol?) -> BoundExpression
+
+    func HasOperandErrors(expression: BoundExpression) -> bool
+
+    func CurrentLocal(name: string) -> LocalSymbol?
+
+    func Lookup(name: string) -> Symbol?
+
+    func Declare(identifier: IdentifierNameSyntax, name: string, mutable: bool, type: TypeSymbol, previous: LocalSymbol?) -> LocalSymbol
+
+    func Remember(identifier: IdentifierNameSyntax, access: BoundLocalAccess) -> unit
+}
+
+internal static class InvocationOperandBinding {
+    internal static func PassingMode(syntax: ArgumentSyntax) -> RefKind {
+        return match syntax.RefKindKeyword.Kind {
+            SyntaxKind.RefKeyword => RefKind.Ref
+            SyntaxKind.OutKeyword => RefKind.Out
+            SyntaxKind.InKeyword => RefKind.In
+            _ => RefKind.None
+        }
+    }
+
+    internal static func BindList(host: InvocationOperandServices, diagnostics: DiagnosticBag,
+        arguments: SeparatedSyntaxList<ArgumentSyntax>, method: MethodSymbol?, receiver: BoundExpression?,
+        out hasErrors: bool) -> BoundArgument[] {
+        hasErrors = false
+        if arguments.Count == 0 {
+            return Array.Empty<BoundArgument>()
+        }
+
+        let result = BoundArgument[](arguments.Count)
+        let extension = method is { IsExtensionMethod: true } && OverloadArgumentMapper.IsExtensionReceiver(receiver)
+        for i in 0..arguments.Count {
+            let argument = BindSelected(host, diagnostics, arguments[i], method, i, extension)
+            if host.HasOperandErrors(argument.Expression) {
+                hasErrors = true
+            }
+            result[i] = argument
+        }
+        return result
+    }
+
+    internal static func BindSelected(host: InvocationOperandServices, diagnostics: DiagnosticBag,
+        syntax: ArgumentSyntax, method: MethodSymbol?, index: int, extension: bool) -> BoundArgument {
+        let rawName = syntax.NameColon?.Name.Identifier.ValueText
+        let spread = syntax.DotDotDotToken.Kind == SyntaxKind.DotDotDotToken
+        let name: string? = if string.IsNullOrEmpty(rawName) then null else rawName
+
+        // Recovery without a callable binds the natural value only.
+        let selected: MethodSymbol = method else {
+            return BoundArgument(host.BindValue(syntax.Expression, null), RefKind.None, name, syntax, spread)
+        }
+
+        let position = if name is null then index else InvocationTargetHints.Index(selected, syntax, index, null, null)
+        let target = LambdaCandidates.Parameter(selected, position, extension && name is null)?.Type
+        let kind = PassingMode(syntax)
+        return BoundArgument(Bind(host, diagnostics, syntax, target, kind), kind, name, syntax, spread)
+    }
+
+    internal static func Bind(host: InvocationOperandServices, diagnostics: DiagnosticBag,
+        syntax: ArgumentSyntax, target: TypeSymbol?, kind: RefKind) -> BoundExpression {
+        let expression = syntax.Expression
+        if kind == RefKind.Out && expression is DiscardExpressionSyntax {
+            return BoundAddressOfExpression(null, host.ErrorType, isOutDiscard: true)
+        }
+
+        if syntax.BindingKeyword.Kind != SyntaxKind.None {
+            return DeclareOut(host, diagnostics, syntax, target, kind)
+        }
+
+        if !RefKindFacts.IsByRef(kind) {
+            return host.BindValue(expression, target)
+        }
+
+        let element: TypeSymbol? = if let reference: RefTypeSymbol = target then reference.ElementType else target
+        let operand = if let identifier: IdentifierNameSyntax = expression {
+            host.BindStorage(identifier, element)
+        } else {
+            host.BindValue(expression, element)
+        }
+        return AddressBinding.BindArgument(host, diagnostics, operand, kind, expression)
+    }
+
+    internal static func DeclareOut(host: InvocationOperandServices, diagnostics: DiagnosticBag,
+        syntax: ArgumentSyntax, target: TypeSymbol?, kind: RefKind) -> BoundExpression {
+        if kind != RefKind.Out {
+            return host.InvalidAddress(BoundExpressionReason.ArgumentBindingFailed)
+        }
+        let identifier: IdentifierNameSyntax = syntax.Expression else {
+            return host.InvalidAddress(BoundExpressionReason.ArgumentBindingFailed)
+        }
+
+        let name = identifier.Identifier.ValueText
+        let type = if let reference: RefTypeSymbol = target then reference.ElementType else target ?? host.ErrorType
+        let mutable = syntax.BindingKeyword.Kind == SyntaxKind.VarKeyword
+        let local: LocalSymbol = match host.CurrentLocal(name) {
+            LocalSymbol existing when SameDeclaration(existing, identifier) => {
+                if existing.Type.TypeKind == TypeKind.Error && type.TypeKind != TypeKind.Error {
+                    host.Declare(identifier, name, mutable, type, existing)
+                } else {
+                    existing
+                }
+            }
+            _ => {
+                if host.Lookup(name) is LocalSymbol or ParameterSymbol or FieldSymbol {
+                    DiagnosticBagExtensions.ReportVariableShadowsPreviousDeclaration(diagnostics, name, identifier.Identifier.GetLocation())
+                }
+                host.Declare(identifier, name, mutable, type, null)
+            }
+        }
+
+        // The declaring call initializes even an immutable binding.
+        let access = BoundLocalAccess(local)
+        host.Remember(identifier, access)
+        return BoundAddressOfExpression(access, isUntypedOutDeclaration: local.Type.TypeKind == TypeKind.Error)
+    }
+
+    private static func SameDeclaration(local: LocalSymbol, identifier: IdentifierNameSyntax) -> bool {
+        for reference in local.DeclaringSyntaxReferences {
+            if reference.SyntaxTree == identifier.SyntaxTree && reference.Span == identifier.Span {
+                return true
+            }
+        }
+        return false
+    }
+}

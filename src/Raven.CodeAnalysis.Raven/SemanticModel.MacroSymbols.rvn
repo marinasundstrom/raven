@@ -1,0 +1,73 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func ResolveMacroReference(node: SyntaxNode) -> MacroSymbol? {
+        if let invocation: FreestandingMacroExpressionSyntax = FindMacroInvocation(node) {
+            if invocation.TryGetMacroName(out let name) {
+                return ResolveMacroSymbol(invocation, invocation.Name, name)
+            }
+        }
+
+        let attachment: DeclarationAttachmentSyntax? = if node.Parent is MacroClauseSyntax clause && clause.Name == node {
+            clause
+        } else {
+            node as DeclarationAttachmentSyntax
+        }
+        if let attribute: DeclarationAttachmentSyntax = attachment {
+            if attribute.TryGetMacroName(out let attachedName) {
+                let symbol = ResolveMacroSymbol(attribute, attribute.Name, attachedName)
+                return if symbol?.MacroKind == MacroKind.AttachedDeclaration then symbol else null
+            }
+        }
+
+        return null
+    }
+
+    private static func FindMacroInvocation(node: SyntaxNode) -> FreestandingMacroExpressionSyntax? {
+        if let invocation: FreestandingMacroExpressionSyntax = node {
+            return invocation
+        }
+
+        // Only the name and its descendants refer to the macro. Arguments
+        // and bodies have their own symbols, including nested invocations.
+        var child = node
+        while let parent: SyntaxNode = child.Parent {
+            if let enclosing: FreestandingMacroExpressionSyntax = parent {
+                if object.ReferenceEquals(enclosing.Name, child) {
+                    return enclosing
+                }
+            }
+            child = parent
+        }
+
+        return null
+    }
+
+    private func ResolveMacroSymbol(context: SyntaxNode, nameSyntax: TypeSyntax, name: string) -> MacroSymbol? {
+        Compilation.TryResolveLocalMacroDeclarationSymbol(context, name, nameSyntax.GetMacroArity(), out let candidate, out _)
+        if let local: MacroDeclarationSymbol = candidate {
+            return ConstructLocalMacroSymbol(nameSyntax, local)
+        }
+
+        return if Compilation.GetMacroRegistry().TryResolveMacroSymbol(
+            Compilation, context, name, out let loaded, out _) then loaded else null
+    }
+
+    internal func ConstructLocalMacroSymbol(name: TypeSyntax, macroSymbol: MacroDeclarationSymbol) -> MacroDeclarationSymbol {
+        let typeArguments = ResolveMacroTypeArguments(name)
+        if typeArguments.IsDefaultOrEmpty || typeArguments.Length != macroSymbol.Arity {
+            return macroSymbol
+        }
+
+        return macroSymbol.Construct(typeArguments.ToArray())
+    }
+
+    internal func ResolveMacroTypeArguments(name: TypeSyntax) -> ImmutableArray<TypeSymbol> =>
+        if name.TryGetMacroTypeArgumentList(out let typeArgumentList) then ResolveAvailableTypeArguments(typeArgumentList) else []
+}

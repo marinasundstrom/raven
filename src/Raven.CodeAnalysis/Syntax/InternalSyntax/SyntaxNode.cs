@@ -1,14 +1,14 @@
-﻿using System;
+using System;
 
 namespace Raven.CodeAnalysis.Syntax.InternalSyntax;
 
 internal abstract class SyntaxNode : GreenNode
 {
-    private readonly GreenNode[] _slots;
+    private readonly GreenNode?[] _slots;
 
     public SyntaxNode(
         SyntaxKind kind,
-        GreenNode[] slots,
+        GreenNode?[]? slots,
         IEnumerable<DiagnosticInfo>? diagnostics = null,
         IEnumerable<SyntaxAnnotation>? annotations = null)
         : base(kind, slots?.Length ?? 0, diagnostics, annotations)
@@ -20,7 +20,7 @@ internal abstract class SyntaxNode : GreenNode
 
     public override bool IsMissing => Width == 0;
 
-    public override GreenNode GetSlot(int index)
+    public override GreenNode? GetSlot(int index)
     {
         if (index < 0 || index >= SlotCount)
             return null;
@@ -44,7 +44,7 @@ internal abstract class SyntaxNode : GreenNode
         return offset;
     }
 
-    internal override GreenNode With(GreenNode[] children, DiagnosticInfo[]? diagnostics = null, SyntaxAnnotation[]? annotations = null)
+    internal override GreenNode With(GreenNode?[] children, DiagnosticInfo[]? diagnostics = null, SyntaxAnnotation[]? annotations = null)
     {
         throw new NotImplementedException("Override method");
     }
@@ -56,7 +56,16 @@ internal abstract class SyntaxNode : GreenNode
 
     internal override GreenNode WithAdditionalAnnotations(params SyntaxAnnotation[] annotations)
     {
-        return With(_slots, null, annotations);
+        if (annotations.Length == 0)
+            return this;
+
+        if (_annotations is null || _annotations.Length == 0)
+            return With(_slots, _diagnostics, annotations);
+
+        var merged = new SyntaxAnnotation[_annotations.Length + annotations.Length];
+        _annotations.CopyTo(merged, 0);
+        annotations.CopyTo(merged, _annotations.Length);
+        return With(_slots, _diagnostics, merged);
     }
 
     internal override IEnumerable<DiagnosticInfo> GetDiagnosticsRecursive()

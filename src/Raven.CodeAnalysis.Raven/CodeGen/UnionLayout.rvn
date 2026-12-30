@@ -1,0 +1,75 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class UnionLayout {
+    internal static func UseExplicit(carrier: SourceUnionSymbol) -> bool {
+        if carrier.IsGenericType {
+            return false
+        }
+
+        let visited = HashSet<TypeSymbol>(SymbolEqualityComparer.Default)
+        if FieldsContainReferences(carrier, visited) {
+            return false
+        }
+
+        for variant in carrier.DeclaredCaseTypes {
+            for parameter in variant.ConstructorParameters {
+                if parameter.RefKind == RefKind.None && ContainsReference(parameter.Type, visited) {
+                    return false
+                }
+            }
+        }
+
+        return true
+    }
+
+    private static func FieldsContainReferences(type: NamedTypeSymbol, visited: HashSet<TypeSymbol>) -> bool {
+        for member in type.GetMembers() {
+            if member is FieldSymbol { IsStatic: false } storage && ContainsReference(storage.Type, visited) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private static func ContainsReference(candidate: TypeSymbol?, visited: HashSet<TypeSymbol>) -> bool {
+        // Box<int> and Box<string> can have different storage despite sharing a definition.
+        let type: TypeSymbol = candidate else {
+            return false
+        }
+        if !visited.Add(type) {
+            return false
+        }
+
+        if type.IsReferenceType {
+            return true
+        }
+
+        match type {
+            TypeParameterSymbol or ArrayTypeSymbol or RefTypeSymbol or AddressTypeSymbol or PointerTypeSymbol => {
+                return true
+            }
+            NullableTypeSymbol nullable => {
+                return ContainsReference(nullable.UnderlyingType, visited)
+            }
+            TupleTypeSymbol tuple => {
+                for element in tuple.TupleElements {
+                    if ContainsReference(element.Type, visited) {
+                        return true
+                    }
+                }
+                return false
+            }
+            NamedTypeSymbol { IsValueType: true } named => {
+                return FieldsContainReferences(named, visited)
+            }
+            _ => {
+                return false
+            }
+        }
+    }
+}

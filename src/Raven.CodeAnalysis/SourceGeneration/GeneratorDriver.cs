@@ -25,18 +25,15 @@ public sealed class GeneratorDriver
     }
 
     public static GeneratorDriver Create(params ISourceGenerator[] generators)
+        => Create(generators, null);
+
+    public static GeneratorDriver Create(ISourceGenerator[] generators, string? generatedFilesOutputPath)
     {
         ArgumentNullException.ThrowIfNull(generators);
         if (generators.Any(static generator => generator is null))
             throw new ArgumentException("Generators cannot contain null.", nameof(generators));
 
-        return new GeneratorDriver(generators.ToImmutableArray());
-    }
-
-    public static GeneratorDriver Create(ISourceGenerator[] generators, string? generatedFilesOutputPath)
-    {
-        var driver = Create(generators);
-        return new GeneratorDriver(driver._generators, generatedFilesOutputPath);
+        return new GeneratorDriver(generators.ToImmutableArray(), generatedFilesOutputPath);
     }
 
     public GeneratorDriver RunGeneratorsAndUpdateCompilation(
@@ -54,7 +51,8 @@ public sealed class GeneratorDriver
         foreach (var generator in _generators)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var generatorName = generator.GetType().FullName ?? generator.GetType().Name;
+            var generatorType = generator.GetType();
+            var generatorName = generatorType.FullName ?? generatorType.Name;
             var context = new GeneratorExecutionContext(compilation, cancellationToken);
             Exception? exception = null;
 
@@ -92,7 +90,7 @@ public sealed class GeneratorDriver
         outputCompilation = outputCompilation.WithGeneratorDiagnostics(diagnostics);
 
         var driver = new GeneratorDriver(_generators, _generatedFilesOutputPath);
-        driver._runResult = new GeneratorDriverRunResult(results.ToImmutable(), diagnostics, generatedSources);
+        driver._runResult = new GeneratorDriverRunResult(results.MoveToImmutable(), diagnostics, generatedSources);
         return driver;
     }
 

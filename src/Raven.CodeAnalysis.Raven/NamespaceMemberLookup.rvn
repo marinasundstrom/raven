@@ -1,0 +1,102 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Metadata.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class NamespaceMemberLookup {
+    internal static func Lookup(owner: NamespaceSymbol, synthesized: NamedTypeSymbol?, name: string?) -> ImmutableArray<Symbol> {
+        let direct = if let filter: string = name {
+            owner.GetMembers(filter)
+        } else {
+            owner.GetMembers()
+        }
+        let members = ImmutableArray.CreateBuilder<Symbol>()
+        let seen = HashSet<string>(StringComparer.Ordinal)
+        for member in direct {
+            if (member is MethodSymbol { IsStatic: true } or FieldSymbol { IsConst: true }) &&
+                member.ContainingType is null && seen.Add(member.GetLookupIdentityKey()) {
+                members.Add(member)
+            }
+        }
+
+        var containers: HashSet<NamedTypeSymbol>? = null
+        if let first: NamedTypeSymbol = synthesized {
+            let initial = HashSet<NamedTypeSymbol>(SymbolEqualityComparer.Default)
+            initial.Add(first)
+            containers = initial
+            AddMembers(first, name, members, seen)
+        }
+
+        // A named search still needs containers with unrelated names.
+        let candidates = if name is null {
+            direct
+        } else {
+            owner.GetMembers()
+        }
+        for candidate in candidates {
+            let type: NamedTypeSymbol = candidate else {
+                continue
+            }
+            if !IsContainer(type) {
+                continue
+            }
+
+            let visited = containers ?? HashSet<NamedTypeSymbol>(SymbolEqualityComparer.Default)
+            containers = visited
+            if visited.Add(type) {
+                AddMembers(type, name, members, seen)
+            }
+        }
+
+        return members.DrainToImmutable()
+    }
+
+    private static func AddMembers(container: NamedTypeSymbol, name: string?,
+        members: ImmutableArray<Symbol>.Builder, seen: HashSet<string>) -> () {
+        let synthesized = container is SynthesizedNamespaceMembersClassSymbol
+        let candidates = if let filter: string = name {
+            container.GetMembers(filter)
+        } else {
+            container.GetMembers()
+        }
+        for member in candidates {
+            if (synthesized || member.IsStatic) && seen.Add(member.GetLookupIdentityKey()) {
+                members.Add(member)
+            }
+        }
+    }
+
+    internal static func IsContainer(type: NamedTypeSymbol) -> bool {
+        if type is SynthesizedNamespaceMembersClassSymbol {
+            return true
+        }
+
+        for reference in type.DeclaringSyntaxReferences {
+            let declaration: BaseTypeDeclarationSyntax = reference.GetSyntax() else {
+                continue
+            }
+
+            for list in declaration.AttributeLists {
+                for attribute in list.Attributes {
+                    if GetSimpleName(attribute.Name) is "TopLevel" or "TopLevelAttribute" {
+                        return true
+                    }
+                }
+            }
+        }
+
+        return type is INamespaceMemberContainer { IsNamespaceMemberContainer: true }
+    }
+
+    private static func GetSimpleName(name: NameSyntax) -> string
+        => name match {
+            IdentifierNameSyntax identifier => identifier.Identifier.ValueText
+            GenericNameSyntax generic => generic.Identifier.ValueText
+            QualifiedNameSyntax qualified => GetSimpleName(qualified.Right)
+            _ => name.ToString()
+        }
+}

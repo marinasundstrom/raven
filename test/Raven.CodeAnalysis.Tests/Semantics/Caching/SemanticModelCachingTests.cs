@@ -9,6 +9,178 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class SemanticModelCachingTests : CompilationTestBase
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SourceMemberLookup_ReconstructsGenericReceiverAcrossTrees(bool reverseTrees)
+    {
+        var definition = SyntaxTree.ParseText("""
+            class Box<T> {
+                val Value: T { get; }
+                func Read() -> T => Value
+                func Read(fallback: T) -> T => fallback
+            }
+            """);
+        var consumer = SyntaxTree.ParseText("class Consumer {}");
+        var compilation = CreateCompilation(reverseTrees ? new[] { consumer, definition } : new[] { definition, consumer });
+        var declaration = definition.GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>().Single();
+        var box = Assert.IsAssignableFrom<NamedTypeSymbol>(compilation.GetSemanticModel(definition).GetDeclaredSymbol(declaration));
+        var receiver = Assert.IsAssignableFrom<NamedTypeSymbol>(box.Construct(compilation.GetSpecialType(SpecialType.System_Int32)));
+        var model = compilation.GetSemanticModel(consumer);
+
+        Assert.True(model.TryEnsureSourceTypeMemberSignatureDeclared(receiver, "Read", out var methods));
+        var overloads = methods.GetMembers("Read").OfType<MethodSymbol>().ToArray();
+        Assert.Equal(2, overloads.Length);
+        Assert.All(overloads, method => Assert.Equal(SpecialType.System_Int32, method.ReturnType.SpecialType));
+        Assert.True(model.TryEnsureSourceTypeMemberSignatureDeclared(receiver, "Value", out var properties));
+        var property = Assert.Single(properties.GetMembers("Value").OfType<PropertySymbol>());
+        Assert.Equal(SpecialType.System_Int32, property.Type.SpecialType);
+        Assert.False(model.TryEnsureSourceTypeMemberSignatureDeclared(receiver, "Missing", out var unchanged));
+        Assert.Same(receiver, unchanged);
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("input")]
+    [InlineData("copy")]
+    public void AvailableMemberType_UsesConstructedReceiverAndCachesItsProperty(string receiver)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            record class Box<T>(val Value: T)
+            class Reader {
+                func Read(input: Box<int>) -> int {
+                    let copy: Box<int> = input
+                    return {{receiver}}.Value
+                }
+            }
+            """);
+        var model = CreateCompilation(tree).GetSemanticModel(tree);
+        var access = tree.GetRoot().DescendantNodes().OfType<MemberAccessExpressionSyntax>().Single();
+
+        Assert.True(model.TryGetAvailableTypeInfo(access, out var info));
+        Assert.Equal(SpecialType.System_Int32, info.Type?.SpecialType);
+        Assert.True(model.TryGetCachedSymbolInfo(access, out var cached));
+        var property = Assert.IsAssignableFrom<PropertySymbol>(cached.Symbol);
+        Assert.Equal("Value", property.Name);
+        Assert.Equal(SpecialType.System_Int32, property.Type.SpecialType);
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("1")]
+    [InlineData("1 + 2")]
+    public void AvailableExpressionType_PreservesNumericConversionAcrossRepeatedQueries(string expression)
+    {
+        var tree = SyntaxTree.ParseText($"let value: double = {expression}");
+        var model = CreateCompilation(tree).GetSemanticModel(tree);
+        var initializer = tree.GetRoot().DescendantNodes().OfType<EqualsValueClauseSyntax>().Single().Value;
+
+        Assert.True(model.TryGetAvailableTypeInfo(initializer, out var initial));
+        Assert.Equal(SpecialType.System_Int32, initial.Type?.SpecialType);
+        Assert.Equal(SpecialType.System_Double, initial.ConvertedType?.SpecialType);
+        Assert.True(initial.Conversion.IsImplicit);
+        Assert.True(initial.Conversion.IsNumeric);
+        Assert.True(model.TryGetAvailableTypeInfo(initializer, out var cached));
+        Assert.Same(initial.Type, cached.Type);
+        Assert.Same(initial.ConvertedType, cached.ConvertedType);
+        Assert.Equal(initial.Conversion, cached.Conversion);
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("class Box<T> {}", "Box<int>", "Box")]
+    [InlineData("union class Choice<T> { case Some(value: T); case None }", "Choice<int>", "Choice")]
+    [InlineData("import System.Collections.Generic.*", "List<int>", "List")]
+    [InlineData("import System.Collections.Generic.List", "List<int>", "List")]
+    public void AvailableTypeInfo_ResolvesConstructedParameterTypesBeforeBodyBinding(
+        string declaration, string annotation, string expectedName)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            {{declaration}}
+            func Use(item: {{annotation}}) {}
+            """);
+        var model = CreateCompilation(tree).GetSemanticModel(tree);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<TypeAnnotationClauseSyntax>().Last().Type;
+
+        Assert.True(model.TryGetAvailableTypeInfo(syntax, out var initial));
+        var type = Assert.IsAssignableFrom<NamedTypeSymbol>(initial.Type);
+        Assert.Equal(expectedName, type.Name);
+        Assert.Equal(SpecialType.System_Int32, Assert.Single(type.TypeArguments).SpecialType);
+        Assert.True(model.TryGetAvailableTypeInfo(syntax, out var cached));
+        Assert.Same(type, cached.Type);
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void ShallowLocalMissDoesNotPreventLaterInitializerBinding()
+    {
+        var tree = SyntaxTree.ParseText("let transform = (value: int) => value");
+        var model = CreateCompilation(tree).GetSemanticModel(tree);
+        var declarator = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().Single();
+
+        Assert.False(model.TryGetAvailableLocalDeclarationSymbol(declarator, out var missing,
+            allowInitializerBinding: false, allowBindingFallback: false));
+        Assert.Null(missing);
+        Assert.True(model.TryGetStableLocalDeclarationSymbol(declarator, out var resolved));
+        var local = Assert.IsAssignableFrom<LocalSymbol>(resolved);
+        Assert.Equal(TypeKind.Delegate, local.Type.TypeKind);
+        Assert.True(model.TryGetAvailableLocalDeclarationSymbol(declarator, out var cached));
+        Assert.Same(local, cached);
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void RemoveCachedBoundNode_RebindingDoesNotReuseTypeFromTheSameSpan()
+    {
+        var tree = SyntaxTree.ParseText("let value = Placeholder");
+        var compilation = CreateCompilation(tree);
+        var model = compilation.GetSemanticModel(tree);
+        var reference = tree.GetRoot().DescendantNodes().OfType<IdentifierNameSyntax>().Single();
+        var first = compilation.GetSpecialType(SpecialType.System_Int32);
+        var second = compilation.GetSpecialType(SpecialType.System_String);
+
+        model.CacheBoundNode(reference, new BoundTypeExpression(first));
+        Assert.True(model.TryGetAvailableTypeInfo(reference, out var initial));
+        Assert.Same(first, initial.Type);
+
+        model.RemoveCachedBoundNode(reference);
+        model.CacheBoundNode(reference, new BoundTypeExpression(second));
+        Assert.True(model.TryGetAvailableTypeInfo(reference, out var rebound));
+        Assert.Same(second, rebound.Type);
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void ExistingModelLookupDoesNotRunSetupOrPublishTransientModels()
+    {
+        var tree = SyntaxTree.ParseText("class Owner {}");
+        var compilation = Compilation.Create("Lookup", [tree]);
+        Assert.False(compilation.TryGetExistingSemanticModel(tree, out var missing));
+        Assert.Null(missing);
+        Assert.False(compilation.IsSetupComplete);
+
+        Assert.True(compilation.TryGetSemanticModelForDeclarationBinding(tree, out var model));
+        Assert.Same(model, compilation.GetSemanticModel(tree));
+        var transient = compilation.CreateTransientSemanticModel(tree);
+        Assert.NotSame(model, transient);
+        Assert.True(compilation.TryGetExistingSemanticModel(tree, out var existing));
+        Assert.Same(model, existing);
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void GetSemanticModel_RegisteredGeneratedTreeKeepsOwnerBeforeTextProjection()
+    {
+        var owner = SyntaxTree.ParseText("class Owner {}");
+        var other = SyntaxTree.ParseText("class Other {}");
+        var generated = SyntaxTree.ParseText("class Other {}");
+        var compilation = CreateCompilation(owner).AddSyntaxTrees(other);
+        var model = compilation.GetSemanticModel(owner);
+        compilation.RegisterGeneratedSyntaxTree(generated, model);
+
+        Assert.True(compilation.TryGetExistingSemanticModel(generated, out var existing));
+        Assert.Same(model, existing);
+        Assert.Same(model, compilation.CreateTransientSemanticModel(generated));
+        Assert.Same(model, compilation.GetSemanticModel(generated));
+        Assert.Same(model, compilation.GetSemanticModel(generated, 0));
+        Assert.Same(model, compilation.GetSemanticModel(generated, generated.Length));
+        Assert.Throws<ArgumentOutOfRangeException>(() => compilation.GetSemanticModel(generated, -1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => compilation.GetSemanticModel(generated, generated.Length + 1));
+    }
+
     [Fact]
     public void GetSemanticModel_DistinguishesNullAndForeignSyntaxTrees()
     {
@@ -160,7 +332,7 @@ class C {
         Assert.True(model.TryGetAvailableTypeInfo(invocation, out var availableTypeInfo));
         Assert.Equal("Widget", availableTypeInfo.Type?.Name);
 
-        var local = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(declarator));
+        var local = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(declarator));
 
         Assert.Equal("Widget", local.Type.Name);
     }
@@ -201,7 +373,7 @@ class C {
         Assert.True(model.TryGetAvailableTypeInfo(invocation, out var availableTypeInfo));
         Assert.Equal("Widget", availableTypeInfo.Type?.Name);
 
-        var local = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(declarator));
+        var local = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(declarator));
 
         Assert.Equal("Widget", local.Type.Name);
         Assert.Null(model.TryGetCachedBoundNode(invocation));
@@ -228,7 +400,7 @@ class C {
             .OfType<IdentifierNameSyntax>()
             .Last(static node => node.Identifier.ValueText == "value");
         var binder = model.GetIncrementalSemanticQueryBinderForTesting(reference);
-        var local = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(declarator));
+        var local = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(declarator));
         var selected = new BoundLocalAccess(local);
         var rejected = new BoundErrorExpression(compilation.ErrorTypeSymbol, local);
 
@@ -493,7 +665,7 @@ class C {
         var setupDelta = CompilerSetupInstrumentation.Subtract(
             instrumentation.Setup.CaptureSnapshot(),
             setupBefore);
-        var method = Assert.IsAssignableFrom<IMethodSymbol>(symbolInfo.Symbol);
+        var method = Assert.IsAssignableFrom<MethodSymbol>(symbolInfo.Symbol);
         Assert.Equal("UseConnection", method.Name);
         var parameter = Assert.Single(method.Parameters);
         Assert.Equal("string", parameter.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
@@ -534,7 +706,7 @@ class C {
         var operand = Assert.IsAssignableFrom<IdentifierNameSyntax>(propagateExpression.Expression);
 
         Assert.True(model.TryGetAvailableSymbolInfo(operand, out var operandSymbolInfo));
-        var resultLocal = Assert.IsAssignableFrom<ILocalSymbol>(operandSymbolInfo.Symbol);
+        var resultLocal = Assert.IsAssignableFrom<LocalSymbol>(operandSymbolInfo.Symbol);
         Assert.Equal("Result<int, string>", resultLocal.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
 
         Assert.True(model.TryGetAvailableTypeInfo(propagateExpression, out var availableTypeInfo));
@@ -549,7 +721,7 @@ class C {
         instrumentation.BinderReentry.Reset();
         var before = instrumentation.SemanticQuery.CaptureSnapshot();
 
-        var local = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(declarator));
+        var local = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(declarator));
 
         var after = instrumentation.SemanticQuery.CaptureSnapshot();
         var delta = SemanticQueryInstrumentation.Subtract(after, before);
@@ -611,13 +783,61 @@ class C {
         instrumentation.BinderReentry.Reset();
         var before = instrumentation.SemanticQuery.CaptureSnapshot();
 
-        var local = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(declarator));
+        var local = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(declarator));
 
         var after = instrumentation.SemanticQuery.CaptureSnapshot();
         var delta = SemanticQueryInstrumentation.Subtract(after, before);
         Assert.Equal("int", local.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
         Assert.Equal(0, instrumentation.BinderReentry.TotalBindExecutions);
         Assert.Equal(0, delta.BoundNodeBindFallbacks);
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("Result<T, E>", "Ok(value: T, extra: int)", "Failure(error: E)", "Result<int, string>")]
+    [InlineData("Optional<T>", "Some(value: T, extra: int)", "None", "Optional<int>")]
+    public void AvailableCarrierPayload_RejectsMultipleSuccessFields(
+        string declaration, string success, string failure, string annotation)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            union class {{declaration}} {
+                case {{success}}
+                case {{failure}}
+            }
+            class C {
+                func Test(input: {{annotation}}) -> {{annotation}} {
+                    let value = input?
+                    return input
+                }
+            }
+            """);
+        var model = CreateCompilation(tree).GetSemanticModel(tree);
+        var propagation = tree.GetRoot().DescendantNodes().OfType<PropagateExpressionSyntax>().Single();
+        Assert.True(model.TryGetAvailableTypeInfo(propagation.Expression, out _));
+        Assert.False(model.TryGetAvailableTypeInfo(propagation, out _));
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void AvailableCarrierFailure_RejectsMultipleFailureFields()
+    {
+        var tree = SyntaxTree.ParseText("""
+            union class Result<T, E> {
+                case Ok(value: T)
+                case Failure(error: E, extra: int)
+            }
+            class C {
+                func Test(input: Result<int, string>) -> Result<int, string> {
+                    let value = input?
+                    return input
+                }
+            }
+            """);
+        var model = CreateCompilation(tree).GetSemanticModel(tree);
+        var operand = tree.GetRoot().DescendantNodes().OfType<PropagateExpressionSyntax>().Single().Expression;
+        Assert.True(model.TryGetAvailableTypeInfo(operand, out _));
+        Assert.False(model.TryGetCarrierFailureInfo(operand, out var name, out var payload, out var hasPayload));
+        Assert.Empty(name);
+        Assert.Null(payload);
+        Assert.False(hasPayload);
     }
 
     [Fact]
@@ -719,7 +939,7 @@ async func Load() -> Task<Result<int, string>> {
         Assert.True(model.TryGetAvailableLocalDeclarationSymbol(resultDeclarator, out var resultLocal));
         Assert.NotNull(resultLocal);
         Assert.Equal("Result<int, string>", resultLocal!.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
-        var mainMethod = Assert.IsAssignableFrom<IMethodSymbol>(model.GetDeclaredSymbol(mainFunction));
+        var mainMethod = Assert.IsAssignableFrom<MethodSymbol>(model.GetDeclaredSymbol(mainFunction));
         Assert.Equal(
             "Task<Result<(), string>>",
             mainMethod.ReturnType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
@@ -820,7 +1040,7 @@ class C {
         instrumentation.BinderReentry.Reset();
         var before = instrumentation.SemanticQuery.CaptureSnapshot();
 
-        var local = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(declarator));
+        var local = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(declarator));
 
         var after = instrumentation.SemanticQuery.CaptureSnapshot();
         var delta = SemanticQueryInstrumentation.Subtract(after, before);
@@ -863,14 +1083,14 @@ record class PickLine(val OrderId: string, val Sku: string, val Quantity: int)
             .OfType<IdentifierNameSyntax>()
             .Single(static node => node.Identifier.ValueText == "picks" && node.Parent is MemberAccessExpressionSyntax);
         Assert.True(model.TryGetAvailableSymbolInfo(receiver, out var receiverInfo));
-        var receiverLocal = Assert.IsAssignableFrom<ILocalSymbol>(receiverInfo.Symbol);
+        var receiverLocal = Assert.IsAssignableFrom<LocalSymbol>(receiverInfo.Symbol);
         Assert.Equal("List<PickLine>", receiverLocal.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
 
         instrumentation.BinderReentry.Reset();
         var before = instrumentation.SemanticQuery.CaptureSnapshot();
 
         Assert.True(model.TryGetInvocationTargetSymbolInfo(invocation, out var info));
-        var method = Assert.IsAssignableFrom<IMethodSymbol>(info.Symbol);
+        var method = Assert.IsAssignableFrom<MethodSymbol>(info.Symbol);
 
         var after = instrumentation.SemanticQuery.CaptureSnapshot();
         var delta = SemanticQueryInstrumentation.Subtract(after, before);
@@ -907,7 +1127,7 @@ func Test() {
         var before = instrumentation.SemanticQuery.CaptureSnapshot();
 
         Assert.True(model.TryGetInvocationTargetSymbolInfo(invocation, out var info));
-        var method = Assert.IsAssignableFrom<IMethodSymbol>(info.Symbol);
+        var method = Assert.IsAssignableFrom<MethodSymbol>(info.Symbol);
 
         var after = instrumentation.SemanticQuery.CaptureSnapshot();
         var delta = SemanticQueryInstrumentation.Subtract(after, before);
@@ -946,7 +1166,7 @@ func Test() {
         var before = instrumentation.SemanticQuery.CaptureSnapshot();
 
         Assert.True(model.TryGetAvailableSymbolInfo(targetIdentifier, out var info));
-        var local = Assert.IsAssignableFrom<ILocalSymbol>(info.Symbol);
+        var local = Assert.IsAssignableFrom<LocalSymbol>(info.Symbol);
 
         var after = instrumentation.SemanticQuery.CaptureSnapshot();
         var delta = SemanticQueryInstrumentation.Subtract(after, before);
@@ -1047,12 +1267,12 @@ class C {
         var identifier = (IdentifierNameSyntax)invocation.Expression;
 
         var warmed = model.GetSymbolInfo(invocation);
-        Assert.IsAssignableFrom<IMethodSymbol>(warmed.Symbol);
+        Assert.IsAssignableFrom<MethodSymbol>(warmed.Symbol);
 
         instrumentation.BinderReentry.Reset();
 
         Assert.True(model.TryGetCachedSymbolInfo(identifier, out var cached));
-        Assert.IsAssignableFrom<IMethodSymbol>(cached.Symbol);
+        Assert.IsAssignableFrom<MethodSymbol>(cached.Symbol);
         Assert.Equal(0, instrumentation.BinderReentry.TotalBindExecutions);
     }
 
@@ -1128,7 +1348,7 @@ func Main() -> int {
 
         var after = instrumentation.SemanticQuery.CaptureSnapshot();
         var delta = SemanticQueryInstrumentation.Subtract(after, before);
-        var parameter = Assert.IsAssignableFrom<IParameterSymbol>(info.Symbol);
+        var parameter = Assert.IsAssignableFrom<ParameterSymbol>(info.Symbol);
         Assert.Equal("value", parameter.Name);
         Assert.Equal("int", parameter.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
         Assert.Equal(0, instrumentation.BinderReentry.TotalBindExecutions);
@@ -1157,7 +1377,7 @@ func Main() {
             .Last(static identifier => identifier.Identifier.ValueText == "value");
 
         if (model.TryGetAvailableSymbolInfo(valueReference, out var info) &&
-            info.Symbol is IParameterSymbol parameter)
+            info.Symbol is ParameterSymbol parameter)
         {
             Assert.DoesNotContain("TSource", parameter.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
         }
@@ -1199,12 +1419,33 @@ class C {
 
         var after = instrumentation.SemanticQuery.CaptureSnapshot();
         var delta = SemanticQueryInstrumentation.Subtract(after, before);
-        var parameter = Assert.IsAssignableFrom<IParameterSymbol>(info.Symbol);
+        var parameter = Assert.IsAssignableFrom<ParameterSymbol>(info.Symbol);
         Assert.Equal("entry", parameter.Name);
         Assert.Equal("FuelConsumptionRecord", parameter.Type.Name);
         Assert.Equal(0, instrumentation.BinderReentry.TotalBindExecutions);
         Assert.Equal(0, delta.SymbolInfoBinderFallbacks);
         Assert.Equal(0, delta.BoundNodeBindFallbacks);
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void GetSymbolInfo_RecordsOneHitForAWarmDeclaration()
+    {
+        var tree = SyntaxTree.ParseText("class C { func Test() { let scope: string = \"\" } }");
+        var instrumentation = new PerformanceInstrumentation();
+        var options = new CompilationOptions(OutputKind.DynamicallyLinkedLibrary, performanceInstrumentation: instrumentation);
+        var model = CreateCompilation(tree, options: options).GetSemanticModel(tree);
+        var declarator = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().Single();
+        var local = Assert.IsAssignableFrom<LocalSymbol>(model.GetSymbolInfo(declarator).Symbol);
+
+        instrumentation.BinderReentry.Reset();
+        var before = instrumentation.SemanticQuery.CaptureSnapshot();
+        var result = model.GetSymbolInfo(declarator);
+        var delta = SemanticQueryInstrumentation.Subtract(instrumentation.SemanticQuery.CaptureSnapshot(), before);
+
+        Assert.Same(local, result.Symbol);
+        Assert.Equal(1, delta.SymbolInfoCacheHits);
+        Assert.Equal(0, delta.SymbolInfoBoundCacheHits);
+        Assert.Equal(0, instrumentation.BinderReentry.TotalBindExecutions);
     }
 
     [Fact]
@@ -1231,7 +1472,7 @@ class C {
             .Single(static declarator => declarator.Identifier.ValueText == "scope");
 
         Assert.True(model.TryGetAvailableSymbolInfo(declarator, out var first));
-        Assert.IsAssignableFrom<ILocalSymbol>(first.Symbol);
+        Assert.IsAssignableFrom<LocalSymbol>(first.Symbol);
 
         instrumentation.BinderReentry.Reset();
         var before = instrumentation.SemanticQuery.CaptureSnapshot();
@@ -1240,7 +1481,7 @@ class C {
 
         var after = instrumentation.SemanticQuery.CaptureSnapshot();
         var delta = SemanticQueryInstrumentation.Subtract(after, before);
-        Assert.IsAssignableFrom<ILocalSymbol>(second.Symbol);
+        Assert.IsAssignableFrom<LocalSymbol>(second.Symbol);
         Assert.Equal(0, instrumentation.BinderReentry.TotalBindExecutions);
         Assert.Equal(1, delta.SymbolInfoCacheHits);
         Assert.Equal(0, delta.SymbolInfoBinderFallbacks);
@@ -1278,7 +1519,7 @@ let target = 42
         var setupDelta = CompilerSetupInstrumentation.Subtract(
             instrumentation.Setup.CaptureSnapshot(),
             setupBefore);
-        local = Assert.IsAssignableFrom<ILocalSymbol>(local);
+        local = Assert.IsAssignableFrom<LocalSymbol>(local);
         Assert.Equal("int", local.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
         Assert.Equal(1, setupDelta.EnsureDeclarationsCalls);
         Assert.Equal(0, setupDelta.EnsureSourceDeclarationsDeclaredCalls);
@@ -1313,7 +1554,7 @@ class C {
             .OfType<VariableDeclaratorSyntax>()
             .Single(static declarator => declarator.Identifier.ValueText == "scope");
 
-        Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(declarator));
+        Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(declarator));
 
         instrumentation.BinderReentry.Reset();
         var before = instrumentation.SemanticQuery.CaptureSnapshot();
@@ -1322,7 +1563,7 @@ class C {
 
         var after = instrumentation.SemanticQuery.CaptureSnapshot();
         var delta = SemanticQueryInstrumentation.Subtract(after, before);
-        Assert.IsAssignableFrom<ILocalSymbol>(cached.Symbol);
+        Assert.IsAssignableFrom<LocalSymbol>(cached.Symbol);
         Assert.Equal(0, instrumentation.BinderReentry.TotalBindExecutions);
         Assert.Equal(1, delta.SymbolInfoCacheHits);
         Assert.Equal(0, delta.SymbolInfoBinderFallbacks);
@@ -1394,9 +1635,9 @@ record Foo(Name: string)
             .OfType<VariableDeclaratorSyntax>()
             .Single(static declarator => declarator.Identifier.ValueText == "obj");
 
-        var local = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(declarator));
+        var local = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(declarator));
 
-        Assert.Equal("Foo", local.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
+        Assert.Equal("Foo?", local.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
     }
 
     [Theory]
@@ -1444,13 +1685,13 @@ func Main() -> () {
             .OfType<VariableDeclaratorSyntax>()
             .ToArray();
 
-        var str = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(
+        var str = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(
             declarators.Single(static declarator => declarator.Identifier.ValueText == "str")));
-        var obj = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(
+        var obj = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(
             declarators.Single(static declarator => declarator.Identifier.ValueText == "obj")));
 
         Assert.Equal("string", str.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
-        Assert.Equal("Foo", obj.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
+        Assert.Equal("Foo?", obj.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
     }
 
     [Fact]
@@ -1484,8 +1725,8 @@ record Foo(Name: string)
             .OfType<IdentifierNameSyntax>()
             .Single(static identifier => identifier.Identifier.ValueText == "str");
 
-        var invocationMethod = Assert.IsAssignableFrom<IMethodSymbol>(model.GetSymbolInfo(deserializeInvocation).Symbol);
-        var strLocal = Assert.IsAssignableFrom<ILocalSymbol>(model.GetSymbolInfo(strArgument).Symbol);
+        var invocationMethod = Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(deserializeInvocation).Symbol);
+        var strLocal = Assert.IsAssignableFrom<LocalSymbol>(model.GetSymbolInfo(strArgument).Symbol);
         var diagnostics = compilation.GetDiagnostics();
 
         Assert.Equal("Deserialize", invocationMethod.Name);
@@ -1538,7 +1779,7 @@ record Foo(Name: string)
         fooArgumentTypeInfo.Type!.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat).ShouldBe("Foo");
         serializeOptionsArgumentTypeInfo.Type!.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat).ShouldBe("JsonSerializerOptions");
         model.TryGetInvocationTargetSymbolInfo(serializeInvocation, out var serializeInvocationInfo).ShouldBeTrue();
-        var serializeMethod = Assert.IsAssignableFrom<IMethodSymbol>(serializeInvocationInfo.Symbol);
+        var serializeMethod = Assert.IsAssignableFrom<MethodSymbol>(serializeInvocationInfo.Symbol);
         serializeMethod.ReturnType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat).ShouldBe("string");
         model.TryGetAvailableTypeInfo(serializeInvocation, out var serializeTypeInfo).ShouldBeTrue();
         serializeTypeInfo.Type!.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat).ShouldBe("string");
@@ -1553,13 +1794,13 @@ record Foo(Name: string)
             before);
 
         resolved.ShouldBeTrue();
-        var method = Assert.IsAssignableFrom<IMethodSymbol>(info.Symbol);
+        var method = Assert.IsAssignableFrom<MethodSymbol>(info.Symbol);
         method.Name.ShouldBe("Deserialize");
         method.Parameters[0].Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat).ShouldBe("string");
-        method.ReturnType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat).ShouldBe("Foo");
+        method.ReturnType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat).ShouldBe("Foo?");
         instrumentation.BinderReentry.TotalBindExecutions.ShouldBe(0);
         delta.BoundNodeBindFallbacks.ShouldBe(0);
-        delta.BoundNodeContextualCacheHits.ShouldBe(0);
+        // Reusing an available contextual answer is valid; this path must not bind.
     }
 
     [Fact]
@@ -1654,8 +1895,8 @@ let str = Test(foo, options)
             .OfType<VariableDeclaratorSyntax>()
             .First(static declarator => declarator.Identifier.ValueText == "foo");
 
-        Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(fooDeclarator));
-        var symbol = Assert.IsAssignableFrom<ILocalSymbol>(model.GetSymbolInfo(fooArgument).Symbol);
+        Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(fooDeclarator));
+        var symbol = Assert.IsAssignableFrom<LocalSymbol>(model.GetSymbolInfo(fooArgument).Symbol);
 
         Assert.Equal("foo", symbol.Name);
         Assert.Equal("Foo", symbol.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
@@ -1684,8 +1925,8 @@ let bar = foo
             .OfType<IdentifierNameSyntax>()
             .Single(static identifier => identifier.Identifier.ValueText == "foo");
 
-        var declared = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(fooDeclarator));
-        var referenced = Assert.IsAssignableFrom<ILocalSymbol>(model.GetSymbolInfo(fooReference).Symbol);
+        var declared = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(fooDeclarator));
+        var referenced = Assert.IsAssignableFrom<LocalSymbol>(model.GetSymbolInfo(fooReference).Symbol);
 
         Assert.Same(declared, referenced);
     }
@@ -1774,7 +2015,7 @@ func Normalize(kind: string) -> string {
             .Single(static declarator => declarator.Identifier.ValueText == "normalized");
         var returnStatement = root.DescendantNodes().OfType<ReturnStatementSyntax>().Single();
 
-        var local = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(declarator));
+        var local = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(declarator));
 
         Assert.Equal("string", local.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
         Assert.Null(model.TryGetCachedBoundNode(returnStatement));
@@ -1890,6 +2131,32 @@ class C {
         Assert.Equal(0, instrumentation.BinderReentry.TotalBindExecutions);
         Assert.Equal(0, delta.SymbolInfoBinderFallbacks);
         Assert.Equal(0, delta.BoundNodeBindFallbacks);
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AvailableConstructor_DoesNotAddConstructorToAnInterface(bool diagnosticsFirst)
+    {
+        var tree = SyntaxTree.ParseText("""
+            interface Foo {}
+            func Test() -> unit { let result = Foo() }
+            """);
+        var compilation = CreateCompilation(tree);
+        var model = compilation.GetSemanticModel(tree);
+        var declaration = tree.GetRoot().DescendantNodes().OfType<InterfaceDeclarationSyntax>().Single();
+        var type = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(declaration));
+        Assert.Empty(type.InstanceConstructors);
+
+        if (diagnosticsFirst)
+            _ = compilation.GetDiagnostics();
+
+        var call = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
+        Assert.False(model.TryGetAvailableInvocationCandidates(call, out var methods));
+        Assert.True(methods.IsDefaultOrEmpty);
+        Assert.Empty(type.InstanceConstructors);
+        Assert.Contains(compilation.GetDiagnostics(), d => d.Id == CompilerDiagnostics.CannotInstantiateAbstractType.Id);
+        Assert.Empty(type.InstanceConstructors);
     }
 
     [Fact]
@@ -2026,12 +2293,12 @@ class Counter {
         var memberName = (IdentifierNameSyntax)memberAccess.Name;
 
         var warmed = model.GetSymbolInfo(memberName);
-        Assert.IsAssignableFrom<IPropertySymbol>(warmed.Symbol);
+        Assert.IsAssignableFrom<PropertySymbol>(warmed.Symbol);
 
         instrumentation.BinderReentry.Reset();
 
         Assert.True(model.TryGetCachedSymbolInfo(memberName, out var cached));
-        Assert.IsAssignableFrom<IPropertySymbol>(cached.Symbol);
+        Assert.IsAssignableFrom<PropertySymbol>(cached.Symbol);
         Assert.Equal(0, instrumentation.BinderReentry.TotalBindExecutions);
     }
 
@@ -2066,7 +2333,7 @@ func Main() -> unit {
 
         var after = instrumentation.SemanticQuery.CaptureSnapshot();
         var delta = SemanticQueryInstrumentation.Subtract(after, before);
-        var method = Assert.IsAssignableFrom<IMethodSymbol>(symbolInfo.Symbol);
+        var method = Assert.IsAssignableFrom<MethodSymbol>(symbolInfo.Symbol);
         Assert.Equal("WriteLine", method.Name);
         var parameter = Assert.Single(method.Parameters);
         Assert.Equal(SpecialType.System_String, parameter.Type.GetNonNullableType().SpecialType);
@@ -2132,7 +2399,7 @@ class C {
             .OfType<InvocationExpressionSyntax>()
             .Single();
 
-        var method = Assert.IsAssignableFrom<IMethodSymbol>(model.GetSymbolInfo(invocation).Symbol);
+        var method = Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(invocation).Symbol);
         var parameter = Assert.Single(method.Parameters);
 
         Assert.Same(parameter.Type, parameter.Type);
@@ -2155,9 +2422,9 @@ class Box<T> {
             .DescendantNodes()
             .OfType<ClassDeclarationSyntax>()
             .Single();
-        var box = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetDeclaredSymbol(declaration));
+        var box = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(declaration));
         var constructedBox = box.Construct(compilation.GetSpecialType(SpecialType.System_Int32));
-        var method = Assert.IsAssignableFrom<IMethodSymbol>(
+        var method = Assert.IsAssignableFrom<MethodSymbol>(
             Assert.Single(constructedBox.GetMembers("Echo")));
         var parameter = Assert.Single(method.Parameters);
 

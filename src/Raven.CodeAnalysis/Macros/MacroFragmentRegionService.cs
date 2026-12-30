@@ -6,22 +6,10 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Macros;
 
-internal static class MacroFragmentRegionService
+internal static partial class MacroFragmentRegionService
 {
     public static ImmutableArray<MacroFragmentRegion> GetFragmentRegions(
-        SemanticModel semanticModel,
-        FreestandingMacroExpressionSyntax expression,
-        CancellationToken cancellationToken)
-        => GetFragmentRegions(semanticModel, expression, expression, cancellationToken);
-
-    public static ImmutableArray<MacroFragmentRegion> GetFragmentRegions(
-        SemanticModel semanticModel,
-        FreestandingMacroDeclarationSyntax declaration,
-        CancellationToken cancellationToken)
-        => GetFragmentRegions(semanticModel, declaration, declaration, cancellationToken);
-
-    public static ImmutableArray<MacroFragmentRegion> GetFragmentRegions(
-        SemanticModel semanticModel,
+        MacroToolingServices services,
         SyntaxNode syntax,
         SyntaxNode resolutionContext,
         CancellationToken cancellationToken)
@@ -31,8 +19,7 @@ internal static class MacroFragmentRegionService
         if (!FreestandingMacroInvocation.TryCreate(syntax, out var invocation) ||
             invocation.TokenTree is null ||
             !invocation.TryGetMacroName(out var name) ||
-            !semanticModel.Compilation.GetMacroRegistry().TryResolveFreestandingMacro(
-                semanticModel.Compilation,
+            !services.TryResolveFreestandingMacro(
                 resolutionContext,
                 name,
                 out var loaded,
@@ -44,25 +31,19 @@ internal static class MacroFragmentRegionService
 
         try
         {
-            var context = new TokenTreeMacroContext(
-                semanticModel.Compilation,
-                semanticModel,
+            var context = services.CreateTokenTreeContext(
                 invocation,
                 loaded.Macro,
                 cancellationToken);
-            ImmutableArray<MacroFragmentRegion> regions;
+            var regions = ImmutableArray<MacroFragmentRegion>.Empty;
             if (loaded.Macro is IMacroFragmentProvider fragmentProvider)
             {
                 regions = fragmentProvider.GetFragmentRegions(context);
             }
             else if (loaded.Macro is IMacroExpansionMetadataProvider)
             {
-                regions = semanticModel.GetFreestandingMacroExpansion(syntax, cancellationToken)?.FragmentRegions ??
+                regions = services.GetFreestandingMacroExpansion(syntax, cancellationToken)?.FragmentRegions ??
                     ImmutableArray<MacroFragmentRegion>.Empty;
-            }
-            else
-            {
-                regions = ImmutableArray<MacroFragmentRegion>.Empty;
             }
             cancellationToken.ThrowIfCancellationRequested();
             return regions.IsDefaultOrEmpty

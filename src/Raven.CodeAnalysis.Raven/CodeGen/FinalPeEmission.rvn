@@ -1,0 +1,35 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.Collections.Generic.*
+import System.IO.*
+import System.Linq.*
+import Mono.Cecil.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class FinalPeEmission {
+    internal static func Write(compilation: Compilation, options: EmitOptions?,
+        methods: IReadOnlyDictionary<string, MetadataMethodProxy>, fields: IReadOnlyDictionary<string, FieldSymbol>,
+        restoreArrayAccessors: bool, input: Stream, output: Stream, pdbInput: Stream?, pdbOutput: Stream?) -> unit {
+        use resolver = CompilationReferenceAssemblyResolver(compilation.References.OfType<PortableExecutableReference>())
+        let targets = resolver.TargetReferences
+        let contract = compilation.Options.RuntimeUnitContract
+        if let identity: System.Reflection.AssemblyName = options?.TargetCoreLibraryIdentity {
+            AssemblyReferenceNormalizer.RetargetCoreLibraryReference(input, output,
+                CompilationReferenceAssemblyResolver.CreateReference(identity), resolver, targets,
+                methods, pdbInput, pdbOutput, fields, contract, restoreArrayAccessors)
+            return
+        }
+
+        AssemblyReferenceNormalizer.NormalizeCoreLibReference(input, output, resolver, targets,
+            methods, pdbInput, pdbOutput, fields, contract, func(metadataName: string) -> AssemblyNameReference? {
+                let owner: AssemblySymbol = compilation.GetTypeByMetadataName(metadataName)?.ContainingAssembly else {
+                    return null
+                }
+                if targets.TryGetValue(owner.Name, out let reference) {
+                    return reference
+                }
+                return null
+            }, restoreArrayAccessors)
+    }
+}

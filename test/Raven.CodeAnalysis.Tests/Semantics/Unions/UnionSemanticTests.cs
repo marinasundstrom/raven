@@ -75,6 +75,129 @@ union Message(SubmitOrder | CancelOrder)
             static diagnostic => diagnostic.Descriptor == CompilerDiagnostics.ParenthesizedUnionRequiresTwoVariants);
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("partial union Choice {}", "partial union Choice {}", "RAV2116")]
+    [InlineData("partial union Choice()", "partial union Choice(int)", "RAV2117")]
+    public void PartialUnionInOneTree_ReportsCardinalityOnFirstPart(string first, string second, string expected)
+    {
+        var (compilation, tree) = CreateCompilation(first + "\n" + second,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var parts = tree.GetRoot().Members.OfType<UnionDeclarationSyntax>().ToArray();
+        _ = compilation.GetSemanticModel(tree).GetDeclaredSymbol(parts[1]);
+        var error = Assert.Single(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Equal(expected, error.Id);
+        Assert.Equal(parts[0].MemberTypes?.Span ?? parts[0].Identifier.Span, error.Location.SourceSpan);
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void PartialParenthesizedUnionDistinguishesPartsInOneTree()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            partial union Choice(int | string)
+            partial union Choice(bool | double)
+            """);
+        var model = compilation.GetSemanticModel(tree);
+        var declarations = tree.GetRoot().Members.OfType<UnionDeclarationSyntax>().ToArray();
+        var symbol = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(declarations[1]));
+        Assert.Same(symbol, model.GetDeclaredSymbol(declarations[0]));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        Assert.Equal(4, symbol.Variants.Length);
+        Assert.Equal(4, symbol.GetMembers("TryGetValue").OfType<MethodSymbol>().Count());
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void PartialParenthesizedUnionCombinesPayloads(bool reverseFiles, bool queryLastFirst)
+    {
+        var first = SyntaxTree.ParseText("partial union Choice(int | string?)", path: "First.rvn");
+        var second = SyntaxTree.ParseText("partial union Choice(bool | double)", path: "Second.rvn");
+        var trees = reverseFiles ? new[] { second, first } : [first, second];
+        var compilation = CreateCompilation(trees, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var tree = queryLastFirst ? trees[1] : trees[0];
+        var syntax = Assert.IsType<UnionDeclarationSyntax>(Assert.Single(tree.GetRoot().Members));
+        var union = Assert.IsType<SourceUnionSymbol>(compilation.GetSemanticModel(tree).GetDeclaredSymbol(syntax));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+
+        var expected = new[] { SpecialType.System_Int32, SpecialType.System_String, SpecialType.System_Boolean, SpecialType.System_Double };
+        Assert.Equal(reverseFiles ? expected[2..].Concat(expected[..2]) : expected, union.MemberTypes.Select(t => t.SpecialType));
+        Assert.Equal(union.MemberTypes, union.Variants.AsEnumerable());
+        Assert.True(union.ContentMayBeNull);
+        Assert.Equal(4, union.PayloadFields.Length);
+        Assert.Equal(4, union.GetMembers(".ctor").OfType<MethodSymbol>().Count(m => m.Parameters.Length == 1));
+        Assert.Equal(3, union.GetMembers("TryGetValue").OfType<MethodSymbol>().Count());
+        foreach (var name in new[] { "Value", "HasValue" })
+        {
+            var property = Assert.IsAssignableFrom<PropertySymbol>(Assert.Single(union.GetMembers(name)));
+            Assert.Same(property.GetMethod, Assert.Single(union.GetMembers("get_" + name)));
+        }
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(false, false, false)]
+    [InlineData(false, false, true)]
+    [InlineData(false, true, false)]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, false)]
+    [InlineData(true, true, true)]
+    public void PartialUnionPartsShareCarrier(bool nested, bool referenceCarrier, bool querySecondFirst)
+    {
+        SyntaxTree Part(string name, string payload)
+        {
+            var kind = referenceCarrier ? "union class" : "union";
+            var source = $"partial {kind} Message<T> {{ case {name}{payload} }}";
+            return SyntaxTree.ParseText(nested ? $"partial class Container {{ {source} }}" : source, path: name + ".rvn");
+        }
+
+        var first = Part("Data", "(value: T)");
+        var second = Part("End", "");
+        var compilation = CreateCompilation([first, second], new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        UnionSymbol Lookup(SyntaxTree tree)
+        {
+            var declaration = Assert.Single(tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>());
+            return Assert.IsAssignableFrom<UnionSymbol>(compilation.GetSemanticModel(tree).GetDeclaredSymbol(declaration));
+        }
+
+        var union = Lookup(querySecondFirst ? second : first);
+        Assert.Same(union, Lookup(querySecondFirst ? first : second));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        Assert.Equal(referenceCarrier ? TypeKind.Class : TypeKind.Struct, union.TypeKind);
+        Assert.Equal(nested ? "Container" : null, union.ContainingType?.Name);
+        Assert.Equal(2, union.DeclaringSyntaxReferences.Length);
+        Assert.Equal(new[] { "Data", "End" }, union.DeclaredCaseTypes.Select(c => c.Name));
+        Assert.Equal(new[] { 0, 1 }, union.DeclaredCaseTypes.Select(c => c.Ordinal));
+        Assert.All(union.DeclaredCaseTypes, c => Assert.Same(union, c.Union));
+        Assert.Same(union.DiscriminatorField, Assert.Single(union.GetMembers(union.DiscriminatorField.Name)));
+        var formatter = Assert.Single(union.GetMembers("ToString").OfType<MethodSymbol>());
+        Assert.Empty(formatter.DeclaringSyntaxReferences);
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PartialUnionOverrideSuppressesSynthesisAcrossFiles(bool overrideFirst)
+    {
+        var cases = SyntaxTree.ParseText("partial union Message { case End }", path: "Cases.rvn");
+        var methods = SyntaxTree.ParseText("""
+            partial union Message {
+                override func ToString() -> string? {
+                    return "custom"
+                }
+            }
+            """, path: "Methods.rvn");
+        var trees = overrideFirst ? new[] { methods, cases } : [cases, methods];
+        var compilation = CreateCompilation(trees, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var union = Assert.IsAssignableFrom<UnionSymbol>(compilation.GetTypeByMetadataName("Message"));
+        var formatter = Assert.Single(union.GetMembers("ToString").OfType<MethodSymbol>());
+        Assert.Same(methods, Assert.Single(formatter.DeclaringSyntaxReferences).SyntaxTree);
+    }
+
     [Fact]
     public void PartialBodyUnion_WithCaseInAnotherFile_DoesNotReportVariantCardinalityDiagnostic()
     {
@@ -177,6 +300,7 @@ union DataAccessError {
     [InlineData("init {}", "constructors")]
     [InlineData("static func +(left: Result, right: Result) -> Result => left", "operator declarations")]
     [InlineData("class Metadata {}", "nested type declarations")]
+    [InlineData("struct Payload { func Read() -> int => missing }", "nested type declarations")]
     public void Union_OnlyAllowsCasesPropertiesIndexersAndOrdinaryMethods(string member, string memberKind)
     {
         var source = $$"""
@@ -221,6 +345,51 @@ union Result {
 
         var diagnostics = compilation.GetDiagnostics();
         Assert.True(diagnostics.IsEmpty, string.Join(Environment.NewLine, diagnostics.Select(d => d.ToString())));
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("get; set { }")]
+    [InlineData("get => 1; set;")]
+    public void Union_MixedAutoAndComputedAccessorsRequireStorage(string accessors)
+    {
+        var (compilation, _) = CreateCompilation($$"""
+            union Result {
+                case Ok
+                var Count: int { {{accessors}} }
+            }
+            """, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        var diagnostic = Assert.Single(compilation.GetDiagnostics(),
+            d => d.Descriptor == CompilerDiagnostics.UnionStoragePropertyNotAllowed);
+        Assert.Contains("Count", diagnostic.GetMessage(), StringComparison.Ordinal);
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Union_ComputedPropertyAndAccessorsAreRegisteredOnce(bool diagnosticsFirst)
+    {
+        var (compilation, tree) = CreateCompilation("""
+            union Result {
+                case Ok
+                var Count: int {
+                    get => 1
+                    set { }
+                }
+            }
+            """, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        if (diagnosticsFirst)
+            Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+
+        var model = compilation.GetSemanticModel(tree);
+        var declaration = tree.GetRoot().Members.OfType<UnionDeclarationSyntax>().Single();
+        var property = Assert.IsAssignableFrom<PropertySymbol>(
+            model.GetDeclaredSymbol(declaration.Members.OfType<PropertyDeclarationSyntax>().Single()));
+        var owner = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(declaration));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        Assert.Same(property, Assert.Single(owner.GetMembers("Count")));
+        Assert.Same(property.GetMethod, Assert.Single(owner.GetMembers("get_Count")));
+        Assert.Same(property.SetMethod, Assert.Single(owner.GetMembers("set_Count")));
     }
 
     [Fact]
@@ -348,7 +517,7 @@ union Optional {
         var caseClause = unionDecl.Members.OfType<CaseDeclarationSyntax>().First();
         var symbol = model.GetDeclaredSymbol(caseClause);
 
-        var caseSymbol = Assert.IsAssignableFrom<IUnionCaseTypeSymbol>(symbol);
+        var caseSymbol = Assert.IsAssignableFrom<UnionCaseTypeSymbol>(symbol);
         Assert.Equal("None", caseSymbol.Name);
     }
 
@@ -365,7 +534,7 @@ union Optional {
         var (compilation, tree) = CreateCompilation(source);
         var model = compilation.GetSemanticModel(tree);
         var unionDeclaration = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().Single();
-        var union = Assert.IsAssignableFrom<IUnionSymbol>(model.GetDeclaredSymbol(unionDeclaration));
+        var union = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(unionDeclaration));
         var ok = Assert.Single(union.DeclaredCaseTypes, @case => @case.Name == "Ok");
 
         Assert.Same(union, ok.ContainingSymbol);
@@ -388,7 +557,7 @@ union Optional {
         var (compilation, tree) = CreateCompilation(source);
         var model = compilation.GetSemanticModel(tree);
         var unionDeclaration = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().Single();
-        var union = Assert.IsAssignableFrom<IUnionSymbol>(model.GetDeclaredSymbol(unionDeclaration));
+        var union = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(unionDeclaration));
         var some = Assert.Single(union.DeclaredCaseTypes, @case => @case.Name == "Some");
 
         Assert.Same(union, some.ContainingSymbol);
@@ -414,7 +583,7 @@ union Payload {
 
         var model = compilation.GetSemanticModel(tree);
         var declaration = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().Single();
-        var union = Assert.IsAssignableFrom<IUnionSymbol>(model.GetDeclaredSymbol(declaration));
+        var union = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(declaration));
         var single = union.DeclaredCaseTypes.Single(@case => @case.Name == "Single");
         var pair = union.DeclaredCaseTypes.Single(@case => @case.Name == "Pair");
         var named = union.DeclaredCaseTypes.Single(@case => @case.Name == "Named");
@@ -427,7 +596,7 @@ union Payload {
             attribute.AttributeClass.ContainingNamespace?.ToMetadataName() == "System.Runtime.CompilerServices");
         Assert.Equal(
             Accessibility.Public,
-            Assert.Single(single.GetMembers("Value").OfType<IPropertySymbol>()).DeclaredAccessibility);
+            Assert.Single(single.GetMembers("Value").OfType<PropertySymbol>()).DeclaredAccessibility);
 
         Assert.Collection(
             pair.ConstructorParameters,
@@ -443,15 +612,15 @@ union Payload {
             });
         Assert.Equal(
             Accessibility.Public,
-            Assert.Single(pair.GetMembers("Item1").OfType<IPropertySymbol>()).DeclaredAccessibility);
+            Assert.Single(pair.GetMembers("Item1").OfType<PropertySymbol>()).DeclaredAccessibility);
         Assert.Equal(
             Accessibility.Public,
-            Assert.Single(pair.GetMembers("Item2").OfType<IPropertySymbol>()).DeclaredAccessibility);
+            Assert.Single(pair.GetMembers("Item2").OfType<PropertySymbol>()).DeclaredAccessibility);
 
         var namedParameter = Assert.Single(named.ConstructorParameters);
         Assert.Equal("message", namedParameter.Name);
         Assert.False(namedParameter.HasImplicitName);
-        Assert.Single(named.GetMembers("Message").OfType<IPropertySymbol>());
+        Assert.Single(named.GetMembers("Message").OfType<PropertySymbol>());
 
         Assert.Equal("case Single(int)", single.ToDisplayString(SymbolDisplayFormat.RavenSignatureFormat));
         Assert.Equal("case Pair(int, string)", pair.ToDisplayString(SymbolDisplayFormat.RavenSignatureFormat));
@@ -481,6 +650,49 @@ union Mixed {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_UnionConstructionPrefersExactMemberOverEarlierWidening()
+    {
+        var reference = TestMetadataFactory.CreateFileReferenceFromSource("public union Choice(long | int)", "NumericMembers");
+        var compilation = Compilation.Create("Consumer", [], [.. TestMetadataReferences.Default, reference],
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var carrier = Assert.IsAssignableFrom<NamedTypeSymbol>(compilation.GetTypeByMetadataName("Choice"));
+        var conversion = compilation.ClassifyConversion(compilation.GetSpecialType(SpecialType.System_Int32), carrier);
+        Assert.True(conversion.IsUnion);
+        var constructor = Assert.IsAssignableFrom<MethodSymbol>(conversion.ConstructorSymbol);
+        Assert.Equal(SpecialType.System_Int32, Assert.Single(constructor.Parameters).Type.SpecialType);
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_ImportedCarrierConstructorsPreserveClosedGenericArguments()
+    {
+        const string source = """
+            import System.Collections.Generic.*
+
+            public union Choice(List<int> | List<string>)
+            """;
+
+        var reference = TestMetadataFactory.CreateFileReferenceFromSource(source, "ClosedUnionMembers");
+        var compilation = Compilation.Create("Consumer", [], [.. TestMetadataReferences.Default, reference],
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var carrier = Assert.IsAssignableFrom<NamedTypeSymbol>(compilation.GetTypeByMetadataName("Choice"));
+        var list = Assert.IsAssignableFrom<NamedTypeSymbol>(compilation.GetTypeByMetadataName("System.Collections.Generic.List`1"));
+        foreach (var argument in new[] { SpecialType.System_Int32, SpecialType.System_String })
+        {
+            var member = list.Construct(compilation.GetSpecialType(argument));
+            Assert.True(compilation.ClassifyConversion(carrier, member).IsUnion);
+            Assert.True(carrier.TryGetUnionCarrierConstructor(member, out var selected));
+            var parameter = Assert.IsAssignableFrom<NamedTypeSymbol>(Assert.Single(selected.Parameters).Type);
+            Assert.Equal(argument, Assert.Single(parameter.TypeArguments).SpecialType);
+        }
+
+        var absent = list.Construct(compilation.GetSpecialType(SpecialType.System_Boolean));
+        Assert.False(carrier.TryGetUnionCarrierConstructor(absent, out _));
+        Assert.False(compilation.ClassifyConversion(carrier, absent).Exists);
+    }
+
+    [Fact]
     public void UnnamedCasePayloads_RoundTripThroughMetadataWithoutChangingSourceDisplay()
     {
         const string source = """
@@ -497,7 +709,7 @@ public union Payload {
             [.. TestMetadataReferences.Default, reference],
             new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 
-        var payload = Assert.IsAssignableFrom<IUnionSymbol>(compilation.GetTypeByMetadataName("Payload"));
+        var payload = Assert.IsAssignableFrom<UnionSymbol>(compilation.GetTypeByMetadataName("Payload"));
         var single = Assert.Single(payload.DeclaredCaseTypes, unionCase => unionCase.Name == "Single");
         var pair = Assert.Single(payload.DeclaredCaseTypes, unionCase => unionCase.Name == "Pair");
 
@@ -522,7 +734,7 @@ union Optional {
         var model = compilation.GetSemanticModel(tree);
 
         var unionDecl = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().Single();
-        var unionSymbol = Assert.IsAssignableFrom<IUnionSymbol>(model.GetDeclaredSymbol(unionDecl));
+        var unionSymbol = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(unionDecl));
 
         Assert.Equal(TypeKind.Struct, unionSymbol.TypeKind);
         Assert.All(unionSymbol.Variants, static variant => Assert.Equal(TypeKind.Struct, variant.TypeKind));
@@ -544,7 +756,7 @@ union struct Optional {
         var model = compilation.GetSemanticModel(tree);
 
         var unionDecl = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().Single();
-        var unionSymbol = Assert.IsAssignableFrom<IUnionSymbol>(model.GetDeclaredSymbol(unionDecl));
+        var unionSymbol = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(unionDecl));
 
         Assert.Equal(TypeKind.Struct, unionSymbol.TypeKind);
         Assert.All(unionSymbol.Variants, static variant => Assert.Equal(TypeKind.Struct, variant.TypeKind));
@@ -565,7 +777,7 @@ union Optional {
         var model = compilation.GetSemanticModel(tree);
 
         var unionDecl = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().Single();
-        var unionSymbol = Assert.IsAssignableFrom<IUnionSymbol>(model.GetDeclaredSymbol(unionDecl));
+        var unionSymbol = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(unionDecl));
 
         Assert.Equal(2, unionSymbol.DeclaredCaseTypes.Length);
         Assert.Equal(
@@ -590,7 +802,7 @@ union Either(Left | Right)
 
         var model = compilation.GetSemanticModel(tree);
         var unionDecl = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().Single();
-        var unionSymbol = Assert.IsAssignableFrom<IUnionSymbol>(model.GetDeclaredSymbol(unionDecl));
+        var unionSymbol = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(unionDecl));
 
         Assert.Equal(TypeKind.Struct, unionSymbol.TypeKind);
         Assert.Empty(unionSymbol.DeclaredCaseTypes);
@@ -679,7 +891,7 @@ union Foo(int | double?)
 
         var model = compilation.GetSemanticModel(tree);
         var unionDecl = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().Single();
-        var unionSymbol = Assert.IsAssignableFrom<IUnionSymbol>(model.GetDeclaredSymbol(unionDecl));
+        var unionSymbol = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(unionDecl));
 
         Assert.True(unionSymbol.ContentMayBeNull);
         Assert.Equal(2, unionSymbol.MemberTypes.Length);
@@ -701,11 +913,11 @@ union Foo(int | double)
 
         var model = compilation.GetSemanticModel(tree);
         var unionDecl = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().Single();
-        var unionSymbol = Assert.IsAssignableFrom<IUnionSymbol>(model.GetDeclaredSymbol(unionDecl));
+        var unionSymbol = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(unionDecl));
 
         Assert.False(unionSymbol.ContentMayBeNull);
 
-        var valueProperty = Assert.Single(unionSymbol.GetMembers("Value").OfType<IPropertySymbol>());
+        var valueProperty = Assert.Single(unionSymbol.GetMembers("Value").OfType<PropertySymbol>());
         Assert.True(valueProperty.Type.IsNullable);
     }
 
@@ -899,15 +1111,15 @@ union MyResult3(List<int> | string)
 
         var model = compilation.GetSemanticModel(tree);
         var unions = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().ToArray();
-        var genericUnion = Assert.IsAssignableFrom<IUnionSymbol>(model.GetDeclaredSymbol(unions[0]));
-        var concreteUnion = Assert.IsAssignableFrom<IUnionSymbol>(model.GetDeclaredSymbol(unions[1]));
+        var genericUnion = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(unions[0]));
+        var concreteUnion = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(unions[1]));
 
-        var genericListMember = Assert.IsAssignableFrom<INamedTypeSymbol>(genericUnion.MemberTypes[0]);
+        var genericListMember = Assert.IsAssignableFrom<NamedTypeSymbol>(genericUnion.MemberTypes[0]);
         Assert.Equal("System.Collections.Generic.List`1", genericListMember.OriginalDefinition!.ToFullyQualifiedMetadataName());
         Assert.True(SymbolEqualityComparer.Default.Equals(genericUnion.TypeParameters[0], genericListMember.TypeArguments[0]));
         Assert.Equal(SpecialType.System_Int32, genericUnion.MemberTypes[1].SpecialType);
 
-        var concreteListMember = Assert.IsAssignableFrom<INamedTypeSymbol>(concreteUnion.MemberTypes[0]);
+        var concreteListMember = Assert.IsAssignableFrom<NamedTypeSymbol>(concreteUnion.MemberTypes[0]);
         Assert.Equal("System.Collections.Generic.List`1", concreteListMember.OriginalDefinition!.ToFullyQualifiedMetadataName());
         Assert.Equal(SpecialType.System_Int32, concreteListMember.TypeArguments[0].SpecialType);
         Assert.Equal(SpecialType.System_String, concreteUnion.MemberTypes[1].SpecialType);
@@ -937,9 +1149,9 @@ func Create() -> Node {
 
         var model = compilation.GetSemanticModel(tree);
         var unionDecl = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().Single();
-        var unionSymbol = Assert.IsAssignableFrom<IUnionSymbol>(model.GetDeclaredSymbol(unionDecl));
-        var recursiveArrayMember = Assert.IsAssignableFrom<IArrayTypeSymbol>(
-            unionSymbol.MemberTypes.Single(static member => member is IArrayTypeSymbol));
+        var unionSymbol = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(unionDecl));
+        var recursiveArrayMember = Assert.IsAssignableFrom<ArrayTypeSymbol>(
+            unionSymbol.MemberTypes.Single(static member => member is ArrayTypeSymbol));
 
         Assert.True(SymbolEqualityComparer.Default.Equals(unionSymbol, recursiveArrayMember.ElementType));
 
@@ -950,13 +1162,13 @@ func Create() -> Node {
         var creation = Assert.IsType<BoundObjectCreationExpression>(model.GetBoundNode(creationSyntax));
         var dictionaryConversion = Assert.IsType<BoundConversionExpression>(Assert.Single(creation.Arguments));
         Assert.True(dictionaryConversion.Conversion.Exists);
-        var conversionTargetType = Assert.IsAssignableFrom<INamedTypeSymbol>(dictionaryConversion.Type);
+        var conversionTargetType = Assert.IsAssignableFrom<NamedTypeSymbol>(dictionaryConversion.Type);
         Assert.Equal("IDictionary`2", conversionTargetType.MetadataName);
         Assert.Equal(SpecialType.System_String, conversionTargetType.TypeArguments[0].SpecialType);
         Assert.True(SymbolEqualityComparer.Default.Equals(unionSymbol, conversionTargetType.TypeArguments[1]));
 
         var dictionary = Assert.IsType<BoundDictionaryExpression>(dictionaryConversion.Expression);
-        var dictionaryType = Assert.IsAssignableFrom<INamedTypeSymbol>(dictionary.Type);
+        var dictionaryType = Assert.IsAssignableFrom<NamedTypeSymbol>(dictionary.Type);
         Assert.Equal("Dictionary`2", dictionaryType.MetadataName);
         Assert.Equal(SpecialType.System_String, dictionaryType.TypeArguments[0].SpecialType);
         Assert.True(SymbolEqualityComparer.Default.Equals(unionSymbol, dictionaryType.TypeArguments[1]));
@@ -965,11 +1177,11 @@ func Create() -> Node {
             .OfType<DictionaryEntryBinding>()
             .Select(static entry => entry.Value)
             .Single(static value => value is BoundConversionExpression conversion &&
-                conversion.Expression.Type is IArrayTypeSymbol));
+                conversion.Expression.Type is ArrayTypeSymbol));
         Assert.True(SymbolEqualityComparer.Default.Equals(unionSymbol, arrayConversion.Type));
 
         var array = Assert.IsType<BoundCollectionExpression>(arrayConversion.Expression);
-        var arrayType = Assert.IsAssignableFrom<IArrayTypeSymbol>(array.Type);
+        var arrayType = Assert.IsAssignableFrom<ArrayTypeSymbol>(array.Type);
         Assert.True(SymbolEqualityComparer.Default.Equals(unionSymbol, arrayType.ElementType));
     }
 
@@ -990,11 +1202,11 @@ union MyResult<T>(List<T> | int)
 
         var model = compilation.GetSemanticModel(tree);
         var unionDecl = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().Single();
-        var unionSymbol = Assert.IsAssignableFrom<IUnionSymbol>(model.GetDeclaredSymbol(unionDecl));
+        var unionSymbol = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(unionDecl));
         var typeParameter = Assert.Single(unionSymbol.TypeParameters);
 
         Assert.True((typeParameter.ConstraintKind & TypeParameterConstraintKind.ReferenceType) != 0);
-        var listMember = Assert.IsAssignableFrom<INamedTypeSymbol>(unionSymbol.MemberTypes[0]);
+        var listMember = Assert.IsAssignableFrom<NamedTypeSymbol>(unionSymbol.MemberTypes[0]);
         Assert.True(SymbolEqualityComparer.Default.Equals(typeParameter, listMember.TypeArguments[0]));
     }
 
@@ -1650,7 +1862,7 @@ union class Response<T, E> {
         var model = compilation.GetSemanticModel(tree);
         var matchExpression = tree.GetRoot().DescendantNodes().OfType<MatchExpressionSyntax>().Single();
         var boundMatch = Assert.IsType<BoundMatchExpression>(model.GetBoundNode(matchExpression));
-        var matchType = Assert.IsAssignableFrom<INamedTypeSymbol>(boundMatch.Type);
+        var matchType = Assert.IsAssignableFrom<NamedTypeSymbol>(boundMatch.Type);
         Assert.Equal("Response", matchType.Name);
     }
 
@@ -1705,7 +1917,7 @@ union class Response<T, E> {
         var matchStatement = tree.GetRoot().DescendantNodes().OfType<MatchStatementSyntax>().Single();
         var boundStatement = Assert.IsType<BoundExpressionStatement>(model.GetBoundNode(matchStatement));
         var boundMatch = Assert.IsType<BoundMatchExpression>(boundStatement.Expression);
-        var matchType = Assert.IsAssignableFrom<INamedTypeSymbol>(boundMatch.Type);
+        var matchType = Assert.IsAssignableFrom<NamedTypeSymbol>(boundMatch.Type);
         Assert.Equal("Response", matchType.Name);
     }
 
@@ -1731,7 +1943,7 @@ union Response<T, E> {
         var model = compilation.GetSemanticModel(tree);
         var ifExpression = tree.GetRoot().DescendantNodes().OfType<IfExpressionSyntax>().Single();
         var boundIf = Assert.IsType<BoundIfExpression>(model.GetBoundNode(ifExpression));
-        var ifType = Assert.IsAssignableFrom<INamedTypeSymbol>(boundIf.Type);
+        var ifType = Assert.IsAssignableFrom<NamedTypeSymbol>(boundIf.Type);
         Assert.Equal("Response", ifType.Name);
     }
 
@@ -1905,7 +2117,7 @@ union Result<T, E> {
 
         var output = writer.ToString();
         Assert.Contains("SynthesizedMethod=virtual override Result<T, E>.ToString() -> string", output);
-        Assert.Contains("FieldAccess [Type=Result<T, E>.Ok<T>, Symbol=Result<T, E>.<OkPayload>: Result<T, E>.Ok<T>, Field=Result<T, E>.<OkPayload>: Result<T, E>.Ok<T>]", output);
+        Assert.Contains("FieldAccess [Type=Result<T, E>.Ok<T>, Symbol=readonly Result<T, E>.<OkPayload>: Result<T, E>.Ok<T>, Field=readonly Result<T, E>.<OkPayload>: Result<T, E>.Ok<T>]", output);
         Assert.Contains("<RavenFormatUnionValue>(value: object) -> string", output);
         Assert.DoesNotContain("<RavenUnionDisplayName>", output);
         Assert.DoesNotContain("<RavenFriendlyTypeName>", output);
@@ -1933,8 +2145,8 @@ union class Result<T> {
 
         var model = compilation.GetSemanticModel(tree);
         var unionDecl = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().Single();
-        var unionSymbol = Assert.IsAssignableFrom<IUnionSymbol>(model.GetDeclaredSymbol(unionDecl));
-        var toStringMethods = unionSymbol.GetMembers("ToString").OfType<IMethodSymbol>()
+        var unionSymbol = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(unionDecl));
+        var toStringMethods = unionSymbol.GetMembers("ToString").OfType<MethodSymbol>()
             .Where(m => SymbolEqualityComparer.Default.Equals(m.ContainingType, unionSymbol))
             .ToArray();
 
@@ -2027,7 +2239,7 @@ union Result {
         Assert.Contains("SynthesizedMethod=Result.TryGetValue(out value: Result.Ok) -> bool", output);
         Assert.Contains("ByRefAssignmentExpression [Type=(), ElementType=Result.Ok, UnitType=()]", output);
         Assert.Contains("ParameterAccess [Type=Result.Ok, Symbol=out value: Result.Ok, Parameter=out value: Result.Ok]", output);
-        Assert.Contains("FieldAccess [Type=Result.Ok, Symbol=Result.<OkPayload>: Result.Ok, Field=Result.<OkPayload>: Result.Ok]", output);
+        Assert.Contains("FieldAccess [Type=Result.Ok, Symbol=readonly Result.<OkPayload>: Result.Ok, Field=readonly Result.<OkPayload>: Result.Ok]", output);
     }
 
     [Fact]
@@ -2063,6 +2275,53 @@ union Result {
         Assert.Contains("Symbol=Result.Ok.get_Value() -> int", output);
     }
 
+    [Fact, Trait("Target", "Shared")]
+    public void UnionCaseDeconstruct_RequiresStoredPayload()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            union Result {
+                case Borrowed(ref input: int)
+                case Empty
+            }
+            """, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var model = compilation.GetSemanticModel(tree);
+        var declaration = tree.GetRoot().Members.OfType<UnionDeclarationSyntax>().Single();
+        var result = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(declaration));
+        Assert.DoesNotContain(model.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var borrowed = result.DeclaredCaseTypes.Single(c => c.Name == "Borrowed");
+        Assert.Equal(RefKind.Ref, Assert.Single(borrowed.ConstructorParameters).RefKind);
+        Assert.Empty(borrowed.GetMembers("Input"));
+        Assert.All(result.DeclaredCaseTypes, c => Assert.Empty(c.GetMembers("Deconstruct")));
+    }
+
+    [Fact]
+    [Trait("Target", "Shared")]
+    public void UnionCaseDeconstruct_SkipsByRefInputsAndAssignsLaterPayload()
+    {
+        const string source = """
+union Result {
+    case Ok(ref ignored: int, value: string)
+    case Error(message: string)
+}
+""";
+
+        var (compilation, tree) = CreateCompilation(source, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var model = compilation.GetSemanticModel(tree);
+        var declaration = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().Single();
+        var result = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(declaration));
+        var ok = Assert.IsAssignableFrom<UnionCaseTypeSymbol>(result.Variants.Single(c => c.Name == "Ok"));
+        Assert.Equal(RefKind.Ref, ok.ConstructorParameters[0].RefKind);
+        var method = ok.GetMembers("Deconstruct").OfType<MethodSymbol>().Single();
+        var output = Assert.Single(method.Parameters);
+        Assert.Equal("Value", output.Name);
+        Assert.True(compilation.TryGetSynthesizedMethodBody(method, BoundTreeView.Original, out var body));
+        var statement = Assert.Single(body!.Statements.OfType<BoundAssignmentStatement>());
+        var assignment = Assert.IsType<BoundByRefAssignmentExpression>(statement.Expression);
+        Assert.Same(output, Assert.IsType<BoundParameterAccess>(assignment.Reference).Parameter);
+        var read = Assert.IsType<BoundConversionExpression>(assignment.Right);
+        Assert.Equal("get_Value", Assert.IsType<BoundInvocationExpression>(read.Expression).Method.Name);
+    }
+
     [Fact]
     public void UnionCasePropertyGetter_HasSynthesizedBody()
     {
@@ -2077,10 +2336,10 @@ union Result {
         compilation.EnsureSetup();
         var model = compilation.GetSemanticModel(tree);
         var unionDecl = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().Single();
-        var resultType = Assert.IsAssignableFrom<IUnionSymbol>(model.GetDeclaredSymbol(unionDecl));
-        var okType = Assert.IsAssignableFrom<INamedTypeSymbol>(resultType.Variants.Single(c => c.Name == "Ok"));
-        var valueProperty = okType.GetMembers("Value").OfType<IPropertySymbol>().Single();
-        var getter = Assert.IsAssignableFrom<IMethodSymbol>(valueProperty.GetMethod);
+        var resultType = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(unionDecl));
+        var okType = Assert.IsAssignableFrom<NamedTypeSymbol>(resultType.Variants.Single(c => c.Name == "Ok"));
+        var valueProperty = okType.GetMembers("Value").OfType<PropertySymbol>().Single();
+        var getter = Assert.IsAssignableFrom<MethodSymbol>(valueProperty.GetMethod);
 
         Assert.True(compilation.TryGetSynthesizedMethodBody(getter, BoundTreeView.Original, out var body));
         Assert.NotNull(body);
@@ -2104,9 +2363,9 @@ union Result {
         compilation.EnsureSetup();
         var model = compilation.GetSemanticModel(tree);
         var unionDecl = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().Single();
-        var unionSymbol = Assert.IsAssignableFrom<IUnionSymbol>(model.GetDeclaredSymbol(unionDecl));
-        var valueProperty = Assert.Single(unionSymbol.GetMembers("Value").OfType<IPropertySymbol>().Where(p => SymbolEqualityComparer.Default.Equals(p.ContainingType, unionSymbol)));
-        var getter = Assert.IsAssignableFrom<IMethodSymbol>(valueProperty.GetMethod);
+        var unionSymbol = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(unionDecl));
+        var valueProperty = Assert.Single(unionSymbol.GetMembers("Value").OfType<PropertySymbol>().Where(p => SymbolEqualityComparer.Default.Equals(p.ContainingType, unionSymbol)));
+        var getter = Assert.IsAssignableFrom<MethodSymbol>(valueProperty.GetMethod);
 
         Assert.True(compilation.TryGetSynthesizedMethodBody(getter, BoundTreeView.Original, out var body));
         Assert.NotNull(body);
@@ -2136,8 +2395,8 @@ union Result {
         compilation.EnsureSetup();
         var model = compilation.GetSemanticModel(tree);
         var unionDecl = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().Single();
-        var unionSymbol = Assert.IsAssignableFrom<IUnionSymbol>(model.GetDeclaredSymbol(unionDecl));
-        var valueProperty = Assert.Single(unionSymbol.GetMembers("Value").OfType<IPropertySymbol>().Where(p => SymbolEqualityComparer.Default.Equals(p.ContainingType, unionSymbol)));
+        var unionSymbol = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(unionDecl));
+        var valueProperty = Assert.Single(unionSymbol.GetMembers("Value").OfType<PropertySymbol>().Where(p => SymbolEqualityComparer.Default.Equals(p.ContainingType, unionSymbol)));
 
         Assert.Equal("object?", valueProperty.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
         Assert.True(valueProperty.Type.IsNullable);
@@ -2157,8 +2416,8 @@ union struct Result {
         compilation.EnsureSetup();
         var model = compilation.GetSemanticModel(tree);
         var unionDecl = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().Single();
-        var unionSymbol = Assert.IsAssignableFrom<IUnionSymbol>(model.GetDeclaredSymbol(unionDecl));
-        var valueProperty = Assert.Single(unionSymbol.GetMembers("Value").OfType<IPropertySymbol>().Where(p => SymbolEqualityComparer.Default.Equals(p.ContainingType, unionSymbol)));
+        var unionSymbol = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(unionDecl));
+        var valueProperty = Assert.Single(unionSymbol.GetMembers("Value").OfType<PropertySymbol>().Where(p => SymbolEqualityComparer.Default.Equals(p.ContainingType, unionSymbol)));
 
         Assert.Equal("object?", valueProperty.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
         Assert.True(valueProperty.Type.IsNullable);
@@ -2175,8 +2434,8 @@ union Maybe(string? | int)
         compilation.EnsureSetup();
         var model = compilation.GetSemanticModel(tree);
         var unionDecl = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().Single();
-        var unionSymbol = Assert.IsAssignableFrom<IUnionSymbol>(model.GetDeclaredSymbol(unionDecl));
-        var valueProperty = Assert.Single(unionSymbol.GetMembers("Value").OfType<IPropertySymbol>().Where(p => SymbolEqualityComparer.Default.Equals(p.ContainingType, unionSymbol)));
+        var unionSymbol = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(unionDecl));
+        var valueProperty = Assert.Single(unionSymbol.GetMembers("Value").OfType<PropertySymbol>().Where(p => SymbolEqualityComparer.Default.Equals(p.ContainingType, unionSymbol)));
 
         Assert.Equal("object?", valueProperty.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
         Assert.True(valueProperty.Type.IsNullable);
@@ -2196,9 +2455,9 @@ union struct Result {
         compilation.EnsureSetup();
         var model = compilation.GetSemanticModel(tree);
         var unionDecl = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().Single();
-        var unionSymbol = Assert.IsAssignableFrom<IUnionSymbol>(model.GetDeclaredSymbol(unionDecl));
-        var hasValueProperty = Assert.Single(unionSymbol.GetMembers("HasValue").OfType<IPropertySymbol>().Where(p => SymbolEqualityComparer.Default.Equals(p.ContainingType, unionSymbol)));
-        var getter = Assert.IsAssignableFrom<IMethodSymbol>(hasValueProperty.GetMethod);
+        var unionSymbol = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(unionDecl));
+        var hasValueProperty = Assert.Single(unionSymbol.GetMembers("HasValue").OfType<PropertySymbol>().Where(p => SymbolEqualityComparer.Default.Equals(p.ContainingType, unionSymbol)));
+        var getter = Assert.IsAssignableFrom<MethodSymbol>(hasValueProperty.GetMethod);
 
         Assert.Equal("bool", hasValueProperty.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
         Assert.True(compilation.TryGetSynthesizedMethodBody(getter, BoundTreeView.Original, out var body));
@@ -3113,6 +3372,76 @@ union struct Result<T> {
         Assert.Contains("Result<int>", diagnostic.GetMessage(), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(".Ok(1)", "result = default", true)]
+    [InlineData("default", "result = .Ok(2)", false)]
+    [InlineData(".Ok(1)", "if flag { result = default\n break }\n result = .Ok(2)", true)]
+    public void StructUnionFlow_TracksAssignmentsAtLoopExits(string initial, string body, bool mayBeDefault)
+    {
+        var source = $$"""
+func consume(result: Result<int>) {}
+
+func run(flag: bool) -> Result<int> {
+    var result: Result<int> = {{initial}}
+    loop {
+        {{body}}
+        break
+    }
+    consume(result)
+    return result
+}
+
+union struct Result<T> {
+    case Ok(value: T)
+    case Error(message: string)
+}
+""";
+
+        var (compilation, _) = CreateCompilation(source, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        compilation.EnsureSetup();
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+        if (!mayBeDefault)
+        {
+            Assert.Empty(errors);
+            return;
+        }
+
+        Assert.Equal(new[] { "RAV0405", "RAV0406" }, errors.Select(d => d.Id).Order());
+    }
+
+    [Theory]
+    [InlineData(".On", "default", false)]
+    [InlineData("default", ".Off", true)]
+    public void StructUnionFlow_CatchAllReflectsTheValueAtLoopExit(string initial, string assigned, bool redundant)
+    {
+        var source = $$"""
+union struct State {
+    case On
+    case Off
+}
+
+func read() -> int {
+    var state: State = {{initial}}
+    loop {
+        state = {{assigned}}
+        break
+    }
+    return match state {
+        .On => 1
+        .Off => 0
+        _ => -1
+    }
+}
+""";
+
+        var (compilation, _) = CreateCompilation(source, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        compilation.EnsureSetup();
+        var diagnostics = compilation.GetDiagnostics();
+        Assert.DoesNotContain(diagnostics, d => d.Severity == DiagnosticSeverity.Error &&
+            d.Descriptor != CompilerDiagnostics.MatchExpressionCatchAllRedundant);
+        Assert.Equal(redundant, diagnostics.Any(d => d.Descriptor == CompilerDiagnostics.MatchExpressionCatchAllRedundant));
+    }
+
     [Fact]
     public void StructUnionReturn_DefaultLiteralReportsInactiveDefaultState()
     {
@@ -3491,9 +3820,9 @@ union Optional {
         compilation.EnsureSetup();
         var model = compilation.GetSemanticModel(tree);
         var unionDecl = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().Single();
-        var unionSymbol = Assert.IsAssignableFrom<IUnionSymbol>(model.GetDeclaredSymbol(unionDecl));
-        var someCase = Assert.IsAssignableFrom<INamedTypeSymbol>(unionSymbol.Variants.Single(c => c.Name == "Some"));
-        var constructor = someCase.GetMembers(".ctor").OfType<IMethodSymbol>().Single();
+        var unionSymbol = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(unionDecl));
+        var someCase = Assert.IsAssignableFrom<NamedTypeSymbol>(unionSymbol.Variants.Single(c => c.Name == "Some"));
+        var constructor = someCase.GetMembers(".ctor").OfType<MethodSymbol>().Single();
 
         Assert.True(compilation.TryGetSynthesizedMethodBody(constructor, BoundTreeView.Original, out var body));
         Assert.NotNull(body);
@@ -3662,6 +3991,9 @@ union Optional<T> {
     public void UnqualifiedCaseInvocation_ReportsAmbiguousWhenUnionCasesAreWildcardImported()
     {
         const string source = """
+import A.Result.*
+import B.Optional.*
+
 namespace A {
     union Result<T, E> {
         case Ok(value: T)
@@ -3676,9 +4008,6 @@ namespace B {
     }
 }
 
-import A.Result.*
-import B.Optional.*
-
 class C {
     func create() {
         var value = Ok(42)
@@ -3687,6 +4016,7 @@ class C {
 """;
 
         var (compilation, tree) = CreateCompilation(source, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.Empty(tree.GetDiagnostics());
         compilation.EnsureSetup();
         var model = compilation.GetSemanticModel(tree);
         var invocation = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
@@ -3743,6 +4073,9 @@ union Optional<T> {
         // When two union carriers share the same short name but live in different namespaces,
         // the diagnostic message should include the namespace to disambiguate.
         const string source = """
+import A.Result.*
+import B.Result.*
+
 namespace A {
     union Result<T, E> {
         case Ok(value: T)
@@ -3756,9 +4089,6 @@ namespace B {
         case None
     }
 }
-
-import A.Result.*
-import B.Result.*
 
 class C {
     func create() {
@@ -3863,14 +4193,61 @@ union Optional {
         var model = compilation.GetSemanticModel(tree);
 
         var unionDecl = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().Single();
-        var unionSymbol = Assert.IsAssignableFrom<IUnionSymbol>(model.GetDeclaredSymbol(unionDecl));
+        var unionSymbol = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(unionDecl));
 
         var conversionMethods = unionSymbol
             .GetMembers("op_Implicit")
-            .OfType<IMethodSymbol>()
+            .OfType<MethodSymbol>()
             .ToArray();
 
         Assert.Empty(conversionMethods);
+    }
+
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DotNet_GenericUnionCaseProjectsNestedParameters(bool tuple)
+        => VerifyNestedCaseParameters(TargetPlatform.DotNet, tuple);
+
+    [Theory, Trait("Target", "NeoCLR")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void NeoClr_GenericUnionCaseProjectsNestedParametersWithHostReferences(bool tuple)
+        => VerifyNestedCaseParameters(TargetPlatform.NeoCLR, tuple);
+
+    private static void VerifyNestedCaseParameters(TargetPlatform target, bool tuple)
+    {
+        var payload = tuple ? "(left: U, right: T)" : "(U) -> T";
+        var tree = SyntaxTree.ParseText($$"""
+            union Choice<T, U, V> {
+                case Some(value: {{payload}}, other: U)
+                case None
+            }
+            """);
+        var compilation = Compilation.Create("CaseProjection", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithTargetPlatform(target));
+        var model = compilation.GetSemanticModel(tree);
+        var declaration = tree.GetRoot().Members.OfType<UnionDeclarationSyntax>().Single();
+        var union = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(declaration));
+        Assert.DoesNotContain(model.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var some = union.DeclaredCaseTypes.Single(c => c.Name == "Some");
+        Assert.Equal(new[] { "U", "T" }, some.TypeParameters.Select(p => p.Name));
+        Assert.Same(some.TypeParameters[0], some.ConstructorParameters[1].Type);
+        var type = some.ConstructorParameters[0].Type;
+        if (tuple)
+        {
+            var elements = Assert.IsAssignableFrom<TupleTypeSymbol>(type).TupleElements;
+            Assert.Equal(new[] { "left", "right" }, elements.Select(e => e.Name));
+            Assert.Same(some.TypeParameters[0], elements[0].Type);
+            Assert.Same(some.TypeParameters[1], elements[1].Type);
+        }
+        else
+        {
+            var invoke = Assert.IsAssignableFrom<NamedTypeSymbol>(type).GetDelegateInvokeMethod();
+            Assert.NotNull(invoke);
+            Assert.Same(some.TypeParameters[0], Assert.Single(invoke.Parameters).Type);
+            Assert.Same(some.TypeParameters[1], invoke.ReturnType);
+        }
     }
 
     [Fact]
@@ -3892,11 +4269,11 @@ union Result<T, E> {
 
         var model = compilation.GetSemanticModel(tree);
         var unionDecl = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().Single();
-        var unionSymbol = Assert.IsAssignableFrom<IUnionSymbol>(model.GetDeclaredSymbol(unionDecl));
+        var unionSymbol = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(unionDecl));
 
-        var okCase = Assert.IsAssignableFrom<INamedTypeSymbol>(unionSymbol.Variants.Single(c => c.Name == "Ok"));
-        var errorCase = Assert.IsAssignableFrom<INamedTypeSymbol>(unionSymbol.Variants.Single(c => c.Name == "Error"));
-        var pendingCase = Assert.IsAssignableFrom<INamedTypeSymbol>(unionSymbol.Variants.Single(c => c.Name == "Pending"));
+        var okCase = Assert.IsAssignableFrom<NamedTypeSymbol>(unionSymbol.Variants.Single(c => c.Name == "Ok"));
+        var errorCase = Assert.IsAssignableFrom<NamedTypeSymbol>(unionSymbol.Variants.Single(c => c.Name == "Error"));
+        var pendingCase = Assert.IsAssignableFrom<NamedTypeSymbol>(unionSymbol.Variants.Single(c => c.Name == "Pending"));
 
         Assert.Equal(1, okCase.Arity);
         Assert.Equal(1, errorCase.Arity);
@@ -3921,11 +4298,11 @@ union Payloads {
 
         var model = compilation.GetSemanticModel(tree);
         var unionDecl = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().Single();
-        var unionSymbol = Assert.IsAssignableFrom<IUnionSymbol>(model.GetDeclaredSymbol(unionDecl));
+        var unionSymbol = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(unionDecl));
 
-        var callbackCase = Assert.IsAssignableFrom<INamedTypeSymbol>(unionSymbol.Variants.Single(c => c.Name == "Callback"));
+        var callbackCase = Assert.IsAssignableFrom<NamedTypeSymbol>(unionSymbol.Variants.Single(c => c.Name == "Callback"));
         var callbackCtor = callbackCase.InstanceConstructors.Single();
-        var callbackType = Assert.IsAssignableFrom<INamedTypeSymbol>(callbackCtor.Parameters[0].Type);
+        var callbackType = Assert.IsAssignableFrom<NamedTypeSymbol>(callbackCtor.Parameters[0].Type);
         Assert.Equal(TypeKind.Delegate, callbackType.TypeKind);
         var invoke = callbackType.GetDelegateInvokeMethod();
         Assert.NotNull(invoke);
@@ -3934,9 +4311,9 @@ union Payloads {
         Assert.Equal(SpecialType.System_Int32, invoke.Parameters[0].Type.SpecialType);
         Assert.Equal(SpecialType.System_String, invoke.Parameters[1].Type.SpecialType);
 
-        var pairCase = Assert.IsAssignableFrom<INamedTypeSymbol>(unionSymbol.Variants.Single(c => c.Name == "Pair"));
+        var pairCase = Assert.IsAssignableFrom<NamedTypeSymbol>(unionSymbol.Variants.Single(c => c.Name == "Pair"));
         var pairCtor = pairCase.InstanceConstructors.Single();
-        var tupleType = Assert.IsAssignableFrom<ITupleTypeSymbol>(pairCtor.Parameters[0].Type);
+        var tupleType = Assert.IsAssignableFrom<TupleTypeSymbol>(pairCtor.Parameters[0].Type);
         Assert.Equal("left", tupleType.TupleElements[0].Name);
         Assert.Equal(SpecialType.System_Int32, tupleType.TupleElements[0].Type.SpecialType);
         Assert.Equal("right", tupleType.TupleElements[1].Name);
@@ -3961,15 +4338,15 @@ union Result {
 
         var model = compilation.GetSemanticModel(tree);
         var unionDecl = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().Single();
-        var unionSymbol = Assert.IsAssignableFrom<IUnionSymbol>(model.GetDeclaredSymbol(unionDecl));
+        var unionSymbol = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(unionDecl));
 
-        var constructedUnion = Assert.IsAssignableFrom<IUnionSymbol>(
+        var constructedUnion = Assert.IsAssignableFrom<UnionSymbol>(
             unionSymbol.Construct(
                 compilation.GetSpecialType(SpecialType.System_Int32),
                 compilation.GetSpecialType(SpecialType.System_String)));
 
-        var okCase = Assert.IsAssignableFrom<INamedTypeSymbol>(constructedUnion.Variants.Single(c => c.Name == "Ok"));
-        var errorCase = Assert.IsAssignableFrom<INamedTypeSymbol>(constructedUnion.Variants.Single(c => c.Name == "Error"));
+        var okCase = Assert.IsAssignableFrom<NamedTypeSymbol>(constructedUnion.Variants.Single(c => c.Name == "Ok"));
+        var errorCase = Assert.IsAssignableFrom<NamedTypeSymbol>(constructedUnion.Variants.Single(c => c.Name == "Error"));
 
         Assert.Equal(SpecialType.System_Int32, okCase.Constructors.Single().Parameters.Single().Type.SpecialType);
         Assert.Equal(SpecialType.System_String, errorCase.Constructors.Single().Parameters.Single().Type.SpecialType);
@@ -3993,10 +4370,10 @@ union Result<T, E> {
 
         var model = compilation.GetSemanticModel(tree);
         var unionDecl = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().Single();
-        var unionSymbol = Assert.IsAssignableFrom<IUnionSymbol>(model.GetDeclaredSymbol(unionDecl));
+        var unionSymbol = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(unionDecl));
 
-        var okCase = Assert.IsAssignableFrom<INamedTypeSymbol>(unionSymbol.Variants.Single(c => c.Name == "Ok"));
-        var errorCase = Assert.IsAssignableFrom<INamedTypeSymbol>(unionSymbol.Variants.Single(c => c.Name == "Error"));
+        var okCase = Assert.IsAssignableFrom<NamedTypeSymbol>(unionSymbol.Variants.Single(c => c.Name == "Ok"));
+        var errorCase = Assert.IsAssignableFrom<NamedTypeSymbol>(unionSymbol.Variants.Single(c => c.Name == "Error"));
 
         Assert.Equal("Ok", okCase.Name);
         Assert.Equal("Ok`1", okCase.MetadataName);
@@ -4017,16 +4394,16 @@ union Optional {
         compilation.EnsureSetup();
         var model = compilation.GetSemanticModel(tree);
         var unionDecl = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().Single();
-        var unionSymbol = Assert.IsAssignableFrom<IUnionSymbol>(model.GetDeclaredSymbol(unionDecl));
+        var unionSymbol = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(unionDecl));
         var caseSymbol = unionSymbol.Variants.Single();
 
-        var property = caseSymbol.GetMembers("Value").OfType<IPropertySymbol>().Single();
+        var property = caseSymbol.GetMembers("Value").OfType<PropertySymbol>().Single();
         Assert.Equal(Accessibility.Public, property.DeclaredAccessibility);
         Assert.NotNull(property.GetMethod);
         Assert.Null(property.SetMethod);
         Assert.Equal(SpecialType.System_Int32, property.Type.SpecialType);
 
-        var backingField = caseSymbol.GetMembers().OfType<IFieldSymbol>()
+        var backingField = caseSymbol.GetMembers().OfType<FieldSymbol>()
             .Single(f => f.Name == "<value>k__BackingField");
         Assert.Equal(Accessibility.Private, backingField.DeclaredAccessibility);
     }
@@ -4044,13 +4421,13 @@ union Optional {
         compilation.EnsureSetup();
         var model = compilation.GetSemanticModel(tree);
         var unionDecl = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().Single();
-        var unionSymbol = Assert.IsAssignableFrom<IUnionSymbol>(model.GetDeclaredSymbol(unionDecl));
-        var caseSymbol = Assert.IsAssignableFrom<INamedTypeSymbol>(unionSymbol.Variants.Single());
+        var unionSymbol = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(unionDecl));
+        var caseSymbol = Assert.IsAssignableFrom<NamedTypeSymbol>(unionSymbol.Variants.Single());
         var constructor = caseSymbol.InstanceConstructors.Single();
 
         Assert.Empty(constructor.Parameters);
-        Assert.Empty(caseSymbol.GetMembers().OfType<IPropertySymbol>());
-        Assert.Empty(caseSymbol.GetMembers("Deconstruct").OfType<IMethodSymbol>());
+        Assert.Empty(caseSymbol.GetMembers().OfType<PropertySymbol>());
+        Assert.Empty(caseSymbol.GetMembers("Deconstruct").OfType<MethodSymbol>());
     }
 
     [Fact]
@@ -4066,20 +4443,20 @@ union Status {
         compilation.EnsureSetup();
         var model = compilation.GetSemanticModel(tree);
         var unionDecl = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().Single();
-        var unionSymbol = Assert.IsAssignableFrom<IUnionSymbol>(model.GetDeclaredSymbol(unionDecl));
-        var caseSymbol = Assert.IsAssignableFrom<INamedTypeSymbol>(unionSymbol.Variants.Single());
+        var unionSymbol = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(unionDecl));
+        var caseSymbol = Assert.IsAssignableFrom<NamedTypeSymbol>(unionSymbol.Variants.Single());
         var constructor = caseSymbol.InstanceConstructors.Single();
 
         var parameter = Assert.Single(constructor.Parameters);
         Assert.Equal("reason", parameter.Name);
         Assert.Equal(SpecialType.System_String, parameter.Type.SpecialType);
 
-        var property = caseSymbol.GetMembers("Reason").OfType<IPropertySymbol>().Single();
+        var property = caseSymbol.GetMembers("Reason").OfType<PropertySymbol>().Single();
         Assert.Equal(SpecialType.System_String, property.Type.SpecialType);
         Assert.Null(property.SetMethod);
-        Assert.Empty(caseSymbol.GetMembers("reason").OfType<IPropertySymbol>());
+        Assert.Empty(caseSymbol.GetMembers("reason").OfType<PropertySymbol>());
 
-        var deconstruct = caseSymbol.GetMembers("Deconstruct").OfType<IMethodSymbol>().Single();
+        var deconstruct = caseSymbol.GetMembers("Deconstruct").OfType<MethodSymbol>().Single();
         var deconstructParameter = Assert.Single(deconstruct.Parameters);
         Assert.Equal("Reason", deconstructParameter.Name);
         Assert.Equal(RefKind.Out, deconstructParameter.RefKind);
@@ -4105,8 +4482,8 @@ union Status {
 
         var model = compilation.GetSemanticModel(tree);
         var unionDecl = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().Single();
-        var unionSymbol = Assert.IsAssignableFrom<IUnionSymbol>(model.GetDeclaredSymbol(unionDecl));
-        var caseSymbol = Assert.IsAssignableFrom<INamedTypeSymbol>(unionSymbol.Variants.Single());
+        var unionSymbol = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(unionDecl));
+        var caseSymbol = Assert.IsAssignableFrom<NamedTypeSymbol>(unionSymbol.Variants.Single());
         var constructor = caseSymbol.InstanceConstructors.Single();
 
         Assert.Collection(
@@ -4126,12 +4503,12 @@ union Status {
                 Assert.Null(reason.ExplicitDefaultValue);
             });
 
-        var codeProperty = caseSymbol.GetMembers("Code").OfType<IPropertySymbol>().Single();
-        var reasonProperty = caseSymbol.GetMembers("Reason").OfType<IPropertySymbol>().Single();
+        var codeProperty = caseSymbol.GetMembers("Code").OfType<PropertySymbol>().Single();
+        var reasonProperty = caseSymbol.GetMembers("Reason").OfType<PropertySymbol>().Single();
         Assert.Null(codeProperty.SetMethod);
         Assert.Null(reasonProperty.SetMethod);
 
-        var deconstruct = caseSymbol.GetMembers("Deconstruct").OfType<IMethodSymbol>().Single();
+        var deconstruct = caseSymbol.GetMembers("Deconstruct").OfType<MethodSymbol>().Single();
         Assert.Collection(
             deconstruct.Parameters,
             code =>
@@ -4173,7 +4550,7 @@ class Factory {
         compilation.EnsureSetup();
         var model = compilation.GetSemanticModel(tree);
         var unionDecl = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().Single();
-        var unionSymbol = Assert.IsAssignableFrom<IUnionSymbol>(model.GetDeclaredSymbol(unionDecl));
+        var unionSymbol = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(unionDecl));
         _ = unionSymbol.Variants.ToArray();
         var diagnostics = compilation.GetDiagnostics();
 
@@ -4257,25 +4634,25 @@ union Optional {
         compilation.EnsureSetup();
         var model = compilation.GetSemanticModel(tree);
         var unionDecl = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().Single();
-        var unionSymbol = Assert.IsAssignableFrom<IUnionSymbol>(model.GetDeclaredSymbol(unionDecl));
+        var unionSymbol = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(unionDecl));
         var caseSymbol = unionSymbol.Variants.Single();
 
-        var constructor = Assert.Single(caseSymbol.GetMembers(".ctor").OfType<IMethodSymbol>());
+        var constructor = Assert.Single(caseSymbol.GetMembers(".ctor").OfType<MethodSymbol>());
         Assert.DoesNotContain(unionSymbol.GetMembers(".ctor"), m => SymbolEqualityComparer.Default.Equals(m, constructor));
 
-        var payloadProperty = Assert.Single(caseSymbol.GetMembers().OfType<IPropertySymbol>());
+        var payloadProperty = Assert.Single(caseSymbol.GetMembers().OfType<PropertySymbol>());
         Assert.DoesNotContain(unionSymbol.GetMembers(payloadProperty.Name), m => SymbolEqualityComparer.Default.Equals(m, payloadProperty));
 
         var getter = payloadProperty.GetMethod;
         Assert.NotNull(getter);
         Assert.DoesNotContain(unionSymbol.GetMembers(getter!.Name), m => SymbolEqualityComparer.Default.Equals(m, getter));
 
-        var caseToString = Assert.Single(caseSymbol.GetMembers("ToString").OfType<IMethodSymbol>());
+        var caseToString = Assert.Single(caseSymbol.GetMembers("ToString").OfType<MethodSymbol>());
         Assert.DoesNotContain(unionSymbol.GetMembers("ToString"), m => SymbolEqualityComparer.Default.Equals(m, caseToString));
 
         var tryGet = unionSymbol
             .GetMembers("TryGetValue")
-            .OfType<IMethodSymbol>()
+            .OfType<MethodSymbol>()
             .Single(m => SymbolEqualityComparer.Default.Equals(m.Parameters.Single().GetByRefElementType(), caseSymbol));
         Assert.DoesNotContain(caseSymbol.GetMembers("TryGetValue"), m => SymbolEqualityComparer.Default.Equals(m, tryGet));
     }
@@ -4300,10 +4677,10 @@ class Container {
         compilation.EnsureSetup();
         var model = compilation.GetSemanticModel(tree);
         var unionDecl = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().Single();
-        var unionSymbol = Assert.IsAssignableFrom<IUnionSymbol>(model.GetDeclaredSymbol(unionDecl));
+        var unionSymbol = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(unionDecl));
         var caseSymbol = unionSymbol.Variants.Single(c => c.Name == "Some");
 
-        var constructedUnion = (INamedTypeSymbol)unionSymbol.Construct(compilation.GetSpecialType(SpecialType.System_Int32));
+        var constructedUnion = (NamedTypeSymbol)unionSymbol.Construct(compilation.GetSpecialType(SpecialType.System_Int32));
         var conversion = compilation.ClassifyConversion(caseSymbol, constructedUnion);
 
         Assert.True(conversion.Exists);
@@ -4337,7 +4714,7 @@ class Container {
 
         var model = compilation.GetSemanticModel(tree);
         var methodSyntax = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
-        var methodSymbol = (IMethodSymbol)model.GetDeclaredSymbol(methodSyntax)!;
+        var methodSymbol = (MethodSymbol)model.GetDeclaredSymbol(methodSyntax)!;
         var boundBody = (BoundBlockStatement)model.GetBoundNode(methodSyntax.Body!)!;
         var returnStatement = boundBody.Statements.OfType<BoundReturnStatement>().Single();
         var unionCaseExpression = Assert.IsType<BoundUnionCaseExpression>(returnStatement.Expression);
@@ -4366,7 +4743,7 @@ union Result<T, E> {
 
         var model = compilation.GetSemanticModel(tree);
         var unionDecl = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().Single();
-        var unionSymbol = Assert.IsAssignableFrom<IUnionSymbol>(model.GetDeclaredSymbol(unionDecl));
+        var unionSymbol = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(unionDecl));
 
         foreach (var caseSymbol in unionSymbol.Variants)
         {
@@ -4397,7 +4774,7 @@ union Result<T, E> {
 
         var model = compilation.GetSemanticModel(tree);
         var unionDecl = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().Single();
-        var unionSymbol = Assert.IsAssignableFrom<IUnionSymbol>(model.GetDeclaredSymbol(unionDecl));
+        var unionSymbol = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(unionDecl));
 
         Assert.DoesNotContain(
             unionSymbol.InstanceConstructors,
@@ -4533,9 +4910,9 @@ union Status {
             .OfType<SingleVariableDesignationSyntax>()
             .ToDictionary(designation => designation.Identifier.ValueText);
 
-        var openReason = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(designations["openReason"]));
-        var closedReason = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(designations["closedReason"]));
-        var closedCode = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(designations["closedCode"]));
+        var openReason = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(designations["openReason"]));
+        var closedReason = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(designations["closedReason"]));
+        var closedCode = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(designations["closedCode"]));
 
         Assert.Equal("string", openReason.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
         Assert.Equal("string", closedReason.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
@@ -4570,8 +4947,8 @@ func describe(payment: Payment) -> string {
             .OfType<SingleVariableDesignationSyntax>()
             .ToDictionary(designation => designation.Identifier.ValueText);
 
-        var amount = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(designations["amount"]));
-        var reference = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(designations["reference"]));
+        var amount = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(designations["amount"]));
+        var reference = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(designations["reference"]));
 
         Assert.Equal("decimal", amount.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
         Assert.Equal("string", reference.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
@@ -4652,8 +5029,8 @@ union class Test {
 
         var model = compilation.GetSemanticModel(tree);
         var unionDecl = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().Single();
-        var unionSymbol = Assert.IsAssignableFrom<IUnionSymbol>(model.GetDeclaredSymbol(unionDecl));
-        Assert.Equal(2, unionSymbol.GetMembers("TryGetValue").OfType<IMethodSymbol>().Count());
+        var unionSymbol = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(unionDecl));
+        Assert.Equal(2, unionSymbol.GetMembers("TryGetValue").OfType<MethodSymbol>().Count());
     }
 
     [Fact]
@@ -4733,29 +5110,69 @@ union Shape {
             string.Join(Environment.NewLine, diagnostics.Select(d => d.ToString())));
     }
 
-    [Fact]
-    public void CasePattern_ReportsArgumentCountMismatch()
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData(".Done")]
+    [InlineData(".Done()")]
+    public void CasePattern_ImplicitUnitAcceptsUnitPayload(string pattern)
     {
-        const string source = """
-func format(result: Result<int>) -> string {
-    return match result {
-        .Ok() => "ok"
-        _ => "none"
+        var (compilation, _) = CreateCompilation($$"""
+            func check(status: Status) -> bool {
+                return match status {
+                    {{pattern}} => true
+                    _ => false
+                }
+            }
+
+            union Status {
+                case Done(value: unit)
+                case Pending
+            }
+            """, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
     }
-}
 
-union Result<T> {
-    case Ok(value: T)
-}
-""";
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("int", ".Ok()", true)]
+    [InlineData("int", ".Ok", true)]
+    [InlineData("int", ".Ok(_)", false)]
+    [InlineData("unit", ".Ok()", false)]
+    [InlineData("unit", ".Ok", false)]
+    public void DotNet_CasePattern_ReportsArgumentCountMismatch(string payload, string pattern, bool mismatch)
+        => VerifyCasePayload(payload, pattern, mismatch, TargetPlatform.DotNet);
 
-        var (compilation, _) = CreateCompilation(source, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-        compilation.EnsureSetup();
+    [Theory]
+    [Trait("Target", "NeoCLR")]
+    [InlineData("int", ".Ok()", true)]
+    [InlineData("int", ".Ok(_)", false)]
+    [InlineData("unit", ".Ok()", false)]
+    public void NeoClr_CasePattern_ReportsArgumentCountMismatchWithHostReferences(string payload, string pattern, bool mismatch)
+        => VerifyCasePayload(payload, pattern, mismatch, TargetPlatform.NeoCLR);
 
-        var diagnostics = compilation.GetDiagnostics();
-        Assert.True(
-            diagnostics.IsEmpty || diagnostics.Any(d => d.Descriptor == CompilerDiagnostics.CasePatternArgumentCountMismatch),
-            string.Join(Environment.NewLine, diagnostics.Select(d => d.ToString())));
+    private static void VerifyCasePayload(string payload, string pattern, bool mismatch, TargetPlatform target)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            func format(result: Result<{{payload}}>) -> string {
+                return match result {
+                    {{pattern}} => "ok"
+                    _ => "none"
+                }
+            }
+
+            union Result<T> {
+                case Ok(value: T)
+            }
+            """);
+        var compilation = Compilation.Create("CasePayload", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithTargetPlatform(target));
+
+        var errors = compilation.GetSemanticModel(tree).GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error);
+        if (mismatch)
+            Assert.Equal(CompilerDiagnostics.CasePatternArgumentCountMismatch, Assert.Single(errors).Descriptor);
+        else
+            Assert.Empty(errors);
     }
 
     [Fact]

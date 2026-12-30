@@ -1,0 +1,106 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface DeclarationPatternServices {
+    val ObjectType: TypeSymbol { get; }
+
+    val ErrorType: TypeSymbol { get; }
+
+    func Candidates(name: string) -> IEnumerable<NamedTypeSymbol>
+
+    func BindType(syntax: TypeSyntax) -> BoundExpression
+
+    func AccessibleType(type: TypeSymbol, location: Location) -> TypeSymbol
+
+    func Capture(syntax: SyntaxNode, name: string, mutable: bool, type: TypeSymbol) -> BoundDesignator
+}
+
+internal static class DeclarationPatternBinding {
+    internal static func Bind(services: DeclarationPatternServices, syntax: DeclarationPatternSyntax,
+        input: TypeSymbol?, keyword: SyntaxKind) -> BoundPattern {
+        let receiver = (input ?? services.ObjectType).GetNonNullableType()
+        let designation = syntax.Designation
+        if BlockDeclarationSyntax.IsDeclarationBindingKeyword(keyword) &&
+            syntax.Type is IdentifierNameSyntax identifier &&
+            (designation is null || designation is SingleVariableDesignationSyntax missing && (missing.Identifier.IsMissing || missing.Identifier.Kind == SyntaxKind.None)) {
+            let name = identifier.Identifier.ValueText
+            if string.IsNullOrEmpty(name) {
+                return BoundDiscardPattern(services.ErrorType, BoundExpressionReason.TypeMismatch)
+            }
+            if name == "_" {
+                return BoundDiscardPattern(if receiver.TypeKind == TypeKind.Error { services.ErrorType } else { receiver })
+            }
+
+            let type = services.AccessibleType(receiver, identifier.GetLocation())
+            return BoundDeclarationPattern(type, services.Capture(identifier, name, keyword == SyntaxKind.VarKeyword, type))
+        }
+
+        let declared = Resolve(services, syntax.Type, receiver)
+        let single: SingleVariableDesignationSyntax = designation else {
+            return BoundDeclarationPattern(declared, BoundDiscardDesignator(declared))
+        }
+        if single.Identifier.IsMissing || single.Identifier.Kind == SyntaxKind.None ||
+            string.IsNullOrEmpty(single.Identifier.ValueText) || single.Identifier.Text == "_" {
+            return BoundDeclarationPattern(declared, BoundDiscardDesignator(declared))
+        }
+
+        let mutable = !single.BindingKeyword.IsMissing && single.BindingKeyword.Kind == SyntaxKind.VarKeyword
+        let localType = services.AccessibleType(declared, single.Identifier.GetLocation())
+        return BoundDeclarationPattern(declared, services.Capture(single, single.Identifier.ValueText, mutable, localType))
+    }
+
+    internal static func Resolve(services: DeclarationPatternServices, syntax: TypeSyntax, input: TypeSymbol) -> TypeSymbol {
+        // Resolve a bare name before ordinary binding can diagnose missing type arguments.
+        if syntax is IdentifierNameSyntax identifier && input is NamedTypeSymbol named {
+            let definition = (named.OriginalDefinition as NamedTypeSymbol) ?? named
+            if definition.Arity > 0 && !named.TypeArguments.IsDefaultOrEmpty && named.TypeArguments.Length == definition.Arity {
+                for candidate in services.Candidates(identifier.Identifier.ValueText) {
+                    if SymbolEqualityComparer.Default.Equals(candidate, definition) {
+                        return services.AccessibleType(named, syntax.GetLocation())
+                    }
+                }
+            }
+        }
+
+        let declared = services.BindType(syntax).Type ?? services.ErrorType
+        return ResolveBound(services, syntax, declared, input)
+    }
+
+    internal static func ResolveBound(services: DeclarationPatternServices, syntax: ExpressionSyntax,
+        declared: TypeSymbol, input: TypeSymbol) -> TypeSymbol {
+        // An explicitly written type parameter belongs to the enclosing scope.
+        if syntax is not (GenericNameSyntax or QualifiedNameSyntax { Right: GenericNameSyntax } or
+            MemberAccessExpressionSyntax { Name: GenericNameSyntax }) &&
+            declared is NamedTypeSymbol target && input is NamedTypeSymbol source {
+            let definition = (target.OriginalDefinition as NamedTypeSymbol) ?? target
+            let arity = definition.Arity
+            if arity > 0 && !source.TypeArguments.IsDefaultOrEmpty && source.TypeArguments.Length == arity &&
+                SymbolEqualityComparer.Default.Equals(definition, source.OriginalDefinition ?? source) &&
+                IsOpen(target, arity) {
+                return services.AccessibleType(source, syntax.GetLocation())
+            }
+        }
+
+        return services.AccessibleType(declared, syntax.GetLocation())
+    }
+
+    private static func IsOpen(target: NamedTypeSymbol, arity: int) -> bool {
+        let arguments = target.TypeArguments
+        if arguments.IsDefaultOrEmpty {
+            return true
+        }
+        if arguments.Length != arity {
+            return false
+        }
+        for argument in arguments {
+            if argument is not TypeParameterSymbol {
+                return false
+            }
+        }
+        return true
+    }
+}

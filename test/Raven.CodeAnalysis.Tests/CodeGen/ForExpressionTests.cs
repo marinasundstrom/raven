@@ -128,6 +128,30 @@ for n in start..=end {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
+    public void ForRange_DecimalDirectionUsesTheRuntimeStep()
+    {
+        const string code = """
+            import System.Console.*
+
+            func Visit(first: decimal, last: decimal, step: decimal) {
+                for n in first..=last by step {
+                    WriteLine(n)
+                    if step == 0 {
+                        break
+                    }
+                }
+            }
+
+            Visit(1, 3, 1)
+            Visit(3, 1, -1)
+            Visit(1, 3, 0)
+            """;
+
+        Assert.Equal(["1", "2", "3", "3", "2", "1"], CompileAndRun(code));
+    }
+
+    [Fact]
     public void ForRange_ByClause_SupportsPositiveAndNegativeIntegerSteps()
     {
         var code = """

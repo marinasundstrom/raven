@@ -1,0 +1,84 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class OverloadSignatureComparison {
+    internal static func HaveEquivalentParameterTypes(left: ImmutableArray<ParameterSymbol>, right: ImmutableArray<ParameterSymbol>,
+        comparer: SymbolEqualityComparer? = null) -> bool {
+        let equality = comparer ?? SymbolEqualityComparer.Default
+        if left.Length != right.Length {
+            return false
+        }
+        for i in 0..left.Length {
+            if left[i].RefKind != right[i].RefKind || !equality.Equals(left[i].Type, right[i].Type) {
+                return false
+            }
+        }
+        return true
+    }
+
+    internal static func CompareGenericParameterSpecificity(candidate: MethodSymbol, current: MethodSymbol) -> int {
+        let candidateParameters = candidate.OriginalDefinition!.Parameters
+        let currentParameters = current.OriginalDefinition!.Parameters
+        var candidateBetter = false
+        var currentBetter = false
+        for i in 0..candidateParameters.Length {
+            Compare(candidateParameters[i].Type, currentParameters[i].Type)
+        }
+        return if candidateBetter == currentBetter { 0 } else { if candidateBetter { 1 } else { -1 } }
+
+        func Compare(leftType: TypeSymbol, rightType: TypeSymbol) -> unit {
+            var left = leftType
+            var right = rightType
+            if let leftNullable: NullableTypeSymbol = left {
+                if !leftNullable.UnderlyingType.IsValueType {
+                    left = leftNullable.UnderlyingType
+                }
+            }
+            if let rightNullable: NullableTypeSymbol = right {
+                if !rightNullable.UnderlyingType.IsValueType {
+                    right = rightNullable.UnderlyingType
+                }
+            }
+            if left is TypeParameterSymbol || right is TypeParameterSymbol {
+                candidateBetter |= left is not TypeParameterSymbol
+                currentBetter |= right is not TypeParameterSymbol
+            } else if left is ArrayTypeSymbol leftArray && right is ArrayTypeSymbol rightArray && leftArray.Rank == rightArray.Rank {
+                Compare(leftArray.ElementType, rightArray.ElementType)
+            } else if left is IStructuralFunctionIdentity leftFunction && right is IStructuralFunctionIdentity rightFunction &&
+                leftFunction.ParameterTypes.Length == rightFunction.ParameterTypes.Length &&
+                leftFunction.ParameterRefKinds.SequenceEqual(rightFunction.ParameterRefKinds) {
+                // Native function types compare their signatures without nominal definitions.
+                for i in 0..leftFunction.ParameterTypes.Length {
+                    Compare(leftFunction.ParameterTypes[i], rightFunction.ParameterTypes[i])
+                }
+                Compare(leftFunction.ReturnType, rightFunction.ReturnType)
+            } else if left is NamedTypeSymbol leftNamed && right is NamedTypeSymbol rightNamed &&
+                leftNamed.OriginalDefinition.MetadataIdentityEquals(rightNamed.OriginalDefinition) {
+                for i in 0..leftNamed.TypeArguments.Length {
+                    Compare(leftNamed.TypeArguments[i], rightNamed.TypeArguments[i])
+                }
+            }
+        }
+    }
+
+    internal static func GetTaskDepth(type: TypeSymbol?) -> int {
+        if type is null {
+            return int.MaxValue
+        }
+        var depth = 0
+        var current = type
+        while current is NamedTypeSymbol named &&
+            (named.SpecialType == SpecialType.System_Threading_Tasks_Task ||
+             named.OriginalDefinition!.SpecialType == SpecialType.System_Threading_Tasks_Task_T) {
+            depth++
+            if named.SpecialType == SpecialType.System_Threading_Tasks_Task {
+                break
+            }
+            current = if named.TypeArguments.Length == 1 { named.TypeArguments[0] } else { null }
+        }
+        return depth
+    }
+}

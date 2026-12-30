@@ -11,29 +11,36 @@ internal interface IImportedAssociatedType
 
 internal static class AssociatedTypeBinding
 {
-    internal static AssociatedTypeProjectionInfo Project(ITypeSymbol receiver, INamedTypeSymbol view, string name)
-        => new(receiver, new((INamedTypeSymbol)view.OriginalDefinition, name), view, view.TypeArguments[Slot(view, name)]);
+    internal static AssociatedTypeProjectionInfo Project(TypeSymbol receiver, NamedTypeSymbol view, string name)
+        => new(receiver, new((NamedTypeSymbol)view.OriginalDefinition, name), view, view.TypeArguments[Slot(view, name)]);
 
-    internal static (int Output, int Residual)? PropagationSlots(INamedTypeSymbol protocol, INamedTypeSymbol carrier, bool configured)
+    internal static (int Output, int Residual)? PropagationSlots(NamedTypeSymbol protocol, NamedTypeSymbol carrier, bool configured)
     {
-        if (configured && protocol.TypeArguments.Length == 2)
+        var arguments = protocol.TypeArguments;
+        if (configured && arguments.Length == 2)
         {
-            var output = Slot(protocol, "Output");
-            var residual = Slot(protocol, "Residual");
-            if (output >= 0 && residual >= 0)
-                return (output, residual);
+            var names = DeclarationNames((NamedTypeSymbol)protocol.OriginalDefinition);
+            if (names.Length != 2)
+                return null;
+
+            return (names[0], names[1]) switch
+            {
+                ("Output", "Residual") => (0, 1),
+                ("Residual", "Output") => (1, 0),
+                _ => null
+            };
         }
 
         // CLR and earlier bridge contracts explicitly include the carrier type.
-        return protocol.TypeArguments.Length == 3 && SymbolEqualityComparer.Default.Equals(protocol.TypeArguments[0], carrier)
+        return arguments.Length == 3 && SymbolEqualityComparer.Default.Equals(arguments[0], carrier)
             ? (1, 2)
             : null;
     }
 
-    internal static int Slot(INamedTypeSymbol view, string name) =>
-        DeclarationNames((INamedTypeSymbol)view.OriginalDefinition).IndexOf(name);
+    internal static int Slot(NamedTypeSymbol view, string name) =>
+        DeclarationNames((NamedTypeSymbol)view.OriginalDefinition).IndexOf(name);
 
-    internal static ImmutableArray<string> DeclarationNames(INamedTypeSymbol definition)
+    internal static ImmutableArray<string> DeclarationNames(NamedTypeSymbol definition)
     {
         if (definition is IImportedAssociatedType imported)
             return imported.AssociatedTypeNames;
@@ -46,7 +53,7 @@ internal static class AssociatedTypeBinding
         return [];
     }
 
-    internal static ImmutableArray<IdentifierNameSyntax> DirectRequirements(INamedTypeSymbol definition) =>
+    internal static ImmutableArray<IdentifierNameSyntax> DirectRequirements(NamedTypeSymbol definition) =>
         [.. definition.DeclaringSyntaxReferences.Select(reference => reference.GetSyntax())
             .OfType<InterfaceDeclarationSyntax>().SelectMany(declaration => declaration.Members)
             .OfType<AssociatedTypeMemberSyntax>().Where(member => member.Target is null)
@@ -75,12 +82,12 @@ internal static class AssociatedTypeBinding
         }
     }
 
-    internal static void ValidateConformances(IEnumerable<INamedTypeSymbol> views, BaseTypeDeclarationSyntax declaration, DiagnosticBag diagnostics)
+    internal static void ValidateConformances(IEnumerable<NamedTypeSymbol> views, BaseTypeDeclarationSyntax declaration, DiagnosticBag diagnostics)
     {
-        Dictionary<INamedTypeSymbol, INamedTypeSymbol>? seen = null;
+        Dictionary<NamedTypeSymbol, NamedTypeSymbol>? seen = null;
         foreach (var view in views)
         {
-            if (view.OriginalDefinition is not INamedTypeSymbol owner ||
+            if (view.OriginalDefinition is not NamedTypeSymbol owner ||
                 DeclarationNames(owner) is not { IsEmpty: false } members)
                 continue;
             seen ??= new(SymbolEqualityComparer.Default);
@@ -106,7 +113,7 @@ internal static class AssociatedTypeBinding
         _ => null
     };
 
-    internal static ImmutableArray<INamedTypeSymbol> FindOwners(AssociatedTypeSyntax syntax, ITypeSymbol? symbol)
+    internal static ImmutableArray<NamedTypeSymbol> FindOwners(AssociatedTypeSyntax syntax, TypeSymbol? symbol)
     {
         if (symbol is not SourceTypeParameterSymbol receiver)
             return [];
@@ -114,7 +121,7 @@ internal static class AssociatedTypeBinding
         var qualifier = syntax.Receiver is QualifiedProjectionReceiverSyntax qualified
             ? string.Concat(qualified.Owner.DescendantTokens().Select(t => t.ValueText))
             : null;
-        var owners = ImmutableArray.CreateBuilder<INamedTypeSymbol>();
+        var owners = ImmutableArray.CreateBuilder<NamedTypeSymbol>();
         foreach (var reference in receiver.ConstraintTypeReferences)
         {
             if (!receiver.AssociatedBounds.TryGetValue(reference, out var view))

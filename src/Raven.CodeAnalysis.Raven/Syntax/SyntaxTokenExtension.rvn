@@ -1,0 +1,14 @@
+namespace Raven.CodeAnalysis.Syntax
+
+import System.Runtime.CompilerServices.*
+
+public static class SyntaxTokenExtension {
+    [Extension]
+    static func IsKeyword(token: SyntaxToken) -> bool => SyntaxFacts.IsKeywordKind(token.Kind)
+
+    [Extension]
+    static func IsReservedWord(token: SyntaxToken) -> bool => SyntaxFacts.IsReservedWordKind(token.Kind)
+
+    [Extension]
+    static func CanBeIdentifier(token: SyntaxToken) -> bool => SyntaxFacts.CanBeIdentifier(token.Kind)
+}

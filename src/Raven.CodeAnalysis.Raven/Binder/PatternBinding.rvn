@@ -1,0 +1,52 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface PatternBindingServices : PatternNameServices, VariablePatternServices, PropertyPatternServices,
+    SequencePatternServices, DictionaryPatternServices, PatternOperatorServices {
+    val BooleanType: TypeSymbol { get; }
+
+    func CachePattern(syntax: PatternSyntax, pattern: BoundPattern) -> unit
+}
+
+internal static class PatternBinding {
+    internal static func BindIs(services: PatternBindingServices, diagnostics: DiagnosticBag,
+        syntax: IsPatternExpressionSyntax) -> BoundIsPatternExpression {
+        let expression = services.BindOperand(syntax.Expression)
+        let pattern = Bind(services, diagnostics, syntax.Pattern, expression.Type)
+        return BoundIsPatternExpression(expression, pattern, services.BooleanType)
+    }
+
+    internal static func Bind(services: PatternBindingServices, diagnostics: DiagnosticBag,
+        syntax: PatternSyntax, input: TypeSymbol?) -> BoundPattern {
+        let bound: BoundPattern = syntax match {
+            ConstantPatternSyntax constant => PatternNameBinding.BindConstant(services, diagnostics, constant, input)
+            VariablePatternSyntax variable => VariablePatternBinding.Bind(services, diagnostics, variable, input)
+            DeclarationPatternSyntax declaration => PatternNameBinding.BindDeclaration(services, diagnostics, declaration, input)
+            PositionalPatternSyntax tuple => PositionalPatternBinding.Bind(services, diagnostics, tuple, input, null)
+            SequencePatternSyntax sequence => SequencePatternBinding.Bind(services, diagnostics, sequence, input ?? services.Declarations.ObjectType, null)
+            DictionaryPatternSyntax dictionary => DictionaryPatternBinding.Bind(services, diagnostics, dictionary, input ?? services.Declarations.ObjectType, null)
+            MemberPatternSyntax member => ConstantPatternBinding.BindMember(services, diagnostics, member, input)
+            NominalDeconstructionPatternSyntax nominal => NominalPatternDispatch.Bind(services, diagnostics, nominal, input)
+            PropertyPatternSyntax property => PropertyPatternBinding.Bind(services, diagnostics, property, input)
+            _ => PatternOperatorBinding.Bind(services, diagnostics, syntax, input)
+        }
+
+        services.CachePattern(syntax, bound)
+        return bound
+    }
+
+    internal static func CanMatch(services: ConstantPatternServices, input: TypeSymbol, target: TypeSymbol) -> bool {
+        let source = StripNullableReference(input)
+        let destination = StripNullableReference(target)
+        return source.TypeKind == TypeKind.Error || destination.TypeKind == TypeKind.Error ||
+            TypeCoverageHelper.CanTypeParameterMatchPattern(source, destination) ||
+            services.HasConversion(source, destination) || services.HasConversion(destination, source)
+    }
+
+    private static func StripNullableReference(type: TypeSymbol) -> TypeSymbol => type match {
+        NullableTypeSymbol nullable when !nullable.IsValueType => nullable.UnderlyingType
+        _ => type
+    }
+}

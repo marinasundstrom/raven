@@ -108,6 +108,39 @@ public sealed class SubmissionExecutionCodeGenTests
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
+    public void PreviousSubmissionOverloads_DotNetPreservesConstructedParameterTypes()
+    {
+        var first = CreateSubmission("""
+            import System.Collections.Generic.*
+
+            func pick(items: List<int>) -> int => 1
+            func pick(items: List<string>) -> int => 2
+            """, "overloads_submission0");
+        var image = Emit(first);
+        var reference = MetadataReference.CreateFromImage(image);
+        var second = CreateSubmission("let result = pick(System.Collections.Generic.List<string>())",
+            "overloads_submission1", first, reference);
+        var assembly = Assert.IsAssignableFrom<AssemblySymbol>(second.GetAssemblyOrModuleSymbol(reference));
+        var methods = second.GetPreviousSubmissionDeclarations().OfType<MethodSymbol>()
+            .Where(method => method.Name == "pick").ToArray();
+
+        Assert.Equal(2, methods.Length);
+        Assert.All(methods, method => Assert.Same(assembly, method.ContainingAssembly));
+        var arguments = methods.Select(method =>
+            Assert.Single(Assert.IsAssignableFrom<NamedTypeSymbol>(Assert.Single(method.Parameters).Type).TypeArguments).SpecialType);
+        Assert.Equal(new[] { SpecialType.System_Int32, SpecialType.System_String }, arguments);
+
+        using var loadContext = new SubmissionLoadContext();
+        _ = loadContext.Load(image);
+        var continuation = loadContext.Load(Emit(second));
+        var variables = new object?[second.SubmissionVariableCount];
+        using var executionScope = SubmissionRuntime.Enter(variables);
+        InvokeEntryPoint(continuation);
+        Assert.Equal(2, Assert.Single(variables));
+    }
+
+    [Fact]
     public void PreviousSubmissionType_ExecutesThroughEmittedReference()
     {
         var first = CreateSubmission("class Widget {}", "type_submission0");

@@ -15,6 +15,52 @@ namespace Raven.CodeAnalysis.Tests;
 public sealed class AssemblyReferenceNormalizerTests
 {
     [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NormalizeCoreLibReference_PersistsResolvedTypeScopesWithoutCoreLib(bool resolveScope)
+    {
+        using var fixture = AssemblyDefinition.CreateAssembly(
+            new AssemblyNameDefinition("ScopeFixture", new Version(1, 0)), "ScopeFixture", ModuleKind.Dll);
+        var module = fixture.MainModule;
+        var owner = new TypeDefinition("Fixture", "Holder", Mono.Cecil.TypeAttributes.Public, module.TypeSystem.Object);
+        module.Types.Add(owner);
+        var source = new AssemblyNameReference("System.Private.Xml", new Version(10, 0, 0, 0));
+        module.AssemblyReferences.Add(source);
+        owner.Fields.Add(new FieldDefinition("Document", Mono.Cecil.FieldAttributes.Public,
+            new TypeReference("System.Xml", "XmlDocument", module, source)));
+        using var input = new MemoryStream();
+        fixture.Write(input);
+        using var output = new MemoryStream();
+        var target = new AssemblyNameReference("System.Xml.ReaderWriter", new Version(10, 0, 0, 0));
+        var resolverCalled = false;
+
+        AssemblyReferenceNormalizer.NormalizeCoreLibReference(input, output, resolveTargetTypeScope: name =>
+        {
+            if (name != "System.Xml.XmlDocument")
+                return null;
+            resolverCalled = true;
+            return resolveScope ? target : null;
+        });
+
+        Assert.True(resolverCalled);
+        output.Position = 0;
+        using var result = AssemblyDefinition.ReadAssembly(output);
+        var field = Assert.Single(Assert.Single(result.MainModule.Types, type => type.Name == "Holder").Fields);
+        var scope = Assert.IsType<AssemblyNameReference>(field.FieldType.Scope);
+        Assert.Equal(resolveScope ? target.FullName : source.FullName, scope.FullName);
+        if (resolveScope)
+        {
+            Assert.Contains(result.MainModule.AssemblyReferences, reference => reference.FullName == target.FullName);
+            Assert.DoesNotContain(result.MainModule.AssemblyReferences, reference => reference.FullName == source.FullName);
+        }
+        else
+        {
+            Assert.Equal(input.ToArray(), output.ToArray());
+        }
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void Emit_MetadataOnlyNativeMethods_PreserveVoidPointerSignatures(bool retarget)
@@ -102,12 +148,33 @@ public sealed class AssemblyReferenceNormalizerTests
         Assert.NotEqual(0, output.Length);
     }
 
+    // Keep both host scopes live without the compiler assembly's unrelated
+    // external enum constants, which Cecil resolves when rewriting constants.
+    private static MemoryStream CreateRetargetingInput()
+    {
+        using var assembly = AssemblyDefinition.CreateAssembly(
+            new AssemblyNameDefinition("RetargetingInput", new Version(1, 0)), "RetargetingInput", ModuleKind.Dll);
+        var module = assembly.MainModule;
+        var runtime = new AssemblyNameReference("System.Runtime", new Version(11, 0, 0, 0));
+        module.AssemblyReferences.Add(runtime);
+        var holder = new TypeDefinition("Fixtures", "Holder", Mono.Cecil.TypeAttributes.Public,
+            module.ImportReference(typeof(object)));
+        holder.Fields.Add(new FieldDefinition("Value", Mono.Cecil.FieldAttributes.Public,
+            new TypeReference("System", "Exception", module, runtime)));
+        module.Types.Add(holder);
+        var image = new MemoryStream();
+        assembly.Write(image);
+        image.Position = 0;
+        return image;
+    }
+
     [Fact]
+    [Trait("Target", "DotNet")]
     public void RetargetAssemblyReferences_UsesTargetCompilationIdentity()
     {
-        using var input = File.OpenRead(typeof(Compilation).Assembly.Location);
-        using var source = AssemblyDefinition.ReadAssembly(typeof(Compilation).Assembly.Location);
-        var sourceReference = source.MainModule.AssemblyReferences.First();
+        using var input = CreateRetargetingInput();
+        using var source = AssemblyDefinition.ReadAssembly(input);
+        var sourceReference = source.MainModule.AssemblyReferences.Single(r => r.Name == "System.Runtime");
         var targetVersion = new Version(42, 0, 0, 0);
         var targetReference = new AssemblyNameReference(sourceReference.Name, targetVersion)
         {
@@ -135,9 +202,10 @@ public sealed class AssemblyReferenceNormalizerTests
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
     public void RetargetCoreLibraryReference_RewritesHostCoreScopesToTargetIdentity()
     {
-        using var input = File.OpenRead(typeof(Compilation).Assembly.Location);
+        using var input = CreateRetargetingInput();
         using var output = new MemoryStream();
         using var resolver = new ThrowingAssemblyResolver();
         var targetIdentity = new AssemblyNameReference("mscorlib", new Version(1, 17, 11, 0));
@@ -153,6 +221,9 @@ public sealed class AssemblyReferenceNormalizerTests
         var references = retargeted.MainModule.AssemblyReferences;
 
         Assert.Contains(references, reference => reference.FullName == targetIdentity.FullName);
+        var holder = retargeted.MainModule.GetType("Fixtures.Holder");
+        Assert.Equal(targetIdentity.FullName, Assert.IsType<AssemblyNameReference>(holder.BaseType.Scope).FullName);
+        Assert.Equal(targetIdentity.FullName, Assert.IsType<AssemblyNameReference>(Assert.Single(holder.Fields).FieldType.Scope).FullName);
         Assert.DoesNotContain(references, reference => reference.Name == "System.Private.CoreLib");
         Assert.DoesNotContain(references, reference => reference.Name == "System.Runtime");
         Assert.DoesNotContain(

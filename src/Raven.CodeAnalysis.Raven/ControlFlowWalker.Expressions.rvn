@@ -1,0 +1,110 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal partial class ControlFlowWalker {
+    private func CollectReturnExpressions(node: SyntaxNode) {
+        match node {
+            ReturnExpressionSyntax result => _returnStatements.Add(result)
+            MacroExpansionExpressionSyntax { Keyword.ValueText: "expand" } expansion => _returnStatements.Add(expansion)
+            BreakExpressionSyntax stop => MarkReachableBreak(stop.Identifier, stop)
+            _ => {}
+        }
+
+        for child in node.ChildNodes() {
+            if child is FunctionExpressionSyntax or FunctionStatementSyntax {
+                continue
+            }
+
+            CollectReturnExpressions(child)
+        }
+    }
+
+    private func AnalyzeRequiredExpression(
+        expression: ExpressionSyntax, isReachable: bool, knownBoundExpression: BoundExpression? = null) -> bool {
+        Visit(expression)
+        CollectReturnExpressions(expression)
+
+        if !isReachable {
+            return false
+        }
+
+        let bound = knownBoundExpression ??
+            (_semanticModel.TryGetCachedBoundNode(expression) as BoundExpression) ??
+            (_semanticModel.TryGetCachedBoundNode(expression,
+                _semanticModel.Compilation.GetSpecialType(SpecialType.System_Boolean)) as BoundExpression) ??
+            _semanticModel.GetBoundNode(expression)
+        return !BoundNodeFacts.IsAbruptExpression(bound)
+    }
+
+    private static func IsConstantTrue(expression: ExpressionSyntax) -> bool =>
+        ConstantValueEvaluator.TryEvaluate(expression, out let value) && value is true
+
+    private func AnalyzeMatchStatement(matchStatement: MatchStatementSyntax, isReachable: bool) -> bool {
+        if _semanticModel.TryGetCachedBoundNode(matchStatement) is not BoundMatchStatement boundMatch ||
+            boundMatch.Arms.IsDefaultOrEmpty || boundMatch.Arms.Length != matchStatement.Arms.Count {
+            base.VisitMatchStatement(matchStatement)
+            return isReachable
+        }
+
+        let scrutineeReachable = AnalyzeRequiredExpression(matchStatement.Expression, isReachable)
+        var anyArmCompletes = false
+        var index = 0
+        while index < matchStatement.Arms.Count {
+            let arm = matchStatement.Arms[index]
+            Visit(arm.Pattern)
+            Visit(arm.WhenClause)
+            let completes = AnalyzeBranchExpression(arm.Expression, boundMatch.Arms[index].Expression, scrutineeReachable)
+            anyArmCompletes = anyArmCompletes || completes
+            index++
+        }
+
+        let evaluator = MatchExhaustivenessEvaluator(_semanticModel.Compilation, node => _semanticModel.TryGetCachedBoundNode(node))
+        let exhaustiveness = evaluator.Evaluate(matchStatement, boundMatch, default)
+        return scrutineeReachable && (!exhaustiveness.IsExhaustive || anyArmCompletes)
+    }
+
+    private func AnalyzeBranchExpression(
+        expression: ExpressionSyntax, boundExpression: BoundExpression?, isReachable: bool) -> bool {
+        match expression {
+            IfExpressionSyntax conditional =>
+                return AnalyzeConditionalBranches(conditional.Condition, conditional.Expression, conditional.ElseClause, isReachable)
+            IfPatternExpressionSyntax conditional => {
+                Visit(conditional.Pattern)
+                return AnalyzeConditionalBranches(conditional.Value, conditional.Expression, conditional.ElseClause, isReachable)
+            }
+            BlockSyntax block => return AnalyzeBlockStatements(block.Statements, isReachable)
+            ReturnExpressionSyntax result => {
+                Visit(result.Expression)
+                _returnStatements.Add(result)
+                return false
+            }
+            ThrowExpressionSyntax failure => {
+                Visit(failure.Expression)
+                return false
+            }
+            ParenthesizedExpressionSyntax nested =>
+                return AnalyzeBranchExpression(nested.Expression, boundExpression, isReachable)
+            _ => {
+                Visit(expression)
+                CollectReturnExpressions(expression)
+                return isReachable && !BoundNodeFacts.IsAbruptExpression(boundExpression ??
+                    (_semanticModel.TryGetCachedBoundNode(expression) as BoundExpression))
+            }
+        }
+    }
+
+    private func AnalyzeConditionalBranches(condition: ExpressionSyntax, thenExpression: ExpressionSyntax,
+        elseClause: ElseExpressionClauseSyntax?, isReachable: bool) -> bool {
+        // Synthetic unit tails must not reopen a returning branch.
+        let before = AnalyzeRequiredExpression(condition, isReachable)
+        let thenReachable = AnalyzeBranchExpression(thenExpression, null, before)
+        let elseReachable = if let alternative: ElseExpressionClauseSyntax = elseClause {
+            AnalyzeBranchExpression(alternative.Expression, null, before)
+        } else {
+            before
+        }
+        return thenReachable || elseReachable
+    }
+}

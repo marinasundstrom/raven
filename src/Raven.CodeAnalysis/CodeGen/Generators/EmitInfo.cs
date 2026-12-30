@@ -1,3 +1,5 @@
+using System;
+
 namespace Raven.CodeAnalysis.CodeGen;
 
 enum EmitValueKind
@@ -7,10 +9,10 @@ enum EmitValueKind
     Address
 }
 
-readonly struct EmitInfo
+readonly struct EmitInfo : IEquatable<EmitInfo>
 {
     public EmitValueKind Kind { get; }
-    public ISymbol? Symbol { get; }
+    public Symbol? Symbol { get; }
     public IILocal? Local { get; }
     public bool WasCaptured { get; }
     public bool WasSpilledToLocal { get; }
@@ -18,7 +20,7 @@ readonly struct EmitInfo
     public bool HasValueOnStack => Kind != EmitValueKind.None;
     public bool IsAddress => Kind == EmitValueKind.Address;
 
-    private EmitInfo(EmitValueKind kind, ISymbol? symbol, IILocal? local, bool wasCaptured, bool wasSpilledToLocal)
+    private EmitInfo(EmitValueKind kind, Symbol? symbol, IILocal? local, bool wasCaptured, bool wasSpilledToLocal)
     {
         Kind = kind;
         Symbol = symbol;
@@ -29,13 +31,25 @@ readonly struct EmitInfo
 
     public static EmitInfo None => new(EmitValueKind.None, symbol: null, local: null, wasCaptured: false, wasSpilledToLocal: false);
 
-    public static EmitInfo ForValue(ISymbol? symbol = null, IILocal? local = null, bool wasCaptured = false)
+    public static EmitInfo ForValue(Symbol? symbol = null, IILocal? local = null, bool wasCaptured = false)
         => new(EmitValueKind.Value, symbol, local, wasCaptured, wasSpilledToLocal: false);
 
     public static EmitInfo ForAddress(
-        ISymbol? symbol = null,
+        Symbol? symbol = null,
         IILocal? local = null,
         bool wasCaptured = false,
         bool wasSpilledToLocal = false)
         => new(EmitValueKind.Address, symbol, local, wasCaptured, wasSpilledToLocal);
+
+    public bool Equals(EmitInfo other) => Kind == other.Kind &&
+        object.Equals(Symbol, other.Symbol) && object.Equals(Local, other.Local) &&
+        WasCaptured == other.WasCaptured && WasSpilledToLocal == other.WasSpilledToLocal;
+
+    public override bool Equals(object? obj) => obj is EmitInfo other && Equals(other);
+
+    public override int GetHashCode() => HashCode.Combine(Kind, (object?)Symbol, (object?)Local, WasCaptured, WasSpilledToLocal);
+
+    public static bool operator ==(EmitInfo left, EmitInfo right) => left.Equals(right);
+
+    public static bool operator !=(EmitInfo left, EmitInfo right) => !left.Equals(right);
 }

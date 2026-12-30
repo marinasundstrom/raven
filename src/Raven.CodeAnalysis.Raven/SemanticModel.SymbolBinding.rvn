@@ -1,0 +1,263 @@
+namespace Raven.CodeAnalysis
+
+import System.Threading.*
+import Raven.CodeAnalysis.Operations.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    /// Gets symbol information about a syntax node.
+    func GetSymbolInfo(node: SyntaxNode, cancellationToken: CancellationToken = default) -> SymbolInfo {
+        ValidateSyntaxNode(node, nameof(node))
+
+        use semanticAccess = EnterSemanticAccess(cancellationToken)
+        use semanticQueryBinding = EnterSemanticQueryBinding()
+        Compilation.PerformanceInstrumentation.SemanticQuery.RecordSymbolInfoQuery()
+
+        if TryGetContextualSymbolInfo(node, cancellationToken, out let contextualInfo) {
+            return contextualInfo
+        }
+
+        if TryGetSymbolBeforeBinding(node, out let earlyInfo) {
+            return earlyInfo
+        }
+
+        var info = BindSymbolForQuery(node, cancellationToken)
+        if node is ExpressionSyntax expression &&
+            TryBindTargetTypedMethodGroup(expression, info, out let selected) {
+            info = selected
+        }
+
+        _ = CacheProjectedSymbolAndDescriptor(node, info, out let projected)
+        return projected
+    }
+
+    private func BindSymbolForQuery(node: SyntaxNode, cancellationToken: CancellationToken) -> SymbolInfo {
+        node match {
+            SimpleNameSyntax { Parent: InvocationExpressionSyntax call } name when IsSameSyntaxNode(call.Expression, name) => {
+                let invoked = BindInvokedName(name, call)
+                if !HasSymbolInfo(invoked) && TryLookupPipelineInvocationSymbol(call, name.Identifier.ValueText, out let pipeline) {
+                    return pipeline
+                }
+                return invoked
+            }
+            IdentifierNameSyntax { Parent: MemberAccessExpressionSyntax access } member when IsSameSyntaxNode(access.Name, member) =>
+                return BindMemberName(member, access, cancellationToken)
+            IdentifierNameSyntax { Parent: MemberAccessExpressionSyntax access } receiver when IsSameSyntaxNode(access.Expression, receiver) =>
+                return BindReceiverName(receiver, access)
+            IdentifierNameSyntax { Parent: MemberBindingExpressionSyntax binding } member when IsSameSyntaxNode(binding.Name, member) => {
+                if TryGetMemberBindingTargetMemberSymbolInfo(binding, out let target) {
+                    return target
+                }
+                if TryBindExactSymbol(member, out let exact) {
+                    return exact
+                }
+                if TryBindExactSymbol(binding, out let boundMember) {
+                    return boundMember
+                }
+                return GetQueryExpression(binding)?.GetSymbolInfo() ?? SymbolInfo.None
+            }
+            IdentifierNameSyntax { Parent: WithAssignmentSyntax assignment } member when
+                IsSameSyntaxNode(assignment.Name, member) && TryGetWithAssignmentMemberSymbolInfo(assignment, out let assigned) =>
+                return assigned
+            IdentifierNameSyntax { Parent: NameColonSyntax { Parent: ArgumentSyntax argument } colon } member when
+                IsSameSyntaxNode(colon.Name, member) && TryGetArgumentParameterSymbolInfo(argument, out let parameter) =>
+                return parameter
+            ExpressionSyntax expression => return BindExpressionSymbol(expression, cancellationToken)
+            StatementSyntax statement => {
+                if TryGetBoundNodeForSemanticQuery(statement, out let bound) && bound is BoundStatement result {
+                    return result.GetSymbolInfo()
+                }
+                return SymbolInfo.None
+            }
+            _ => return BindIncrementalSymbol(node)
+        }
+    }
+
+    private func BindInvokedName(name: SimpleNameSyntax, call: InvocationExpressionSyntax) -> SymbolInfo {
+        if TryBindInterestRegion(call, out let region) && region is BoundExpression root {
+            if TryGetInvokedExpressionSymbolInfo(root, name, out let invoked) {
+                return invoked
+            }
+
+            let regionInfo = root.GetSymbolInfo()
+            if HasSymbolInfo(regionInfo) {
+                return regionInfo
+            }
+        }
+
+        let bound = GetBoundNode(call)
+        let info = if TryGetInvokedExpressionSymbolInfo(bound, name, out let target) then target else bound.GetSymbolInfo()
+        // An existing region already supplied the invocation context.
+        if region is not null || HasSymbolInfo(info) {
+            return info
+        }
+
+        if TryRebindInvocationAfterRefreshingFunctionArguments(call, out let rebound) {
+            return rebound
+        }
+        if TryLookupPipelineInvocationSymbol(call, name.Identifier.ValueText, out let pipeline) {
+            return pipeline
+        }
+        if TryBindExactSymbol(name, out let exact) {
+            return exact
+        }
+
+        Compilation.PerformanceInstrumentation.SemanticQuery.RecordSymbolInfoBinderFallback()
+        return GetBinder(name).BindSymbol(name)
+    }
+
+    private func BindMemberName(name: IdentifierNameSyntax, access: MemberAccessExpressionSyntax,
+        cancellationToken: CancellationToken) -> SymbolInfo {
+        if TryResolveMemberAccessFromVisibleReceiver(access, name, out let visible) {
+            return visible
+        }
+        if TryBindExactSymbol(name, out let exact) {
+            return exact
+        }
+        if TryBindExactSymbol(access, out let member) {
+            return member
+        }
+
+        let call: InvocationExpressionSyntax = access.Parent else {
+            return GetQueryExpression(access)?.GetSymbolInfo() ?? SymbolInfo.None
+        }
+
+        let isTarget = IsSameSyntaxNode(call.Expression, access)
+        if isTarget && TryBindExactSymbol(call, out let target) {
+            return target
+        }
+
+        let invocation = GetSymbolInfo(call, cancellationToken)
+        if HasSymbolInfo(invocation) {
+            return invocation
+        }
+
+        let info = GetQueryExpression(access)?.GetSymbolInfo() ?? SymbolInfo.None
+        if HasSymbolInfo(info) {
+            return info
+        }
+
+        if GetOperation(call, cancellationToken) is InvocationOperation { TargetMethod: MethodSymbol method } {
+            return SymbolInfo(method)
+        }
+
+        if isTarget {
+            ClearCachedSemanticState(access)
+            ClearCachedSemanticState(call)
+            if let refreshed: BoundInvocationExpression = GetQueryExpression(call) {
+                return SymbolInfo(refreshed.Method)
+            }
+        }
+
+        return info
+    }
+
+    private func BindReceiverName(receiver: IdentifierNameSyntax, access: MemberAccessExpressionSyntax) -> SymbolInfo {
+        if TryBindExactSymbol(receiver, out let exact) {
+            return exact
+        }
+
+        if let bound: BoundExpression = GetQueryExpression(access) {
+            let info = if let member: BoundMemberAccessExpression = bound {
+                member.Receiver?.GetSymbolInfo() ?? SymbolInfo.None
+            } else {
+                bound.GetSymbolInfo()
+            }
+            if HasSymbolInfo(info) {
+                return info
+            }
+
+            if TryFindBoundNodeBySyntax(bound, receiver, out let child) {
+                let resolved: SymbolInfo = child match {
+                    BoundExpression expression => expression.GetSymbolInfo()
+                    BoundStatement statement => statement.GetSymbolInfo()
+                    _ => default
+                }
+                if HasSymbolInfo(resolved) {
+                    return resolved
+                }
+            }
+        }
+
+        return BindIncrementalSymbol(receiver)
+    }
+
+    private func GetQueryExpression(expression: ExpressionSyntax) -> BoundExpression? =>
+        if TryGetBoundNodeForSemanticQuery(expression, out let bound) then bound as BoundExpression else null
+
+    private func BindIncrementalSymbol(node: SyntaxNode) -> SymbolInfo {
+        Compilation.PerformanceInstrumentation.SemanticQuery.RecordSymbolInfoBinderFallback()
+        return GetBinderForIncrementalSemanticQuery(node).BindSymbol(node)
+    }
+
+    private func BindExpressionSymbol(expression: ExpressionSyntax, cancellationToken: CancellationToken) -> SymbolInfo {
+        if IsExpressionWithoutDirectSymbol(expression) {
+            return SymbolInfo.None
+        }
+
+        if TryGetCachedBoundNode(expression) is BoundExpression cached && !IsLikelyStaleFunctionBodyNode(cached) {
+            let cachedInfo = cached.GetSymbolInfo()
+            if HasSymbolInfo(cachedInfo) {
+                return cachedInfo
+            }
+        }
+
+        if expression is not InvocationExpressionSyntax and not InfixOperatorExpressionSyntax and not PrefixOperatorExpressionSyntax &&
+            TryBindExactSymbol(expression, out let exact) {
+            return exact
+        }
+
+        if expression is InvocationExpressionSyntax call && TryResolveInvocationOperatorFromReceiver(call, out let op) {
+            return op
+        }
+
+        if TryBindInterestRegion(expression, out let region) && region is BoundExpression root {
+            let regionInfo = root.GetSymbolInfo()
+            if HasSymbolInfo(regionInfo) {
+                return regionInfo
+            }
+        }
+
+        let boundInfo = GetQueryExpression(expression)?.GetSymbolInfo() ?? SymbolInfo.None
+        if HasSymbolInfo(boundInfo) {
+            return boundInfo
+        }
+
+        if expression is InvocationExpressionSyntax {
+            let full = GetBoundNode(expression).GetSymbolInfo()
+            if HasSymbolInfo(full) {
+                Compilation.PerformanceInstrumentation.SemanticQuery.RecordSymbolInfoBinderFallback()
+                return full
+            }
+        }
+
+        if TryRebindExpressionFromEnclosingFunctionContext(expression, out let contextual) {
+            return contextual
+        }
+
+        if let local: Symbol = TryResolveInterestLocalSymbol(expression, true) {
+            return SymbolInfo(local)
+        }
+
+        let fallback = GetBinderForIncrementalSemanticQuery(expression).BindSymbol(expression)
+        if HasSymbolInfo(fallback) {
+            Compilation.PerformanceInstrumentation.SemanticQuery.RecordSymbolInfoBinderFallback()
+            return fallback
+        }
+
+        Compilation.PerformanceInstrumentation.SemanticQuery.RecordSymbolInfoOperationFallback()
+        let symbol: Symbol? = GetOperation(expression, cancellationToken) match {
+            FieldReferenceOperation fieldReference => fieldReference.Field
+            PropertyReferenceOperation property => property.Property
+            MethodReferenceOperation method => method.Method
+            MemberReferenceOperation member => member.Symbol
+            InvocationOperation invocation => invocation.TargetMethod
+            ParameterReferenceOperation parameter => parameter.Parameter
+            LocalReferenceOperation reference => reference.Local
+            VariableReferenceOperation variable => variable.Variable
+            _ => null
+        }
+        return if symbol is null then boundInfo else SymbolInfo(symbol)
+    }
+}

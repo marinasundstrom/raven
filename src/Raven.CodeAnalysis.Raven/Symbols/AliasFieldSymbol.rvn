@@ -1,0 +1,22 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.Collections.Immutable.*
+
+internal class AliasFieldSymbol(name: string, underlying: FieldSymbol)
+    : AliasSymbolImplementation(name, underlying), FieldSymbol {
+    private readonly field _field: FieldSymbol = underlying
+
+    val Type: TypeSymbol => _field.Type
+
+    val RefKind: RefKind => _field.RefKind
+
+    val AssociatedSymbol: Symbol? => _field.AssociatedSymbol
+
+    val IsConst: bool => _field.IsConst
+
+    val IsReadOnly: bool => _field.IsReadOnly
+
+    val IsRequired: bool => _field.IsRequired
+
+    func GetConstantValue() -> object? => _field.GetConstantValue()
+}

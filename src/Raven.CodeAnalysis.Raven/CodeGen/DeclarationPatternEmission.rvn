@@ -1,0 +1,68 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class DeclarationPatternEmission {
+    internal static func Emit(host: ExpressionGenerator, pattern: BoundDeclarationPattern,
+        input: TypeSymbol, scope: Generator, existingLocal: IILocal?) {
+        let type = pattern.DeclaredType
+        if type.TypeKind == TypeKind.Null {
+            ConstantPatternEmission.Null(host, input)
+            return
+        }
+
+        if input is NamedTypeSymbol carrier && input.TryGetUnion() is { } unionType &&
+            UnionPatternEmission.TryEmitDeclaration(host, pattern, carrier, unionType.TypeKind, scope, existingLocal) {
+            return
+        }
+
+        let il = host.ILGenerator
+        let declared = host.ResolveClrType(type)
+        let actual: Type? = if input.TypeKind == TypeKind.Error { null } else { host.ResolveClrType(input) }
+        let exact = actual is Type resolved && PatternTypeFacts.ClrTypesMatch(
+            Generator.InstantiateType(resolved), Generator.InstantiateType(declared))
+        if exact && (type.IsNullable || actual is { IsValueType: true }) {
+            PatternCaptureEmission.FromStack(host, pattern.Designator, scope)
+            il.Emit(OpCodes.Ldc_I4_1)
+            return
+        }
+
+        if !exact {
+            if actual is Type boxed && PatternTypeFacts.RequiresValueTypeHandling(input) {
+                il.Emit(OpCodes.Box, boxed)
+            }
+            il.Emit(OpCodes.Isinst, declared)
+        }
+
+        // Test before assigning. A failed iteration must not clear an earlier capture.
+        if pattern.Designator is BoundDiscardDesignator {
+            if exact && actual is Type { IsGenericParameter: true } parameter {
+                il.Emit(OpCodes.Box, parameter)
+            }
+            il.Emit(OpCodes.Ldnull)
+            il.Emit(OpCodes.Cgt_Un)
+            return
+        }
+
+        let success = il.DefineLabel()
+        let done = il.DefineLabel()
+        il.Emit(OpCodes.Dup)
+        if exact && actual is Type { IsGenericParameter: true } parameter {
+            il.Emit(OpCodes.Box, parameter)
+        }
+        il.Emit(OpCodes.Brtrue, success)
+        il.Emit(OpCodes.Pop)
+        il.Emit(OpCodes.Ldc_I4_0)
+        il.Emit(OpCodes.Br, done)
+        il.MarkLabel(success)
+        if !exact && (declared.IsValueType || declared.IsGenericParameter) {
+            il.Emit(OpCodes.Unbox_Any, declared)
+        }
+        PatternCaptureEmission.FromStack(host, pattern.Designator, scope)
+        il.Emit(OpCodes.Ldc_I4_1)
+        il.MarkLabel(done)
+    }
+}

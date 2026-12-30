@@ -1,0 +1,99 @@
+namespace Raven.CodeAnalysis
+
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class UnionCarrierInference {
+    internal static func Project(caseType: NamedTypeSymbol, variant: UnionCaseTypeSymbol) -> NamedTypeSymbol? {
+        let arguments = caseType.TypeArguments
+        if arguments.IsDefaultOrEmpty {
+            return null
+        }
+
+        let definition = variant.OriginalDefinition as UnionCaseTypeSymbol ?? variant
+        let parameters = definition.TypeParameters
+        if parameters.IsDefaultOrEmpty || parameters.Length != arguments.Length {
+            return null
+        }
+
+        let carrier = definition.Union
+        let unionDefinition = carrier.OriginalDefinition as NamedTypeSymbol ?? carrier
+        let slots = unionDefinition.TypeParameters
+        if slots.IsDefaultOrEmpty {
+            return null
+        }
+
+        var projected: TypeSymbol[]? = null
+        for i in 0..parameters.Length {
+            let parameter = parameters[i]
+            var mapped: TypeParameterSymbol? = null
+            if definition is UnionCaseTypeParameterMapping mapping &&
+                mapping.TryGetProjectedUnionTypeParameter(parameter, out let resolved) {
+                mapped = resolved
+            }
+
+            for j in 0..slots.Length {
+                let matches = if mapped is null then slots[j].Name == parameter.Name else SymbolEqualityComparer.Default.Equals(slots[j], mapped)
+                if !matches {
+                    continue
+                }
+
+                if let existing: TypeSymbol[] = projected {
+                    existing[j] = arguments[i]
+                } else {
+                    let initial = TypeSymbol[](slots.Length)
+                    for k in 0..slots.Length {
+                        initial[k] = slots[k]
+                    }
+                    initial[j] = arguments[i]
+                    projected = initial
+                }
+                break
+            }
+        }
+
+        let result: TypeSymbol[] = projected else {
+            return null
+        }
+        return (NamedTypeSymbol)unionDefinition.Construct(result)
+    }
+
+    internal static func Merge(left: NamedTypeSymbol, right: NamedTypeSymbol) -> NamedTypeSymbol? {
+        if SymbolEqualityComparer.Default.Equals(left, right) {
+            return left
+        }
+
+        let definition = left.OriginalDefinition as NamedTypeSymbol ?? left
+        if !SymbolEqualityComparer.Default.Equals(definition, right.OriginalDefinition as NamedTypeSymbol ?? right) {
+            return null
+        }
+
+        let first = left.TypeArguments
+        let second = right.TypeArguments
+        if first.IsDefaultOrEmpty || second.IsDefaultOrEmpty {
+            return if first.IsDefaultOrEmpty && second.IsDefaultOrEmpty then left else null
+        }
+        if first.Length != second.Length {
+            return null
+        }
+
+        var merged: TypeSymbol[]? = null
+        for i in 0..first.Length {
+            if SymbolEqualityComparer.Default.Equals(first[i], second[i]) {
+                continue
+            }
+            if first[i] is TypeParameterSymbol && second[i] is not TypeParameterSymbol {
+                let updated = merged ?? first.ToArray()
+                updated[i] = second[i]
+                merged = updated
+            } else if second[i] is not TypeParameterSymbol || first[i] is TypeParameterSymbol {
+                return null
+            }
+        }
+
+        let result: TypeSymbol[] = merged else {
+            return left
+        }
+        return (NamedTypeSymbol)definition.Construct(result)
+    }
+}

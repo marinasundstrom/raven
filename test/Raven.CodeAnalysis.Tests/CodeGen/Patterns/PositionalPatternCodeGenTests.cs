@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Runtime.CompilerServices;
 
 using Raven.CodeAnalysis;
 using Raven.CodeAnalysis.Syntax;
@@ -11,6 +12,90 @@ namespace Raven.CodeAnalysis.Tests;
 
 public class PositionalPatternCodeGenTests
 {
+    private sealed class ObservedTuple(params object?[] items) : ITuple
+    {
+        public int LengthReads { get; private set; }
+        public List<int> Reads { get; } = [];
+
+        public int Length
+        {
+            get
+            {
+                LengthReads++;
+                return items.Length;
+            }
+        }
+
+        public object? this[int index]
+        {
+            get
+            {
+                Reads.Add(index);
+                return items[index];
+            }
+        }
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNetTuplePatternReadsOnlyRequiredElementsInOrder()
+    {
+        var tree = SyntaxTree.ParseText("""
+            public class Probe {
+                static func Read(value: object?) -> int {
+                    let (1, _, result: int) = value else { return -1 }
+                    return result
+                }
+            }
+            """);
+        var compilation = Compilation.Create("RuntimeTuple", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var read = loaded.Assembly.GetType("Probe")!.GetMethod("Read")!;
+
+        void Check(ObservedTuple value, int expected, params int[] indices)
+        {
+            Assert.Equal(expected, read.Invoke(null, [value]));
+            Assert.Equal(1, value.LengthReads);
+            Assert.Equal(indices, value.Reads);
+        }
+
+        Check(new ObservedTuple(1, null, 42), 42, 0, 2);
+        Check(new ObservedTuple(1, null), -1);
+        Check(new ObservedTuple(0, null, 42), -1, 0);
+        Check(new ObservedTuple(1, null, "42"), -1, 0, 2);
+        Assert.Equal(-1, read.Invoke(null, [null]));
+        Assert.Equal(-1, read.Invoke(null, ["other"]));
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNetTuplePatternsCompareNumericConstantsUsingDeclaredElementTypes()
+    {
+        const string code = """
+            import System.*
+            func Check(value: (long, double)) -> int {
+                let (42, 42) = value else { return -1 }
+                return 42
+            }
+            func Wide(value: (int, int, int, int, int, int, int, (long, double), int)) -> int {
+                let (_, _, _, _, _, _, _, (42, 42), last) = value else { return -1 }
+                return last
+            }
+            func Main() {
+                Console.WriteLine(Check((42L, 42.0)))
+                Console.WriteLine(Check((43L, 42.0)))
+                Console.WriteLine(Check((42L, 42.5)))
+                Console.WriteLine(Wide((0, 0, 0, 0, 0, 0, 0, (42L, 42.0), 9)))
+                Console.WriteLine(Wide((0, 0, 0, 0, 0, 0, 0, (42L, 43.0), 9)))
+            }
+            """;
+        Assert.Equal("42\n-1\n-1\n9\n-1", CompileAndRun(code, "typed_tuple_constants"));
+    }
+
     [Fact]
     public void RecordStructEqualityHandlesTypedBoxedNullAndWrongType()
     {
@@ -145,9 +230,10 @@ public class PositionalPatternCodeGenTests
     }
 
     [Theory]
+    [Trait("Target", "DotNet")]
     [InlineData("struct")]
     [InlineData("ref struct")]
-    public void NominalValueDeconstruction_UsesCopy(string kind)
+    public void DotNetNominalValueDeconstruction_UsesCopy(string kind)
     {
         var code = $$"""
             import System.*
@@ -164,14 +250,15 @@ public class PositionalPatternCodeGenTests
             func Main() {
                 var counter = Counter()
                 counter.Value = 42
-                if counter is Counter(let value) {
+                if counter is Counter(let value) original {
                     Console.WriteLine(value)
+                    Console.WriteLine(original.Value)
                 }
                 Console.WriteLine(counter.Value)
             }
             """;
 
-        Assert.Equal("42\n42", CompileAndRun(code, "nominal_value_deconstruction"));
+        Assert.Equal("42\n42\n42", CompileAndRun(code, "nominal_value_deconstruction"));
     }
 
     [Fact]
@@ -249,6 +336,28 @@ func Main() {
 """;
 
         Assert.Equal("1\n2", CompileAndRun(code, "let_tuple_pattern_emit"));
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNetPositionalPatternAssignmentBoxesCapturedAndLocalValues()
+    {
+        const string code = """
+            import System.*
+
+            func Main() {
+                var captured: object = "before"
+                var local: object = "before"
+                func Read() -> object => captured
+
+                let pair = (40, 2)
+                (captured, local) = pair
+                Console.WriteLine(Read())
+                Console.WriteLine(local)
+            }
+            """;
+
+        Assert.Equal("40\n2", CompileAndRun(code, "tuple_assignment_boxed_capture"));
     }
 
     [Fact]

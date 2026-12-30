@@ -6,8 +6,103 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Tests;
 
+[Trait("Target", "DotNet")]
 public sealed class ExpressionTreeCodeGenTests
 {
+    [Theory]
+    [InlineData("System.Func<int, int>", false)]
+    [InlineData("Expression<System.Func<int, int>>", true)]
+    public void DotNet_NullableCallableParameterPreservesCaptureAndTarget(string target, bool tree)
+    {
+        var code = $$"""
+            import System.*
+            import System.Linq.Expressions.*
+
+            class Factory {
+                static func Keep(value: {{target}}?) -> {{target}}? => value
+
+                static func Build(offset: int) -> {{target}}? {
+                    return Keep((x: int) => x + offset)
+                }
+            }
+            """;
+
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("nullable-callable", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(SyntaxTree.ParseText(code))
+            .AddReferences(references);
+        using var stream = new MemoryStream();
+        var result = compilation.Emit(stream);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        using var loaded = TestAssemblyLoader.LoadFromStream(stream, references);
+        var build = loaded.Assembly.GetType("Factory", throwOnError: true)!.GetMethod("Build")!;
+        var value = build.Invoke(null, [5]);
+        var add = tree
+            ? Assert.IsAssignableFrom<System.Linq.Expressions.Expression<Func<int, int>>>(value).Compile()
+            : Assert.IsType<Func<int, int>>(value);
+        Assert.Equal(12, add(7));
+    }
+
+    [Fact]
+    public void DotNet_LambdaReturnedAsObjectRemainsCallable()
+    {
+        const string code = """
+            import System.*
+
+            class Factory {
+                static func Build() -> object {
+                    return (value: int) => value + 1
+                }
+            }
+            """;
+
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("boxed-lambda", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(SyntaxTree.ParseText(code))
+            .AddReferences(references);
+        using var stream = new MemoryStream();
+        var result = compilation.Emit(stream);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        using var loaded = TestAssemblyLoader.LoadFromStream(stream, references);
+        var build = loaded.Assembly.GetType("Factory", throwOnError: true)!.GetMethod("Build")!;
+        var callback = Assert.IsAssignableFrom<Delegate>(build.Invoke(null, null));
+        Assert.Equal(42, callback.DynamicInvoke(41));
+    }
+
+    [Fact]
+    public void DotNet_ExpressionTreePreservesParameterIdentityOrderAndCapturedValues()
+    {
+        const string code = """
+            import System.*
+            import System.Linq.Expressions.*
+
+            class Calculator {
+                static func Build(offset: int) -> Expression<System.Func<int, int, int>> {
+                    let tree: Expression<System.Func<int, int, int>> = (x: int, y: int) => (y - x) * x + offset
+                    return tree
+                }
+            }
+            """;
+
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("tree-order", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(SyntaxTree.ParseText(code))
+            .AddReferences(references);
+        using var stream = new MemoryStream();
+        var result = compilation.Emit(stream);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        using var loaded = TestAssemblyLoader.LoadFromStream(stream, references);
+        var build = loaded.Assembly.GetType("Calculator", throwOnError: true)!.GetMethod("Build")!;
+        var tree = Assert.IsAssignableFrom<System.Linq.Expressions.Expression<Func<int, int, int>>>(build.Invoke(null, [5]));
+        Assert.Equal(new[] { "x", "y" }, tree.Parameters.Select(parameter => parameter.Name));
+        var calculate = tree.Compile();
+        Assert.Equal(17, calculate(3, 7));
+        Assert.Equal(-23, calculate(7, 3));
+    }
+
     [Fact]
     public void ExpressionTree_LambdaCompile_Runs()
     {

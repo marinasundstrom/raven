@@ -10,6 +10,27 @@ namespace Raven.CodeAnalysis.Tests;
 
 public class IntegralCastCodeGenTests
 {
+    [Fact, Trait("Target", "DotNet")]
+    public void DecimalOperatorsRoundTripEachPrimitiveBySourceAndReturnType()
+    {
+        string[] types = ["sbyte", "byte", "short", "ushort", "int", "uint", "long", "ulong", "char", "float", "double"];
+        var methods = string.Join(Environment.NewLine, types.Select(type =>
+            $"static func RoundTrip_{type}(value: decimal) -> decimal => (decimal)({type})value"));
+        var tree = SyntaxTree.ParseText($"class Conversions {{\n{methods}\n}}");
+        var compilation = Compilation.Create("DecimalRoundTrips", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var conversions = loaded.Assembly.GetType("Conversions")!;
+        foreach (var type in types)
+        {
+            var method = conversions.GetMethod($"RoundTrip_{type}")!;
+            Assert.Equal(type is "float" or "double" ? 65.5m : 65m, method.Invoke(null, [65.5m]));
+        }
+    }
+
     [Fact]
     public void NumericWidening_PreservesBoundaryValuesAcrossLocalsCallsAndReturns()
     {

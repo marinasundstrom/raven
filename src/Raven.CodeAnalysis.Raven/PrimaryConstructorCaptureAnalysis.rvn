@@ -1,0 +1,41 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class PrimaryConstructorCaptureAnalysis {
+    // At declaration time member bodies are not bound yet. Keep storage on any possible use.
+    internal static func InspectMember(member: GreenNode, constructorOnly: HashSet<string>) {
+        if constructorOnly.Count == 0 {
+            return
+        }
+
+        Visit(member, constructorOnly, member.Kind, false, 0)
+    }
+
+    private static func Visit(node: GreenNode, constructorOnly: HashSet<string>, memberKind: SyntaxKind, inInitializer: bool, depth: int) {
+        // Later macro expansion may introduce references. Bound recursion for deep trees.
+        if depth >= 256 || node.Kind is SyntaxKind.FreestandingMacroExpression or SyntaxKind.MacroExpansionExpression or SyntaxKind.MacroExpansionStatement || (inInitializer && node.Kind == SyntaxKind.SelfExpression) {
+            constructorOnly.Clear()
+            return
+        }
+
+        // Local initializers inside accessors still execute after construction.
+        let initializing = inInitializer || (node.Kind == SyntaxKind.EqualsValueClause &&
+            (memberKind == SyntaxKind.FieldDeclaration || (memberKind == SyntaxKind.PropertyDeclaration && depth == 1)))
+
+        if !initializing && node.Kind == SyntaxKind.IdentifierName {
+            if let name: string = node.GetSlot(0)?.GetValueText() {
+                constructorOnly.Remove(name)
+            }
+        }
+
+        var i = 0
+        while i < node.SlotCount && constructorOnly.Count != 0 {
+            if node.GetSlot(i) is GreenNode { SlotCount: > 0 } child {
+                Visit(child, constructorOnly, memberKind, initializing, depth + 1)
+            }
+            i++
+        }
+    }
+}

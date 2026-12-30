@@ -23,31 +23,23 @@ public sealed class PreferTargetTypedUnionCaseCodeFixProvider : CodeFixProvider
         if (!diagnostic.Location.IsInSource)
             return;
 
-        string? rewritten = null;
-        if (SuggestionsDiagnosticProperties.TryGetRewriteSuggestion(diagnostic, out _, out var rewrittenFromProperties))
-            rewritten = rewrittenFromProperties;
-
-        if (string.IsNullOrWhiteSpace(rewritten))
-        {
-            var args = diagnostic.GetMessageArgs();
-            if (args.Length >= 2 && args[1] is string rewrittenFromArgs && !string.IsNullOrWhiteSpace(rewrittenFromArgs))
-                rewritten = rewrittenFromArgs;
-        }
-
-        if (string.IsNullOrWhiteSpace(rewritten))
+        if (!SuggestionsDiagnosticProperties.TryGetRewriteSuggestion(diagnostic, out var original, out var rewritten))
             return;
 
-        var syntaxTree = context.Document.GetSyntaxTreeAsync(context.CancellationToken).GetAwaiter().GetResult();
-        var root = syntaxTree?.GetRoot(context.CancellationToken);
-        if (root is null)
+        var span = diagnostic.Location.SourceSpan;
+        var text = context.Document.Text;
+        if (span.End > text.Length)
             return;
-
-        var token = root.FindToken(diagnostic.Location.SourceSpan.Start);
-        var declaration = token.Parent?.FirstAncestorOrSelf<LocalDeclarationStatementSyntax>();
+        var root = context.Document.SyntaxTree?.GetRoot(context.CancellationToken);
+        var declaration = root?.FindToken(span.Start).Parent?.FirstAncestorOrSelf<LocalDeclarationStatementSyntax>();
         if (declaration is null)
             return;
+        span = declaration.Span;
 
-        var change = new TextChange(declaration.Span, rewritten);
+        if (span.Length != original.Length || string.CompareOrdinal(text.ToString(), span.Start, original, 0, span.Length) != 0)
+            return;
+
+        var change = new TextChange(span, rewritten);
         context.RegisterCodeFix(
             CodeAction.CreateTextChange(
                 "Rewrite declaration using target-typed union case construction",

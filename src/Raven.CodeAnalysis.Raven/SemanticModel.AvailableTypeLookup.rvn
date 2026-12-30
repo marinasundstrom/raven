@@ -1,0 +1,238 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func TryLookupAvailableNamedType(name: string, arity: int, out type: NamedTypeSymbol?) -> bool {
+        type = null
+        if string.IsNullOrEmpty(name) {
+            return false
+        }
+
+        if Compilation.TryGetDeclaredTypeSymbol(name, arity, out let declaredType) {
+            type = declaredType
+            return true
+        }
+
+        let root = SyntaxTree.GetRoot()
+        // Union declarations also derive from BaseTypeDeclarationSyntax.
+        for node in root.DescendantNodes() {
+            let declaration: BaseTypeDeclarationSyntax = node else {
+                continue
+            }
+            if !string.Equals(declaration.Identifier.ValueText, name, StringComparison.Ordinal) {
+                continue
+            }
+
+            let candidate: NamedTypeSymbol? = if TryDeclareAvailableSourceTypeSymbol(declaration, out let sourceType) {
+                sourceType
+            } else {
+                GetDeclaredSymbol(declaration) as NamedTypeSymbol
+            }
+            if let named: NamedTypeSymbol = candidate {
+                if MatchesArity(named, arity) {
+                    type = named
+                    return true
+                }
+            }
+        }
+
+        if let source: NamedTypeSymbol = LookupAvailableSourceType(name, arity) {
+            type = source
+            return true
+        }
+
+        if TryLookupImportedMetadataTypeFromSyntax(root, name, arity, out type) {
+            return true
+        }
+
+        if !Compilation.SourceDeclarationsDeclared {
+            return false
+        }
+
+        for member in Compilation.GlobalNamespace.GetMembers(name) {
+            if let candidate: NamedTypeSymbol = member {
+                if MatchesArity(candidate, arity) {
+                    type = candidate
+                    return true
+                }
+            }
+        }
+
+        type = Compilation.SymbolLookup.GetTypeBySimpleName(name, arity)
+        return type is not null
+    }
+
+    private func LookupAvailableSourceType(name: string, arity: int) -> NamedTypeSymbol? {
+        Compilation.TryGetDeclaredTypeDeclaration(name, arity, out let syntax)
+        let declaration: SyntaxNode = syntax else {
+            return null
+        }
+        let tree: SyntaxTree = declaration.SyntaxTree else {
+            return null
+        }
+        Compilation.TryGetSemanticModelForDeclarationBinding(tree, out let model)
+        let sourceModel: SemanticModel = model else {
+            return null
+        }
+        sourceModel.TryDeclareAvailableSourceTypeSymbol(declaration, out let declared)
+        let sourceType = declared ?? sourceModel.GetDeclaredTypeSymbolForDeclaration(declaration)
+        return if MatchesArity(sourceType, arity) then sourceType else null
+    }
+
+    private func TryLookupImportedMetadataTypeFromSyntax(context: SyntaxNode, name: string, arity: int,
+        out type: NamedTypeSymbol?) -> bool {
+        let metadataTypeName = GetMetadataTypeName(name, arity)
+        for directive in EnumerateImportDirectives(context) {
+            let importName = directive.Name.ToValueString()
+            if string.IsNullOrWhiteSpace(importName) {
+                continue
+            }
+
+            if importName.EndsWith(".*", StringComparison.Ordinal) {
+                let namespaceName = importName.Substring(0, importName.Length - 2)
+                if string.IsNullOrEmpty(namespaceName) {
+                    continue
+                }
+
+                type = Compilation.SymbolLookup.GetTypeByMetadataNameMetadataOnly(namespaceName + "." + metadataTypeName)
+                if type is not null {
+                    return true
+                }
+                continue
+            }
+
+            let simpleImportedName = TypeNameSyntaxFacts.Terminal(directive.Name)?.Identifier.ValueText
+            if !string.Equals(simpleImportedName, name, StringComparison.Ordinal) {
+                continue
+            }
+
+            let importedTypeName = TypeNameSyntaxFacts.ImportMetadataName(directive.Name, arity)
+            type = Compilation.SymbolLookup.GetTypeByMetadataNameMetadataOnly(importedTypeName)
+            if type is not null {
+                return true
+            }
+        }
+
+        type = null
+        return false
+    }
+
+    private func TryLookupImportedTypeBySyntax(typeName: SimpleNameSyntax, out type: TypeSymbol?) -> bool {
+        let arity = if let generic: GenericNameSyntax = typeName then generic.TypeArgumentList.Arguments.Count else 0
+        let metadataTypeName = GetMetadataTypeName(typeName.Identifier.ValueText, arity)
+        for directive in EnumerateImportDirectives(typeName) {
+            let importName = directive.Name.ToValueString()
+            if !importName.EndsWith(".*", StringComparison.Ordinal) {
+                continue
+            }
+
+            let namespaceName = importName.Substring(0, importName.Length - 2)
+            type = Compilation.SymbolLookup.GetTypeByMetadataNameMetadataOnly(namespaceName + "." + metadataTypeName)
+            if type is not null {
+                return true
+            }
+        }
+
+        type = null
+        return false
+    }
+
+    private func TryLookupAvailableTypeFromBinder(typeName: SimpleNameSyntax, out type: TypeSymbol?) -> bool {
+        let arity = if let generic: GenericNameSyntax = typeName then generic.TypeArgumentList.Arguments.Count else 0
+        use suppression = Compilation.SuppressSourceNamespaceLookupDeclarationCompletion()
+        let binder = GetBinderForIncrementalSemanticQuery(typeName)
+        let name = typeName.Identifier.ValueText
+        type = binder.LookupType(name)
+        if IsMatchingAvailableType(type, arity) {
+            return true
+        }
+
+        let metadataName = GetMetadataTypeName(name, arity)
+        type = LookupImportedType(binder, name, arity, metadataName)
+        if type is not null {
+            return true
+        }
+
+        type = Compilation.SymbolLookup.GetTypeByMetadataNameMetadataOnly(metadataName)
+        return type is not null
+    }
+
+    private func LookupImportedType(firstBinder: Binder, name: string, arity: int, metadataName: string) -> TypeSymbol? {
+        var current: Binder? = firstBinder
+        while let binder: Binder = current {
+            current = binder.ParentBinder
+            if let imports: ImportBinder = binder {
+                for scope in imports.GetImportedNamespacesOrTypeScopes() {
+                    let type = scope.LookupType(name)
+                    if IsMatchingAvailableType(type, arity) {
+                        return type
+                    }
+
+                    if let ns: NamespaceSymbol = scope {
+                        if TryGetNamespaceMetadataName(ns, out let prefix) {
+                            if let metadataType: NamedTypeSymbol = Compilation.SymbolLookup.GetTypeByMetadataNameMetadataOnly(prefix + "." + metadataName) {
+                                return metadataType
+                            }
+                        }
+                    }
+                }
+
+                for importedType in imports.GetImportedTypes() {
+                    if string.Equals(importedType.Name, name, StringComparison.Ordinal) && IsMatchingAvailableType(importedType, arity) {
+                        return importedType
+                    }
+                }
+            }
+
+            if let namespaceBinder: NamespaceBinder = binder {
+                let type = namespaceBinder.NamespaceSymbol.LookupType(name)
+                if IsMatchingAvailableType(type, arity) {
+                    return type
+                }
+            }
+        }
+
+        return null
+    }
+
+    private static func GetMetadataTypeName(name: string, arity: int) -> string =>
+        if arity > 0 then name + "`" + arity.ToString() else name
+
+    private static func TryGetNamespaceMetadataName(namespaceSymbol: NamespaceSymbol, out metadataName: string) -> bool {
+        metadataName = namespaceSymbol.ToMetadataName() ?? string.Empty
+        return !string.IsNullOrEmpty(metadataName)
+    }
+
+    private static func IsMatchingAvailableType(type: TypeSymbol?, arity: int) -> bool =>
+        type match {
+            null => false
+            TypeSymbol { TypeKind: TypeKind.Error } => false
+            NamedTypeSymbol named => MatchesArity(named, arity)
+            _ => true
+        }
+
+    private static func MatchesArity(type: NamedTypeSymbol, arity: int) -> bool =>
+        type.Arity == arity || (!type.TypeParameters.IsDefault && type.TypeParameters.Length == arity)
+
+    private static func EnumerateImportDirectives(node: SyntaxNode) -> IEnumerable<ImportDirectiveSyntax> {
+        for ancestor in node.AncestorsAndSelf() {
+            ancestor match {
+                CompilationUnitSyntax unit => {
+                    for directive in unit.Imports {
+                        yield directive
+                    }
+                }
+                BaseNamespaceDeclarationSyntax ns => {
+                    for directive in ns.Imports {
+                        yield directive
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}

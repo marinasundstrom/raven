@@ -7,6 +7,7 @@ using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis.Tests.CodeGen;
 
+[Trait("Target", "DotNet")]
 public sealed class CoreMetadataAttributeCodeGenTests
 {
     [Fact]

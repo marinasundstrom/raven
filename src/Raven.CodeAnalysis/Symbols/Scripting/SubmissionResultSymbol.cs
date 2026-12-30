@@ -3,24 +3,12 @@ namespace Raven.CodeAnalysis.Symbols;
 /// <summary>
 /// Represents the compiler-owned destination for a submission's trailing value.
 /// </summary>
-internal sealed class SubmissionResultSymbol : Symbol, ILocalSymbol
+internal sealed class SubmissionResultSymbol(TypeSymbol type, MethodSymbol containingMethod)
+    : SymbolBase(SymbolKind.Local, "<submission-result>", containingMethod,
+        containingMethod.ContainingType, containingMethod.ContainingNamespace,
+        [], [], Accessibility.NotApplicable, addAsMember: false), LocalSymbol
 {
-    internal SubmissionResultSymbol(ITypeSymbol type, IMethodSymbol containingMethod)
-        : base(
-            SymbolKind.Local,
-            "<submission-result>",
-            containingMethod,
-            containingMethod.ContainingType,
-            containingMethod.ContainingNamespace,
-            [],
-            [],
-            Accessibility.NotApplicable,
-            addAsMember: false)
-    {
-        Type = type;
-    }
-
-    public ITypeSymbol Type { get; }
+    public TypeSymbol Type { get; } = type;
 
     public ScopedKind ScopedKind => ScopedKind.None;
 

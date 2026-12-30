@@ -6,6 +6,20 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class ImplicitConstantNarrowingTests : DiagnosticTestBase
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("256")]
+    [InlineData("-1")]
+    [InlineData("value")]
+    public void ArrayAssignmentRejectsOutOfRangeAndNonconstantIntegers(string expression)
+    {
+        CreateVerifier(
+            $"func Write(items: byte[], value: int) {{ items[0] = {expression} }}",
+            [
+                new DiagnosticResult(CompilerDiagnostics.CannotAssignFromTypeToType.Id).WithAnySpan().WithArguments("int", "byte"),
+                new DiagnosticResult(CompilerDiagnostics.ExplicitConversionExists.Id).WithAnySpan().WithArguments("int", "byte")
+            ]).Verify();
+    }
+
     // ── In-range assignments (should compile without errors) ─────────────
 
     [Fact]

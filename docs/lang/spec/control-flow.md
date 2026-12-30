@@ -26,8 +26,10 @@ single-statement bodies. For symmetry, statement-form `if` accepts `then` as
 well; when present, an unbraced body may begin on the same line.
 
 Expression contexts include assignment right-hand sides, call arguments,
-`match` scrutinees and arms, `if` expression branches, and the final position of
-a block expression. Statements appear in bodies and other positions that do not
+`match` scrutinees and value-producing arms, `if` expression branches, and the final position of
+a block expression. A trailing conditional in a statement block, including a
+statement-form match arm, runs for its effects: its branches need not produce
+a common value, and an `else if let` chain need not end with `else`. Statements appear in bodies and other positions that do not
 pass a value outward.
 
 `return`, `yield`, `break`, `continue`, statement-form
@@ -105,6 +107,15 @@ binary operator, or before member access with `.` or `->`. Two or more
 consecutive newlines always end the current expression statement. Indentation
 on the continued line is whitespace and does not change its meaning.
 
+A range ending in `..` is complete. A newline or semicolon immediately
+after `..` leaves the upper bound open. Start an explicit upper bound on
+the same line. The inclusive form `..=` always requires an upper bound.
+
+```raven
+let tail = 2..
+return values[tail]
+```
+
 ## Control-flow topics
 
 * [Assignment and expression statements](assignment-and-expression-statements.md)
@@ -116,5 +127,7 @@ on the continued line is whitespace and does not change its meaning.
 
 Compiler hosts can select a nominal synchronous iterable/cursor protocol through
 `CompilationOptions.RuntimeIterationContract`; see [runtime iteration contracts](../../compiler/runtime-iteration-contracts.md).
-The source syntax is unchanged. This option does not add automatic iterator disposal;
-the linked document records that existing behavior gap and the planned correction.
+The source syntax is unchanged. This option selects iteration members; cleanup is
+owned by the disposal contract and the target's lifetime implementation. Ordinary
+.NET loops dispose acquired disposable enumerators on completion and exits; native
+cleanup guarantees require separate target validation.

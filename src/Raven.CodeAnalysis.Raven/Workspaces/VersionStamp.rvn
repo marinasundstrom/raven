@@ -1,0 +1,77 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Threading.*
+
+public readonly record struct VersionStamp : IComparable<VersionStamp> {
+    private readonly field _utcLastModified: DateTime
+
+    private readonly field _localIncrement: int
+
+    private readonly field _globalIncrement: int
+
+    private static field s_globalVersion: int = 1000
+
+    private static field s_lastCreatedTicks: long
+
+    private init(utcLastModified: DateTime, localIncrement: int, globalIncrement: int) : self() {
+        if utcLastModified != default(DateTime) && utcLastModified.Kind != DateTimeKind.Utc {
+            throw ArgumentException("Timestamp must be expressed in UTC", nameof(utcLastModified))
+        }
+
+        _utcLastModified = utcLastModified
+        _localIncrement = localIncrement
+        _globalIncrement = globalIncrement
+    }
+
+    static func Create() -> VersionStamp {
+        let now = DateTime.UtcNow.Ticks
+        loop {
+            let previous = Volatile.Read(ref s_lastCreatedTicks)
+            let next = Math.Max(now, previous + 1L)
+            if Interlocked.CompareExchange(ref s_lastCreatedTicks, next, previous) == previous {
+                return VersionStamp(DateTime(next, DateTimeKind.Utc), 0, Interlocked.Increment(ref s_globalVersion))
+            }
+        }
+    }
+
+    func GetNewerVersion() -> VersionStamp {
+        let now = DateTime.UtcNow
+        if now > _utcLastModified {
+            return VersionStamp(now, 0, _globalIncrement)
+        }
+        if _localIncrement < 1023 {
+            return VersionStamp(_utcLastModified, _localIncrement + 1, _globalIncrement)
+        }
+
+        // Advance the logical clock even if the system clock has moved backwards.
+        return VersionStamp(_utcLastModified.AddTicks(1L), 0, _globalIncrement)
+    }
+
+    func CompareTo(other: VersionStamp) -> int {
+        let time = _utcLastModified.CompareTo(other._utcLastModified)
+        if time != 0 {
+            return time
+        }
+        let local = _localIncrement.CompareTo(other._localIncrement)
+        if local != 0 {
+            return local
+        }
+        return _globalIncrement.CompareTo(other._globalIncrement)
+    }
+
+    static func >(left: VersionStamp, right: VersionStamp) -> bool => left.CompareTo(right) > 0
+
+    static func <(left: VersionStamp, right: VersionStamp) -> bool => left.CompareTo(right) < 0
+
+    private val DisplayValue: UInt128 =>
+        UInt128((ulong)_utcLastModified.Ticks, ((ulong)_localIncrement << 32) | (ulong)unchecked((uint)_globalIncrement))
+
+    override func ToString() -> string => DisplayValue.ToString()
+
+    func ToDebugString() -> string {
+        let value = DisplayValue.ToString("X16")
+        let time = _utcLastModified.ToString("O")
+        return "0x${value} (utc=${time}, local=${_localIncrement}, global=${_globalIncrement})"
+    }
+}

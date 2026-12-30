@@ -1,0 +1,186 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal static class MacroInvocationCompletion {
+    // Macro names own the completion list. Parameter names augment ordinary symbols.
+    static func AddCompletions(compilation: Compilation, tree: SyntaxTree, token: SyntaxToken, position: int,
+        items: List<CompletionItem>) -> bool {
+        let initialCount = items.Count
+        var current = token.Parent
+        while let node: SyntaxNode = current {
+            if node is AttributeListSyntax list && list.Attributes.Count > 0 {
+                let attribute = list.Attributes[0]
+                if attribute.IsMacroAttribute() && position >= list.HashToken.Span.End &&
+                    position <= (attribute.ArgumentList?.Span.Start ?? int.MaxValue) {
+                    AddNames(compilation, tree, token, position, MacroKind.AttachedDeclaration, attribute.Name.Span, items)
+                    break
+                }
+            }
+
+            if FreestandingMacroInvocation.TryCreate(node, out let invocation) &&
+                position >= invocation.Name.Span.Start && position <= invocation.ExclamationToken.SpanStart {
+                let targets = node match {
+                    FreestandingMacroMemberDeclarationSyntax => MacroInvocationTargets.TypeMember
+                    FreestandingMacroDeclarationSyntax => MacroInvocationTargets.NamespaceMember
+                    _ => MacroInvocationTargets.None
+                }
+                AddNames(compilation, tree, token, position, MacroKind.Freestanding, invocation.Name.Span, items, targets)
+                break
+            }
+            current = node.Parent
+        }
+
+        if items.Count == initialCount && token.Parent is IncompleteMemberDeclarationSyntax incomplete && HasSkippedHash(incomplete) {
+            AddNames(compilation, tree, token, position, MacroKind.AttachedDeclaration, TextSpan(position, 0), items, wrap: true)
+        }
+
+        if items.Count > initialCount {
+            return true
+        }
+
+        AddParameters(compilation, token, position, items)
+        return false
+    }
+
+    private static func HasSkippedHash(incomplete: IncompleteMemberDeclarationSyntax) -> bool {
+        for trivia in incomplete.SkippedTokens.LeadingTrivia {
+            if trivia.Kind != SyntaxKind.SkippedTokensTrivia {
+                continue
+            }
+            let skipped: SkippedTokensTrivia = trivia.GetStructure() else {
+                continue
+            }
+            for token in skipped.Tokens {
+                if token.Kind == SyntaxKind.HashToken {
+                    return true
+                }
+            }
+        }
+
+        return false
+    }
+
+    private static func ResolveDescriptor(compilation: Compilation, list: ArgumentListSyntax) -> MacroDefinitionDescriptor? {
+        if list.Parent is AttributeSyntax attribute && attribute.TryGetMacroName(out let name) &&
+            compilation.GetMacroRegistry().TryResolveAttachedMacro(compilation, attribute, name, out let attached, out _) {
+            return attached.Descriptor
+        }
+
+        if list.Parent is ParenthesizedMacroCarrierSyntax { Parent: SyntaxNode carrier } &&
+            FreestandingMacroInvocation.TryCreate(carrier, out let invocation) &&
+            invocation.TryGetMacroName(out let macroName) &&
+            compilation.GetMacroRegistry().TryResolveFreestandingMacro(compilation, carrier, macroName, out let macro, out _) {
+            return macro.Descriptor
+        }
+
+        return null
+    }
+
+    private static func AddParameters(compilation: Compilation, token: SyntaxToken, position: int, items: List<CompletionItem>) {
+        let list: ArgumentListSyntax = token.GetAncestor<ArgumentListSyntax>() else {
+            return
+        }
+        if position < list.OpenParenToken.Span.End || position > list.CloseParenToken.SpanStart {
+            return
+        }
+
+        var span = TextSpan(position, 0)
+        var prefix = string.Empty
+        var hasColon = false
+        if token.Kind != SyntaxKind.OpenParenToken && token.Kind != SyntaxKind.CommaToken {
+            let argument: ArgumentSyntax = token.GetAncestor<ArgumentSyntax>() else {
+                return
+            }
+            if argument.Parent != list || (argument.NameColon is null && argument.Expression is not IdentifierNameSyntax) {
+                return
+            }
+
+            let identifier = argument.NameColon?.Name.Identifier ?? token
+            span = identifier.Span
+            if identifier.Kind != SyntaxKind.IdentifierToken || position < span.Start || position > span.End {
+                return
+            }
+
+            prefix = CompletionText.GetPrefix(identifier, position)
+            hasColon = argument.NameColon is { ColonToken: { IsMissing: false } }
+        }
+
+        let descriptor: MacroDefinitionDescriptor = ResolveDescriptor(compilation, list) else {
+            return
+        }
+
+        var used: HashSet<string>? = null
+        for argument in list.Arguments {
+            if argument.NameColon is NameColonSyntax named && named.Name.Identifier.Span != span {
+                let names = used ?? HashSet<string>(StringComparer.Ordinal)
+                names.Add(named.Name.Identifier.ValueText)
+                used = names
+            }
+        }
+
+        for parameter in descriptor.Parameters {
+            if used?.Contains(parameter.Name) == true || !parameter.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) {
+                continue
+            }
+
+            let insertion = if hasColon then parameter.Name else parameter.Name + ": "
+            items.Add(CompletionItem(parameter.Name, insertion, span, Description: "macro argument: ${parameter.TypeDisplayName}"))
+        }
+    }
+
+    private static func AddNames(compilation: Compilation, tree: SyntaxTree, token: SyntaxToken, position: int,
+        kind: MacroKind, nameSpan: TextSpan, items: List<CompletionItem>,
+        required: MacroInvocationTargets = MacroInvocationTargets.None, wrap: bool = false) {
+        let span = if nameSpan.Length == 0 then TextSpan(position, 0) else nameSpan
+        let length = Math.Clamp(position - span.Start, 0, span.Length)
+        let prefix = if length == 0 then string.Empty else tree.GetText().ToString(TextSpan(span.Start, length))
+        let context = token.Parent ?? tree.GetRoot()
+        let registry = compilation.GetMacroRegistry()
+        let seen = HashSet<string>(StringComparer.Ordinal)
+        for entry in registry.GetVisibleMacros(compilation, context, kind) {
+            let (name, descriptor) = entry
+            if (required != MacroInvocationTargets.None && !descriptor.InvocationTargets.HasFlag(required)) ||
+                !name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || !seen.Add(name) ||
+                !registry.TryResolveMacroSymbol(compilation, context, name, out let symbol, out _) {
+                continue
+            }
+
+            let insertion = if wrap {
+                if descriptor.AcceptsArguments then "[${name}()]" else "[${name}]"
+            } else {
+                name
+            }
+            let offset: int? = if wrap && descriptor.AcceptsArguments then name.Length + 2 else null
+            items.Add(CompletionItem(name, insertion, span, offset, Describe(descriptor), symbol))
+        }
+    }
+
+    private static func Describe(descriptor: MacroDefinitionDescriptor) -> string {
+        let kind = descriptor.ApplicationKind match {
+            MacroApplicationKind.Attached => "attached declaration macro"
+            MacroApplicationKind.Freestanding => "freestanding procedural macro"
+            _ => "macro"
+        }
+        let arguments = descriptor match {
+            { HasTokenBody: true, AcceptsArguments: true } => "accepts arguments and a token-tree body"
+            { HasTokenBody: true } => "accepts a token-tree body"
+            { AcceptsArguments: true } => "accepts arguments"
+            _ => "no arguments"
+        }
+        let targets = descriptor.AttachmentTargets
+        if targets == MacroTarget.None {
+            return "${kind} • ${arguments}"
+        }
+
+        let names = Enum.GetValues<MacroTarget>()
+            .Where(func(target) => target != MacroTarget.None && targets.HasFlag(target))
+            .Select(static func(target) => target.ToString())
+        return "${kind} • targets: ${string.Join(", ", names)} • ${arguments}"
+    }
+}

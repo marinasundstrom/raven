@@ -1,0 +1,10 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+
+// Emission reports missing synthesized members as diagnostics and propagates unrelated failures.
+internal class MissingSynthesizedRuntimeMemberException(member: string, argumentCount: int)
+    : InvalidOperationException("Missing runtime member for synthesized body: " + member) {
+    internal val Diagnostic: Diagnostic { get; } = Raven.CodeAnalysis.Diagnostic.Create(
+        CompilerDiagnostics.NoOverloadForMethod, Location.None, "method", member, argumentCount)
+}

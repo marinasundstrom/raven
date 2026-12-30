@@ -1,0 +1,24 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class AccessorMetadataEmission {
+    internal static func Define(host: TypeGenerator, candidate: MethodSymbol?) -> MethodBuilder? {
+        let accessor: MethodSymbol = candidate else {
+            return null
+        }
+
+        if let existing: MethodGenerator = host.GetMethodGenerator(accessor) {
+            return (MethodBuilder)existing.MethodBase
+        }
+
+        let generator = MethodGenerator(host, accessor, host.CodeGen.ILBuilderFactory)
+        host.Add(accessor, generator)
+        generator.DefineMethodBuilder()
+        let method = (MethodBuilder)generator.MethodBase
+        host.CodeGen.AddMemberBuilder((SourceSymbol)accessor, method)
+        return method
+    }
+}

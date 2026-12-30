@@ -7,7 +7,7 @@ namespace Raven.CodeAnalysis.Syntax;
 [DebuggerDisplay("{GetDebuggerDisplay(), nq}")]
 public struct SyntaxToken : IEquatable<SyntaxToken>
 {
-    internal readonly InternalSyntax.SyntaxToken Green;
+    internal readonly InternalSyntax.SyntaxToken? Green;
     private readonly SyntaxNode? _parent;
 
     public string Text => Green?.Text ?? string.Empty;
@@ -26,7 +26,7 @@ public struct SyntaxToken : IEquatable<SyntaxToken>
 
     public SyntaxTriviaList TrailingTrivia => Green is null
         ? SyntaxTriviaList.Empty
-        : new(this, Green.TrailingTrivia, Position + Width);
+        : new(this, Green.TrailingTrivia, Position + Green.LeadingTrivia.Width + Width);
 
     internal SyntaxToken(InternalSyntax.SyntaxToken greenToken, SyntaxNode? parent, int position = 0)
     {

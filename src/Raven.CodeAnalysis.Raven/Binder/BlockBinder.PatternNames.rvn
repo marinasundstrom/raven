@@ -1,0 +1,33 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : PatternNameServices {
+    val PatternNameServices.Declarations: DeclarationPatternServices => self
+
+    val PatternNameServices.AmbientKeyword: SyntaxKind => _ambientPatternDeclarationBindingKeyword
+
+    func PatternNameServices.BindName(syntax: ExpressionSyntax, input: TypeSymbol) -> BoundExpression =>
+        if let binding: MemberBindingExpressionSyntax = syntax {
+            BindMemberBindingExpression(binding, input)
+        } else {
+            BindExpression(syntax)
+        }
+
+    func PatternNameServices.TryBindMember(syntax: TypeSyntax) -> BoundExpression? =>
+        if TryBindTypeSyntaxAsMemberAccessExpression(syntax, out let expression) then expression else null
+
+    func PatternNameServices.BindArguments(syntax: GenericNameSyntax) -> PatternTypeArguments? {
+        let arguments = TypeExpressionBinding.Arguments(self, syntax)
+        return if arguments.IsDefault then null else PatternTypeArguments(arguments, TypeNameSyntaxFacts.Arity(syntax))
+    }
+
+    func PatternNameServices.ValidateArguments(definition: NamedTypeSymbol, syntax: GenericNameSyntax,
+        arguments: ImmutableArray<TypeSymbol>) -> bool =>
+        ValidateTypeArgumentConstraints(definition, arguments,
+            func(i) => GetTypeArgumentLocation(syntax.TypeArgumentList.Arguments, syntax.GetLocation(), i))
+
+    func PatternNameServices.Construct(definition: NamedTypeSymbol, arguments: ImmutableArray<TypeSymbol>,
+        arity: int) -> TypeSymbol? => TryConstructGeneric(definition, arguments, arity)
+}

@@ -1,0 +1,62 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+
+internal class BoundPositionalPattern : BoundPattern {
+    internal enum SequenceElementKind {
+        Single = 0,
+        FixedSegment = 1,
+        RestSegment = 2,
+    }
+
+    init(tupleType: TypeSymbol, elements: ImmutableArray<BoundPattern>, designator: BoundDesignator? = null,
+        reason: BoundExpressionReason = BoundExpressionReason.None, restIndex: int = -1,
+        elementWidths: ImmutableArray<int> = default, elementKinds: ImmutableArray<SequenceElementKind> = default,
+        isSequence: bool = false) : base(tupleType, reason) {
+        Elements = elements
+        Designator = designator
+        RestIndex = restIndex
+        ElementWidths = if elementWidths.IsDefaultOrEmpty {
+            ImmutableArray.CreateRange(Enumerable.Repeat(1, elements.Length))
+        } else {
+            elementWidths
+        }
+        ElementKinds = if elementKinds.IsDefaultOrEmpty {
+            ImmutableArray.CreateRange(Enumerable.Repeat(SequenceElementKind.Single, elements.Length))
+        } else {
+            elementKinds
+        }
+        IsSequence = isSequence
+    }
+
+    val Elements: ImmutableArray<BoundPattern> { get; }
+
+    val Designator: BoundDesignator? { get; }
+
+    val RestIndex: int { get; }
+
+    val ElementWidths: ImmutableArray<int> { get; }
+
+    val ElementKinds: ImmutableArray<SequenceElementKind> { get; }
+
+    val IsSequence: bool { get; }
+
+    override func GetDesignators() -> IEnumerable<BoundDesignator> {
+        if let designator: BoundDesignator = Designator {
+            if designator is not BoundDiscardDesignator {
+                yield designator
+            }
+        }
+        for element in Elements {
+            for designator in element.GetDesignators() {
+                yield designator
+            }
+        }
+    }
+
+    override func Accept(visitor: BoundTreeVisitor) => visitor.DefaultVisit(self)
+
+    override func Accept<TResult>(visitor: BoundTreeVisitor<TResult>) -> TResult => visitor.DefaultVisit(self)
+}

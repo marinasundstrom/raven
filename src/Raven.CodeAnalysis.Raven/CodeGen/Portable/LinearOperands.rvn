@@ -1,0 +1,70 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class LinearOperands {
+    internal static func Indexed(values: IEnumerable<BoundExpression>) -> IReadOnlyList<BoundExpression> =>
+        values as IReadOnlyList<BoundExpression> ?? values.ToArray()
+
+    // Late rewrites can introduce method exits inside arguments. Evaluate those
+    // arguments with an empty stack, preserving receiver and argument order.
+    internal static func NeedsSpill(method: MethodSymbol, receiver: BoundExpression?,
+        arguments: IReadOnlyList<BoundExpression>) -> bool {
+        // A static call already evaluates its first argument on an empty stack.
+        let start = if method.IsStatic { 1 } else { 0 }
+        if arguments.Count <= start || start == 0 && receiver?.Type?.IsReferenceType != true {
+            return false
+        }
+        var finder: ValueBlockFinder? = null
+        for i in start..arguments.Count {
+            let argument = arguments[i]
+            if argument is BoundLiteralExpression or BoundLocalAccess or BoundParameterAccess or BoundDefaultValueExpression {
+                continue
+            }
+            let walker = finder ?? ValueBlockFinder()
+            finder = walker
+            walker.VisitExpression(argument)
+            if !walker.Found {
+                continue
+            }
+            for parameter in method.Parameters {
+                if parameter.RefKind != RefKind.None {
+                    return false
+                }
+            }
+            return true
+        }
+        return false
+    }
+
+    private class ValueBlockFinder : BoundTreeWalker {
+        internal val Found: bool { get; private set; } = false
+
+        override func VisitBlockExpression(node: BoundBlockExpression) {
+            Found = true
+        }
+
+        override func VisitFunctionExpression(node: BoundFunctionExpression) {
+        }
+    }
+
+    internal static func TrySpillStorage(types: LinearBodyTypes, type: TypeSymbol, out storage: EmissionType) -> bool =>
+        types.TryType(type, false, out storage) && !storage.IsByReference &&
+            types.Capabilities?.Allows(storage) != false
+
+    internal static func Store(builder: LinearBodyBuilder, locals: LinearBodyLocals, storage: EmissionType, syntax: SyntaxNode) -> int {
+        let slot = locals.Reserve(storage)
+        builder.Emit(LinearInstructionKind.StoreLocal, syntax, slot)
+        return slot
+    }
+
+    internal static func ReloadArrayStore(builder: LinearBodyBuilder, syntax: SyntaxNode, array: int, index: int, value: int) -> unit {
+        builder.Emit(LinearInstructionKind.LoadLocal, syntax, array)
+        builder.Emit(LinearInstructionKind.LoadLocal, syntax, index)
+        builder.Emit(LinearInstructionKind.LoadLocal, syntax, value)
+    }
+}

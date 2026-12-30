@@ -1,68 +1,62 @@
-using System.Linq;
-
 using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis.Targets;
 
 internal sealed partial class NeoClrCliRuntimeContract
 {
-    internal override INamedTypeSymbol? InterpolationWriter(Compilation compilation)
-    {
-        var type = compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.InterpolationWriter");
-        return type is not null && type.ContainingAssembly.Name == Options.MetadataImportOptions?.ObjectAssemblyName
-            ? type : null;
-    }
+    internal override NamedTypeSymbol? CommonResultError(RuntimeContractServices compilation, NamedTypeSymbol carrier,
+        TypeSymbol left, TypeSymbol right) =>
+        Options.MetadataImportOptions?.UseNativeMetadata == true
+            ? NeoClrResultErrors.Find(compilation, carrier, left, right)
+            : null;
 
-    internal override bool IsInterpolationCapture(ITypeSymbol? target) =>
-        target is INamedTypeSymbol { Name: "FormattableText" or "TaggedTemplate" } type &&
-        type.ContainingAssembly?.Name == Options.MetadataImportOptions?.ObjectAssemblyName &&
+    internal override (string Exposed, string Implementation) DefaultItemCollectionTypes
+        => ("System.Collections.List`1", "System.Collections.ArrayList`1");
+
+    internal override (string Exposed, string Implementation) DefaultKeyedCollectionTypes
+        => ("System.Collections.Map`2", "System.Collections.HashMap`2");
+
+    internal override bool IsInterpolationCapture(TypeSymbol? target) =>
+        target is NamedTypeSymbol { Name: "FormattableText" or "TaggedTemplate" } type &&
+        Options.MetadataImportOptions?.ObjectAssemblyName is { } provider &&
+        type.ContainingAssembly?.Name == provider &&
         type.ToFullyQualifiedMetadataName() is "System.Text.FormattableText" or "System.Text.TaggedTemplate";
 
+    internal override NamedTypeSymbol? InterpolationWriter(RuntimeContractServices compilation)
+    {
+        if (Options.MetadataImportOptions?.ObjectAssemblyName is not { } provider)
+            return null;
+
+        var writer = compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.InterpolationWriter");
+        return writer?.ContainingAssembly?.Name == provider ? writer : null;
+    }
+
     internal override bool SupportsFunctionTypeMethods => true;
+    internal override string? ErasedValueCarrierMetadataName => "System.Runtime.Value";
+
     internal override bool SupportsFunctionReturnTypeProjection => true;
     internal override bool SupportsIntersectionTypes => true;
-    internal override INamedTypeSymbol? PatternCollection(INamedTypeSymbol input, bool keyed)
+    internal override NamedTypeSymbol? PatternCollection(NamedTypeSymbol input, bool keyed)
     {
         var name = keyed ? "System.Collections.Map`2" : "System.Collections.Sequence`1";
         return input.AllInterfaces.Prepend(input).FirstOrDefault(candidate =>
             candidate.ContainingAssembly?.Name == Options.RuntimeIterationContract?.AssemblyName &&
-            candidate.OriginalDefinition is INamedTypeSymbol definition && definition.ToFullyQualifiedMetadataName() == name);
+            candidate.OriginalDefinition is NamedTypeSymbol definition && definition.ToFullyQualifiedMetadataName() == name);
     }
 
-    internal override MapLiteralBinding? ResolveMapLiteral(INamedTypeSymbol target)
-    {
-        if (target.ContainingAssembly is not { } owner || owner.Name != Options.RuntimeIterationContract?.AssemblyName ||
-            target.TypeArguments.Length != 2 || target.TypeArguments[0].SpecialType != SpecialType.System_String ||
-            target.OriginalDefinition is not INamedTypeSymbol definition ||
-            definition.ToFullyQualifiedMetadataName() is not ("System.Collections.Map`2" or "System.Collections.MutableMap`2"))
-            return null;
+    internal override MapLiteralBinding? ResolveMapLiteral(NamedTypeSymbol target) =>
+        MapLiteralBinding.ResolveNeoClr(target, Options.RuntimeIterationContract?.AssemblyName);
 
-        var key = target.TypeArguments[0];
-        var value = target.TypeArguments[1];
-        var pair = owner.GetTypeByMetadataName("System.Collections.KeyValuePair`2")?.Construct(key, value) as INamedTypeSymbol;
-        var list = pair is null ? null : owner.GetTypeByMetadataName("System.Collections.ArrayList`1")?.Construct(pair) as INamedTypeSymbol;
-        var map = owner.GetTypeByMetadataName("System.Collections.HashMap`2")?.Construct(key, value) as INamedTypeSymbol;
-        var ordinal = owner.GetTypeByMetadataName("System.StringComparer")?.GetMembers("Ordinal").OfType<IPropertySymbol>()
-            .FirstOrDefault(p => p.IsStatic);
-        var pairCtor = pair?.InstanceConstructors.FirstOrDefault(c => c.Parameters.Length == 2);
-        var listCtor = list?.InstanceConstructors.FirstOrDefault(c => c.Parameters.Length == 0);
-        var add = list?.GetMembers("Add").OfType<IMethodSymbol>().FirstOrDefault(m => !m.IsStatic && m.Parameters.Length == 1);
-        var mapCtor = map?.InstanceConstructors.FirstOrDefault(c => c.Parameters.Length == 2 &&
-            c.Parameters[0].Type.OriginalDefinition is INamedTypeSymbol source && source.ToFullyQualifiedMetadataName() == "System.Collections.Iterable`1" &&
-            c.Parameters[1].Type.OriginalDefinition is INamedTypeSymbol comparer && comparer.ToFullyQualifiedMetadataName() == "System.Collections.EqualityComparer`1");
-        return pairCtor is null || listCtor is null || add is null || mapCtor is null || ordinal is null
-            ? null : new MapLiteralBinding(pairCtor, listCtor, add, mapCtor, ordinal);
-    }
     internal override bool SupportsCharKeyword => false;
     protected override string CharacterMetadataName => "System.Character";
 
-    internal override (ITypeSymbol Type, INamedTypeSymbol? Definition) NormalizeResolvedType(
-        Compilation compilation, ITypeSymbol type, INamedTypeSymbol? definition)
+    internal override (TypeSymbol Type, NamedTypeSymbol? Definition) NormalizeResolvedType(
+        RuntimeContractServices compilation, TypeSymbol type, NamedTypeSymbol? definition)
     {
         // Namespace spelling must select the explicitly owned Object, even when
         // namespace lookup encounters the bootstrap declaration first.
         if (Options.MetadataImportOptions is { ObjectAssemblyName: not null } rootImports &&
-            type is INamedTypeSymbol { Arity: 0, ContainingType: null } objectType &&
+            type is NamedTypeSymbol { Arity: 0, ContainingType: null } objectType &&
             objectType.ContainingAssembly?.Name == rootImports.CoreAssemblyName &&
             objectType.ToFullyQualifiedMetadataName() == "System.Object")
         {
@@ -74,7 +68,7 @@ internal sealed partial class NeoClrCliRuntimeContract
         // Source handles implement runtime intrinsics while their signatures
         // retain the canonical bootstrap identity.
         if (Options.MetadataImportOptions?.SourcePrimitiveTypes.Contains(SpecialType.System_RuntimeTypeHandle) == true &&
-            type is INamedTypeSymbol { Arity: 0, ContainingType: null } sourceHandle &&
+            type is NamedTypeSymbol { Arity: 0, ContainingType: null } sourceHandle &&
             SymbolEqualityComparer.Default.Equals(sourceHandle.ContainingAssembly, compilation.Assembly) &&
             sourceHandle.ToFullyQualifiedMetadataName() == "System.RuntimeTypeHandle")
         {
@@ -86,7 +80,7 @@ internal sealed partial class NeoClrCliRuntimeContract
         // A source Character provider uses canonical grapheme storage in signatures,
         // just as scalar providers use their bootstrap primitive identities.
         if (Options.MetadataImportOptions?.SourcePrimitiveTypes.Contains(SpecialType.System_Char) == true &&
-            type is INamedTypeSymbol { Arity: 0, ContainingType: null } sourceCharacter &&
+            type is NamedTypeSymbol { Arity: 0, ContainingType: null } sourceCharacter &&
             SymbolEqualityComparer.Default.Equals(sourceCharacter.ContainingAssembly, compilation.Assembly) &&
             sourceCharacter.ToFullyQualifiedMetadataName() == "System.Character")
         {
@@ -102,7 +96,7 @@ internal sealed partial class NeoClrCliRuntimeContract
             compilation.ResolveRuntimeUnitType() is { } selectedUnit &&
             (SymbolEqualityComparer.Default.Equals(type, selectedUnit) ||
              unitContract.TypeName == "System.Void" &&
-             type is INamedTypeSymbol { Arity: 0, ContainingType: null, IsValueType: true } bootstrapUnit &&
+             type is NamedTypeSymbol { Arity: 0, ContainingType: null, IsValueType: true } bootstrapUnit &&
              bootstrapUnit.ToFullyQualifiedMetadataName() == unitContract.TypeName &&
              bootstrapUnit.ContainingAssembly?.Name == Options.MetadataImportOptions?.CoreAssemblyName))
             type = compilation.GetSpecialType(SpecialType.System_Unit);
@@ -110,7 +104,7 @@ internal sealed partial class NeoClrCliRuntimeContract
         return base.NormalizeResolvedType(compilation, type, definition);
     }
 
-    internal override ITypeSymbol GetPointerElementType(Compilation compilation, ITypeSymbol type)
+    internal override TypeSymbol GetPointerElementType(RuntimeContractServices compilation, TypeSymbol type)
     {
         // Existing CLI bridge rule: a pointer to the selected Void unit is PTR
         // VOID, not a pointer to its nominal storage carrier.
@@ -121,7 +115,7 @@ internal sealed partial class NeoClrCliRuntimeContract
         return type;
     }
 
-    internal override INamedTypeSymbol? GetSourceMemberLookupType(Compilation compilation, INamedTypeSymbol type)
+    internal override NamedTypeSymbol? GetSourceMemberLookupType(RuntimeContractServices compilation, NamedTypeSymbol type)
     {
         if (Options.MetadataImportOptions?.SourcePrimitiveTypes.Contains(type.SpecialType) != true)
             return type;

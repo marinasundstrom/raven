@@ -1,0 +1,16 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Metadata.*
+
+internal partial open class PEMethodSymbol {
+    func IParameterConversionClassifier.TryClassifyParameterConversion(argumentType: TypeSymbol, parameterIndex: int, out conversion: ParameterConversionKind) -> bool {
+        conversion = ParameterConversionKind.None
+        if argumentType.TypeKind == TypeKind.Error ||
+            !PEParameterConversions.TryGetSpecialTypeMetadataName(argumentType.GetNonNullableType(), out let argumentMetadataName) ||
+            !TryGetParameterRuntimeTypeMetadataName(parameterIndex, out let parameterMetadataName) {
+            return false
+        }
+        return PEParameterConversions.TryClassify(argumentMetadataName, parameterMetadataName, out conversion)
+    }
+}

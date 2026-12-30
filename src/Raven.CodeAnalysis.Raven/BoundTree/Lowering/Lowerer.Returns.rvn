@@ -1,0 +1,50 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+
+internal partial class Lowerer {
+    override func VisitReturnStatement(node: BoundReturnStatement) -> BoundNode? {
+        let visited: BoundReturnStatement = base.VisitReturnStatement(node) else {
+            return null
+        }
+        let containingMethod: MethodSymbol = _containingSymbol else {
+            return visited
+        }
+        let expression: BoundExpression = visited.Expression else {
+            return visited
+        }
+        let stateMachine: SynthesizedAsyncStateMachineTypeSymbol = GetMoveNextMachine(containingMethod) else {
+            return visited
+        }
+
+        let builderMembers = stateMachine.GetBuilderMembers(containingMethod)
+        let method = builderMembers.SetResult
+        let argument: BoundExpression? = if expression is BoundUnitExpression {
+            null
+        } else if method is { Parameters.Length: 1 } {
+            ApplyConversionIfNeeded(expression, method!.Parameters[0].Type, _context.Operators)
+        } else {
+            expression
+        }
+
+        let completion: BoundExpressionStatement = AsyncCompletionLowering.SetResult(
+            stateMachine, builderMembers.BuilderField, method, argument) else {
+            return visited
+        }
+        return BoundBlockStatement([
+            AsyncCompletionLowering.AssignState(stateMachine, stateMachine.StateField, -2, _context.UnitTypeSymbol),
+            completion,
+            BoundReturnStatement(null)
+        ])
+    }
+
+    private static func GetMoveNextMachine(method: MethodSymbol) -> SynthesizedAsyncStateMachineTypeSymbol? {
+        let comparer = SymbolEqualityComparer.Default
+        return method.ContainingType match {
+            SynthesizedAsyncStateMachineTypeSymbol direct when comparer.Equals(method, direct.MoveNextMethod) => direct
+            ConstructedNamedTypeSymbol { ConstructedFrom: SynthesizedAsyncStateMachineTypeSymbol machine }
+                when comparer.Equals(method, machine.GetConstructedMembers(method).MoveNext) => machine
+            _ => null
+        }
+    }
+}

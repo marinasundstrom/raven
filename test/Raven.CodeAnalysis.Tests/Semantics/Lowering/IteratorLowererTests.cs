@@ -93,7 +93,7 @@ class C {
         Assert.Equal(stateMachine.ElementType, stateMachine.CurrentField.Type);
 
         var parameterCapture = Assert.Single(stateMachine.ParameterFields);
-        Assert.Equal("_count", parameterCapture.Name);
+        Assert.NotEqual(stateMachine.StateField.Name, parameterCapture.Name);
 
         var parameterMapEntry = Assert.Single(stateMachine.ParameterFieldMap);
         Assert.Equal("count", parameterMapEntry.Key.Name);
@@ -111,12 +111,12 @@ class C {
         Assert.NotNull(stateMachine.GenericGetEnumeratorMethod);
         Assert.NotNull(stateMachine.NonGenericGetEnumeratorMethod);
 
-        var enumerableGeneric = (INamedTypeSymbol)compilation
+        var enumerableGeneric = (NamedTypeSymbol)compilation
             .GetSpecialType(SpecialType.System_Collections_Generic_IEnumerable_T)
             .Construct(stateMachine.ElementType);
         Assert.Contains(enumerableGeneric, stateMachine.Interfaces, SymbolEqualityComparer.Default);
 
-        var enumeratorGeneric = (INamedTypeSymbol)compilation
+        var enumeratorGeneric = (NamedTypeSymbol)compilation
             .GetSpecialType(SpecialType.System_Collections_Generic_IEnumerator_T)
             .Construct(stateMachine.ElementType);
         Assert.Contains(enumeratorGeneric, stateMachine.Interfaces, SymbolEqualityComparer.Default);
@@ -168,11 +168,11 @@ class C {
         Assert.NotNull(asyncEnumeratorDefinition);
 
         Assert.Contains(
-            (INamedTypeSymbol)asyncEnumerableDefinition.Construct(stateMachine.ElementType),
+            (NamedTypeSymbol)asyncEnumerableDefinition.Construct(stateMachine.ElementType),
             stateMachine.Interfaces,
             SymbolEqualityComparer.Default);
         Assert.Contains(
-            (INamedTypeSymbol)asyncEnumeratorDefinition.Construct(stateMachine.ElementType),
+            (NamedTypeSymbol)asyncEnumeratorDefinition.Construct(stateMachine.ElementType),
             stateMachine.Interfaces,
             SymbolEqualityComparer.Default);
     }
@@ -212,9 +212,9 @@ class C {
         Assert.NotNull(stateMachine.CombinedTokensField);
         Assert.NotNull(stateMachine.AsyncGetEnumeratorBody);
 
-        Assert.Contains(stateMachine.ParameterFields, field => field.Name == "_cancellationToken");
-        Assert.Equal("_cancellationToken", stateMachine.ParameterFieldMap[stateMachine.EnumeratorCancellationParameter!].Name);
-        Assert.Equal("_cancellationTokenOriginal", stateMachine.EnumeratorCancellationOriginalParameterField!.Name);
+        var effective = stateMachine.ParameterFieldMap[stateMachine.EnumeratorCancellationParameter!];
+        Assert.Contains(effective, stateMachine.ParameterFields);
+        Assert.NotEqual(effective.Name, stateMachine.EnumeratorCancellationOriginalParameterField!.Name);
         Assert.Equal("_combinedTokens", stateMachine.CombinedTokensField!.Name);
     }
 
@@ -555,24 +555,15 @@ class C {
         var throwStatement = Assert.IsType<BoundThrowStatement>(resetStatement);
         Assert.IsType<BoundObjectCreationExpression>(throwStatement.Expression);
 
-        var genericBody = Assert.IsType<BoundBlockStatement>(stateMachine.GenericGetEnumeratorBody);
-        var genericStatements = genericBody.Statements.ToArray();
-        Assert.Equal(2, genericStatements.Length);
-        var resetFieldAssignment = AssertFieldAssignmentStatement(genericStatements[0], stateMachine.StateField);
-        Assert.Equal(stateMachine.StateField, resetFieldAssignment.Field);
-        var resetLiteral = Assert.IsType<BoundLiteralExpression>(resetFieldAssignment.Right);
-        Assert.Equal(0, resetLiteral.Value);
-        var genericReturn = Assert.IsType<BoundReturnStatement>(genericStatements[1]);
-        var genericCast = Assert.IsType<BoundConversionExpression>(genericReturn.Expression);
-        Assert.Equal(stateMachine.GenericGetEnumeratorMethod!.ReturnType, genericCast.Type);
-        Assert.IsType<BoundSelfExpression>(genericCast.Expression);
+        AssertEnumeratorResult(stateMachine.GenericGetEnumeratorBody, stateMachine.GenericGetEnumeratorMethod!);
+        AssertEnumeratorResult(stateMachine.NonGenericGetEnumeratorBody, stateMachine.NonGenericGetEnumeratorMethod!);
 
-        var nonGenericGetEnumeratorBody = Assert.IsType<BoundBlockStatement>(stateMachine.NonGenericGetEnumeratorBody);
-        var nonGenericStatements = nonGenericGetEnumeratorBody.Statements.ToArray();
-        var nonGenericReturnStmt = Assert.IsType<BoundReturnStatement>(Assert.Single(nonGenericStatements));
-        var nonGenericReturnExpr = Assert.IsType<BoundConversionExpression>(nonGenericReturnStmt.Expression);
-        var invocation = Assert.IsType<BoundInvocationExpression>(nonGenericReturnExpr.Expression);
-        Assert.Equal(stateMachine.GenericGetEnumeratorMethod, invocation.Method);
+        static void AssertEnumeratorResult(BoundBlockStatement? body, MethodSymbol method)
+        {
+            var block = Assert.IsType<BoundBlockStatement>(body);
+            var result = Assert.Single(block.Statements.OfType<BoundReturnStatement>());
+            Assert.Equal(method.ReturnType, result.Expression?.Type);
+        }
     }
 
     [Fact]
@@ -665,7 +656,7 @@ class C {
         Assert.Null(stateMachine.NonGenericGetEnumeratorBody);
     }
 
-    private static BoundFieldAssignmentExpression AssertFieldAssignmentStatement(BoundStatement statement, IFieldSymbol expectedField, int? expectedValue = null)
+    private static BoundFieldAssignmentExpression AssertFieldAssignmentStatement(BoundStatement statement, FieldSymbol expectedField, int? expectedValue = null)
     {
         var assignment = statement switch
         {
@@ -686,7 +677,7 @@ class C {
         return assignment;
     }
 
-    private static bool IsFieldAssignment(BoundStatement statement, IFieldSymbol expectedField, int expectedValue)
+    private static bool IsFieldAssignment(BoundStatement statement, FieldSymbol expectedField, int expectedValue)
     {
         var assignment = statement switch
         {

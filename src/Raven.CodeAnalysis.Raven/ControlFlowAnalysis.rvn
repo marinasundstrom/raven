@@ -1,0 +1,20 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Syntax.*
+
+public class ControlFlowAnalysis {
+    val EndPointIsReachable: bool { get; init; }
+
+    val EntryPoints: ImmutableArray<SyntaxNode> { get; init; }
+
+    val ExitPoints: ImmutableArray<SyntaxNode> { get; init; }
+
+    val ReturnStatements: ImmutableArray<SyntaxNode> { get; init; }
+
+    val StartPointIsReachable: bool { get; init; }
+
+    val Succeeded: bool { get; init; }
+
+    val UnreachableStatements: ImmutableArray<StatementSyntax> { get; init; }
+}

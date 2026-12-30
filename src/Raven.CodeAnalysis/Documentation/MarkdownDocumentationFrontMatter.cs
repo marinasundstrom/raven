@@ -30,11 +30,11 @@ internal static class MarkdownDocumentationFrontMatter
         if (!normalized.StartsWith("---\n", StringComparison.Ordinal))
             return new ParsedMarkdownDocument(content, ImmutableDictionary<string, string>.Empty);
 
-        var endMarker = normalized.IndexOf("\n---\n", 4, StringComparison.Ordinal);
+        var endMarker = normalized.IndexOf("\n---\n", 3, StringComparison.Ordinal);
         if (endMarker < 0)
             return new ParsedMarkdownDocument(content, ImmutableDictionary<string, string>.Empty);
 
-        var frontMatterBlock = normalized.Substring(4, endMarker - 4);
+        var frontMatterBlock = endMarker == 3 ? string.Empty : normalized.Substring(4, endMarker - 4);
         var body = normalized[(endMarker + 5)..];
         var builder = ImmutableDictionary.CreateBuilder<string, string>(StringComparer.OrdinalIgnoreCase);
 

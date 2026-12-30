@@ -1,0 +1,63 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public class UnusedPropertyCodeFixProvider : CodeFixProvider {
+    private static readonly field FixableIds: ImmutableArray<string> =
+        ImmutableArray.Create<string>(UnusedPropertyAnalyzer.DiagnosticId)
+
+    override val FixableDiagnosticIds: IEnumerable<string> => FixableIds
+
+    override func GetFixAllProvider() -> FixAllProvider => WellKnownFixAllProviders.BatchFixer
+
+    override func RegisterCodeFixes(context: CodeFixContext) {
+        let diagnostic = context.Diagnostic
+        if !string.Equals(diagnostic.Id, UnusedPropertyAnalyzer.DiagnosticId, StringComparison.OrdinalIgnoreCase) ||
+            !diagnostic.Location.IsInSource {
+            return
+        }
+
+        let root: SyntaxNode = context.Document.SyntaxTree?.GetRoot(context.CancellationToken) else {
+            return
+        }
+        let node: SyntaxNode = root.FindNode(diagnostic.Location.SourceSpan, getInnermostNodeForTie: true) else {
+            return
+        }
+        let declaration: PropertyDeclarationSyntax = node.FirstAncestorOrSelf<PropertyDeclarationSyntax>() else {
+            return
+        }
+        if declaration.Identifier.Span != diagnostic.Location.SourceSpan {
+            return
+        }
+        let span = GetRemovalSpan(declaration, context.Document.Text)
+        context.RegisterCodeFix(CodeAction.CreateTextChange(
+            "Remove unused property", context.Document.Id, TextChange(span, string.Empty), nameof(UnusedPropertyCodeFixProvider)))
+    }
+
+    private static func GetRemovalSpan(declaration: PropertyDeclarationSyntax, text: SourceText) -> TextSpan {
+        let span = declaration.Span
+        if declaration.Parent is TypeDeclarationSyntax owner && owner.Members.Count == 1 {
+            let bodyStart = owner.OpenBraceToken.Span.End
+            let bodyEnd = owner.CloseBraceToken.SpanStart
+            if IsWhitespace(text, bodyStart, span.Start) && IsWhitespace(text, span.End, bodyEnd) {
+                return TextSpan.FromBounds(bodyStart, bodyEnd)
+            }
+        }
+
+        return LineRemoval.GetSpan(text, span)
+    }
+
+    private static func IsWhitespace(text: SourceText, start: int, end: int) -> bool {
+        for i in start..end {
+            if !char.IsWhiteSpace(text[i]) {
+                return false
+            }
+        }
+        return true
+    }
+}

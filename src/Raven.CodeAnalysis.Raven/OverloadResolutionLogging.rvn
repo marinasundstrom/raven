@@ -1,0 +1,179 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.IO.*
+import System.Linq.*
+import System.Text.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public interface IOverloadResolutionLogger {
+    func Log(entry: OverloadResolutionLogEntry) -> unit
+}
+
+public enum OverloadCandidateStatus {
+    Applicable,
+    TypeInferenceFailed,
+    InsufficientArguments,
+    ArgumentMismatch,
+}
+
+public enum OverloadArgumentComparisonResult {
+    Success,
+    DefaultValueUsed,
+    MissingArgument,
+    NullArgumentType,
+    VoidArgument,
+    RefKindMismatch,
+    LambdaIncompatible,
+    ConversionFailed,
+}
+
+public readonly record struct OverloadArgumentComparisonLog(
+    ParameterName: string?, RefKind: RefKind, ParameterType: TypeSymbol?, ArgumentType: TypeSymbol?,
+    Result: OverloadArgumentComparisonResult, Detail: string?)
+
+public readonly record struct OverloadCandidateLog(
+    OriginalMethod: MethodSymbol, ConstructedMethod: MethodSymbol?, Status: OverloadCandidateStatus,
+    Score: int?, IsExtensionMethod: bool, IsBest: bool, IsAmbiguous: bool,
+    ParameterComparisons: ImmutableArray<OverloadArgumentComparisonLog>)
+
+public readonly record struct OverloadArgumentLog(Name: string?, RefKind: RefKind, Type: TypeSymbol?, Syntax: SyntaxNode?)
+
+public record class OverloadResolutionLogEntry(CallSyntax: SyntaxNode?, ReceiverType: TypeSymbol?,
+    Arguments: ImmutableArray<OverloadArgumentLog>, Candidates: ImmutableArray<OverloadCandidateLog>,
+    SelectedMethod: MethodSymbol?, AmbiguousCandidates: ImmutableArray<MethodSymbol>)
+
+public class OverloadResolutionLog : IOverloadResolutionLogger, IDisposable {
+    private static readonly field Format: SymbolDisplayFormat = SymbolDisplayFormat.MinimallyQualifiedFormat
+        .WithGenericsOptions(SymbolDisplayGenericsOptions.IncludeTypeParameters)
+        .WithMemberOptions(SymbolDisplayMemberOptions.IncludeParameters | SymbolDisplayMemberOptions.IncludeContainingType)
+        .WithParameterOptions(SymbolDisplayParameterOptions.IncludeType | SymbolDisplayParameterOptions.IncludeName)
+
+    private readonly field _writer: TextWriter
+
+    private readonly field _ownsWriter: bool
+
+    init(writer: TextWriter, ownsWriter: bool) {
+        _writer = TextWriter.Synchronized(writer)
+        _ownsWriter = ownsWriter
+    }
+
+    func Log(entry: OverloadResolutionLogEntry) -> unit {
+        let builder = StringBuilder()
+        builder.AppendLine("# Overload resolution")
+        if let syntax: SyntaxNode = entry.CallSyntax {
+            let span = syntax.GetLocation().GetLineSpan()
+            builder.AppendLine("Call: ${syntax.Kind} @ ${span.Path}(${span.StartLinePosition.Line + 1},${span.StartLinePosition.Character + 1})")
+        }
+        if let receiverType: TypeSymbol = entry.ReceiverType {
+            builder.AppendLine("Receiver: ${receiverType.ToDisplayString(Format)}")
+        }
+        if !entry.Arguments.IsDefaultOrEmpty {
+            builder.AppendLine("Arguments:")
+            for argument in entry.Arguments {
+                let refPrefix = if argument.RefKind == RefKind.None {
+                    string.Empty
+                } else {
+                    "${argument.RefKind.ToString().ToLowerInvariant()} "
+                }
+                let name = if string.IsNullOrEmpty(argument.Name) {
+                    string.Empty
+                } else {
+                    "${argument.Name}: "
+                }
+                let type = if let argumentType: TypeSymbol = argument.Type {
+                    argumentType.ToDisplayString(Format)
+                } else {
+                    "<null>"
+                }
+                builder.AppendLine("  - ${name}${refPrefix}${type}")
+            }
+        }
+        if !entry.Candidates.IsDefaultOrEmpty {
+            builder.AppendLine("Candidates:")
+            for candidate in entry.Candidates {
+                var status = candidate.Status.ToString()
+                if candidate.IsAmbiguous {
+                    status = "Ambiguous/${status}"
+                } else if candidate.IsBest {
+                    status = "Best/${status}"
+                }
+                let method = candidate.ConstructedMethod ?? candidate.OriginalMethod
+                var signature = method.ToDisplayString(Format)
+                if !method.TypeArguments.IsDefaultOrEmpty {
+                    let args = string.Join(", ", method.TypeArguments.Select(argument => argument.ToDisplayString(Format)))
+                    signature = "${signature} [TypeArgs: ${args}]"
+                }
+                let score = if candidate.Score is null {
+                    string.Empty
+                } else {
+                    ", Score=${candidate.Score}"
+                }
+                let extensionTag = if candidate.IsExtensionMethod {
+                    " [extension]"
+                } else {
+                    string.Empty
+                }
+                builder.AppendLine("  - ${signature}${extensionTag} [${status}${score}]")
+                if !candidate.ParameterComparisons.IsDefaultOrEmpty {
+                    builder.AppendLine("    Comparisons:")
+                    for comparison in candidate.ParameterComparisons {
+                        let parameterName = if string.IsNullOrEmpty(comparison.ParameterName) {
+                            "<unnamed>"
+                        } else {
+                            comparison.ParameterName
+                        }
+                        let refPrefix = if comparison.RefKind == RefKind.None {
+                            string.Empty
+                        } else {
+                            "${comparison.RefKind.ToString().ToLowerInvariant()} "
+                        }
+                        let parameterType = if let type: TypeSymbol = comparison.ParameterType {
+                            type.ToDisplayString(Format)
+                        } else {
+                            "<null>"
+                        }
+                        let argumentType = if let type: TypeSymbol = comparison.ArgumentType {
+                            type.ToDisplayString(Format)
+                        } else {
+                            "<null>"
+                        }
+                        let detail = if string.IsNullOrEmpty(comparison.Detail) {
+                            string.Empty
+                        } else {
+                            ": ${comparison.Detail}"
+                        }
+                        builder.AppendLine("      - ${parameterName}: ${refPrefix}${parameterType} <- ${argumentType} [${comparison.Result}${detail}]")
+                    }
+                }
+            }
+        }
+        if let selected: MethodSymbol = entry.SelectedMethod {
+            var signature = selected.ToDisplayString(Format)
+            if !selected.TypeArguments.IsDefaultOrEmpty {
+                let args = string.Join(", ", selected.TypeArguments.Select(argument => argument.ToDisplayString(Format)))
+                signature = "${signature} [TypeArgs: ${args}]"
+            }
+            builder.AppendLine("Selected: ${signature}")
+        }
+        if !entry.AmbiguousCandidates.IsDefaultOrEmpty {
+            builder.AppendLine("Ambiguous set:")
+            for method in entry.AmbiguousCandidates {
+                builder.AppendLine("  * ${method.ToDisplayString(Format)}")
+            }
+        }
+        builder.AppendLine()
+        lock _writer {
+            _writer.Write(builder.ToString())
+            _writer.Flush()
+        }
+    }
+
+    func Dispose() -> unit {
+        if _ownsWriter {
+            _writer.Dispose()
+        }
+    }
+}

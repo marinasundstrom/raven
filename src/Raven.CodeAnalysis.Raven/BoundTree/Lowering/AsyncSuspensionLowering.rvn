@@ -1,0 +1,143 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal class AsyncSuspensionLowering(
+    machine: SynthesizedAsyncStateMachineTypeSymbol,
+    builder: SynthesizedAsyncStateMachineTypeSymbol.BuilderMembers,
+    propagateCancellation: bool) {
+    private val _unit = machine.Services.GetSpecialType(SpecialType.System_Unit)
+
+    private var _nextResult = 0
+
+    private var _nextLocal = 0
+
+    internal val Points: List<AsyncResumePoint> { get; } = List<AsyncResumePoint>()
+
+    private var _cancellationLabel: LabelSymbolImplementation? = null
+
+    internal val CancellationLabel: LabelSymbolImplementation? => _cancellationLabel
+
+    internal func Lower(node: BoundAwaitExpression, guards: ImmutableArray<BoundBlockStatement>) -> BoundBlockExpression {
+        let state = Points.Count
+        let label = LabelSymbolImplementation("state${state}", machine.MoveNextMethod, machine, machine.ContainingNamespace, [Location.None], [])
+        Points.Add(AsyncResumePoint(state, label, guards))
+
+        let resultType = machine.SubstituteAsyncMethodTypeParameters(node.ResultType)
+        let hasResult = resultType.SpecialType is not (SpecialType.System_Void or SpecialType.System_Unit)
+        let body = ImmutableArray.CreateBuilder<BoundStatement>(if hasResult { 5 } else { 4 })
+        var result: SourceLocalSymbol? = null
+        if hasResult {
+            let target = Local("<>awaitResult${_nextResult}", resultType)
+            _nextResult += 1
+            body.Add(Declare(target))
+            result = target
+        }
+
+        let type = machine.SubstituteAsyncMethodTypeParameters(node.AwaiterType)
+        let slot = machine.AddHoistedLocal("<>awaiter${state}", type)
+        let getAwaiter = BoundInvocationExpression(node.GetAwaiterMethod, [], node.Expression)
+        body.Add(Store(slot, getAwaiter))
+        let completed = BoundMemberAccessExpression(Read(slot), node.IsCompletedProperty)
+        body.Add(BoundIfStatement(completed, BoundBlockStatement([]),
+            BoundBlockStatement([SetState(state), Schedule(slot), BoundReturnStatement(null)])))
+        body.Add(BoundLabeledStatement(label, Resume(node, slot, result)))
+        let value: BoundExpression = if let target: SourceLocalSymbol = result {
+            BoundLocalAccess(target)
+        } else {
+            BoundUnitExpression(_unit)
+        }
+        body.Add(BoundExpressionStatement(value))
+        return BoundBlockExpression(body.MoveToImmutable(), _unit)
+    }
+
+    private func Resume(node: BoundAwaitExpression, slot: SourceFieldSymbol, result: SourceLocalSymbol?) -> BoundBlockStatement {
+        let statements = ImmutableArray.CreateBuilder<BoundStatement>(if propagateCancellation { 6 } else { 5 })
+        statements.Add(SetState(-1))
+        let local = AwaiterLocal(slot.Type)
+        statements.Add(Declare(local))
+        statements.Add(Assign(local, Read(slot)))
+
+        // The local owns the awaiter from here, including when GetResult throws.
+        statements.Add(Store(slot, BoundDefaultValueExpression(slot.Type)))
+        let receiver = BoundLocalAccess(local)
+        if propagateCancellation {
+            let label = CancellationLabel ?? AsyncProtectedRegionExitLabelSymbol("cancel", machine.MoveNextMethod, machine,
+                machine.ContainingNamespace, [Location.None], [])
+            _cancellationLabel = label
+            let cancelled = AsyncCancellationProtocol.FindIsCancelled(slot.Type)!
+            statements.Add(BoundIfStatement(BoundMemberAccessExpression(receiver, cancelled),
+                BoundBlockStatement([BoundGotoStatement(label)])))
+        }
+
+        let call = BoundInvocationExpression(node.GetResultMethod, [], receiver, requiresReceiverAddress: slot.Type.IsValueType)
+        if let target: SourceLocalSymbol = result {
+            statements.Add(Assign(target, call))
+        } else {
+            statements.Add(BoundExpressionStatement(call))
+        }
+        return BoundBlockStatement(statements.MoveToImmutable())
+    }
+
+    private func Schedule(slot: SourceFieldSymbol) -> BoundStatement {
+        var method = builder.AwaitOnCompleted
+            ?? throw InvalidOperationException("Async builder is missing AwaitOnCompleted/AwaitUnsafeOnCompleted.")
+        if method.IsGenericMethod {
+            method = method.Construct(slot.Type, machine)
+        }
+
+        let parameters = method.Parameters
+        let awaiter: BoundExpression = if parameters[0].RefKind == RefKind.None {
+            Read(slot)
+        } else {
+            BoundAddressOfExpression(slot, slot.Type, BoundSelfExpression(machine))
+        }
+        let byRef = parameters[1].RefKind != RefKind.None
+        // A heap machine needs addressable storage for a by-ref builder parameter.
+        let local: SourceLocalSymbol? = if byRef && !machine.IsValueType {
+            AwaiterLocal(machine)
+        } else {
+            null
+        }
+        let state: BoundExpression = if !byRef {
+            BoundSelfExpression(machine)
+        } else if let target: SourceLocalSymbol = local {
+            BoundAddressOfExpression(target, machine)
+        } else {
+            BoundAddressOfExpression(machine, machine)
+        }
+        let call = BoundExpressionStatement(BoundInvocationExpression(method, [awaiter, state],
+            Read(builder.BuilderField), requiresReceiverAddress: builder.BuilderField.Type.IsValueType))
+        if let target: SourceLocalSymbol = local {
+            return BoundBlockStatement([Declare(target, BoundSelfExpression(machine)), call])
+        }
+        return call
+    }
+
+    private func AwaiterLocal(type: TypeSymbol) -> SourceLocalSymbol {
+        let name = "<>awaiterLocal${_nextLocal}"
+        _nextLocal += 1
+        return Local(name, type)
+    }
+
+    private func Local(name: string, type: TypeSymbol) -> SourceLocalSymbol =>
+        SourceLocalSymbol(name, type, true, machine.MoveNextMethod, machine, machine.ContainingNamespace, [Location.None], [])
+
+    private static func Declare(local: SourceLocalSymbol, value: BoundExpression? = null) -> BoundLocalDeclarationStatement =>
+        BoundLocalDeclarationStatement([BoundVariableDeclarator(local, value)])
+
+    private func Assign(local: SourceLocalSymbol, value: BoundExpression) -> BoundExpressionStatement =>
+        BoundExpressionStatement(BoundLocalAssignmentExpression(local, BoundLocalAccess(local), value, _unit))
+
+    private func Read(slot: FieldSymbol) -> BoundMemberAccessExpression => BoundMemberAccessExpression(BoundSelfExpression(machine), slot)
+
+    private func Store(slot: FieldSymbol, value: BoundExpression) -> BoundAssignmentStatement =>
+        BoundAssignmentStatement(BoundFieldAssignmentExpression(BoundSelfExpression(machine), slot, value, _unit,
+            requiresReceiverAddress: machine.IsValueType))
+
+    private func SetState(state: int) -> BoundAssignmentStatement =>
+        AsyncCompletionLowering.AssignState(machine, machine.StateField, state, _unit)
+}

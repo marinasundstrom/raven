@@ -1,13 +1,6 @@
 namespace Raven.CodeAnalysis.Text;
 
-public struct LinePositionSpan
+public readonly record struct LinePositionSpan(LinePosition Start, LinePosition End)
 {
-    public LinePositionSpan(LinePosition start, LinePosition end)
-    {
-        Start = start;
-        End = end;
-    }
-
-    public LinePosition Start { get; }
-    public LinePosition End { get; }
+    public override string ToString() => $"LinePositionSpan {{ Start = {Start}, End = {End} }}";
 }

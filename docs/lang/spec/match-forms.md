@@ -22,8 +22,23 @@ keyword-first match expression form is used only when the parser is already
 expecting an expression, such as after `=`, `return`, an argument separator, or
 another expression-only position.
 
+An arm expression can begin with `typeof`, `sizeof`, `nameof`, or `default`.
+For example, the newline after `typeof(int)` separates two complete arms.
+
+```raven
+let storage = match wide {
+    false => typeof(int)
+    true => typeof(long)
+}
+```
+
 Both forms use the same pattern rules and diagnostics, including exhaustiveness
 checking and unreachable-arm detection.
+
+Both forms evaluate the input once. If a `when` guard assigns a new value to
+the input variable and returns false, later arms still test the original
+value. The assignment remains visible after the match. For reference types
+the saved value is the reference, so mutations to the object remain visible.
 
 In expression form, the `match` result is the selected arm expression value. In
 statement form, the selected arm expression is evaluated and its resulting value
@@ -95,6 +110,10 @@ match value {
     _ => 0
 }
 ```
+
+A pattern capture is in scope in its arm's `when` guard and body. If the
+capture shadows an outer local, later arms and code after the match see
+the outer local again. This applies to both statement and expression forms.
 
 For match arms, the outer binding keyword uses the same shorthand rule as
 deconstruction assignment and `for` pattern targets: it supplies the binding

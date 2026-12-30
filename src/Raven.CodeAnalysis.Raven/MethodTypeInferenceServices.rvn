@@ -1,0 +1,15 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+
+internal interface MethodTypeInferenceServices : ParamsInferenceServices {
+    func HasExtensionReceiver(method: MethodSymbol) -> bool
+
+    func ThrowIfCancellationRequested()
+
+    func SatisfiesMethodConstraints(method: MethodSymbol, typeArguments: ImmutableArray<TypeSymbol>, out constraintFailure: TypeArgumentConstraintFailure?) -> bool
+
+    func TryInferFromLambda(parameterType: TypeSymbol, lambda: BoundFunctionExpression, substitutions: TypeInferenceBounds, inferenceMethod: MethodSymbol?) -> bool
+
+    func TryInferFromMethodGroup(parameterType: TypeSymbol, methodGroup: BoundMethodGroupExpression, substitutions: TypeInferenceBounds, inferenceMethod: MethodSymbol?, out constraintFailure: TypeArgumentConstraintFailure?) -> bool
+}

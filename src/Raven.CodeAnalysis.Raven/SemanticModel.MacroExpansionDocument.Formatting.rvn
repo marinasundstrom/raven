@@ -1,0 +1,89 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Linq.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private static func DetachNode<TNode>(node: TNode) -> TNode where TNode: SyntaxNode =>
+        if node.Parent is null then node else (TNode)node.Green.CreateRed()
+
+    private static func IntegrateExpandedMembers(original: MemberDeclarationSyntax,
+        members: IReadOnlyList<MemberDeclarationSyntax>) -> IEnumerable<MemberDeclarationSyntax> {
+        var index = 0
+        while index < members.Count {
+            var member = members[index]
+            if index == 0 {
+                member = member.WithLeadingTrivia(original.GetFirstToken(includeZeroWidth: true).LeadingTrivia)
+            }
+
+            if index == members.Count - 1 {
+                member = member.WithTrailingTrivia(original.GetLastToken(includeZeroWidth: true).TrailingTrivia)
+            } else {
+                member = EnsureTrailingLineBreak(member)
+            }
+
+            yield member
+            index++
+        }
+    }
+
+    private static func EnsureTrailingLineBreak(member: MemberDeclarationSyntax) -> MemberDeclarationSyntax {
+        let last = member.GetLastToken(includeZeroWidth: true)
+        let preserved = List<SyntaxTrivia>()
+        for trivia in last.TrailingTrivia {
+            if !IsFormattingTrivia(trivia.Kind) {
+                preserved.Add(trivia)
+            }
+        }
+
+        preserved.Add(SyntaxFactory.LineFeed)
+        return member.ReplaceToken(last, last.WithTrailingTrivia(SyntaxFactory.TriviaList(preserved)))
+    }
+
+    private static func ToElasticTrivia(triviaList: SyntaxTriviaList) -> SyntaxTriviaList {
+        let rewritten = List<SyntaxTrivia>(triviaList.Count)
+        for trivia in triviaList {
+            let elastic = trivia.Kind match {
+                SyntaxKind.WhitespaceTrivia => SyntaxFactory.ElasticWhitespace(trivia.Text)
+                SyntaxKind.TabTrivia => SyntaxFactory.ElasticTab
+                SyntaxKind.LineFeedTrivia or SyntaxKind.EndOfLineTrivia => SyntaxFactory.ElasticLineFeed
+                SyntaxKind.CarriageReturnTrivia => SyntaxFactory.ElasticCarriageReturn
+                SyntaxKind.CarriageReturnLineFeedTrivia => SyntaxFactory.ElasticCarriageReturnLineFeed
+                _ => trivia
+            }
+            rewritten.Add(elastic)
+        }
+
+        return SyntaxFactory.TriviaList(rewritten)
+    }
+
+    private static func IsFormattingTrivia(kind: SyntaxKind) -> bool =>
+        kind is SyntaxKind.WhitespaceTrivia or SyntaxKind.TabTrivia or SyntaxKind.LineFeedTrivia or
+            SyntaxKind.CarriageReturnTrivia or SyntaxKind.CarriageReturnLineFeedTrivia or SyntaxKind.EndOfLineTrivia
+
+    private static func PrepareExpandedMember(member: MemberDeclarationSyntax) -> MemberDeclarationSyntax =>
+        (MemberDeclarationSyntax)ElasticizeFormattingTrivia(DetachNode(member)).WithAdditionalAnnotations(Formatter.Annotation)
+
+    private static func PrepareExpandedExpression(node: ExpressionSyntax,
+        original: FreestandingMacroExpressionSyntax) -> ExpressionSyntax {
+        let prepared = ElasticizeFormattingTrivia(DetachNode(node))
+        if original.TokenTree is null {
+            return prepared
+        }
+
+        return prepared.WithLeadingTrivia(original.GetFirstToken(includeZeroWidth: true).LeadingTrivia)
+            .WithTrailingTrivia(original.GetLastToken(includeZeroWidth: true).TrailingTrivia)
+    }
+
+    private static func ElasticizeFormattingTrivia<TNode>(node: TNode) -> TNode where TNode: SyntaxNode {
+        let tokens = node.DescendantTokens().ToArray()
+        if tokens.Length == 0 {
+            return node
+        }
+
+        return (TNode)node.ReplaceTokens(tokens, static func(original, _) =>
+            original.WithLeadingTrivia(ToElasticTrivia(original.LeadingTrivia))
+                .WithTrailingTrivia(ToElasticTrivia(original.TrailingTrivia)))
+    }
+}

@@ -1,0 +1,17 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Threading.Tasks.*
+
+public abstract class FixAllProvider {
+    virtual func GetSupportedFixAllScopes() -> IEnumerable<FixAllScope> =>
+        [FixAllScope.Document, FixAllScope.Project, FixAllScope.Solution]
+
+    virtual func GetSupportedFixAllDiagnosticIds(originalCodeFixProvider: CodeFixProvider) -> IEnumerable<string> {
+        ArgumentNullException.ThrowIfNull(originalCodeFixProvider, nameof(originalCodeFixProvider))
+        return originalCodeFixProvider.FixableDiagnosticIds
+    }
+
+    abstract func GetFixAsync(fixAllContext: FixAllContext) -> Task<CodeAction?>
+}

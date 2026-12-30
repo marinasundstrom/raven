@@ -1,0 +1,183 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class SignatureMetadata {
+    internal static func NullableFlags(type: TypeSymbol) -> List<byte>? {
+        let flags = List<byte>()
+        CollectFlags(type, flags)
+        return if flags.Contains(2) { flags } else { null }
+    }
+
+    private static func CollectFlags(type: TypeSymbol, flags: List<byte>) {
+        match type {
+            RefTypeSymbol reference => {
+                CollectFlags(reference.ElementType, flags)
+            }
+            AddressTypeSymbol address => {
+                CollectFlags(address.ReferencedType, flags)
+            }
+            PointerTypeSymbol pointer => {
+                CollectFlags(pointer.PointedAtType, flags)
+            }
+            NullableTypeSymbol nullable => {
+                if nullable.GetNullableAbiProjection() == NullableAbiProjection.NullableValueType {
+                    CollectValueFlags(nullable.UnderlyingType, flags)
+                } else {
+                    CollectReferenceFlags(nullable.UnderlyingType, 2, flags)
+                }
+            }
+            _ => {
+                if type.IsValueType {
+                    CollectValueFlags(type, flags)
+                } else {
+                    CollectReferenceFlags(type, 1, flags)
+                }
+            }
+        }
+    }
+
+    private static func CollectValueFlags(type: TypeSymbol, flags: List<byte>) {
+        // Nullability follows physical ValueTuple arguments, including each Rest slot.
+        let named: NamedTypeSymbol = type else {
+            return
+        }
+        let arguments = Arguments(named.UnderlyingTupleType ?? named)
+        if arguments.IsDefaultOrEmpty {
+            return
+        }
+
+        flags.Add(0)
+        for argument in arguments {
+            CollectFlags(argument, flags)
+        }
+    }
+
+    private static func CollectReferenceFlags(type: TypeSymbol, flag: byte, flags: List<byte>) {
+        flags.Add(flag)
+        match type {
+            ArrayTypeSymbol array => {
+                CollectFlags(array.ElementType, flags)
+            }
+            NamedTypeSymbol named => {
+                for argument in Arguments(named) {
+                    CollectFlags(argument, flags)
+                }
+            }
+            _ => {}
+        }
+    }
+
+    private static func Arguments(type: NamedTypeSymbol) -> ImmutableArray<TypeSymbol> {
+        return if let constructed: ConstructedNamedTypeSymbol = type {
+            constructed.GetAllTypeArguments()
+        } else {
+            type.TypeArguments
+        }
+    }
+
+    internal static func SingleFlag(flag: byte) -> byte[] => [1, 0, flag, 0, 0]
+
+    internal static func FlagArray(flags: List<byte>) -> byte[] {
+        // CLI prolog, little-endian array length, elements and zero named arguments.
+        let count = flags.Count
+        let blob = byte[](count + 8)
+        blob[0] = 1
+        blob[2] = (byte)count
+        blob[3] = (byte)(count >> 8)
+        blob[4] = (byte)(count >> 16)
+        blob[5] = (byte)(count >> 24)
+        flags.CopyTo(blob, 6)
+        return blob
+    }
+
+    internal static func TupleNames(type: TypeSymbol?) -> string?[]? {
+        let root: TypeSymbol = type else {
+            return null
+        }
+        let names = List<string?>()
+        let visiting = HashSet<TypeSymbol>(ReferenceEqualityComparer.Instance)
+        return if CollectNames(root, names, visiting) { names.ToArray() } else { null }
+    }
+
+    private static func CollectNames(type: TypeSymbol, names: List<string?>, visiting: HashSet<TypeSymbol>) -> bool {
+        if !visiting.Add(type) {
+            return false
+        }
+
+        try {
+            match type {
+                RefTypeSymbol reference => {
+                    return CollectNames(reference.ElementType, names, visiting)
+                }
+                NullableTypeSymbol nullable => {
+                    return CollectNames(nullable.UnderlyingType, names, visiting)
+                }
+                ArrayTypeSymbol array => {
+                    return CollectNames(array.ElementType, names, visiting)
+                }
+                PointerTypeSymbol pointer => {
+                    return CollectNames(pointer.PointedAtType, names, visiting)
+                }
+                AddressTypeSymbol address => {
+                    return CollectNames(address.ReferencedType, names, visiting)
+                }
+                NamedTypeSymbol { TypeKind: TypeKind.Tuple } tuple => {
+                    return CollectTupleNames(tuple, names, visiting)
+                }
+                NamedTypeSymbol named => {
+                    var found = false
+                    for argument in Arguments(named) {
+                        found |= CollectNames(argument, names, visiting)
+                    }
+                    return found
+                }
+                _ => {
+                    return false
+                }
+            }
+        } finally {
+            visiting.Remove(type)
+        }
+    }
+
+    private static func CollectTupleNames(tuple: NamedTypeSymbol, names: List<string?>, visiting: HashSet<TypeSymbol>) -> bool {
+        let elements = tuple.TupleElements
+        if elements.IsDefaultOrEmpty {
+            return false
+        }
+
+        var found = false
+        var i = 0
+        while i < elements.Length {
+            let name = elements[i].Name
+            let explicitName = !string.IsNullOrEmpty(name) && name != "Item${i + 1}"
+            names.Add(if explicitName { name } else { null })
+            found |= explicitName
+            i += 1
+        }
+
+        // Logical names precede nested names. Rest tuples contribute unnamed slots.
+        let hasRest = tuple is TupleTypeSymbol { UnderlyingTupleType: { } storage } &&
+            (storage.ConstructedFrom ?? storage).SpecialType == SpecialType.System_ValueTuple_TRest
+        i = 0
+        while i < elements.Length {
+            if hasRest && i > 0 && i % 7 == 0 {
+                var remaining = i
+                while remaining < elements.Length {
+                    names.Add(null)
+                    remaining += 1
+                }
+            }
+
+            found |= CollectNames(elements[i].Type, names, visiting)
+            i += 1
+        }
+
+        return found
+    }
+}

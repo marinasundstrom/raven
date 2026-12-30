@@ -7,6 +7,28 @@ For configurable guidance reported by the analyzers bundled with Raven, see
 [Built-in analyzers](analyzers/built-in.md). Compiler diagnostics define
 language validity; analyzer diagnostics define project-selectable policy.
 
+## RAV1507 — explicit conversion available
+
+The code fix casts the complete expression named by the diagnostic.
+For example, narrowing the sum of two doubles to an integer produces
+`(int)(x + y)`. Casting only `x` would leave a double result.
+
+## RAV1508 — redundant explicit cast
+
+The fix removes the cast prefix and keeps comments before the operand.
+It skips a prefix that contains comments or directives.
+
+The remove-cast fix needs more than an implicit conversion. For example,
+`let x: double = (double)1` still declares a double after removing the cast.
+In `let x = (double)1`, removing it changes the inferred type. Likewise,
+`(long)last - first` widens before subtraction even if the final result
+already has a `long` destination.
+
+The binder reports identity casts. For other implicit conversions it checks
+that a typed initializer or explicit return type supplies the same destination,
+looking through parentheses only. It skips user-defined conversions. The
+diagnostic is advisory and does not change binding or emission.
+
 ## How to inspect diagnostics from a sample
 
 From `samples/`:
@@ -36,7 +58,7 @@ missing
 #pragma warning restore RAV0103
 ```
 
-Use `disable`/`restore` without IDs to suppress or restore all diagnostics. `disable-next-line` suppresses only the next line. `// pragma warning ...` is also accepted.
+Use `disable`/`restore` without IDs to suppress or restore all diagnostics. `disable-next-line` suppresses only the next line. At the end of that line, each diagnostic ID resumes its previous suppression state. `// pragma warning ...` is also accepted.
 
 ## Diagnostics catalog
 
@@ -60,6 +82,7 @@ Use `disable`/`restore` without IDs to suppress or restore all diagnostics. `dis
 | `RAV0134` | Error | Discard is not a value | '_' cannot be used as a value. | — |
 | `RAV0135` | Error | Assignment is statement-only | Assignments can only appear as statements. | — |
 | `RAV0149` | Error | Method name expected | Method name expected | — |
+| `RAV0154` | Error | Property has no getter | Property '{name}' cannot be read because it has no getter. | — |
 | `RAV0162` | Warning | Unreachable code | Unreachable code | — |
 | `RAV0166` | Error | Missing initializer | '{name}' must be initialized. | — |
 | `RAV0167` | Error | Variable already defined | '{name}' is already defined in this scope. | — |
@@ -74,7 +97,7 @@ Use `disable`/`restore` without IDs to suppress or restore all diagnostics. `dis
 | `RAV0177` | Error | External constant value cannot be converted | Value '{value}' cannot be converted to '{typeName}' for external constant '{name}'. | — |
 | `RAV0178` | Error | External constant requires an explicit type | External constant '{name}' must declare a type. | — |
 | `RAV0179` | Info | External constant initializer is overridden | External constant '{name}' uses a build-supplied value instead of its source initializer. | — |
-| `RAV0191` | Error | A readonly field cannot be assigned to (except in a constructor or a variable initializer) | A readonly field cannot be assigned to (except in a constructor or a variable initializer) | — |
+| `RAV0191` | Error | A readonly field can only be assigned during initialization by its declaring type | A readonly field can only be assigned during initialization by its declaring type | — |
 | `RAV0200` | Error | '{name}' is read-only and cannot be assigned to. | '{name}' is read-only and cannot be assigned to. | — |
 | `RAV0201` | Error | Event can only be used with '+=' or '-=' | The event '{name}' can only appear on the left hand side of '+=' or '-=' | `samples/oop/event-basic.rav` |
 | `RAV0202` | Error | Event cannot be invoked | The event '{name}' cannot be invoked because it does not declare a backing field | `samples/oop/event-basic.rav` |
@@ -113,13 +136,13 @@ Use `disable`/`restore` without IDs to suppress or restore all diagnostics. `dis
 | `RAV0332` | Error | Modifier not valid on member | Modifier '{modifier}' is not valid on {memberKind} '{memberName}' | — |
 | `RAV0333` | Warning | Redundant open modifier on abstract class | Modifier 'open' is redundant on abstract class '{typeName}' | — |
 | `RAV0340` | Warning | Redundant abstract modifier on sealed class | Modifier 'abstract' is redundant on sealed class '{typeName}' | — |
-| `RAV0345` | Error | Record instance storage must come from primary constructor parameters | Record '{recordName}' cannot declare instance {memberKind} '{memberName}'; record instance data must come only from primary constructor parameters. | — |
-| `RAV0346` | Error | Records cannot declare secondary constructors | Record '{recordName}' cannot declare instance constructors; use the primary constructor and static factory methods. | — |
+| `RAV0345` (retired) | — | Record instance storage must come from primary constructor parameters | Record '{recordName}' cannot declare instance {memberKind} '{memberName}'; record instance data must come only from primary constructor parameters. | — |
+| `RAV0346` (retired) | — | Records cannot declare secondary constructors | Record '{recordName}' cannot declare instance constructors; use the primary constructor and static factory methods. | — |
 | `RAV0400` | Error | Nullable type not allowed in union | Nullable types are not allowed in union types | `samples/nullability/nullable-reference-option-conversion-basic.rav`, `samples/nullability/nullable-value-option-conversion-basic.rav` |
 | `RAV0401` | Error | Type parameter cannot be nullable | Type parameter '{typeParameter}' has a 'notnull' constraint and cannot be made nullable | `samples/nullability/nullable-reference-option-conversion-basic.rav`, `samples/nullability/nullable-value-option-conversion-basic.rav` |
 | `RAV0402` | Error | Nullable value must be unwrapped | A member cannot be accessed through nullable type '{receiverType}'; unwrap or pattern-bind the value first | Static type error. See [Nullability and absence](../lang/nullability.md). |
-| `RAV0403` | Warning | Nullable suppression used | The '!' operator treats the operand as non-null | Reported on the full `<expr>!` nullable suppression expression. |
-| `RAV0404` | Error | Conditional access requires nullable receiver | Conditional access requires a nullable receiver; '{receiverType}' is not nullable | — |
+| `RAV0403` | Warning | Nullable suppression used | The '!' operator treats the operand as non-null | Reported on the full `<expr>!` nullable suppression expression. Suppression respects the [nullable storage projection](../lang/nullability.md) of constructed generic members. |
+| `RAV0404` | Error | Conditional access requires reference or nullable receiver | Conditional access requires a reference or nullable receiver; '{receiverType}' is neither | — |
 | `RAV0405` | Error | Struct union argument may be default | Struct union argument for parameter '{parameterName}' of type '{unionType}' may be the inactive default state | — |
 | `RAV0406` | Error | Struct union return value may be default | Struct union return value of type '{unionType}' may be the inactive default state | — |
 | `RAV0410` | Error | Enum underlying type list must be a single type | Enum declarations may specify only one underlying type | `samples/oop/enum-basic.rav`, `samples/oop/enum-explicit-values-basic.rav` |
@@ -228,6 +251,7 @@ Use `disable`/`restore` without IDs to suppress or restore all diagnostics. `dis
 | `RAV1916` | Error | Extern member cannot have a body | '{memberName}' cannot declare a body because it is marked extern | `samples/unmanaged/pointers.rav`, `samples/unmanaged/test.rav` |
 | `RAV1917` | Warning | Unsafe mode is enabled | Unsafe mode is enabled | `samples/unmanaged/pointers.rav`, `samples/unmanaged/test.rav` |
 | `RAV1925` | Error | Removed try propagation syntax | The 'try?' syntax is no longer supported; use '(try expression)?' and propagate each carrier layer explicitly | — |
+| `RAV1926` | Error | Missing try expression runtime support | A 'try' expression requires System.Exception and the System.Result&lt;T, E&gt; union with success and failure payloads | — |
 | `RAV1955` | Error | Non-invocable member | Non-invocable member '{memberName}' cannot be used like a method | — |
 | `RAV2001` | Error | Numeric literal out of range | The numeric literal is out of range for its target type | — |
 | `RAV2002` | Error | Unterminated character literal | Unterminated character literal | — |

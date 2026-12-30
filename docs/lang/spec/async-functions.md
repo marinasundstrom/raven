@@ -26,6 +26,15 @@ suspension.
 The `async` modifier can be used with top-level functions, methods, and local
 functions.
 
+## Contextual async callbacks
+
+An async function expression with a concrete delegate target retains that
+target's task shape. At .NET boundaries, this includes `Task`, `Task<T>`,
+`ValueTask`, and `ValueTask<T>`. The body is checked against the task's result
+type; a completion-only target requires a unit result. Unfixed generic target
+parameters still collect result-type evidence from the body before the final
+callback signature is chosen. Rebinding uses the same task-result rules.
+
 ## Returning values
 
 An async function that doesn't return a value should declare
@@ -124,7 +133,11 @@ Awaiting a `Task` that does not produce a value results in `unit`:
 await Task.Delay(1000)
 ```
 
-`await` can only be used in an async context.
+Within a function, the nearest enclosing function determines whether
+`await` and `await for` are permitted. Ordinary blocks inherit that context.
+A local function or lambda inside an async function needs its own `async`
+modifier to use either form. Otherwise the compiler reports `RAV2700` at
+the nested `await` keyword.
 
 ## Top-level await
 
@@ -188,6 +201,10 @@ Async declarations may use either block bodies or expression bodies. Within an
 `async Task<T>` function, each explicit return expression must be convertible to
 `T`. Within an `async Task` function, `return` cannot carry an expression.
 
+For example, in a method returning `Task<Task>`, the expression in
+`return Task.CompletedTask` supplies the inner task. Awaiting the outer
+task yields that value, including when the method suspended first.
+
 The same rules apply to async methods, top-level functions, and local
 functions.
 
@@ -238,7 +255,9 @@ directly to the caller.
 * Returning a value from an async function whose return type is `Task` or
   `ValueTask` reports `RAV2705`.
 * An async body with no `await` reports warning `RAV2706` because it runs
-  synchronously.
+  synchronously. The warning highlights `async` and identifies the source
+  declaration. For example, an async getter on `Value` is described as the
+  getter for `Value`.
 
 ### Await inside synchronous iteration
 

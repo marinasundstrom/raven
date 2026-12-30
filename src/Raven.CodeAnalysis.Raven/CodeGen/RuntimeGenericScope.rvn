@@ -1,0 +1,88 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Reflection.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class RuntimeGenericScope {
+    internal static func HasMethodParameter(type: TypeSymbol?) -> bool =>
+        HasMethodParameter(type, null)
+
+    private static func HasMethodParameter(type: TypeSymbol?, visiting: HashSet<TypeSymbol>?) -> bool {
+        return match type {
+            TypeParameterSymbol parameter => parameter.OwnerKind == TypeParameterOwnerKind.Method
+            ArrayTypeSymbol array => HasMethodParameter(array.ElementType, visiting)
+            PointerTypeSymbol pointer => HasMethodParameter(pointer.PointedAtType, visiting)
+            AddressTypeSymbol address => HasMethodParameter(address.ReferencedType, visiting)
+            RefTypeSymbol reference => HasMethodParameter(reference.ElementType, visiting)
+            NullableTypeSymbol nullable => HasMethodParameter(nullable.UnderlyingType, visiting)
+            NamedTypeSymbol named => HasNamedMethodParameter(named, visiting)
+            _ => false
+        }
+    }
+
+    private static func HasNamedMethodParameter(named: NamedTypeSymbol, visiting: HashSet<TypeSymbol>?) -> bool {
+        let arguments = TypeSubstitution.GetShallowTypeArguments(named)
+        let owner = named.ContainingType
+        if arguments.IsDefaultOrEmpty && owner is null {
+            return false
+        }
+
+        let seen = visiting ?? HashSet<TypeSymbol>(ReferenceEqualityComparer.Instance)
+        if !seen.Add(named) {
+            return false
+        }
+
+        if !arguments.IsDefaultOrEmpty {
+            for argument in arguments {
+                if HasMethodParameter(argument, seen) {
+                    return true
+                }
+            }
+        }
+
+        return HasMethodParameter(owner, seen)
+    }
+
+    internal static func NeedsClosureFix(member: MethodBase) -> bool {
+        // A method slot can appear in its signature, but not in the owner
+        // we are projecting onto the current runtime type.
+        if member.DeclaringType is Type owner && owner.IsGenericType && ContainsMethodSlot(owner) {
+            return true
+        }
+
+        if member.IsGenericMethod {
+            return false
+        }
+
+        for parameter in member.GetParameters() {
+            if ContainsMethodSlot(parameter.ParameterType) {
+                return true
+            }
+        }
+
+        return member is MethodInfo method && ContainsMethodSlot(method.ReturnType)
+    }
+
+    internal static func ContainsMethodSlot(type: Type) -> bool {
+        if type.IsGenericParameter {
+            return type.IsGenericMethodParameter
+        }
+
+        if type.IsByRef || type.IsPointer || type.IsArray {
+            return type.GetElementType() is Type element && ContainsMethodSlot(element)
+        }
+
+        if type.IsGenericType {
+            for argument in type.GetGenericArguments() {
+                if ContainsMethodSlot(argument) {
+                    return true
+                }
+            }
+        }
+
+        return false
+    }
+}

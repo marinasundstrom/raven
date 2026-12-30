@@ -1,0 +1,121 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+
+// Native callable signature. Delegate TypeKind supports shared callable binding;
+// this symbol has no nominal declaration, Delegate ancestry or constructor.
+internal class StructuralFunctionTypeSymbol : SymbolBase, NamedTypeSymbol, StructuralFunctionSubstitution {
+    private readonly field _members: ImmutableArray<Symbol>
+
+    private readonly field _compilation: SourceDeclarationServices?
+
+    internal init(parameters: ImmutableArray<TypeSymbol>, refKinds: ImmutableArray<RefKind>,
+        result: TypeSymbol, objectType: NamedTypeSymbol, compilation: SourceDeclarationServices? = null)
+        : base(SymbolKind.Type, string.Empty, null, null, null, [], [], Accessibility.Public, addAsMember: false) {
+        _compilation = compilation
+        BaseType = objectType
+        ParameterTypes = parameters
+        ParameterRefKinds = refKinds
+        ReturnType = result
+        InvokeMethod = SourceMethodSymbol("Invoke", result, [], self, self, null, [], [],
+            isStatic: false, declaredAccessibility: Accessibility.Public)
+        InvokeMethod.SetParameters(parameters.Select((type, index) => SourceParameterSymbol(
+            "arg${index}", type, InvokeMethod, self, null, [], [], refKinds[index])))
+        _members = [InvokeMethod]
+    }
+
+    internal val ParameterTypes: ImmutableArray<TypeSymbol> { get; }
+
+    internal val ParameterRefKinds: ImmutableArray<RefKind> { get; }
+
+    internal val ReturnType: TypeSymbol { get; }
+
+    val IStructuralFunctionIdentity.ParameterTypes: ImmutableArray<TypeSymbol> => ParameterTypes
+
+    val IStructuralFunctionIdentity.ParameterRefKinds: ImmutableArray<RefKind> => ParameterRefKinds
+
+    val IStructuralFunctionIdentity.ReturnType: TypeSymbol => ReturnType
+
+    internal val InvokeMethod: SourceMethodSymbol { get; }
+
+    internal func Substitute(substitute: Func<TypeSymbol, TypeSymbol>) -> StructuralFunctionTypeSymbol {
+        let parameters = ParameterTypes.Select(substitute).ToImmutableArray()
+        let result = substitute(ReturnType)
+        return if ReferenceEquals(result, ReturnType) && parameters.Where((p, i) => !ReferenceEquals(p, ParameterTypes[i])).Any() == false {
+            self
+        } else {
+            StructuralFunctionTypeSymbol(parameters, ParameterRefKinds, result, BaseType, _compilation)
+        }
+    }
+
+    func StructuralFunctionSubstitution.Substitute(substitute: Func<TypeSymbol, TypeSymbol>) -> TypeSymbol => Substitute(substitute)
+
+    override func Accept(visitor: SymbolVisitor) => visitor.VisitNamedType(self)
+
+    override func Accept<TResult>(visitor: SymbolVisitor<TResult>) -> TResult => visitor.VisitNamedType(self)
+
+    override val Name: string => "Function"
+
+    override val MetadataName: string => string.Empty
+
+    override val IsImplicitlyDeclared: bool => true
+
+    val SpecialType: SpecialType => SpecialType.None
+
+    val IsNamespace: bool => false
+
+    val IsType: bool => true
+
+    val IsValueType: bool => false
+
+    val TypeKind: TypeKind => TypeKind.Delegate
+
+    val BaseType: NamedTypeSymbol { get; }
+
+    val OriginalDefinition: TypeSymbol? => null
+
+    val ConstructedFrom: TypeSymbol? => null
+
+    val UnderlyingTupleType: NamedTypeSymbol? => null
+
+    val TupleElements: ImmutableArray<FieldSymbol> => []
+
+    val Arity: int => 0
+
+    val IsAbstract: bool => false
+
+    val IsClosed: bool => true
+
+    val IsGenericType: bool => false
+
+    val IsUnboundGenericType: bool => false
+
+    val TypeArguments: ImmutableArray<TypeSymbol> => []
+
+    val TypeParameters: ImmutableArray<TypeParameterSymbol> => []
+
+    val Constructors: ImmutableArray<MethodSymbol> => []
+
+    val InstanceConstructors: ImmutableArray<MethodSymbol> => []
+
+    val StaticConstructor: MethodSymbol? => null
+
+    val Interfaces: ImmutableArray<NamedTypeSymbol> => []
+
+    val AllInterfaces: ImmutableArray<NamedTypeSymbol> => []
+
+    func GetMembers() -> ImmutableArray<Symbol> => _members.AddRange(_compilation?.GetFunctionContractMembers(self) ?? [])
+
+    func GetMembers(name: string) -> ImmutableArray<Symbol> => GetMembers().Where(member => member.Name == name).ToImmutableArray()
+
+    func LookupType(name: string) -> TypeSymbol? => null
+
+    func IsMemberDefined(name: string, out symbol: Symbol?) -> bool {
+        symbol = GetMembers().FirstOrDefault(member => member.Name == name)
+        return symbol is not null
+    }
+
+    func Construct(params typeArguments: TypeSymbol[]) -> TypeSymbol => self
+}

@@ -18,14 +18,14 @@ internal static class TypeAttributeChecks
         var type = compilation.GetTypeByMetadataName("JsonConvertersDemo.AnnotatedCode")!;
         var attribute = type.GetAttributes().Single();
         var argument = attribute.ConstructorArguments.Single();
-        if (argument.Kind != TypedConstantKind.Type || argument.Value is not ITypeSymbol represented ||
+        if (argument.Kind != TypedConstantKind.Type || argument.Value is not TypeSymbol represented ||
             !SymbolEqualityComparer.Default.Equals(represented,
                 compilation.GetTypeByMetadataName("JsonConvertersDemo.AnnotatedCodeConverter")))
             throw new Exception("Imported converter attribute lost its nominal type identity");
         var property = compilation.GetTypeByMetadataName("JsonConvertersDemo.AnnotatedCatalog")!
-            .GetMembers("Featured").OfType<IPropertySymbol>().Single();
+            .GetMembers("Featured").OfType<PropertySymbol>().Single();
         var propertyArgument = property.GetAttributes().Single().ConstructorArguments.Single();
-        if (propertyArgument.Kind != TypedConstantKind.Type || propertyArgument.Value is not ITypeSymbol propertyType ||
+        if (propertyArgument.Kind != TypedConstantKind.Type || propertyArgument.Value is not TypeSymbol propertyType ||
             !SymbolEqualityComparer.Default.Equals(propertyType,
                 compilation.GetTypeByMetadataName("JsonConvertersDemo.ProductCodeConverter")))
             throw new Exception("Imported property converter attribute lost its nominal type identity");

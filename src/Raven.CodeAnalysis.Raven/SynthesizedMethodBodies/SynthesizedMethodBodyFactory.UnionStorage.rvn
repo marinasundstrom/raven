@@ -1,0 +1,170 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static partial class SynthesizedMethodBodyFactory {
+    internal static func CreateUnionCarrierConstructorBody(services: BinaryOperatorServices, method: MethodSymbol,
+        unionSymbol: SourceUnionSymbol) -> BoundBlockStatement {
+        let owner = method.ContainingType ?? throw InvalidOperationException("Union construction requires a containing type.")
+        let statements = ImmutableArray.CreateBuilder<BoundStatement>()
+        let unit = services.GetSpecialType(SpecialType.System_Unit)
+
+        // Both targets initialize inactive payload storage before selecting the case.
+        for member in unionSymbol.GetMembers() {
+            let storage: FieldSymbol = member else {
+                continue
+            }
+            if storage.IsStatic || storage.IsConst {
+                continue
+            }
+            statements.Add(BoundAssignmentStatement(BoundFieldAssignmentExpression(
+                BoundSelfExpression(owner), storage, BoundDefaultValueExpression(storage.Type), unit)))
+        }
+
+        let parameters = method.Parameters
+        if parameters.Length == 1 {
+            let payload = FindUnionPayload(unionSymbol, parameters[0].Type, out let ordinal)
+            if let storage: FieldSymbol = payload {
+                let receiver = BoundSelfExpression(owner)
+                let tag = BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral,
+                    GetStoredUnionTag(ordinal), unionSymbol.DiscriminatorField.Type)
+                statements.Add(BoundAssignmentStatement(BoundFieldAssignmentExpression(
+                    receiver, unionSymbol.DiscriminatorField, tag, unit)))
+                let value = CreateConversion(services, BoundParameterAccess(parameters[0]), storage.Type)
+                statements.Add(BoundAssignmentStatement(BoundFieldAssignmentExpression(receiver, storage, value, unit)))
+            }
+        }
+
+        statements.Add(CreateImplicitUnitReturn())
+        return BoundBlockStatement(statements.DrainToImmutable())
+    }
+
+    internal static func CreateUnionCaseConstructorBody(services: BinaryOperatorServices, method: MethodSymbol) -> BoundBlockStatement {
+        let owner = method.ContainingType ?? throw InvalidOperationException("Case construction requires a containing type.")
+        let statements = ImmutableArray.CreateBuilder<BoundStatement>()
+        let unit = services.GetSpecialType(SpecialType.System_Unit)
+        for parameter in method.Parameters {
+            if parameter.RefKind != RefKind.None {
+                continue
+            }
+
+            let storage: FieldSymbol = FindCaseField(owner, "<${parameter.Name}>k__BackingField") else {
+                continue
+            }
+            let value = CreateConversion(services, BoundParameterAccess(parameter), storage.Type)
+            statements.Add(BoundAssignmentStatement(BoundFieldAssignmentExpression(
+                BoundSelfExpression(owner), storage, value, unit)))
+        }
+
+        statements.Add(CreateImplicitUnitReturn())
+        return BoundBlockStatement(statements.DrainToImmutable())
+    }
+
+    internal static func CreateUnionCasePropertyGetterBody(method: MethodSymbol, property: PropertySymbol) -> BoundBlockStatement {
+        let source: SourcePropertySymbol = property else {
+            return CreateImplicitUnitReturnBody()
+        }
+        let backing: SourceFieldSymbol = source.BackingField else {
+            return CreateImplicitUnitReturnBody()
+        }
+        let owner = method.ContainingType
+        let storage = if let projected: NamedTypeSymbol = owner {
+            FindCaseField(projected, backing.Name) ?? backing
+        } else {
+            backing
+        }
+        let receiver: BoundExpression? = if property.IsStatic then null else BoundSelfExpression(owner!)
+        return BoundBlockStatement([BoundReturnStatement(BoundFieldAccess(receiver, storage))])
+    }
+
+    private static func FindCaseField(owner: NamedTypeSymbol, name: string) -> FieldSymbol? {
+        for member in owner.GetMembers(name) {
+            if let storage: FieldSymbol = member {
+                return storage
+            }
+        }
+
+        return null
+    }
+
+    internal static func TryGetSourceDiscriminatedUnionDefinition(type: NamedTypeSymbol?) -> SourceUnionSymbol? =>
+        match type {
+            SourceUnionSymbol source => source
+            ConstructedNamedTypeSymbol { OriginalDefinition: SourceUnionSymbol definition } => definition
+            _ => null
+        }
+
+    internal static func TryGetUnionCaseType(type: NamedTypeSymbol?) -> UnionCaseTypeSymbol? =>
+        match type {
+            SourceUnionCaseTypeSymbol source => source
+            ConstructedNamedTypeSymbol { OriginalDefinition: SourceUnionCaseTypeSymbol } constructed => constructed
+            _ => null
+        }
+
+    internal static func TryGetSynthesizableUnionCaseProperty(method: MethodSymbol) -> PropertySymbol? {
+        if method.ContainingType.TryGetUnionCase() is null {
+            return null
+        }
+        let property: PropertySymbol = method.ContainingSymbol else {
+            return null
+        }
+        let original = (property.OriginalDefinition as PropertySymbol) ?? property
+        return match original {
+            SourcePropertySymbol { BackingField: SourceFieldSymbol } source => source
+            _ => null
+        }
+    }
+
+    internal static func FindUnionPayload(unionSymbol: SourceUnionSymbol, memberType: TypeSymbol, out ordinal: int) -> FieldSymbol? {
+        // A case stored in a different union has the outer union's slot and tag.
+        if memberType.TryGetUnionCase() is UnionCaseTypeSymbol caseType &&
+            object.ReferenceEquals(caseType.Union.OriginalDefinition, unionSymbol) {
+            ordinal = caseType.Ordinal
+            return UnionFieldUtilities.GetRequiredPayloadField(unionSymbol, caseType)
+        }
+
+        let fields = GetUnionPayloadFields(unionSymbol)
+        let normalized = UnionContentNullability.GetNonNullContentType(memberType, out _)
+        for index in 0..fields.Length {
+            let storage = fields[index]
+            let content = UnionContentNullability.GetNonNullContentType(storage.Type, out _)
+            if SymbolEqualityComparer.Default.Equals(content, normalized) {
+                ordinal = index
+                return storage
+            }
+        }
+
+        ordinal = -1
+        return null
+    }
+
+    private static func GetUnionPayloadFields(unionSymbol: SourceUnionSymbol) -> ImmutableArray<FieldSymbol> {
+        let fields = unionSymbol.PayloadFields
+        if !fields.IsDefaultOrEmpty {
+            return fields
+        }
+
+        let fallback = ImmutableArray.CreateBuilder<FieldSymbol>()
+        for member in unionSymbol.GetMembers() {
+            if member is SourceFieldSymbol storage && UnionFieldUtilities.IsPayloadFieldName(storage.Name) {
+                fallback.Add(storage)
+            }
+        }
+
+        return fallback.DrainToImmutable()
+    }
+
+    private static func CreateUnionTagEquality(services: BinaryOperatorServices, method: MethodSymbol,
+        unionSymbol: SourceUnionSymbol, ordinal: int) -> BoundExpression {
+        let tag = unionSymbol.DiscriminatorField
+        let access = BoundFieldAccess(BoundSelfExpression(method.ContainingType!), tag)
+        let literal = BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, GetStoredUnionTag(ordinal), tag.Type)
+        return CreateBinaryExpression(services, SyntaxKind.EqualsEqualsToken, access, literal)
+    }
+
+    internal static func GetStoredUnionTag(ordinal: int) -> byte => checked((byte)(ordinal + 1))
+}

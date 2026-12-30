@@ -1,0 +1,245 @@
+namespace Raven.CodeAnalysis.Macros
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal partial class MacroRegistry {
+    private static val s_macroLoadFailed: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        "RAVM001", "Macro reference load failed", "", "", "Failed to load macro reference '{0}': {1}",
+        "compiler", DiagnosticSeverity.Error, true)
+
+    private static val s_duplicateMacroName: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        "RAVM002", "Duplicate macro name", "", "", "Macro '{0}' is exported by multiple references: '{1}' and '{2}'",
+        "compiler", DiagnosticSeverity.Error, true)
+
+    private static val s_invalidMacroContract: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        "RAVM004", "Invalid macro contract", "", "", "Macro definition '{0}' from '{1}' must expose exactly one supported Expand contract",
+        "compiler", DiagnosticSeverity.Error, true)
+
+    private val _attachedMacros: ImmutableDictionary<string, LoadedAttachedMacro>
+
+    private val _freestandingMacros: ImmutableDictionary<string, LoadedFreestandingMacro>
+
+    private init(attachedMacros: ImmutableDictionary<string, LoadedAttachedMacro>,
+        freestandingMacros: ImmutableDictionary<string, LoadedFreestandingMacro>, diagnostics: ImmutableArray<Diagnostic>) {
+        _attachedMacros = attachedMacros
+        _freestandingMacros = freestandingMacros
+        Diagnostics = diagnostics
+    }
+
+    val Diagnostics: ImmutableArray<Diagnostic> { get; }
+
+    val Namespaces: IEnumerable<string> => _attachedMacros.Values.Select((macro) => GetNamespace(macro.CanonicalName))
+        .Concat(_freestandingMacros.Values.Select((macro) => GetNamespace(macro.CanonicalName)))
+        .Where((macroNamespace) => !string.IsNullOrEmpty(macroNamespace)).Distinct(StringComparer.Ordinal)
+
+    static func Create(references: IEnumerable<MacroReference>) -> MacroRegistry {
+        let diagnostics = ImmutableArray.CreateBuilder<Diagnostic>()
+        let attachedMacros = ImmutableDictionary.CreateBuilder<string, LoadedAttachedMacro>(StringComparer.Ordinal)
+        let freestandingMacros = ImmutableDictionary.CreateBuilder<string, LoadedFreestandingMacro>(StringComparer.Ordinal)
+        for reference in references {
+            try {
+                for macro in reference.Macros {
+                    RegisterMacro(macro, reference.Display)
+                }
+            } catch (Exception ex) {
+                diagnostics.Add(Diagnostic.Create(s_macroLoadFailed, Location.None, reference.Display, ex.Message))
+            }
+        }
+        return MacroRegistry(attachedMacros.ToImmutable(), freestandingMacros.ToImmutable(), diagnostics.ToImmutable())
+
+        func RegisterMacro(macro: IMacroDefinition, origin: string) -> () {
+            if !MacroFacts.TryGetKind(macro, out _) {
+                diagnostics.Add(Diagnostic.Create(s_invalidMacroContract, Location.None, macro.GetType().FullName ?? macro.GetType().Name, origin))
+                return
+            }
+            let descriptor = MacroFacts.GetDescriptor(macro)
+            let executor = macro as IMacroExecutor ?? MethodMacroExecutorAdapter(macro,
+                if MethodMacroFacts.TryGetExpandMethod(macro.GetType(), out let expandMethod) {
+                    expandMethod!
+                } else {
+                    throw InvalidOperationException("Registered macro has no Expand entry point.")
+                })
+            let canonicalName = GetCanonicalName(macro)
+            let aliases = GetAliases(macro)
+            descriptor.ApplicationKind match {
+                MacroApplicationKind.Attached => {
+                    if attachedMacros.TryGetValue(canonicalName, out let existingAttached) {
+                        diagnostics.Add(Diagnostic.Create(s_duplicateMacroName, Location.None, canonicalName, existingAttached.Origin, origin))
+                        return
+                    }
+                    attachedMacros.Add(canonicalName, LoadedAttachedMacro(origin, descriptor, executor, canonicalName, aliases))
+                }
+                MacroApplicationKind.Freestanding => {
+                    if freestandingMacros.TryGetValue(canonicalName, out let existingFreestanding) {
+                        diagnostics.Add(Diagnostic.Create(s_duplicateMacroName, Location.None, canonicalName, existingFreestanding.Origin, origin))
+                        return
+                    }
+                    freestandingMacros.Add(canonicalName, LoadedFreestandingMacro(origin, descriptor, executor, canonicalName, aliases))
+                }
+            }
+        }
+    }
+
+    func TryResolveAttachedMacro(syntaxTrees: IEnumerable<SyntaxTree>, context: SyntaxNode, macroName: string,
+        out macro: LoadedAttachedMacro, out isAmbiguous: bool) -> bool {
+        return TryResolveMacro(syntaxTrees, context, macroName, _attachedMacros,
+            (loaded) => loaded.CanonicalName, (loaded) => loaded.Aliases, out macro, out isAmbiguous, allowSuffix: true)
+    }
+
+    func TryResolveFreestandingMacro(syntaxTrees: IEnumerable<SyntaxTree>, context: SyntaxNode, macroName: string,
+        out macro: LoadedFreestandingMacro, out isAmbiguous: bool) -> bool {
+        return TryResolveMacro(syntaxTrees, context, macroName, _freestandingMacros,
+            (loaded) => loaded.CanonicalName, (loaded) => loaded.Aliases, out macro, out isAmbiguous)
+    }
+
+    func GetMacros(kind: MacroKind) -> IEnumerable<IMacroDefinition> {
+        return kind match {
+            MacroKind.AttachedDeclaration => _attachedMacros.Values.Select((loaded) => loaded.Macro)
+            MacroKind.Freestanding => _freestandingMacros.Values.Select((loaded) => loaded.Macro)
+            _ => []
+        }
+    }
+
+    func GetVisibleMacros(syntaxTrees: IEnumerable<SyntaxTree>, context: SyntaxNode, kind: MacroKind)
+        -> IEnumerable<(Name: string, Descriptor: MacroDefinitionDescriptor)> {
+        return kind match {
+            MacroKind.AttachedDeclaration => GetVisibleMacros(syntaxTrees, context, _attachedMacros.Values,
+                (loaded) => loaded.Descriptor, (loaded) => loaded.CanonicalName, (loaded) => loaded.Aliases)
+            MacroKind.Freestanding => GetVisibleMacros(syntaxTrees, context, _freestandingMacros.Values,
+                (loaded) => loaded.Descriptor, (loaded) => loaded.CanonicalName, (loaded) => loaded.Aliases)
+            _ => []
+        }
+    }
+
+    private static func GetCanonicalName(macro: IMacroDefinition) -> string {
+        return if string.IsNullOrEmpty(macro.Namespace) {
+            macro.Name
+        } else {
+            "${macro.Namespace}.${macro.Name}"
+        }
+    }
+
+    private static func GetAliases(macro: IMacroDefinition) -> ImmutableArray<string> {
+        return [macro.Alias].Concat(macro.GetType().GetCustomAttributes(typeof(MacroAliasAttribute), inherit: false)
+            .OfType<MacroAliasAttribute>().Select((attribute) => attribute.Alias))
+            .Where((alias) => !string.IsNullOrWhiteSpace(alias)).Select((alias) => alias!)
+            .Distinct(StringComparer.Ordinal).ToImmutableArray()
+    }
+
+    private static func TryResolveMacro<TMacro>(syntaxTrees: IEnumerable<SyntaxTree>, context: SyntaxNode, macroName: string,
+        macros: ImmutableDictionary<string, TMacro>, getCanonicalName: Func<TMacro, string>,
+        getAliases: Func<TMacro, ImmutableArray<string>>, out macro: TMacro, out isAmbiguous: bool, allowSuffix: bool = false) -> bool {
+        let qualified = IsQualifiedName(macroName)
+        let matches = macros.Values.Where((candidate) => if qualified {
+            MacroNaming.MatchesDeclaredName(getCanonicalName(candidate), macroName, allowSuffix)
+        } else {
+            IsNamespaceInScope(syntaxTrees, context, GetNamespace(getCanonicalName(candidate))) &&
+                (MacroNaming.MatchesDeclaredName(GetSimpleName(getCanonicalName(candidate)), macroName, allowSuffix) ||
+                    getAliases(candidate).Contains(macroName, StringComparer.Ordinal))
+        }).Take(2).ToArray()
+        isAmbiguous = matches.Length > 1
+        macro = if matches.Length == 1 {
+            matches[0]
+        } else {
+            default
+        }
+        return matches.Length == 1
+    }
+
+    private static func GetVisibleMacros<TMacro>(syntaxTrees: IEnumerable<SyntaxTree>, context: SyntaxNode,
+        macros: IEnumerable<TMacro>, getDescriptor: Func<TMacro, MacroDefinitionDescriptor>,
+        getCanonicalName: Func<TMacro, string>, getAliases: Func<TMacro, ImmutableArray<string>>)
+        -> IEnumerable<(Name: string, Descriptor: MacroDefinitionDescriptor)> {
+        for loaded in macros {
+            let canonicalName = getCanonicalName(loaded)
+            if !IsNamespaceInScope(syntaxTrees, context, GetNamespace(canonicalName)) {
+                continue
+            }
+            yield (GetSimpleName(canonicalName), getDescriptor(loaded))
+            for alias in getAliases(loaded) {
+                yield (alias, getDescriptor(loaded))
+            }
+        }
+    }
+
+    internal static func IsNamespaceInScope(syntaxTrees: IEnumerable<SyntaxTree>, context: SyntaxNode, macroNamespace: string) -> bool {
+        if string.IsNullOrEmpty(macroNamespace) {
+            return true
+        }
+        let currentNamespace = GetCurrentNamespace(context)
+        if string.Equals(currentNamespace, macroNamespace, StringComparison.Ordinal) {
+            return true
+        }
+        for importDirective in EnumerateEffectiveImports(syntaxTrees, context) {
+            var importedName = importDirective.Name.ToValueString()
+            if importedName.EndsWith(".*", StringComparison.Ordinal) {
+                importedName = importedName[..^2]
+            }
+            if string.Equals(importedName, macroNamespace, StringComparison.Ordinal) ||
+                (!string.IsNullOrEmpty(currentNamespace) && string.Equals("${currentNamespace}.${importedName}", macroNamespace, StringComparison.Ordinal)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func EnumerateEffectiveImports(syntaxTrees: IEnumerable<SyntaxTree>, context: SyntaxNode) -> IEnumerable<ImportDirectiveSyntax> {
+        if let root: CompilationUnitSyntax = context.SyntaxTree?.GetRoot() {
+            for importDirective in root.Imports {
+                yield importDirective
+            }
+        }
+        for namespaceDeclaration in context.AncestorsAndSelf().OfType<BaseNamespaceDeclarationSyntax>() {
+            for importDirective in namespaceDeclaration.Imports {
+                yield importDirective
+            }
+        }
+        for syntaxTree in syntaxTrees {
+            for globalImport in syntaxTree.GetRoot().Members.OfType<GlobalImportBlockSyntax>() {
+                for importDirective in globalImport.Imports {
+                    yield importDirective
+                }
+            }
+        }
+    }
+
+    private static func GetCurrentNamespace(context: SyntaxNode) -> string {
+        let names = context.AncestorsAndSelf().OfType<BaseNamespaceDeclarationSyntax>().Reverse()
+            .Select((declaration) => declaration.Name.ToValueString()).Where((name) => !string.IsNullOrWhiteSpace(name))
+        return string.Join(".", names)
+    }
+
+    internal static func IsQualifiedName(name: string) -> bool => name.Contains('.', StringComparison.Ordinal) || name.Contains("::", StringComparison.Ordinal)
+
+    internal static func GetNamespace(canonicalName: string) -> string {
+        let separator = canonicalName.LastIndexOf('.')
+        return if separator < 0 {
+            string.Empty
+        } else {
+            canonicalName[..separator]
+        }
+    }
+
+    internal static func GetSimpleName(canonicalName: string) -> string {
+        let separator = canonicalName.LastIndexOf('.')
+        return if separator < 0 {
+            canonicalName
+        } else {
+            canonicalName[(separator + 1)..]
+        }
+    }
+}
+
+internal readonly record struct LoadedAttachedMacro(Origin: string, Descriptor: MacroDefinitionDescriptor,
+    Executor: IMacroExecutor, CanonicalName: string, Aliases: ImmutableArray<string>) {
+    val Macro: IMacroDefinition => Descriptor.Definition
+}
+
+internal readonly record struct LoadedFreestandingMacro(Origin: string, Descriptor: MacroDefinitionDescriptor,
+    Executor: IMacroExecutor, CanonicalName: string, Aliases: ImmutableArray<string>) {
+    val Macro: IMacroDefinition => Descriptor.Definition
+}

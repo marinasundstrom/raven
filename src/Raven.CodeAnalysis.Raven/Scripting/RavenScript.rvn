@@ -1,0 +1,19 @@
+namespace Raven.CodeAnalysis.Scripting
+
+import System.*
+import System.Threading.*
+import System.Threading.Tasks.*
+
+/// Creates and executes Raven scripts.
+public static class RavenScript {
+    /// Creates a Raven script without executing it.
+    static func Create(code: string, options: ScriptOptions? = null) -> Script {
+        ArgumentNullException.ThrowIfNull(code, nameof(code))
+        return Script(code, options ?? ScriptOptions.Default)
+    }
+
+    /// Compiles and executes a Raven script.
+    static func RunAsync(code: string, options: ScriptOptions? = null,
+        cancellationToken: CancellationToken = default) -> Task<ScriptState> =>
+        Create(code, options).RunAsync(cancellationToken)
+}

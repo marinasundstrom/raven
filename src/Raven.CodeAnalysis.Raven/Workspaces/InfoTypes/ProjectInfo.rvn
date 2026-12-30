@@ -1,0 +1,143 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Macros.*
+
+/// Immutable metadata about a project.
+public class ProjectInfo {
+    init(
+        attributes: ProjectAttributes,
+        documents: IEnumerable<DocumentInfo>,
+        projectReferences: IEnumerable<ProjectReference>? = null,
+        metadataReferences: IEnumerable<MetadataReference>? = null,
+        macroReferences: IEnumerable<MacroReference>? = null,
+        analyzerReferences: IEnumerable<AnalyzerReference>? = null,
+        filePath: string? = null,
+        targetFramework: string? = null,
+        compilationOptions: CompilationOptions? = null,
+        assemblyName: string? = null,
+        documentationOptions: ProjectDocumentationOptions? = null,
+        generatorReferences: IEnumerable<GeneratorReference>? = null,
+        parseOptions: ParseOptions? = null,
+        compilerGeneratedFilesOutputPath: string? = null,
+        embeddedResources: IEnumerable<ProjectResourceInfo>? = null) {
+        EmbeddedResources = embeddedResources?.ToImmutableArray() ?? ImmutableArray<ProjectResourceInfo>.Empty
+        Attributes = attributes
+        Documents = documents.ToImmutableArray()
+        ProjectReferences = projectReferences?.ToImmutableArray() ?? ImmutableArray<ProjectReference>.Empty
+        MetadataReferences = metadataReferences?.ToImmutableArray() ?? ImmutableArray<MetadataReference>.Empty
+        MacroReferences = macroReferences?.ToImmutableArray() ?? ImmutableArray<MacroReference>.Empty
+        AnalyzerReferences = analyzerReferences?.ToImmutableArray() ?? ImmutableArray<AnalyzerReference>.Empty
+        GeneratorReferences = generatorReferences?.ToImmutableArray() ?? ImmutableArray<GeneratorReference>.Empty
+        FilePath = filePath
+        TargetFramework = targetFramework
+        CompilationOptions = compilationOptions
+        AssemblyName = assemblyName
+        DocumentationOptions = documentationOptions
+        ParseOptions = parseOptions?.Snapshot()
+        CompilerGeneratedFilesOutputPath = compilerGeneratedFilesOutputPath
+    }
+
+    private init(source: ProjectInfo) {
+        Attributes = source.Attributes
+        EmbeddedResources = source.EmbeddedResources
+        Documents = source.Documents
+        ProjectReferences = source.ProjectReferences
+        MetadataReferences = source.MetadataReferences
+        MacroReferences = source.MacroReferences
+        AnalyzerReferences = source.AnalyzerReferences
+        GeneratorReferences = source.GeneratorReferences
+        CompilationOptions = source.CompilationOptions
+        AssemblyName = source.AssemblyName
+        DocumentationOptions = source.DocumentationOptions
+        ParseOptions = source.ParseOptions
+        CompilerGeneratedFilesOutputPath = source.CompilerGeneratedFilesOutputPath
+        DefaultNamespace = source.DefaultNamespace
+        FilePath = source.FilePath
+        TargetFramework = source.TargetFramework
+    }
+
+    val Attributes: ProjectAttributes { get; private init; }
+
+    val Id: ProjectId => Attributes.Id
+
+    val Name: string => Attributes.Name
+
+    val Version: VersionStamp => Attributes.Version
+
+    val EmbeddedResources: ImmutableArray<ProjectResourceInfo> { get; private init; }
+
+    val Documents: ImmutableArray<DocumentInfo> { get; private init; }
+
+    val ProjectReferences: ImmutableArray<ProjectReference> { get; private init; }
+
+    val MetadataReferences: ImmutableArray<MetadataReference> { get; private init; }
+
+    val MacroReferences: ImmutableArray<MacroReference> { get; private init; }
+
+    val AnalyzerReferences: ImmutableArray<AnalyzerReference> { get; private init; }
+
+    val GeneratorReferences: ImmutableArray<GeneratorReference> { get; private init; }
+
+    val CompilationOptions: CompilationOptions? { get; private init; }
+
+    val AssemblyName: string? { get; }
+
+    val DocumentationOptions: ProjectDocumentationOptions? { get; private init; }
+
+    val ParseOptions: ParseOptions? { get; private init; }
+
+    val CompilerGeneratedFilesOutputPath: string? { get; private init; }
+
+    val DefaultNamespace: string? { get; internal set; }
+
+    val FilePath: string? { get; }
+
+    val TargetFramework: string? { get; private init; }
+
+    func WithDocuments(docs: IEnumerable<DocumentInfo>) -> ProjectInfo =>
+        ProjectInfo(self) { Documents = docs.ToImmutableArray() }
+
+    func WithVersion(version: VersionStamp) -> ProjectInfo =>
+        ProjectInfo(self) { Attributes = Attributes with { Version = version } }
+
+    func WithProjectReferences(projectReferences: IEnumerable<ProjectReference>) -> ProjectInfo =>
+        ProjectInfo(self) { ProjectReferences = projectReferences.ToImmutableArray() }
+
+    func WithMetadataReferences(metadataReferences: IEnumerable<MetadataReference>) -> ProjectInfo =>
+        ProjectInfo(self) { MetadataReferences = metadataReferences.ToImmutableArray() }
+
+    func WithMacroReferences(macroReferences: IEnumerable<MacroReference>) -> ProjectInfo =>
+        ProjectInfo(self) { MacroReferences = macroReferences.ToImmutableArray() }
+
+    func WithCompilationOptions(compilationOptions: CompilationOptions?) -> ProjectInfo =>
+        ProjectInfo(self) { CompilationOptions = compilationOptions }
+
+    func WithAnalyzerReferences(analyzerReferences: IEnumerable<AnalyzerReference>) -> ProjectInfo =>
+        ProjectInfo(self) { AnalyzerReferences = analyzerReferences.ToImmutableArray() }
+
+    func WithGeneratorReferences(generatorReferences: IEnumerable<GeneratorReference>) -> ProjectInfo =>
+        ProjectInfo(self) { GeneratorReferences = generatorReferences.ToImmutableArray() }
+
+    func WithTargetFramework(targetFramework: string?) -> ProjectInfo =>
+        ProjectInfo(self) { TargetFramework = targetFramework }
+
+    func WithDocumentationOptions(documentationOptions: ProjectDocumentationOptions?) -> ProjectInfo =>
+        ProjectInfo(self) { DocumentationOptions = documentationOptions }
+
+    func WithParseOptions(parseOptions: ParseOptions?) -> ProjectInfo =>
+        ProjectInfo(self) {
+            Documents = Documents.Select(static func(document) => document.WithParseOptionsChanged()).ToImmutableArray(),
+            ParseOptions = parseOptions?.Snapshot()
+        }
+
+    func WithCompilerGeneratedFilesOutputPath(path: string?) -> ProjectInfo =>
+        ProjectInfo(self) { CompilerGeneratedFilesOutputPath = path }
+
+    func WithEmbeddedResources(resources: IEnumerable<ProjectResourceInfo>) -> ProjectInfo =>
+        ProjectInfo(self) { EmbeddedResources = resources.ToImmutableArray() }
+
+    record class ProjectAttributes(Id: ProjectId, Name: string, Version: VersionStamp)
+}

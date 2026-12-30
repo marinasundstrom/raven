@@ -5,19 +5,15 @@ using System.Linq;
 namespace Raven.CodeAnalysis;
 
 /// <summary>
-/// A simple workspace that preconfigures projects with .NET framework references
-/// similar to Roslyn's MSBuildWorkspace.
+/// A workspace that resolves framework references when loading projects.
 /// </summary>
 public sealed class RavenWorkspace : Workspace
 {
     private readonly string _sdkVersion;
-    private readonly string _defaultTargetFramework;
-    private readonly MetadataReference[] _frameworkReferences;
 
     private RavenWorkspace(
         string sdkVersion,
         string defaultTargetFramework,
-        MetadataReference[] frameworkReferences,
         IProjectSystemService? projectSystemService,
         IWorkspaceEventSink? workspaceEventSink)
         : base(
@@ -29,12 +25,11 @@ public sealed class RavenWorkspace : Workspace
                 workspaceEventSink))
     {
         _sdkVersion = sdkVersion;
-        _defaultTargetFramework = defaultTargetFramework;
-        _frameworkReferences = frameworkReferences;
+        DefaultTargetFramework = defaultTargetFramework;
     }
 
     /// <summary>
-    /// Creates a new <see cref="RavenWorkspace"/> with framework references for the
+    /// Creates a new <see cref="RavenWorkspace"/> for the
     /// specified SDK version and target framework. If either is <c>null</c>, the latest
     /// installed combination is used.
     /// </summary>
@@ -50,22 +45,15 @@ public sealed class RavenWorkspace : Workspace
 
         var version = TargetFrameworkResolver.ResolveLatestInstalledVersion(pattern, targetFramework);
         var tfm = version.Moniker.ToTfm();
-        var paths = TargetFrameworkResolver.GetReferenceAssemblies(version, pattern);
-        MetadataReference[] refs = paths.Length == 0
-            ? [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)]
-            : paths.Where(File.Exists).Select(MetadataReference.CreateFromFile).ToArray();
-        return new RavenWorkspace(pattern ?? "*", tfm, refs, projectSystemService, workspaceEventSink);
+        return new RavenWorkspace(pattern ?? "*", tfm, projectSystemService, workspaceEventSink);
     }
 
-    internal string DefaultTargetFramework => _defaultTargetFramework;
+    internal string DefaultTargetFramework { get; }
 
     internal MetadataReference[] GetFrameworkReferences(string targetFramework)
-        => GetFrameworkReferencesCore(_sdkVersion, targetFramework);
-
-    private static MetadataReference[] GetFrameworkReferencesCore(string sdkVersion, string targetFramework)
     {
         var version = TargetFrameworkResolver.ResolveVersion(targetFramework);
-        var paths = TargetFrameworkResolver.GetReferenceAssemblies(version, sdkVersion);
+        var paths = TargetFrameworkResolver.GetReferenceAssemblies(version, _sdkVersion);
         if (paths.Length == 0)
         {
             return new[] { MetadataReference.CreateFromFile(typeof(object).Assembly.Location) };

@@ -1,7 +1,7 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -12,10 +12,13 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-public partial class Compilation
+public partial class SemanticModel : NamespaceMacroModel
 {
-    private readonly ConcurrentDictionary<SyntaxTree, SemanticModel> _semanticModels = new();
-    private readonly ConcurrentDictionary<SyntaxTree, SemanticModel> _generatedSemanticModels = new();
+}
+
+public partial class Compilation : DeclarationPhaseServices, DefaultConstructorServices, NamespaceExpansionSource
+{
+    private readonly SemanticModelStore<SemanticModel> _semanticModels;
 
     internal bool SourceDeclarationsComplete => _sourceDeclarationsComplete;
 
@@ -243,12 +246,9 @@ public partial class Compilation
     {
         ArgumentNullException.ThrowIfNull(syntaxTree);
 
-        EnsureSetup();
-
-        if (_macroSyntaxTrees.Contains(syntaxTree))
-            return _macroSignatureCompilation!.GetSemanticModel(syntaxTree);
-
-        return GetOrCreateSemanticModel(syntaxTree);
+        return TryGetSemanticModel(syntaxTree, out var model)
+            ? model
+            : throw new ArgumentException("Syntax tree is not part of compilation", nameof(syntaxTree));
     }
 
     /// <summary>
@@ -262,44 +262,30 @@ public partial class Compilation
         if ((uint)position > (uint)syntaxTree.Length)
             throw new ArgumentOutOfRangeException(nameof(position));
 
-        EnsureSetup();
+        // Registered generated trees already have an owner, even when their text
+        // is identical to an unrelated source document.
+        if (TryGetSemanticModel(syntaxTree, out var model))
+            return model;
 
-        if (SyntaxTrees.Contains(syntaxTree) || _macroSyntaxTrees.Contains(syntaxTree))
-            return GetSemanticModel(syntaxTree);
-
-        var preferMacro = LocalMacroSyntaxClassifier.IsLocalMacroPosition(syntaxTree, position);
-        var primaryTrees = preferMacro ? _macroSyntaxTrees : SyntaxTrees;
-        var secondaryTrees = preferMacro ? SyntaxTrees : _macroSyntaxTrees;
-        var projectedTree = FindProjectedSemanticTree(
-            syntaxTree,
-            primaryTrees,
-            secondaryTrees,
-            preferMacro);
+        var projectedTree = _semanticModels.FindProjection(syntaxTree, position, _macroSyntaxTrees);
         if (projectedTree is null)
             throw new ArgumentException("Syntax tree is not part of compilation", nameof(syntaxTree));
 
         return GetSemanticModel(projectedTree);
     }
 
-    internal bool TryGetSemanticModel(SyntaxTree syntaxTree, out SemanticModel semanticModel)
+    internal bool TryGetSemanticModel(SyntaxTree syntaxTree, [NotNullWhen(true)] out SemanticModel? semanticModel)
     {
         EnsureSetup();
 
         if (_macroSyntaxTrees.Contains(syntaxTree))
             return _macroSignatureCompilation!.TryGetSemanticModel(syntaxTree, out semanticModel);
 
-        if (!SyntaxTrees.Contains(syntaxTree) &&
-            !_generatedSemanticModels.ContainsKey(syntaxTree))
-        {
-            semanticModel = null!;
-            return false;
-        }
-
-        semanticModel = GetOrCreateSemanticModel(syntaxTree);
-        return true;
+        semanticModel = _semanticModels.GetOrCreate(syntaxTree);
+        return semanticModel is not null;
     }
 
-    internal bool TryGetExistingSemanticModel(SyntaxTree syntaxTree, out SemanticModel semanticModel)
+    internal bool TryGetExistingSemanticModel(SyntaxTree syntaxTree, [NotNullWhen(true)] out SemanticModel? semanticModel)
     {
         if (_macroSyntaxTrees.Contains(syntaxTree) &&
             _macroSignatureCompilation is not null)
@@ -307,108 +293,20 @@ public partial class Compilation
             return _macroSignatureCompilation.TryGetExistingSemanticModel(syntaxTree, out semanticModel);
         }
 
-        if (_generatedSemanticModels.TryGetValue(syntaxTree, out semanticModel!))
-            return true;
-
-        if (_semanticModels.TryGetValue(syntaxTree, out semanticModel!))
-            return true;
-
-        semanticModel = null!;
-        return false;
+        semanticModel = _semanticModels.GetExisting(syntaxTree);
+        return semanticModel is not null;
     }
 
     internal ImmutableArray<string> GetObservedMacroFilePaths()
-        => _semanticModels.Values
-            .Concat(_generatedSemanticModels.Values)
+        => _semanticModels.SourceModels
+            .Concat(_semanticModels.GeneratedModels)
             .SelectMany(static model => model.GetObservedMacroFilePaths())
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Order(StringComparer.OrdinalIgnoreCase)
             .ToImmutableArray();
 
-    internal bool TryGetSemanticModelForDeclarationBinding(SyntaxTree syntaxTree, out SemanticModel semanticModel)
-    {
-        EnsureSetup();
-
-        if (_macroSyntaxTrees.Contains(syntaxTree))
-            return _macroSignatureCompilation!.TryGetSemanticModelForDeclarationBinding(syntaxTree, out semanticModel);
-
-        if (!SyntaxTrees.Contains(syntaxTree) &&
-            !_generatedSemanticModels.ContainsKey(syntaxTree))
-        {
-            semanticModel = null!;
-            return false;
-        }
-
-        semanticModel = GetOrCreateSemanticModel(syntaxTree);
-        return true;
-    }
-
-    private SemanticModel GetOrCreateSemanticModel(SyntaxTree syntaxTree)
-    {
-        if (_generatedSemanticModels.TryGetValue(syntaxTree, out var semanticModel))
-        {
-            return semanticModel;
-        }
-
-        if (!SyntaxTrees.Contains(syntaxTree))
-        {
-            throw new ArgumentException("Syntax tree is not part of compilation", nameof(syntaxTree));
-        }
-
-        return _semanticModels.GetOrAdd(syntaxTree, tree => new SemanticModel(this, tree));
-    }
-
-    private static SyntaxTree? FindProjectedSemanticTree(
-        SyntaxTree authoredTree,
-        SyntaxTree[] primaryTrees,
-        SyntaxTree[] secondaryTrees,
-        bool preferMacro)
-    {
-        var partition = LocalMacroSyntaxClassifier.Partition(authoredTree);
-        var projectedTree = preferMacro
-            ? partition.MacroTree ?? partition.ConsumerTree
-            : partition.ConsumerTree ?? partition.MacroTree;
-        var projectedText = projectedTree?.GetText()?.ToString();
-        if (projectedText is null)
-            return null;
-
-        if (!string.IsNullOrWhiteSpace(authoredTree.FilePath))
-        {
-            var pathMatch = FindTreeByPathAndText(
-                primaryTrees,
-                authoredTree.FilePath,
-                projectedText);
-            pathMatch ??= FindTreeByPathAndText(
-                secondaryTrees,
-                authoredTree.FilePath,
-                projectedText);
-            if (pathMatch is not null)
-                return pathMatch;
-        }
-
-        return primaryTrees
-            .Concat(secondaryTrees)
-            .FirstOrDefault(compilationTree =>
-                string.Equals(
-                    compilationTree.GetText()?.ToString(),
-                    projectedText,
-                    StringComparison.Ordinal));
-
-        static SyntaxTree? FindTreeByPathAndText(
-            IEnumerable<SyntaxTree> trees,
-            string filePath,
-            string projectedText)
-            => trees.FirstOrDefault(compilationTree =>
-                !string.IsNullOrWhiteSpace(compilationTree.FilePath) &&
-                string.Equals(
-                    compilationTree.FilePath,
-                    filePath,
-                    StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(
-                    compilationTree.GetText()?.ToString(),
-                    projectedText,
-                    StringComparison.Ordinal));
-    }
+    internal bool TryGetSemanticModelForDeclarationBinding(SyntaxTree syntaxTree, [NotNullWhen(true)] out SemanticModel? semanticModel)
+        => TryGetSemanticModel(syntaxTree, out semanticModel);
 
     internal SemanticModel CreateTransientSemanticModel(SyntaxTree syntaxTree)
     {
@@ -419,13 +317,8 @@ public partial class Compilation
 
         EnsureSourceDeclarationsComplete();
 
-        if (_generatedSemanticModels.TryGetValue(syntaxTree, out var generatedSemanticModel))
-            return generatedSemanticModel;
-
-        if (!SyntaxTrees.Contains(syntaxTree))
-            throw new ArgumentException("Syntax tree is not part of compilation", nameof(syntaxTree));
-
-        return new SemanticModel(this, syntaxTree);
+        return _semanticModels.CreateTransient(syntaxTree)
+            ?? throw new ArgumentException("Syntax tree is not part of compilation", nameof(syntaxTree));
     }
 
     internal void RegisterGeneratedSyntaxTree(SyntaxTree syntaxTree, SemanticModel semanticModel)
@@ -433,355 +326,57 @@ public partial class Compilation
         ArgumentNullException.ThrowIfNull(syntaxTree);
         ArgumentNullException.ThrowIfNull(semanticModel);
 
-        if (SyntaxTrees.Contains(syntaxTree))
-            return;
-
-        _generatedSemanticModels[syntaxTree] = semanticModel;
+        _semanticModels.RegisterGenerated(syntaxTree, semanticModel);
     }
 
     internal IEnumerable<SyntaxNode> GetEffectiveNamespaceMembers(
         SyntaxNode containerNode,
         CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(containerNode);
+        => NamespaceExpansion.Enumerate(this, containerNode, cancellationToken);
 
-        var semanticModel = GetSemanticModel(containerNode.SyntaxTree!);
-        foreach (var member in containerNode.ChildNodes())
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (member is FreestandingMacroMemberDeclarationSyntax or FreestandingMacroDeclarationSyntax)
-            {
-                var directExpansion = member switch
-                {
-                    FreestandingMacroMemberDeclarationSyntax directInvocation =>
-                        semanticModel.GetMacroExpansion(directInvocation, cancellationToken),
-                    FreestandingMacroDeclarationSyntax declaration =>
-                        semanticModel.GetMacroExpansion(declaration, cancellationToken),
-                    _ => null
-                };
-                if (directExpansion?.HasMemberExpansion == true)
-                {
-                    foreach (var expandedMember in directExpansion.Members)
-                        yield return expandedMember;
-
-                    continue;
-                }
-
-                if (directExpansion?.Node is MemberDeclarationSyntax directExpandedDeclaration)
-                {
-                    yield return directExpandedDeclaration;
-                    continue;
-                }
-
-                yield return member;
-                continue;
-            }
-
-            if (member is not GlobalStatementSyntax
-                {
-                    Statement: ExpressionStatementSyntax
-                    {
-                        Expression: FreestandingMacroExpressionSyntax invocation
-                    }
-                })
-            {
-                yield return member;
-                continue;
-            }
-
-            var expansion = semanticModel.GetMacroExpansion(invocation, cancellationToken);
-            if (expansion?.HasMemberExpansion == true)
-            {
-                foreach (var expandedMember in expansion.Members)
-                    yield return expandedMember;
-
-                continue;
-            }
-
-            if (expansion?.Node is MemberDeclarationSyntax expandedDeclaration)
-            {
-                yield return expandedDeclaration;
-                continue;
-            }
-
-            yield return member;
-        }
-    }
+    NamespaceMacroModel NamespaceExpansionSource.GetNamespaceMacroModel(SyntaxTree tree)
+        => GetSemanticModel(tree);
 
     internal void EnsureSourceDeclarationsComplete()
-    {
-        using var declarationAccess = EnterSourceDeclarationAccess(CancellationToken.None);
-
-        EnsureSetup();
-
-        if (_sourceDeclarationsComplete)
-            return;
-
-        var currentThreadId = Environment.CurrentManagedThreadId;
-        if (_isDeclaringSourceTypes && _sourceDeclarationThreadId == currentThreadId)
-            return;
-
-        PerformanceInstrumentation.Setup.RecordEnsureSourceDeclarationsCompleteCall();
-
-        EnsureSourceDeclarationsDeclared();
-
-        if (_sourceDeclarationsComplete)
-            return;
-
-        lock (_declarationGate)
-        {
-            while (_isDeclaringSourceTypes && _sourceDeclarationThreadId != currentThreadId)
-                Monitor.Wait(_declarationGate);
-
-            if (_sourceDeclarationsComplete || _isDeclaringSourceTypes)
-                return;
-
-            _isDeclaringSourceTypes = true;
-            _sourceDeclarationThreadId = currentThreadId;
-            try
-            {
-                EnsureSemanticModelsCreated();
-                var semanticModels = _semanticModels.Values.ToArray();
-
-                foreach (var model in semanticModels)
-                    model.EnsureCompilationUnitDeclarationBindersCreated();
-
-                _sourceDeclarationsComplete = true;
-                // Wake requests already queued during initialization without waiting
-                // for the initiating document's remaining semantic work to finish.
-                _activeSourceDeclarationAccessLease?.ReleaseGate();
-            }
-            finally
-            {
-                _sourceDeclarationThreadId = 0;
-                _isDeclaringSourceTypes = false;
-                Monitor.PulseAll(_declarationGate);
-            }
-        }
-    }
+        => EnsureDeclarationPhase(this, SourceDeclarationPhase.Complete);
 
     internal void EnsureSourceDeclarationsDeclared()
-    {
-        using var declarationAccess = EnterSourceDeclarationAccess(CancellationToken.None);
-
-        EnsureSetup();
-
-        if (_sourceDeclarationsDeclared)
-            return;
-
-        var currentThreadId = Environment.CurrentManagedThreadId;
-        if (_isDeclaringSourceTypes && _sourceDeclarationThreadId == currentThreadId)
-            return;
-
-        PerformanceInstrumentation.Setup.RecordEnsureSourceDeclarationsDeclaredCall();
-        lock (_declarationGate)
-        {
-            while (_isDeclaringSourceTypes && _sourceDeclarationThreadId != currentThreadId)
-                Monitor.Wait(_declarationGate);
-
-            if (_sourceDeclarationsDeclared || _isDeclaringSourceTypes)
-                return;
-
-            _isDeclaringSourceTypes = true;
-            _sourceDeclarationThreadId = currentThreadId;
-            try
-            {
-                EnsureSemanticModelsCreated();
-                var semanticModels = _semanticModels.Values.ToArray();
-
-                foreach (var model in semanticModels)
-                    model.EnsureDeclarations();
-
-                SelectSourceObjectRoot();
-                _sourceTypeDeclarationsDeclared = true;
-
-                // The source core supplies primitive identities used by function
-                // signatures. Every type shell must exist before binding them.
-                foreach (var model in semanticModels)
-                    model.EnsureSourceCoreNamespaceValuesDeclared();
-
-                foreach (var model in semanticModels)
-                    model.EnsureMemberSignaturesDeclared();
-
-                EnsureDefaultConstructorsDeclared();
-
-                _sourceDeclarationsDeclared = true;
-            }
-            finally
-            {
-                _sourceDeclarationThreadId = 0;
-                _isDeclaringSourceTypes = false;
-                Monitor.PulseAll(_declarationGate);
-            }
-        }
-    }
+        => EnsureDeclarationPhase(this, SourceDeclarationPhase.Signatures);
 
     internal void EnsureSourceTypeDeclarationsDeclared()
+        => EnsureDeclarationPhase(this, SourceDeclarationPhase.Types);
+
+    void DeclarationPhaseServices.EnsureSetup() => EnsureSetup();
+
+    IEnumerable<SourceDeclarationModel> DeclarationPhaseServices.GetDeclarationModels()
     {
-        using var declarationAccess = EnterSourceDeclarationAccess(CancellationToken.None);
-
-        EnsureSetup();
-
-        if (_sourceTypeDeclarationsDeclared || _sourceDeclarationsDeclared)
-            return;
-
-        var currentThreadId = Environment.CurrentManagedThreadId;
-        if (_isDeclaringSourceTypes && _sourceDeclarationThreadId == currentThreadId)
-            return;
-
-        lock (_declarationGate)
-        {
-            while (_isDeclaringSourceTypes && _sourceDeclarationThreadId != currentThreadId)
-                Monitor.Wait(_declarationGate);
-
-            if (_sourceTypeDeclarationsDeclared || _sourceDeclarationsDeclared || _isDeclaringSourceTypes)
-                return;
-
-            _isDeclaringSourceTypes = true;
-            _sourceDeclarationThreadId = currentThreadId;
-            try
-            {
-                EnsureSemanticModelsCreated();
-                var semanticModels = _semanticModels.Values.ToArray();
-
-                foreach (var model in semanticModels)
-                    model.EnsureDeclarations();
-
-                SelectSourceObjectRoot();
-                _sourceTypeDeclarationsDeclared = true;
-
-                // The source core supplies primitive identities used by function
-                // signatures. Every type shell must exist before binding them.
-                foreach (var model in semanticModels)
-                    model.EnsureSourceCoreNamespaceValuesDeclared();
-            }
-            finally
-            {
-                _sourceDeclarationThreadId = 0;
-                _isDeclaringSourceTypes = false;
-                Monitor.PulseAll(_declarationGate);
-            }
-        }
+        EnsureSemanticModelsCreated();
+        return _semanticModels.SourceModels;
     }
+
+    void DeclarationPhaseServices.SelectSourceObjectRoot() => SelectSourceObjectRoot();
+
+    void DeclarationPhaseServices.EnsureDefaultConstructorsDeclared() => EnsureDefaultConstructorsDeclared(this);
+
+    DefaultConstructorModel? DefaultConstructorServices.GetConstructorModel(SyntaxTree tree)
+        => _semanticModels.GetSource(tree);
 
     private void EnsureSemanticModelsCreated()
-    {
-        PerformanceInstrumentation.Setup.RecordEnsureSemanticModelsCreatedCall();
+        => _semanticModels.EnsureCreated(PerformanceInstrumentation.Setup);
+}
 
-        if (_sourceTypesInitialized)
-            return;
+public partial class SemanticModel : SourceDeclarationModel, DefaultConstructorModel
+{
+    SourceNamedTypeSymbol DefaultConstructorModel.GetDeclaredTypeSymbolForDeclaration(SyntaxNode node)
+        => GetDeclaredTypeSymbolForDeclaration(node);
 
-        var currentThreadId = Environment.CurrentManagedThreadId;
+    void SourceDeclarationModel.EnsureDeclarations() => EnsureDeclarations();
 
-        lock (_semanticModelSetupGate)
-        {
-            while (_isPopulatingSourceTypes && _semanticModelSetupThreadId != currentThreadId)
-                Monitor.Wait(_semanticModelSetupGate);
+    void SourceDeclarationModel.EnsureSourceCoreNamespaceValuesDeclared() => EnsureSourceCoreNamespaceValuesDeclared();
 
-            if (_sourceTypesInitialized || _isPopulatingSourceTypes)
-                return;
+    void SourceDeclarationModel.EnsureMemberSignaturesDeclared() => EnsureMemberSignaturesDeclared();
 
-            _isPopulatingSourceTypes = true;
-            _semanticModelSetupThreadId = currentThreadId;
+    void SourceDeclarationModel.EnsureCompilationUnitDeclarationBindersCreated() => EnsureCompilationUnitDeclarationBindersCreated();
 
-            try
-            {
-                foreach (var syntaxTree in SyntaxTrees)
-                {
-                    _semanticModels.GetOrAdd(syntaxTree, tree =>
-                    {
-                        PerformanceInstrumentation.Setup.RecordSemanticModelCreated();
-                        return new SemanticModel(this, tree);
-                    });
-                }
-
-                _sourceTypesInitialized = true;
-            }
-            finally
-            {
-                _semanticModelSetupThreadId = 0;
-                _isPopulatingSourceTypes = false;
-                Monitor.PulseAll(_semanticModelSetupGate);
-            }
-        }
-    }
-
-    private void EnsureDefaultConstructorsDeclared()
-    {
-        var constructorFlags = new Dictionary<ISymbol, ConstructorDeclarationFlags>(SymbolEqualityComparer.Default);
-
-        foreach (var syntaxTree in SyntaxTrees)
-        {
-            if (!_semanticModels.TryGetValue(syntaxTree, out var model))
-                continue;
-
-            if (syntaxTree.GetRoot() is not CompilationUnitSyntax root)
-                continue;
-
-            var typeDeclarations = root.DescendantNodes()
-                .OfType<TypeDeclarationSyntax>()
-                .Where(typeDecl => typeDecl.Parent is not TypeDeclarationStatementSyntax)
-                .Where(typeDecl => !typeDecl.Ancestors().OfType<UnionDeclarationSyntax>().Any())
-                .Where(typeDecl => typeDecl is ClassDeclarationSyntax or StructDeclarationSyntax or RecordDeclarationSyntax);
-
-            foreach (var classDecl in typeDeclarations)
-            {
-                var symbol = model.GetDeclaredTypeSymbolForDeclaration(classDecl);
-
-                constructorFlags.TryGetValue(symbol, out var flags);
-
-                if (classDecl is ClassDeclarationSyntax { ParameterList: not null } or RecordDeclarationSyntax { ParameterList: not null })
-                    flags.HasPrimaryConstructor = true;
-
-                if (classDecl.Members.OfType<ConstructorDeclarationSyntax>()
-                    .Any(c => !c.Modifiers.Any(m => m.Kind == SyntaxKind.StaticKeyword)))
-                {
-                    flags.HasExplicitInstanceConstructor = true;
-                }
-
-                constructorFlags[symbol] = flags;
-            }
-        }
-
-        foreach (var (symbol, flags) in constructorFlags)
-        {
-            if (symbol is not SourceNamedTypeSymbol sourceType)
-                continue;
-
-            if (sourceType is IUnionSymbol)
-                continue;
-
-            if (sourceType.IsStatic)
-                continue;
-
-            if (flags.HasPrimaryConstructor || flags.HasExplicitInstanceConstructor)
-                continue;
-
-            if (sourceType.Constructors.Any(c => !c.IsStatic && c.Parameters.Length == 0))
-                continue;
-
-            var location = sourceType.Locations.FirstOrDefault() ?? Location.None;
-            var reference = sourceType.DeclaringSyntaxReferences.FirstOrDefault();
-            var references = reference is null ? Array.Empty<SyntaxReference>() : new[] { reference };
-
-            _ = new SourceMethodSymbol(
-                ".ctor",
-                GetSpecialType(SpecialType.System_Unit),
-                ImmutableArray<SourceParameterSymbol>.Empty,
-                sourceType,
-                sourceType,
-                sourceType.ContainingNamespace?.AsSourceNamespace(),
-                new[] { location },
-                references,
-                isStatic: false,
-                methodKind: MethodKind.Constructor,
-                declaredAccessibility: Accessibility.Public);
-        }
-    }
-
-    private struct ConstructorDeclarationFlags
-    {
-        public bool HasPrimaryConstructor;
-        public bool HasExplicitInstanceConstructor;
-    }
+    void SourceDeclarationModel.CompleteSealedHierarchyDeclarations() => CompleteSealedHierarchyDeclarations();
 }

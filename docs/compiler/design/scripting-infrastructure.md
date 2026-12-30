@@ -102,11 +102,17 @@ top-level programs continue to use normal locals exclusively.
 
 This cell representation proves continuation semantics without rerunning prior
 side effects. Functions and user-defined types cross the submission boundary
-through real emitted metadata references. `SubmissionCompilationState` owns the
-lazy declaration projection, emitted-reference chain, accessibility domain, and
-variable slots; `SubmissionCodeGenerator` owns the runtime cell bridge. This
-keeps `Compilation`, the general binders, and the normal emitters as thin
-coordinators and avoids runtime reflection dispatch.
+through real emitted metadata references. The compilation supplies earlier
+state, reference resolution and current declarations through `SubmissionServices`.
+`SubmissionCompilationState` publishes visible declarations and the slot count
+together. Shadowing allocates a new slot and preserves earlier storage.
+`SubmissionCodeGenerator` owns the runtime cell bridge.
+
+When resolving a function in a previous submission’s emitted assembly,
+the compiler compares arity, parameter passing modes and parameter types.
+The comparison follows generic arguments, array ranks and element types,
+and the containing namespace or type. For example, two overloads taking
+`List<int>` and `List<string>` remain distinct in later submissions.
 
 The declaration projection is sourced from
 `SemanticModel.GetSubmissionDeclarations()`, which establishes authoritative
@@ -127,7 +133,25 @@ executed `ScriptState` executes only the new submission and returns a new state.
 `rvn eval` creates and runs one script. `rvn repl` retains the latest successful
 state and continues from it.
 
-Compilation diagnostics and runtime failures remain distinct:
+Only the latest successful state can continue the chain. A compilation failure
+or cancellation before execution leaves that state available for another
+attempt. Disposing any state closes the session for every state in the chain.
+
+### Session isolation (.NET only)
+
+Before metadata setup, each continuation receives an immutable snapshot of the
+assemblies loaded by earlier successful submissions. The host resolves these
+assemblies from that snapshot and keeps their paths out of process-wide caches.
+This prevents unrelated runtime compilations from referencing a temporary
+file that another session can delete. A failed submission never publishes
+an assembly into the snapshot.
+
+The .NET host writes the metadata reference and rewinds the same emission
+stream to load executable code into the session's collectible load context.
+A synchronous exception raised through reflection is rethrown with its original
+stack. An asynchronous entry point is awaited before the result is read.
+
+Compilation diagnostics and runtime failures remain distinct.
 
 - compilation produces ordinary Raven diagnostics and does not start execution
   when errors are present;
@@ -137,12 +161,25 @@ Compilation diagnostics and runtime failures remain distinct:
 - output formatting belongs to the host, not the compiler API.
 
 `ScriptExecutionSession` abstracts the runtime mechanism behind the public
-`RavenScript`, `Script`, `ScriptOptions`, and `ScriptState` APIs. It owns typed
-variable cells, sequential execution, emitted reference files, and a
+`RavenScript`, `Script`, `ScriptOptions`, and `ScriptState` APIs. It owns indexed
+variable storage, sequential execution, emitted reference files, and a
 collectible `AssemblyLoadContext`. Disposing a state releases the entire chain;
 the load context is not a security boundary and unload remains cooperative.
 The host mechanism stays internal so it can evolve without leaking runtime
 loader details into compiler APIs.
+
+On .NET, `ScriptOptions.Default` takes a snapshot of platform and loaded
+assembly paths. Each submission rechecks those paths before compilation.
+A temporary assembly that has disappeared since discovery is omitted from
+the submission without modifying the options. The .NET loader also handles
+deletion between this check and the actual metadata read. It skips only a
+discovered reference whose path is missing when a file or directory lookup
+fails. Explicit file references keep the normal load behavior. The internal
+discovery flag does not change path equality or hashing.
+
+References supplied through
+`AddReferences` remain in caller order, including duplicates and missing
+files. Hosts must keep explicitly supplied files available while in use.
 
 Each submission also includes the standard generated Raven prelude as a
 separate syntax tree. This gives scripts and the REPL the same common namespace,

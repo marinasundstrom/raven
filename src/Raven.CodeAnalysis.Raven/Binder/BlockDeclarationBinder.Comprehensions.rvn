@@ -1,0 +1,18 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Syntax.*
+
+internal abstract partial class BlockDeclarationBinder {
+    protected func BindComprehensionBody(services: ComprehensionServices,
+        syntax: CollectionElementSyntax, keyword: SyntaxToken, target: ExpressionOrPatternSyntax, iterationType: TypeSymbol,
+        filter: ExpressionSyntax?, selector: ExpressionSyntax, selectorType: TypeSymbol?,
+        value: ExpressionSyntax? = null, valueType: TypeSymbol? = null) -> ComprehensionBody {
+        let scope = EnterBlockScope()
+        try {
+            return ComprehensionBinding.Bind(services, _diagnostics, syntax, keyword, target, iterationType,
+                filter, selector, selectorType, value, valueType)
+        } finally {
+            ExitBlockScope(scope)
+        }
+    }
+}

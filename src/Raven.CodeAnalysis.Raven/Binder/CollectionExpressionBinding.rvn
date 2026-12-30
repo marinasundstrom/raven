@@ -1,0 +1,286 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Targets.*
+
+internal interface CollectionExpressionServices : DictionaryExpressionServices {
+    func ResolveMapLiteral(target: NamedTypeSymbol) -> MapLiteralBinding?
+
+    func MapTemporary(name: string, value: BoundExpression, syntax: SyntaxNode) -> LocalSymbol
+
+    func InvalidMapElement(element: CollectionElementSyntax, target: NamedTypeSymbol) -> BoundExpression
+
+    func SpanItem(target: TypeSymbol?) -> TypeSymbol?
+
+    func ClassifyArray(array: TypeSymbol, target: NamedTypeSymbol) -> Conversion
+
+    func ConvertUnion(expression: BoundExpression, target: TypeSymbol, syntax: SyntaxNode) -> BoundExpression
+
+    func ApplyArray(array: BoundCollectionExpression, target: NamedTypeSymbol, conversion: Conversion, syntax: SyntaxNode) -> BoundExpression
+
+    func ConvertItem(item: BoundExpression, target: TypeSymbol, node: SyntaxNode, diagnosticSite: SyntaxNode?) -> BoundExpression
+
+    func ValidateSpread(source: TypeSymbol, target: TypeSymbol, syntax: SyntaxNode) -> unit
+
+    func KnownLength(elements: IReadOnlyList<BoundExpression>, syntax: SyntaxNode) -> int?
+
+    func InferredArray(element: TypeSymbol, length: int?) -> TypeSymbol
+
+    func InvalidCollection(syntax: SyntaxNode, invalidArray: TypeSymbol?) -> BoundExpression
+}
+
+internal readonly record struct EnumerableConversion(Item: TypeSymbol, Array: TypeSymbol, Conversion: Conversion)
+
+internal readonly record struct CollectionTarget(Type: TypeSymbol, Factory: CollectionFactory?, Insertion: MethodSymbol?, Enumerable: EnumerableConversion?)
+
+internal static class CollectionExpressionBinding {
+    internal static func Bind(services: CollectionBuilderServices, diagnostics: DiagnosticBag,
+        syntax: SyntaxNode, elements: SeparatedSyntaxList<CollectionElementSyntax>, target: TypeSymbol?, array: bool) -> BoundExpression {
+        var dictionary = false
+        for i in 0..elements.Count {
+            if elements[i] is DictionaryElementSyntax or DictionarySpreadElementSyntax or DictionaryComprehensionElementSyntax {
+                dictionary = true
+                break
+            }
+        }
+
+        let normalized = Normalize(target)
+        if let carrier: TypeSymbol = normalized {
+            if let unionType: UnionSymbol = carrier.TryGetUnion() {
+                if let member: CollectionTarget = UniqueTarget(services, unionType.MemberTypes, dictionary) {
+                    let expression = BindCore(services, diagnostics, syntax, elements, Normalize(member.Type), array, dictionary, member)
+                    return services.ConvertUnion(expression, carrier, syntax)
+                }
+            }
+        }
+        return BindCore(services, diagnostics, syntax, elements, normalized, array, dictionary)
+    }
+
+    private static func Normalize(target: TypeSymbol?) -> TypeSymbol? {
+        return target match {
+            TypeSymbol { SpecialType: SpecialType.System_Unit or SpecialType.System_Void } => null
+            NullableTypeSymbol nullable => nullable.UnderlyingType
+            _ => target
+        }
+    }
+
+    internal static func UniqueTarget(services: CollectionBuilderServices, members: ImmutableArray<TypeSymbol>, dictionary: bool) -> CollectionTarget? {
+        var selected: CollectionTarget? = null
+        for member in members {
+            var type = member
+            while type.IsAlias {
+                let alias: TypeSymbol = type.UnderlyingSymbol else {
+                    break
+                }
+                type = alias
+            }
+
+            if object.ReferenceEquals(selected?.Type, type) {
+                continue
+            }
+            var factory: CollectionFactory? = null
+            var insertion: MethodSymbol? = null
+            var enumerable: EnumerableConversion? = null
+            if dictionary {
+                let keyed: NamedTypeSymbol = type else {
+                    continue
+                }
+                if !DictionaryExpressionBinding.IsCandidate(keyed) {
+                    continue
+                }
+            } else if let named: NamedTypeSymbol = type {
+                factory = services.FindBuilder(named)
+                if factory is null {
+                    insertion = CollectionDefaultBinding.FindInsertion(services, named, 1)
+                }
+                if factory is null && insertion is null {
+                    enumerable = ResolveEnumerable(services, named)
+                    if enumerable is null {
+                        continue
+                    }
+                }
+            } else if type is not ArrayTypeSymbol { IsSZArray: true } {
+                continue
+            }
+
+            if let previous: CollectionTarget = selected {
+                if !SymbolEqualityComparer.Default.Equals(previous.Type, type) {
+                    return null
+                }
+            } else {
+                selected = CollectionTarget(type, factory, insertion, enumerable)
+            }
+        }
+        return selected
+    }
+
+    private static func ResolveEnumerable(services: CollectionExpressionServices, target: NamedTypeSymbol) -> EnumerableConversion? {
+        let item: TypeSymbol = CollectionElementInference.EnumerableElement(target) else {
+            return null
+        }
+
+        let array = services.ArrayType(item)
+        let conversion = services.ClassifyArray(array, target)
+        return if conversion.Exists && conversion.IsImplicit then EnumerableConversion(item, array, conversion) else null
+    }
+
+    private static func BindCore(services: CollectionBuilderServices, diagnostics: DiagnosticBag,
+        syntax: SyntaxNode, elements: SeparatedSyntaxList<CollectionElementSyntax>, target: TypeSymbol?, array: bool, dictionary: bool,
+        selected: CollectionTarget? = null) -> BoundExpression {
+        if !array && (dictionary || elements.Count == 0) {
+            if let mapTarget: NamedTypeSymbol = target {
+                if let map: MapLiteralBinding = services.ResolveMapLiteral(mapTarget) {
+                    return RuntimeMapBinding.Bind(services, syntax, elements, mapTarget, map)
+                }
+            }
+        }
+
+        if elements.Count == 0 {
+            if let expected: TypeSymbol = target {
+                return CollectionBuilderBinding.Build(services, syntax, expected, selected, Array.Empty<BoundExpression>(), Array.Empty<SyntaxNode>()) ?? BoundEmptyCollectionExpression(expected)
+            }
+
+            DiagnosticBagExtensions.ReportEmptyCollectionLiteralRequiresTargetType(diagnostics, syntax.GetLocation())
+            return services.InvalidCollection(syntax, null)
+        }
+
+        if dictionary {
+            return DictionaryExpressionBinding.Bind(services, diagnostics, syntax, elements, target, array)
+        }
+
+        let span: TypeSymbol? = if target is ArrayTypeSymbol then null else services.SpanItem(target)
+        let insertion: MethodSymbol? = if span is null && target is NamedTypeSymbol named {
+            if selected is {} choice && choice.Factory is null && object.ReferenceEquals(choice.Type, named) {
+                choice.Insertion
+            } else {
+                CollectionDefaultBinding.FindInsertion(services, named, 1)
+            }
+        } else {
+            null
+        }
+        let enumerableTarget: EnumerableConversion? = if span is null && insertion is null &&
+            target is NamedTypeSymbol { TypeKind: TypeKind.Interface } contract {
+            if object.ReferenceEquals(selected?.Type, contract) then selected?.Enumerable else ResolveEnumerable(services, contract)
+        } else {
+            null
+        }
+        let item: TypeSymbol? = target match {
+            ArrayTypeSymbol vector => vector.ElementType
+            _ => span ?? insertion?.Parameters[0].Type ?? enumerableTarget?.Item
+        }
+        let expressions = List<BoundExpression>(elements.Count)
+        let nodes = List<SyntaxNode>(elements.Count)
+        var hasSpread = false
+        for i in 0..elements.Count {
+            let expression: BoundExpression = elements[i] match {
+                ExpressionElementSyntax entry => {
+                    nodes.Add(entry.Expression)
+                    if let range: RangeExpressionSyntax = entry.Expression {
+                        ComprehensionSourceBinding.BindRangeElement(services, range) ?? services.BindPart(entry.Expression, item)
+                    } else {
+                        services.BindPart(entry.Expression, item)
+                    }
+                }
+                SpreadElementSyntax spread => {
+                    let source = services.BindPart(spread.Expression, null)
+                    let type = source.Type
+                    if type is not TypeSymbol spreadType || !CollectionElementInference.Spread(services, spreadType).IsEnumerable {
+                        DiagnosticBagExtensions.ReportSpreadSourceMustBeEnumerable(diagnostics,
+                            type?.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat) ?? "error", spread.GetLocation())
+                    }
+                    nodes.Add(spread.Expression)
+                    BoundSpreadElement(source)
+                }
+                CollectionComprehensionElementSyntax comprehension => {
+                    nodes.Add(comprehension.Source)
+                    ComprehensionSourceBinding.BindCollection(services, diagnostics, comprehension, item)
+                }
+                _ => {
+                    continue
+                }
+            }
+            if expression is BoundSpreadElement {
+                hasSpread = true
+            }
+            expressions.Add(expression)
+        }
+
+        if let arrayType: ArrayTypeSymbol = target {
+            if !arrayType.IsSZArray {
+                return services.InvalidCollection(syntax, arrayType)
+            }
+
+            let length: int? = if hasSpread then services.KnownLength(expressions, syntax) else expressions.Count
+            if arrayType.FixedLength is int expected && length is int actual && expected != actual {
+                DiagnosticBagExtensions.ReportPositionalDeconstructionElementCountMismatch(diagnostics, expected, actual, syntax.GetLocation())
+            }
+            return BoundCollectionExpression(arrayType, ConvertItems(services, expressions, nodes, arrayType.ElementType, syntax))
+        }
+
+        if let destination: TypeSymbol = target {
+            if let spanItem: TypeSymbol = span {
+                return BoundCollectionExpression(destination, ConvertItems(services, expressions, nodes, spanItem, syntax))
+            }
+            if let built: BoundExpression = CollectionBuilderBinding.Build(services, syntax, destination, selected, expressions, nodes) {
+                return built
+            }
+            if let collection: NamedTypeSymbol = destination {
+                if let add: MethodSymbol = insertion {
+                    return BoundCollectionExpression(collection, ConvertItems(services, expressions, nodes, add.Parameters[0].Type, syntax), add)
+                }
+                let conversion: EnumerableConversion? = if collection.TypeKind == TypeKind.Interface {
+                    enumerableTarget
+                } else if object.ReferenceEquals(selected?.Type, collection) {
+                    selected?.Enumerable
+                } else {
+                    ResolveEnumerable(services, collection)
+                }
+                if let enumerable: EnumerableConversion = conversion {
+                    let items = ConvertItems(services, expressions, nodes, enumerable.Item, syntax)
+                    let values = BoundCollectionExpression(enumerable.Array, items)
+                    return services.ApplyArray(values, collection, enumerable.Conversion, syntax)
+                }
+            }
+        }
+
+        let inferred = CollectionElementInference.Infer(services, expressions)
+        if let conflict: TypeSymbol = inferred.Conflict {
+            services.ReportConflict(inferred.Element, conflict, syntax)
+            return services.InvalidCollection(syntax, null)
+        }
+
+        let converted = ConvertItems(services, expressions, nodes, inferred.Element, null)
+        if !array {
+            let resolved: CollectionProvider = CollectionDefaultBinding.Resolve(services, syntax, services.ItemDefaults, [inferred.Element]) else {
+                return services.InvalidCollection(syntax, null)
+            }
+            let collection = BoundCollectionExpression(resolved.Implementation, converted, resolved.Add)
+            return services.ConvertCollection(collection, resolved.Exposed, syntax, inferred: true)
+        }
+
+        let size: int? = if hasSpread then services.KnownLength(expressions, syntax) else expressions.Count
+        return BoundCollectionExpression(services.InferredArray(inferred.Element, size), converted)
+    }
+
+    // Only explicit targets diagnose conversions here. Inference already checked compatibility.
+    internal static func ConvertItems(services: CollectionExpressionServices,
+        expressions: IReadOnlyList<BoundExpression>, nodes: IReadOnlyList<SyntaxNode>, item: TypeSymbol, diagnosticSite: SyntaxNode?) -> ImmutableArray<BoundExpression> {
+        let converted = ImmutableArray.CreateBuilder<BoundExpression>(expressions.Count)
+        for i in 0..expressions.Count {
+            let expression = expressions[i]
+            if let spread: BoundSpreadElement = expression {
+                if diagnosticSite is SyntaxNode site && spread.Expression.Type is TypeSymbol source {
+                    services.ValidateSpread(CollectionElementInference.Spread(services, source).Element, item, site)
+                }
+                converted.Add(expression)
+            } else {
+                converted.Add(services.ConvertItem(expression, item, nodes[i], diagnosticSite))
+            }
+        }
+        return converted.MoveToImmutable()
+    }
+}

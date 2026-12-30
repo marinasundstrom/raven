@@ -152,6 +152,11 @@ let answer = Double!(21)
 `ExpressionSyntax` that replaces the invocation and returns from that macro
 execution path. Normal Raven control flow can choose an expansion.
 
+A macro's canonical identity includes its complete containing namespace path.
+For example, `Identity` declared in `namespace Outer.Inner` has the canonical
+name `Outer.Inner.Identity`; a global declaration has the name `Identity`.
+On neoCLR, the same rule uses the containing `module` path.
+
 The omitted return annotation is the compact expression-macro default. Write
 `-> ExpressionSyntax` when the category should be explicit. Other syntax return
 types select other grammar positions: `StatementSyntax` selects statement
@@ -290,9 +295,12 @@ not require a service class. When an implementation grows, a clause may name a
 qualified static function such as `ShowServices.GetFragments`; the declaration
 still acts only as the macro entry point and capability manifest. A support
 class in the same project must be part of the compile-time macro partition;
-mark it with `[LocalMacro]` (or implement a macro contract) rather than allowing
-the compiler to pull an ordinary consumer class across that boundary
-implicitly. A class in a referenced macro assembly needs no local marker.
+mark it with `[LocalMacro]` rather than allowing the compiler to pull an ordinary
+consumer class across that boundary implicitly. A macro-contract implementation
+is also selected automatically when it has an implicit or declared parameterless
+constructor. Constructor-injected adapters remain ordinary runtime types unless
+explicitly marked as local helpers. A class in a referenced macro assembly needs
+no local marker.
 
 The supported clauses project directly onto the current contracts:
 
@@ -662,7 +670,7 @@ When the DSL already knows an embedded expression's expected type, report it
 without exposing the surrounding DSL structure:
 
 ```raven
-let actionDefinition: INamedTypeSymbol = context.Compilation.GetTypeByMetadataName(
+let actionDefinition: NamedTypeSymbol = context.Compilation.GetTypeByMetadataName(
     "System.Action`1") else {
     return []
 }
@@ -968,7 +976,7 @@ positions; the parameterless overload parses the complete body. Hover,
 completion, classifications, and inferred-type inlays use the same span-aware
 block model. For declaration-shaped macros,
 `CreateFragmentParameter(name, type, declarationSpan)` projects a typed header
-parameter into the block as an `IParameterSymbol` and maps navigation back to
+parameter into the block as an `ParameterSymbol` and maps navigation back to
 the parameter declaration:
 
 ```raven
@@ -1155,7 +1163,11 @@ public macro Twice(expression: ExpressionSyntax) {
 ```
 
 For a class-authored provider, name each intentionally exported provider type
-with `[assembly: RavenCompilerPlugin(typeof(HtmlMacro))]` instead.
+with `[assembly: RavenCompilerPlugin(typeof(HtmlMacro))]` instead. The exported
+provider must be a concrete, closed class with a supported `Expand` contract
+and a parameterless constructor; the managed loader accepts public and
+non-public constructors. Explicit exports must belong to the marked assembly.
+Do not mix explicit type markers with a bare discovery marker.
 Declarations without `public` remain available within their own project but are
 not discovered through a referenced bare-marker plugin assembly.
 
@@ -1175,7 +1187,7 @@ should consume that same package, not copy its parser.
 ## Advanced: projection to provider contracts
 
 The compiler lowers `macro` declarations to adapters, but tools expose an
-`IMacroDeclarationSymbol`, not the generated class.
+`MacroDeclarationSymbol`, not the generated class.
 
 | Source feature | Provider projection |
 | --- | --- |
@@ -1476,7 +1488,7 @@ Source-authored macros pass it as the fourth `CreateTokenInfo` argument. A
 class-authored provider can implement the narrow `IMacroTokenSymbolProvider`:
 
 ```raven
-func GetTokenSymbol(context: TokenTreeMacroContext, token: SyntaxToken) -> ISymbol? {
+func GetTokenSymbol(context: TokenTreeMacroContext, token: SyntaxToken) -> Symbol? {
     context.Compilation.GetTypeByMetadataName(token.ValueText)
 }
 ```
@@ -1492,7 +1504,7 @@ metadata API. Resolution may depend on the token's private DSL context. For
 example, an HTML
 macro can use the token span to recognize `Name` as an attribute of
 `<Greeting>`, resolve `Greeting` in the consumer compilation, and return its
-ordinary `IPropertySymbol` for `Name`. A SQL macro can apply the same model to
+ordinary `PropertySymbol` for `Name`. A SQL macro can apply the same model to
 resolve a column against the table or alias selected by its private parser.
 Only the resulting symbol crosses the macro boundary; the compiler and editor
 do not need the macro's syntax-tree representation.

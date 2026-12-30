@@ -1,0 +1,112 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface NominalPatternDispatchServices : NominalPatternServices, PositionalPatternServices, UnionMemberLookupServices {
+    val UnionCases: UnionCasePatternServices { get; }
+
+    val ContainingSymbol: Symbol? { get; }
+
+    val ObjectType: TypeSymbol { get; }
+
+    func BindType(syntax: TypeSyntax) -> BoundExpression
+
+    func HasCase(name: string, arity: int?) -> bool
+}
+
+internal static class NominalPatternDispatch {
+    internal static func Bind(services: NominalPatternDispatchServices, diagnostics: DiagnosticBag,
+        syntax: NominalDeconstructionPatternSyntax, input: TypeSymbol?) -> BoundPattern {
+        let lookup = input?.GetNonNullableType()
+        let carrier = lookup?.TryGetUnion() ?? lookup?.TryGetUnionCase()?.Union
+        var declaredCase = false
+        if let head: Head = GetHead(services, syntax.Type) {
+            let name = head.Identifier.ValueText
+            let qualifier = head.Qualifier
+            let canUseCase = qualifier is not null || services.HasCase(name, UnionPatternTargets.GetTypeArgumentCount(syntax.Type)) ||
+                UnionPatternTargets.IsContainingCase(services.ContainingSymbol, input, name)
+            let nameLocation = head.Identifier.GetLocation()
+            if !canUseCase && IsDeclaredCase(carrier, name) {
+                DiagnosticBagExtensions.ReportTheNameDoesNotExistInTheCurrentContext(diagnostics, name, nameLocation)
+                return BoundDiscardPattern(services.ErrorType, BoundExpressionReason.NotFound)
+            }
+
+            let location = syntax.ArgumentList.GetLocation()
+            if canUseCase {
+                if let variant: BoundPattern = UnionCasePatternBinding.TryBind(services.UnionCases, diagnostics, name,
+                    qualifier, input, ImmutableArray<PatternSyntax>.Empty, syntax.Designation, nameLocation, location, false, syntax) {
+                    return variant
+                }
+            }
+
+            if let sealedCase: BoundPattern = SealedCasePatternBinding.TryBind(services, diagnostics, name, qualifier,
+                input, nameLocation, location, syntax.Designation, ImmutableArray<PatternSyntax>.Empty, syntax) {
+                return sealedCase
+            }
+
+            declaredCase = canUseCase && carrier is UnionSymbol owner &&
+                (qualifier is null || (qualifier is TypeSymbol type && UnionPatternTargets.SameMember(type, owner))) &&
+                IsDeclaredCase(owner, name)
+        }
+
+        if !declaredCase && input is TypeSymbol source && carrier is not null {
+            if let target: UnionMemberTarget = UnionMemberPatternBinding.Resolve(services, syntax.Type, source) {
+                let member = target.Member
+                if member.TryGetUnionCase() is UnionCaseTypeSymbol variant && variant.ConstructorParameters.Length == 0 &&
+                    UnionPatternTargets.SameMember(source, member) {
+                    let designator = services.BindDesignation(syntax.Designation, member) ?? BoundDiscardDesignator(member)
+                    return BoundDeclarationPattern(member, designator)
+                }
+
+                let inner = NominalPatternBinding.Bind(services, diagnostics, syntax, source, member)
+                return BoundUnionMemberPattern(source, member, target.Accessor, inner)
+            }
+        }
+
+        let resolved = services.BindType(syntax.Type).Type ?? services.ErrorType
+        return NominalPatternBinding.Bind(services, diagnostics, syntax, input ?? services.ObjectType, resolved)
+    }
+
+    private readonly record struct Head(Identifier: SyntaxToken, Qualifier: TypeSymbol?)
+
+    private static func GetHead(services: NominalPatternDispatchServices, syntax: TypeSyntax) -> Head? {
+        var qualifier: TypeSymbol? = null
+        var name = syntax
+        if let qualified: QualifiedNameSyntax = syntax {
+            // A namespace can qualify an ordinary type, but cannot select a case.
+            let type: BoundTypeExpression = services.BindType(qualified.Left) else {
+                return null
+            }
+            qualifier = type.TypeSymbol
+            name = qualified.Right
+        }
+
+        let simple: SimpleNameSyntax = name else {
+            return null
+        }
+        if string.IsNullOrEmpty(simple.Identifier.ValueText) {
+            return null
+        }
+        return Head(simple.Identifier, qualifier)
+    }
+
+    private static func IsDeclaredCase(carrier: UnionSymbol?, name: string) -> bool {
+        let owner: UnionSymbol = carrier else {
+            return false
+        }
+
+        let cases = owner.DeclaredCaseTypes
+        if !cases.IsDefaultOrEmpty {
+            for candidate in cases {
+                if string.Equals(candidate.Name, name, StringComparison.Ordinal) {
+                    return true
+                }
+            }
+        }
+
+        return false
+    }
+}

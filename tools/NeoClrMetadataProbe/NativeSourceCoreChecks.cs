@@ -11,6 +11,7 @@ internal static class NativeSourceCoreChecks
 {
     internal static void Run(string directory)
     {
+        directory = Path.GetFullPath(directory);
         Directory.CreateDirectory(directory);
         const string name = "SourceCore";
         var source = """
@@ -57,7 +58,16 @@ internal static class NativeSourceCoreChecks
                 case None
             }
             public record struct UnionKey(Value: Choice<int>)
+            public struct Quantity { val Value: int = 42 }
+            public extension QuantityConversions for Quantity {
+                static func implicit(value: Quantity) -> int => value.Value
+                static func explicit(value: Quantity) -> bool => true
+            }
             public struct Storage { val Value: int = 0 }
+            public extension StorageOperators for Storage {
+                static func +(left: int, right: Storage) -> int => left + right.Value + 1
+                static func -(value: Storage) -> int => value.Value - 1
+            }
             public record struct GenericKey<T>(Value: int)
             public struct RuntimeTypeHandle {}
             public struct Void {}
@@ -69,6 +79,15 @@ internal static class NativeSourceCoreChecks
                 static val Zero: int => 0
             }
             public struct Int64 { private var m_value: long }
+            public struct UInt64 { private var m_value: ulong }
+            public struct Index {
+                private val value: int
+                private val fromEnd: bool
+                init(value: int, fromEnd: bool) { self.value = value; self.fromEnd = fromEnd }
+                static func FromEnd(value: int) -> Index => Index(value, true)
+                static func FromStart(value: int) -> Index => Index(value, false)
+                func GetOffset(length: int) -> int => if fromEnd { length - value } else { value }
+            }
             public class String { private var m_value: string }
             public abstract class Attribute {}
             public abstract class Enum : ValueType {}
@@ -108,12 +127,13 @@ internal static class NativeSourceCoreChecks
         {
             version = 1,
             libraries = new[] { new { assemblyName = name, sources = new[] { "Core.rvn" },
-                types = new[] { "System.RuntimeTypeHandle", "System.Int32", "System.Int64", "System.Boolean", "System.Byte", "System.String", "System.Void", "System.Sequence`1", "System.Cursor`1", "System.Views" } } },
+                types = new[] { "System.RuntimeTypeHandle", "System.Int32", "System.Int64", "System.UInt64", "System.Index", "System.Boolean", "System.Byte", "System.String", "System.Void", "System.Sequence`1", "System.Cursor`1", "System.Views" } } },
             nativePrimitives = new Dictionary<string, string>
             {
                 ["System.RuntimeTypeHandle"] = name,
                 ["System.Int32"] = name,
                 ["System.Int64"] = name,
+                ["System.UInt64"] = name,
                 ["System.Boolean"] = name,
                 ["System.Byte"] = name,
                 ["System.String"] = name
@@ -174,7 +194,7 @@ internal static class NativeSourceCoreChecks
             var orderingErrors = ordered.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
             if (orderingErrors.Length != 0) throw new Exception(string.Join("\n", orderingErrors.Select(d => d.ToString())));
             var service = ordered.GetSemanticModel(native).GetDeclaredSymbol(native.GetRoot()
-                .DescendantNodes().OfType<FunctionStatementSyntax>().First()) as IMethodSymbol;
+                .DescendantNodes().OfType<FunctionStatementSyntax>().First()) as MethodSymbol;
             if (service?.GetAttributes().SingleOrDefault()?.ConstructorArguments.SingleOrDefault().Value is not int flags || flags != 4096)
                 throw new Exception("Source native-call marker depended on declaration order.");
         }
@@ -233,6 +253,59 @@ internal static class NativeSourceCoreChecks
             consumerOptions.RuntimeIterationContract?.AssemblyName != name ||
             !provider.GetInputPaths(consumerProject, nativeProperties).Contains(ownershipPath))
             throw new Exception("Native runtime contracts or editor inputs were lost.");
+        var callableTuple = Compilation.Create("CallableTuple", [SyntaxTree.ParseText("""
+            func Read() -> int => 6
+
+            func Main() -> int {
+                let pair: (amount: byte, read: () -> int) = (3 + 5, Read)
+                return pair.read()
+            }
+            """)], catalog.References.ToArray(), consumerOptions);
+        using (var tupleImage = new MemoryStream())
+        {
+            var result = callableTuple.Emit(tupleImage, null, new EmitOptions().WithBackend(new NeoClrEmissionBackend(
+                new(new("CallableTuple", new Version(1, 0, 0, 0)), identity, catalog.Dependencies))));
+            if (result.Success || tupleImage.Length != 0 ||
+                !result.Diagnostics.Any(d => d.Id == "NEOMETA001" && d.GetMessage().Contains("function-valued tuple element 'read'", StringComparison.Ordinal)) ||
+                result.Diagnostics.Any(d => d.Id == "NEOMETA003"))
+                throw new Exception("Expected a native tuple capability diagnostic: " + string.Join("\n", result.Diagnostics));
+        }
+
+        var conversions = Compilation.Create("ImportedConversions", [SyntaxTree.ParseText("""
+            import System.*
+
+            func Main() -> int {
+                let quantity = System.Quantity()
+                let result: int = quantity
+                let storage = Storage()
+                if -storage != -1 || 41 + storage != result {
+                    return -2
+                }
+                if (bool)quantity { return result }
+                return -1
+            }
+            """)], catalog.References.ToArray(), consumerOptions);
+        var quantity = conversions.GetTypeByMetadataName("System.Quantity")!;
+        foreach (var target in new[] { SpecialType.System_Int32, SpecialType.System_Boolean })
+        {
+            var conversion = conversions.ClassifyConversion(quantity, conversions.GetSpecialType(target));
+            if (!conversion.IsUserDefined || conversion.IsImplicit != (target == SpecialType.System_Int32) ||
+                conversion.MethodSymbol?.ContainingType?.Name != "QuantityConversions")
+                throw new Exception($"Missing native extension conversion from Quantity to {target}.");
+        }
+        var storage = conversions.GetTypeByMetadataName("System.Storage")!;
+        var operators = conversions.GetTypeByMetadataName("System.StorageOperators")!;
+        foreach (var operatorName in new[] { "op_Addition", "op_UnaryNegation" })
+        {
+            var method = operators.GetMembers(operatorName).OfType<MethodSymbol>().Single();
+            if (!method.IsStaticExtensionMember || !SymbolEqualityComparer.Default.Equals(method.GetExtensionReceiverType(), storage))
+                throw new Exception($"Missing native extension receiver for {operatorName}.");
+        }
+        using var conversionImage = new MemoryStream();
+        var conversionResult = conversions.Emit(conversionImage, null, new EmitOptions().WithBackend(new NeoClrEmissionBackend(
+            new(new("ImportedConversions", new Version(1, 0, 0, 0)), identity, catalog.Dependencies))));
+        if (!conversionResult.Success) throw new Exception(string.Join("\n", conversionResult.Diagnostics));
+        File.WriteAllBytes(Path.Combine(directory, "ImportedConversions.dll"), conversionImage.ToArray());
         NominalConstrainedCallChecks.Run(catalog.References.ToArray(), consumerOptions,
             assemblyName => new NeoClrEmissionBackend(new(new(assemblyName, new Version(1, 0, 0, 0)), identity, catalog.Dependencies)), directory);
         NativeSelfChecks.Run(catalog.References.ToArray(), consumerOptions,
@@ -253,11 +326,82 @@ internal static class NativeSourceCoreChecks
         const string copySource = """
             public open record CopyBase(Value: int)
             public record CopyValue(Value: int, Extra: int) : CopyBase(Value)
+            public static class InitProbe {
+                static field Count: int
+                static func Next() -> int { Count += 1; return Count }
+                static func Empty() -> int[] => int[](0)
+                static func Read(out value: int) -> bool { value = 42; return true }
+                static func Forward(out value: int) -> bool => Read(out value) && value == 42
+            }
+            public open class OrderBase {
+                val Parent: int = InitProbe.Next()
+            }
+            public class OrderDerived : OrderBase {
+                val First: int = InitProbe.Next()
+                val Second: int = InitProbe.Next()
+            }
+            public struct IndexedValue {
+                var Value: int = 40
+                var CountReads: int = 0
+                val Count: int { get { CountReads += 1; return 1 } }
+                var self[index: int]: int { get => Value; set => Value = value }
+            }
+            public class Chained {
+                field Number: int = InitProbe.Next()
+                init() : self(40) { Number += 2 }
+                init(number: int) { Number += number }
+            }
+            public struct ChainedValue {
+                field Number: int = InitProbe.Next()
+                init() : self(40) { Number += 2 }
+                init(number: int) { Number += number }
+            }
+            public class ChainedGeneric<T> {
+                val Value: T
+                init(value: T) : self(value, true) {}
+                init(value: T, marker: bool) { Value = value }
+            }
+            public static class CastProbe {
+                static field Count: int
+                static func Read(value: CopyBase?) -> CopyBase? {
+                    Count += 1
+                    return value
+                }
+            }
             func Main() -> int {
+                let ordered = OrderDerived()
+                if ordered.First != 1 || ordered.Second != 2 || ordered.Parent != 3 || InitProbe.Count != 3 { return -16 }
+                InitProbe.Count = 0
+                if Chained().Number != 43 || InitProbe.Count != 1 { return -6 }
+                InitProbe.Count = 0
+                if ChainedValue().Number != 43 || InitProbe.Count != 1 { return -7 }
+                if ChainedGeneric<int>(42).Value != 42 { return -8 }
+                InitProbe.Count = 0
+                let allocated = int[](InitProbe.Next())
+                if InitProbe.Count != 1 || allocated.Length != 1 || allocated[0] != 0 { return -9 }
+                allocated[0] = 42
+                if allocated[0] != 42 || InitProbe.Empty().Length != 0 { return -10 }
+                let references = CopyBase?[](2)
+                if references[0] is not null || references[1] is not null { return -11 }
+                if !InitProbe.Forward(out var forwarded) || forwarded != 42 { return -12 }
+                var indexed = IndexedValue()
+                indexed[^1] += 2
+                if indexed.Value != 42 || indexed.CountReads != 1 { return -14 }
+                if indexed[^1] != 42 || indexed.CountReads != 2 { return -15 }
+                let wide: ulong = 84
+                if wide / 2 != 42 { return -13 }
                 let original: CopyBase = CopyValue(1, 40)
                 let changed = original with { Value = 2 }
                 if original.Value != 1 { return -1 }
-                if changed is CopyValue value { return value.Value + value.Extra }
+                let missing: CopyBase? = null
+                let different: CopyBase? = CopyBase(0)
+                if (missing as CopyValue) is not null { return -3 }
+                if (different as CopyValue) is not null { return -4 }
+                let nullable: CopyBase? = changed
+                if (CastProbe.Read(nullable) as CopyValue) is CopyValue value {
+                    if CastProbe.Count != 1 { return -5 }
+                    return value.Value + value.Extra
+                }
                 return -2
             }
             """;

@@ -16,6 +16,35 @@ namespace Raven.CodeAnalysis.Tests;
 
 public class UnionCodeGenTests
 {
+    [Fact, Trait("Target", "DotNet")]
+    public void ObjectCastAcceptsBoxedCarrierAndExactPayloadsOnly()
+    {
+        var tree = SyntaxTree.ParseText("""
+            public union Payment(int | string)
+
+            public class Runner {
+                public static func Convert(value: object) -> Payment => (Payment)value
+            }
+            """);
+        var compilation = Compilation.Create("BoxedPayment", [tree], TestMetadataReferences.DefaultWithRavenCore,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var convert = loaded.Assembly.GetType("Runner")!.GetMethod("Convert")!;
+        var payload = loaded.Assembly.GetType("Payment")!.GetProperty("Value")!;
+        object Convert(object? value) => convert.Invoke(null, [value])!;
+
+        Assert.Equal(42, payload.GetValue(Convert(42)));
+        var text = new string('x', 3);
+        var boxed = Convert(text);
+        Assert.Same(text, payload.GetValue(boxed));
+        Assert.Same(text, payload.GetValue(Convert(boxed)));
+        Assert.IsType<InvalidCastException>(Assert.Throws<TargetInvocationException>(() => Convert((short)42)).InnerException);
+        Assert.IsType<InvalidCastException>(Assert.Throws<TargetInvocationException>(() => Convert(null)).InnerException);
+    }
+
     [Fact]
     public void RavenCoreStructuredDisplayMarker_IsAppliedToGeneratedDisplayTypes()
     {
@@ -1541,6 +1570,50 @@ union Either<T1, T2>(T1 | T2)
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_UnionTypePatternDistinguishesClosedMembersOfSameDefinition()
+    {
+        const string code = """
+import System.Collections.Generic.*
+
+union Choice(List<int> | List<string>)
+
+class Runner {
+    public static func ExtractText() -> List<string> {
+        let value: Choice = List<string>()
+        return (List<string>)value
+    }
+
+    public static func IsText() -> bool {
+        let value: Choice = List<string>()
+        return value is List<string>
+    }
+
+    public static func IsNumber() -> bool {
+        let value: Choice = List<string>()
+        return value is List<int>
+    }
+}
+""";
+
+        var compilation = Compilation.Create(
+            "closed-union-member-pattern",
+            [SyntaxTree.ParseText(code)],
+            TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, TestMetadataReferences.Default);
+        var runner = loaded.Assembly.GetType("Runner", throwOnError: true)!;
+        Assert.IsType<System.Collections.Generic.List<string>>(runner.GetMethod("ExtractText")!.Invoke(null, null));
+        Assert.Equal(true, runner.GetMethod("IsText")!.Invoke(null, null));
+        Assert.Equal(false, runner.GetMethod("IsNumber")!.Invoke(null, null));
+    }
+
+    [Fact]
     public void GenericParenthesizedUnion_TypePatternMatchExtractsMemberValue()
     {
         const string code = """
@@ -1870,6 +1943,36 @@ union Optional {
         var payload = payloadField.GetValue(unionValue);
         Assert.NotNull(payload);
         Assert.Equal(caseType, payload!.GetType());
+    }
+
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData("int", "string", TypeAttributes.SequentialLayout)]
+    [InlineData("string", "int", TypeAttributes.SequentialLayout)]
+    [InlineData("int", "long", TypeAttributes.ExplicitLayout)]
+    public void DotNet_UnionLayoutChecksEachConstructedPayload(string first, string second, TypeAttributes expected)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            struct Box<T> {
+                public field Value: T
+                init(value: T) { Value = value }
+            }
+            union struct Choice {
+                case First(value: Box<{{first}}>)
+                case Second(value: Box<{{second}}>)
+            }
+            """);
+        var compilation = Compilation.Create("ConstructedPayloads", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        image.Position = 0;
+        using var reader = new PEReader(image);
+        var metadata = reader.GetMetadataReader();
+        var choice = metadata.TypeDefinitions.Select(metadata.GetTypeDefinition)
+            .Single(type => metadata.GetString(type.Name) == "Choice");
+        Assert.Equal(expected, choice.Attributes & TypeAttributes.LayoutMask);
     }
 
     [Fact]
@@ -2495,6 +2598,50 @@ class Container {
         Assert.Equal("Result.Ok(42)", unionValue!.ToString());
     }
 
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData("Phase", "Phase")]
+    [InlineData("phase", "Phase")]
+    [InlineData("Phase", "T")]
+    [InlineData("phase", "T")]
+    public void UnionCaseFieldLabel_ContextualEnumUsesConstructorParameter(string label, string fieldType)
+    {
+        var parameters = fieldType == "T" ? "<T>" : "";
+        var arguments = fieldType == "T" ? "<Phase>" : "";
+        var tree = SyntaxTree.ParseText($$"""
+            enum Phase {
+                Ready,
+                Done
+            }
+
+            union Status{{parameters}} {
+                case Closed {
+                    Phase: {{fieldType}}
+                    Code: int = 7
+                }
+            }
+
+            class Factory {
+                static func Create() -> Status{{arguments}} {
+                    return .Closed {
+                        {{label}} = .Done
+                    }
+                }
+            }
+            """);
+        var compilation = Compilation.Create("UnionFieldTarget", [tree], TestMetadataReferences.DefaultWithRavenCore,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var factory = loaded.Assembly.GetType("Factory", throwOnError: true)!;
+        var carrier = factory.GetMethod("Create")!.Invoke(null, null)!;
+        var payload = carrier.GetType().GetProperty("Value")!.GetValue(carrier)!;
+        Assert.Equal("Done", payload.GetType().GetProperty("Phase")!.GetValue(payload)!.ToString());
+        Assert.Equal(7, payload.GetType().GetProperty("Code")!.GetValue(payload));
+    }
+
     [Fact]
     public void UnionCaseCanonicalForms_EmitEquivalentRuntimeValues()
     {
@@ -2643,7 +2790,7 @@ class Container {
 
     static func describe(user: Optional<User>) -> string {
         return match user {
-            Some(User(Profile: Some(Profile(Settings: Some(Settings(Theme: Some(Theme(PrimaryColor: Some(let color)))))))) => "Primary color: $color"
+            Some(User(Profile: Some(Profile(Settings: Some(Settings(Theme: Some(Theme(PrimaryColor: Some(let color))))))))) => "Primary color: $color"
             _ => "Could not access primary color"
         }
     }
@@ -3123,7 +3270,6 @@ extension WidgetExtensions for Widget {
         using var loaded = TestAssemblyLoader.LoadFromStream(peStream, TestMetadataReferences.Default);
         var assembly = loaded.Assembly;
 
-        var extensionMarkerAttribute = assembly.GetType("System.Runtime.CompilerServices.ExtensionMarkerNameAttribute", throwOnError: true)!;
         var extensionContainer = assembly.GetType("WidgetExtensions", throwOnError: true)!;
         var markerType = assembly
             .GetTypes()
@@ -3139,16 +3285,18 @@ extension WidgetExtensions for Widget {
         var buildMethod = extensionContainer.GetMethod("Build", BindingFlags.Public | BindingFlags.Static);
         Assert.NotNull(buildMethod);
         var buildMarkerNames = buildMethod!
-            .GetCustomAttributes(extensionMarkerAttribute, inherit: false)
-            .Select(attr => (string)extensionMarkerAttribute.GetProperty("Name")!.GetValue(attr)!)
+            .GetCustomAttributesData()
+            .Where(attr => attr.AttributeType.FullName == "System.Runtime.CompilerServices.ExtensionMarkerAttribute")
+            .Select(attr => (string)Assert.Single(attr.ConstructorArguments).Value!)
             .ToArray();
         Assert.Contains(markerType.Name, buildMarkerNames);
 
         var describeMethod = extensionContainer.GetMethod("Describe", BindingFlags.Public | BindingFlags.Static);
         Assert.NotNull(describeMethod);
         var describeMarkerNames = describeMethod!
-            .GetCustomAttributes(extensionMarkerAttribute, inherit: false)
-            .Select(attr => (string)extensionMarkerAttribute.GetProperty("Name")!.GetValue(attr)!)
+            .GetCustomAttributesData()
+            .Where(attr => attr.AttributeType.FullName == "System.Runtime.CompilerServices.ExtensionMarkerAttribute")
+            .Select(attr => (string)Assert.Single(attr.ConstructorArguments).Value!)
             .ToArray();
         Assert.Contains(markerType.Name, describeMarkerNames);
     }

@@ -1,0 +1,69 @@
+namespace Raven.CodeAnalysis
+
+import System.Diagnostics.CodeAnalysis.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func TryGetAvailableContainingSymbol(node: SyntaxNode) -> Symbol? {
+        for ancestor in node.Ancestors() {
+            ancestor match {
+                TypeDeclarationSyntax type when TryGetClassSymbol(type, out let typeSymbol) => {
+                    return typeSymbol
+                }
+                UnionDeclarationSyntax decl when TryGetUnionSymbol(decl, out let unionSymbol) => {
+                    return unionSymbol
+                }
+                MacroDeclarationSyntax macroDecl when TryGetMacroSymbol(macroDecl, out let macroSymbol) => {
+                    return macroSymbol
+                }
+                NamespaceDeclarationSyntax => {
+                    return GetDeclaredSymbol(ancestor)
+                }
+                _ => {}
+            }
+        }
+        return null
+    }
+
+    private func TryResolveAvailableParameterSymbol(parameterSyntax: ParameterSyntax,
+        [NotNullWhen(true)] out parameterSymbol: ParameterSymbol?) -> bool {
+        if parameterSyntax.Ancestors().OfType<FunctionExpressionSyntax>().Any() {
+            parameterSymbol = null
+            return false
+        }
+
+        let parameterType: TypeSymbol = if parameterSyntax.TypeAnnotation?.Type is TypeSyntax typeSyntax &&
+            TryGetAvailableFunctionParameterType(typeSyntax, out let annotation) &&
+            annotation is TypeSymbol annotatedType && annotatedType.TypeKind != TypeKind.Error {
+            annotatedType
+        } else {
+            Compilation.ErrorTypeSymbol
+        }
+
+        let containingSymbol: Symbol = if parameterSyntax.Parent?.Parent is BaseMethodDeclarationSyntax declaration &&
+            TryResolveMethodSymbolForDeclaration(declaration, out let declared) && declared is MethodSymbol method {
+            method
+        } else {
+            TryGetAvailableContainingSymbol(parameterSyntax) ?? Compilation.GlobalNamespace
+        }
+        let containingType = (containingSymbol as NamedTypeSymbol) ?? (containingSymbol.ContainingType as NamedTypeSymbol)
+        let containingNamespace = (containingSymbol as NamespaceSymbol) ?? containingSymbol.ContainingNamespace
+
+        parameterSymbol = SourceParameterSymbol(
+            parameterSyntax.Identifier.ValueText,
+            parameterType,
+            containingSymbol,
+            containingType,
+            containingNamespace,
+            [parameterSyntax.Identifier.GetLocation()],
+            [parameterSyntax.GetReference()],
+            ParameterSyntaxUtilities.GetRefKind(parameterSyntax),
+            hasExplicitDefaultValue: false,
+            explicitDefaultValue: null,
+            isMutable: parameterSyntax.BindingKeyword.Kind == SyntaxKind.VarKeyword,
+            isVarParams: false)
+        return true
+    }
+}

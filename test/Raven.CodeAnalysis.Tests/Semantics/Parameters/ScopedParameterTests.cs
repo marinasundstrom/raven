@@ -16,7 +16,7 @@ public sealed class ScopedParameterTests : CompilationTestBase
             .DescendantNodes()
             .OfType<ParameterSyntax>()
             .Single();
-        var method = Assert.IsAssignableFrom<IMethodSymbol>(
+        var method = Assert.IsAssignableFrom<MethodSymbol>(
             compilation.GetSemanticModel(tree).GetDeclaredSymbol(parameter.Parent!.Parent!));
 
         Assert.Equal(SyntaxKind.ScopedKeyword, parameter.ScopedKeyword.Kind);
@@ -39,7 +39,7 @@ public sealed class ScopedParameterTests : CompilationTestBase
             .DescendantNodes()
             .OfType<FunctionStatementSyntax>()
             .Single();
-        var method = Assert.IsAssignableFrom<IMethodSymbol>(
+        var method = Assert.IsAssignableFrom<MethodSymbol>(
             compilation.GetSemanticModel(tree).GetDeclaredSymbol(declaration));
 
         Assert.Equal(SyntaxKind.ScopedKeyword, parameter.ScopedKeyword.Kind);
@@ -50,6 +50,10 @@ public sealed class ScopedParameterTests : CompilationTestBase
     [Theory]
     [InlineData("return value")]
     [InlineData("let alias = value\nreturn alias")]
+    [Trait("Target", "DotNet")]
+    [InlineData("return value[1..3]")]
+    [InlineData("let alias = value[1..3]\nreturn alias")]
+    [InlineData("return value.Length match { 0 => value\n _ => value }")]
     public void ScopedRefLikeParameter_CannotEscapeThroughReturn(string body)
     {
         var source = $$"""
@@ -90,7 +94,7 @@ public sealed class ScopedParameterTests : CompilationTestBase
             .DescendantNodes()
             .OfType<FunctionStatementSyntax>()
             .Single();
-        var method = Assert.IsAssignableFrom<IMethodSymbol>(
+        var method = Assert.IsAssignableFrom<MethodSymbol>(
             compilation.GetSemanticModel(tree).GetDeclaredSymbol(declaration));
 
         Assert.Equal(ScopedKind.ScopedRef, Assert.Single(method.Parameters).ScopedKind);
@@ -198,6 +202,43 @@ public sealed class ScopedParameterTests : CompilationTestBase
         Assert.DoesNotContain(
             compilation.GetDiagnostics(),
             diagnostic => diagnostic.Descriptor.Id == "RAV0358");
+    }
+
+    [Theory]
+    [InlineData("out", "source = 1", "source")]
+    [InlineData("out", "source = 1; let copy = source", "copy")]
+    [InlineData("scoped ref", "", "source")]
+    [InlineData("scoped ref", "let copy = source", "copy")]
+    [InlineData("scoped in", "", "source")]
+    [InlineData("scoped in", "let copy = source", "copy")]
+    [Trait("Target", "Shared")]
+    public void ScopedReference_AllowsOrdinaryValueCopyThroughOutParameter(
+        string modifier, string setup, string value)
+    {
+        var (compilation, _) = CreateCompilation($$"""
+            func Copy({{modifier}} source: int, out destination: int) {
+                {{setup}}
+                destination = {{value}}
+            }
+            """);
+
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+    }
+
+    [Theory]
+    [InlineData("string", "\"value\"")]
+    [InlineData("System.DateTime", "System.DateTime(2026, 1, 1)")]
+    [Trait("Target", "Shared")]
+    public void OutParameter_AllowsReferenceAndStructValueCopies(string type, string value)
+    {
+        var (compilation, _) = CreateCompilation($$"""
+            func Copy(out source: {{type}}, out destination: {{type}}) {
+                source = {{value}}
+                destination = source
+            }
+            """);
+
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
     }
 
     [Fact]

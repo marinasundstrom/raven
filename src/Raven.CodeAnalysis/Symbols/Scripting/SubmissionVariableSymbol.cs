@@ -3,29 +3,17 @@ namespace Raven.CodeAnalysis.Symbols;
 /// <summary>
 /// Represents a variable imported from a script submission's persistent state.
 /// </summary>
-internal sealed class SubmissionVariableSymbol : Symbol, ILocalSymbol
+internal sealed class SubmissionVariableSymbol(LocalSymbol variable, int slot)
+    : SymbolBase(SymbolKind.Local, variable.Name, variable.ContainingSymbol,
+        variable.ContainingType, variable.ContainingNamespace,
+        [.. variable.Locations], [.. variable.DeclaringSyntaxReferences],
+        Accessibility.NotApplicable, addAsMember: false), LocalSymbol
 {
-    internal SubmissionVariableSymbol(ILocalSymbol variable, int slot)
-        : base(
-            SymbolKind.Local,
-            variable.Name,
-            variable.ContainingSymbol,
-            variable.ContainingType,
-            variable.ContainingNamespace,
-            [.. variable.Locations],
-            [.. variable.DeclaringSyntaxReferences],
-            Accessibility.NotApplicable,
-            addAsMember: false)
-    {
-        OriginalVariable = variable;
-        Slot = slot;
-    }
+    internal LocalSymbol OriginalVariable { get; } = variable;
 
-    internal ILocalSymbol OriginalVariable { get; }
+    internal int Slot { get; } = slot;
 
-    internal int Slot { get; }
-
-    public ITypeSymbol Type => OriginalVariable.Type;
+    public TypeSymbol Type => OriginalVariable.Type;
 
     public ScopedKind ScopedKind => OriginalVariable.ScopedKind;
 
@@ -35,11 +23,11 @@ internal sealed class SubmissionVariableSymbol : Symbol, ILocalSymbol
 
     public object? ConstantValue => OriginalVariable.ConstantValue;
 
-    public override IAssemblySymbol? ContainingAssembly => OriginalVariable.ContainingAssembly;
+    public override AssemblySymbol? ContainingAssembly => OriginalVariable.ContainingAssembly;
 
-    public override IModuleSymbol? ContainingModule => OriginalVariable.ContainingModule;
+    public override ModuleSymbol? ContainingModule => OriginalVariable.ContainingModule;
 
-    public override ISymbol UnderlyingSymbol => OriginalVariable;
+    public override Symbol UnderlyingSymbol => OriginalVariable;
 
     public override void Accept(SymbolVisitor visitor)
         => visitor.VisitLocal(this);

@@ -1,0 +1,17 @@
+namespace Raven.CodeAnalysis.Metadata
+
+import System.Collections.Generic.*
+import System.Reflection.*
+
+// Host registration remains separate from metadata session and symbol ownership.
+internal interface DotNetMetadataHost {
+    func GetHostMetadataAssemblyPaths() -> IEnumerable<string>
+
+    func RegisterSharedMetadataAssemblyPath(name: string, path: string)
+
+    func RegisterMetadataAssemblyPath(name: string, path: string)
+
+    func GetRegisteredMetadataAssemblyPath(name: string) -> string?
+
+    func RegisterRuntimeAssembly(assembly: Assembly, explicitPath: string? = null)
+}

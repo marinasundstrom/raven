@@ -1,0 +1,85 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private static func RewriteFreestandingMacros(node: SyntaxNode, semanticModel: SemanticModel,
+        cancellationToken: CancellationToken) -> SyntaxNode {
+        cancellationToken.ThrowIfCancellationRequested()
+        let expressions = node.DescendantNodesAndSelf().OfType<FreestandingMacroExpressionSyntax>()
+            .Where(expression => IsOwnedBy(expression, node))
+            .OrderByDescending(expression => expression.Ancestors().Count())
+            .ToArray()
+        if expressions.Length == 0 {
+            return node
+        }
+
+        let scopes = Dictionary<GreenNode, (Scope: SyntaxNode, Expressions: List<FreestandingMacroExpressionSyntax>)>(
+            ReferenceEqualityComparer.Instance)
+        for expression in expressions {
+            let scope = GetFormattingScope(expression) ?? expression
+            if scopes.TryGetValue(scope.Green, out let entry) {
+                entry.Expressions.Add(expression)
+            } else {
+                let items = List<FreestandingMacroExpressionSyntax>()
+                items.Add(expression)
+                scopes.Add(scope.Green, (scope, items))
+            }
+        }
+
+        let replacements = Dictionary<GreenNode, GreenNode>(scopes.Count, ReferenceEqualityComparer.Instance)
+        for entry in scopes.Values {
+            let scope = entry.Scope
+            let items = Dictionary<GreenNode, GreenNode>(entry.Expressions.Count, ReferenceEqualityComparer.Instance)
+            var preserveTrailing = false
+            for expression in entry.Expressions {
+                let expansion = semanticModel.GetMacroExpansion(expression, cancellationToken)
+                let replacement = if let expanded: ExpressionSyntax = expansion?.Expression {
+                    PrepareExpandedExpression(expanded, expression).Green
+                } else {
+                    expression.Green
+                }
+
+                items.Add(expression.Green, replacement)
+                if expression.TokenTree is not null {
+                    preserveTrailing = true
+                }
+            }
+
+            let rewritten = scope.Green.ReplaceNodes(items.ContainsKey, green => items[green])
+            var updated = rewritten.CreateRed()
+            if preserveTrailing {
+                updated = updated.WithTrailingTrivia(scope.GetLastToken(includeZeroWidth: false).TrailingTrivia)
+            }
+
+            replacements.Add(scope.Green, updated.Green.WithAdditionalAnnotations(Formatter.Annotation))
+        }
+
+        let result = node.Green.ReplaceNodes(replacements.ContainsKey, green => replacements[green])
+        return result.CreateRed(node.Parent, node.Position)
+    }
+
+    private static func IsOwnedBy(node: SyntaxNode, owner: SyntaxNode) -> bool {
+        for ancestor in node.AncestorsAndSelf() {
+            if ancestor is MemberDeclarationSyntax or CompilationUnitSyntax {
+                return object.ReferenceEquals(ancestor, owner) || object.ReferenceEquals(node, owner)
+            }
+        }
+
+        return object.ReferenceEquals(node, owner)
+    }
+
+    private static func GetFormattingScope(node: SyntaxNode) -> SyntaxNode? {
+        for ancestor in node.Ancestors() {
+            if ancestor is StatementSyntax or AccessorDeclarationSyntax or ArrowExpressionClauseSyntax or MemberDeclarationSyntax {
+                return ancestor
+            }
+        }
+
+        return null
+    }
+}

@@ -1,0 +1,21 @@
+namespace Raven.CodeAnalysis.Documentation
+
+public enum DocumentationSectionKind {
+    /// A concise introduction to the documented symbol.
+    Summary,
+
+    /// Additional narrative content that follows the summary.
+    Details,
+
+    /// The result produced by an operation.
+    Result,
+
+    /// The value represented by a property or other value-bearing symbol.
+    Value,
+
+    /// Usage notes or extended discussion.
+    Remarks,
+
+    /// An example of using the documented symbol.
+    Example
+}

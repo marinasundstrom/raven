@@ -1,0 +1,19 @@
+import System.*
+import System.Console.*
+
+union struct Choice {
+    case Pair(first: int, second: int)
+    case Empty
+}
+
+func Read(value: Choice) -> int {
+    return match value {
+        .Pair(let first when > 0, let second when second > first) => first + second
+        .Pair(_, _) => 0
+        .Empty => 0
+    }
+}
+
+func Main() {
+    WriteLine(Read(.Pair(1, 41)) + Read(.Pair(0, 3)) + Read(.Pair(5, 2)) + Read(.Empty))
+}

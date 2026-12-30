@@ -1,0 +1,104 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    func AnalyzeDataFlow(expression: ExpressionSyntax) -> DataFlowAnalysis {
+        ValidateSyntaxNode(expression, nameof(expression))
+        use semanticAccess = EnterSemanticAccess(CancellationToken.None)
+        let collector = DataFlowWalker(self)
+        if let assigned: HashSet<Symbol> = GetAssignedBeforeGlobalStatement(expression) {
+            collector.SetInitialAssigned(assigned)
+        }
+
+        collector.Visit(expression)
+        return collector.ToResult()
+    }
+
+    func AnalyzeDataFlow(statement: StatementSyntax) -> DataFlowAnalysis {
+        ValidateSyntaxNode(statement, nameof(statement))
+        use semanticAccess = EnterSemanticAccess(CancellationToken.None)
+        let collector = DataFlowWalker(self)
+        if let assigned: HashSet<Symbol> = GetAssignedBeforeGlobalStatement(statement) {
+            collector.SetInitialAssigned(assigned)
+        }
+
+        collector.Visit(statement)
+        return collector.ToResult()
+    }
+
+    func AnalyzeDataFlow(firstStatement: StatementSyntax, lastStatement: StatementSyntax) -> DataFlowAnalysis {
+        ValidateSyntaxNode(firstStatement, nameof(firstStatement))
+        ValidateSyntaxNode(lastStatement, nameof(lastStatement))
+        use semanticAccess = EnterSemanticAccess(CancellationToken.None)
+
+        if !ControlFlowRegion.IsValidRange(firstStatement, lastStatement) {
+            return DataFlowAnalysis() { Succeeded = false }
+        }
+
+        let block: SyntaxNode = firstStatement.Parent else {
+            return DataFlowAnalysis() { Succeeded = false }
+        }
+
+        let statements = block match {
+            BlockStatementSyntax body => body.Statements
+            BlockSyntax expression => expression.Statements
+            _ => return DataFlowAnalysis() { Succeeded = false }
+        }
+
+        let prefix = AssignmentCollector(self)
+        CollectEarlierGlobals(block.AncestorsAndSelf().OfType<GlobalStatementSyntax>().FirstOrDefault(), prefix)
+        let collector = DataFlowWalker(self)
+        for statement in statements {
+            if statement.Position < firstStatement.Position {
+                prefix.Visit(statement)
+                continue
+            }
+
+            if statement.Position == firstStatement.Position {
+                collector.SetInitialAssigned(prefix.Written)
+            }
+
+            collector.Visit(statement)
+            if statement.Position == lastStatement.Position {
+                return collector.ToResult()
+            }
+        }
+
+        return DataFlowAnalysis() { Succeeded = false }
+    }
+
+    private func GetAssignedBeforeGlobalStatement(node: SyntaxNode) -> HashSet<Symbol>? {
+        let global: GlobalStatementSyntax = node.AncestorsAndSelf().OfType<GlobalStatementSyntax>().FirstOrDefault() else {
+            return null
+        }
+
+        let prefix = AssignmentCollector(self)
+        CollectEarlierGlobals(global, prefix)
+        return prefix.Written
+    }
+
+    private static func CollectEarlierGlobals(globalStatement: GlobalStatementSyntax?, prefix: AssignmentCollector) {
+        let global: GlobalStatementSyntax = globalStatement else {
+            return
+        }
+
+        let unit: CompilationUnitSyntax = global.Parent else {
+            return
+        }
+
+        for member in unit.Members {
+            if member.Position >= global.Position {
+                break
+            }
+
+            if let earlier: GlobalStatementSyntax = member {
+                prefix.Visit(earlier.Statement)
+            }
+        }
+    }
+}

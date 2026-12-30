@@ -1,0 +1,119 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.IO.*
+import System.Linq.*
+import System.Reflection.*
+import System.Runtime.Loader.*
+import System.Text.*
+import Raven.CodeAnalysis.Scripting.*
+import Raven.CodeAnalysis.Syntax.*
+
+/// Compiles Raven expression syntax into strongly typed delegates at runtime.
+public static class RavenCompiler {
+    /// Compiles a delegate-valued expression with optional additional metadata references.
+    static func Compile<TDelegate>(expression: ExpressionSyntax,
+        references: IEnumerable<MetadataReference>? = null) -> TDelegate where TDelegate: Delegate {
+        ArgumentNullException.ThrowIfNull(expression, nameof(expression))
+
+        let delegateType = StringBuilder()
+        AppendType(delegateType, typeof(TDelegate))
+        let source = "class __RavenCompiledExpression {\n" +
+            "    public static func Create() -> ${delegateType} {\n" +
+            "        return ${expression.ToFullString()}\n" +
+            "    }\n}"
+        let syntaxTree = SyntaxTree.ParseText(source, path: "<runtime-compile>")
+        let compilation = Compilation.Create("Raven.RuntimeCompilation.${Guid.NewGuid():N}",
+            CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(syntaxTree)
+            .AddReferences(RuntimeMetadataReferenceResolver.CreateReferences(references).ToArray())
+
+        use peStream = MemoryStream()
+        let emitResult = compilation.Emit(peStream)
+        if !emitResult.Success {
+            throw RavenCompilationException(emitResult.Diagnostics)
+        }
+
+        peStream.Position = 0
+        let assembly = AssemblyLoadContext.Default.LoadFromStream(peStream)
+        let createMethod = assembly.GetType("__RavenCompiledExpression", throwOnError: true)
+            ?.GetMethod("Create", BindingFlags.Public | BindingFlags.Static)
+            ?? throw MissingMethodException("__RavenCompiledExpression", "Create")
+        let compiled = createMethod.Invoke(null, null)
+        let result: TDelegate = compiled else {
+            throw InvalidCastException("The compiled Raven expression produced '${compiled?.GetType()}', not '${typeof(TDelegate)}'.")
+        }
+
+        return result
+    }
+
+    private static func AppendType(builder: StringBuilder, type: Type) {
+        if let element: Type = type.GetElementType() {
+            AppendType(builder, element)
+            if type.IsArray {
+                builder.Append('[').Append(',', type.GetArrayRank() - 1).Append(']')
+            } else if type.IsPointer {
+                builder.Append('*')
+            }
+            return
+        }
+
+        if !type.IsGenericType {
+            builder.Append((type.FullName ?? type.Name).Replace('+', '.'))
+            return
+        }
+
+        let arguments = type.GetGenericArguments()
+        AppendNamedType(builder, type, arguments, arguments.Length)
+    }
+
+    // Reflection puts the declaring type's arguments before the nested type's own arguments.
+    private static func AppendNamedType(builder: StringBuilder, type: Type, arguments: Type[], count: int) {
+        var start = 0
+        if let owner: Type = type.DeclaringType {
+            start = owner.TotalRuntimeArity()
+            AppendNamedType(builder, owner, arguments, start)
+            builder.Append('.')
+        } else if let ns: string = type.Namespace {
+            builder.Append(ns).Append('.')
+        }
+
+        builder.Append(type.SimpleName())
+        if start == count {
+            return
+        }
+
+        builder.Append('<')
+        for i in start..count {
+            if i != start {
+                builder.Append(", ")
+            }
+            AppendType(builder, arguments[i])
+        }
+        builder.Append('>')
+    }
+}
+
+/// Reports diagnostics produced while compiling Raven syntax at runtime.
+public class RavenCompilationException : Exception {
+    internal init(diagnostics: ImmutableArray<Diagnostic>) : base(CreateMessage(diagnostics)) {
+        Diagnostics = diagnostics
+    }
+
+    /// Gets the diagnostics produced by the failed runtime compilation.
+    val Diagnostics: ImmutableArray<Diagnostic> { get; }
+
+    private static func CreateMessage(diagnostics: ImmutableArray<Diagnostic>) -> string {
+        let builder = StringBuilder("The Raven code could not be compiled.")
+        for diagnostic in diagnostics {
+            if diagnostic.Severity == DiagnosticSeverity.Error {
+                builder.AppendLine()
+                builder.Append(diagnostic.GetDescription())
+            }
+        }
+
+        return builder.ToString()
+    }
+}

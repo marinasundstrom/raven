@@ -14,7 +14,7 @@ namespace Raven.CodeAnalysis;
 
 internal sealed class DocumentAnalyzerDriver
 {
-    private readonly Project _project;
+    private readonly ProjectInfo _project;
     private readonly SyntaxTree _syntaxTree;
     private readonly Compilation _compilation;
     private readonly CompilationWithAnalyzersOptions? _analyzerOptions;
@@ -37,7 +37,7 @@ internal sealed class DocumentAnalyzerDriver
     private int _operationKindCount;
 
     private DocumentAnalyzerDriver(
-        Project project,
+        ProjectInfo project,
         SyntaxTree syntaxTree,
         Compilation compilation,
         CompilationWithAnalyzersOptions? analyzerOptions,
@@ -68,11 +68,11 @@ internal sealed class DocumentAnalyzerDriver
         bool allowBusySkip = false,
         bool semanticAccessAlreadyHeld = false,
         bool includeCompilationActions = false)
-        => RunWithResult(project, syntaxTree, compilation, analyzerOptions, eventSink, cancellationToken,
+        => RunWithResult(project.Info, syntaxTree, compilation, analyzerOptions, eventSink, cancellationToken,
             allowBusySkip, semanticAccessAlreadyHeld, includeCompilationActions).Diagnostics;
 
     public static AnalyzerDiagnosticsResult RunWithResult(
-        Project project,
+        ProjectInfo project,
         SyntaxTree syntaxTree,
         Compilation compilation,
         CompilationWithAnalyzersOptions? analyzerOptions,
@@ -102,20 +102,25 @@ internal sealed class DocumentAnalyzerDriver
 
         try
         {
+            _cancellationToken.ThrowIfCancellationRequested();
             var executions = CollectAnalyzerExecutions();
-            ReportActionPlan(executions);
-            RunAnalyzerExecutions(executions);
-            MergeDiagnostics(executions);
-            ReportSyntaxTraversalStats(executions);
-            ReportOperationTraversalStats();
-            ReportSymbolEnumerationStats();
-            ReportAnalyzerStats(executions);
-
+            if (_eventSink is not null)
+                ReportActionPlan(executions);
+            var ordered = executions.OrderBy(static execution => execution.Stats.AnalyzerName, StringComparer.Ordinal).ToArray();
+            RunAnalyzerExecutions(executions, ordered);
+            MergeDiagnostics(ordered);
             var failureCount = executions.Sum(static execution => execution.Stats.Failures);
-            ReportWorkspaceEvent(
-                "documentAnalyzer.total",
-                Stopwatch.GetElapsedTime(totalTimestamp).TotalMilliseconds,
-                $"analyzers={executions.Count}, diagnostics={_diagnostics.Count}, failures={failureCount}, outcome={(failureCount == 0 ? "completed" : "completedWithFailures")}");
+            if (_eventSink is not null)
+            {
+                ReportSyntaxTraversalStats();
+                ReportOperationTraversalStats();
+                ReportSymbolEnumerationStats();
+                ReportAnalyzerStats(executions);
+                ReportWorkspaceEvent(
+                    "documentAnalyzer.total",
+                    Stopwatch.GetElapsedTime(totalTimestamp).TotalMilliseconds,
+                    $"analyzers={executions.Count}, diagnostics={_diagnostics.Count}, failures={failureCount}, outcome={(failureCount == 0 ? "completed" : "completedWithFailures")}");
+            }
 
             return new AnalyzerDiagnosticsResult(
                 _diagnostics.OrderBy(static diagnostic => diagnostic, DiagnosticComparer.Instance).ToImmutableArray(),
@@ -146,7 +151,8 @@ internal sealed class DocumentAnalyzerDriver
 
     private AnalyzerExecution CreateAnalyzerExecution(DiagnosticAnalyzer analyzer)
     {
-        var stats = new DocumentAnalyzerStats(analyzer.GetType().FullName ?? analyzer.GetType().Name);
+        var analyzerType = analyzer.GetType();
+        var stats = new DocumentAnalyzerStats(analyzerType.FullName ?? analyzerType.Name);
         var execution = new AnalyzerExecution(analyzer, stats);
         var isInternalAnalyzer = AnalyzerDiagnosticIdValidator.IsInternalAnalyzer(analyzer);
         var initializationTimestamp = Stopwatch.GetTimestamp();
@@ -206,6 +212,9 @@ internal sealed class DocumentAnalyzerDriver
 
     private void RunCompilationActions(AnalyzerExecution execution)
     {
+        if (execution.CompilationActions.Count == 0)
+            return;
+
         var semanticModel = _compilation.GetSemanticModel(_syntaxTree);
         foreach (var action in execution.CompilationActions)
         {
@@ -280,6 +289,9 @@ internal sealed class DocumentAnalyzerDriver
 
     private void RunSyntaxTreeActions(AnalyzerExecution execution)
     {
+        if (execution.SyntaxTreeActions.Count == 0)
+            return;
+
         var semanticModel = _compilation.GetSemanticModel(_syntaxTree);
         foreach (var action in execution.SyntaxTreeActions)
         {
@@ -363,22 +375,22 @@ internal sealed class DocumentAnalyzerDriver
         }
     }
 
-    private void RunAnalyzerExecutions(IReadOnlyList<AnalyzerExecution> executions)
+    private void RunAnalyzerExecutions(IReadOnlyList<AnalyzerExecution> executions, IReadOnlyList<AnalyzerExecution> ordered)
     {
         if (executions.Count == 0)
             return;
 
-        if (_allowBusySkip)
+        if (_allowBusySkip || _analyzerOptions?.ConcurrentAnalysis == false)
         {
-            foreach (var execution in executions.OrderBy(static execution => execution.Stats.AnalyzerName, StringComparer.Ordinal))
+            foreach (var execution in _allowBusySkip ? ordered : executions)
             {
                 _cancellationToken.ThrowIfCancellationRequested();
                 RunAnalyzerExecutionWithoutSyntaxNodeActions(execution);
             }
 
-            RunSyntaxNodeActions(executions);
-            RunOperationActions(executions);
-            RunSymbolActions(executions);
+            RunSyntaxNodeActions(ordered);
+            RunOperationActions(ordered);
+            RunSymbolActions(ordered);
             return;
         }
 
@@ -395,7 +407,12 @@ internal sealed class DocumentAnalyzerDriver
             RunAnalyzerExecutionWithoutSyntaxNodeActions(execution);
         }
 
-        if (concurrentExecutions.Length > 0)
+        if (concurrentExecutions.Length == 1)
+        {
+            _cancellationToken.ThrowIfCancellationRequested();
+            RunAnalyzerExecutionWithoutSyntaxNodeActions(concurrentExecutions[0]);
+        }
+        else if (concurrentExecutions.Length > 1)
         {
             var parallelOptions = new ParallelOptions
             {
@@ -406,9 +423,9 @@ internal sealed class DocumentAnalyzerDriver
             Parallel.ForEach(concurrentExecutions, parallelOptions, RunAnalyzerExecutionWithoutSyntaxNodeActions);
         }
 
-        RunSyntaxNodeActions(executions);
-        RunOperationActions(executions);
-        RunSymbolActions(executions);
+        RunSyntaxNodeActions(ordered);
+        RunOperationActions(ordered);
+        RunSymbolActions(ordered);
     }
 
     private void RunAnalyzerExecutionWithoutSyntaxNodeActions(AnalyzerExecution execution)
@@ -463,7 +480,7 @@ internal sealed class DocumentAnalyzerDriver
 
         var semanticModel = _compilation.GetSemanticModel(_syntaxTree);
         var enumerationTimestamp = Stopwatch.GetTimestamp();
-        ImmutableArray<ISymbol> symbols;
+        ImmutableArray<Symbol> symbols;
         using (EnterAnalyzerSemanticAccess(semanticModel))
         {
             symbols = AnalyzerSymbolEnumerator.EnumerateSymbols(
@@ -502,7 +519,7 @@ internal sealed class DocumentAnalyzerDriver
 
         var semanticModel = _compilation.GetSemanticModel(_syntaxTree);
         var traversalTimestamp = Stopwatch.GetTimestamp();
-        ImmutableArray<IOperation> operations;
+        ImmutableArray<Operation> operations;
         using (EnterAnalyzerSemanticAccess(semanticModel))
         {
             operations = AnalyzerOperationEnumerator.EnumerateOperations(
@@ -539,9 +556,9 @@ internal sealed class DocumentAnalyzerDriver
         IReadOnlyList<AnalyzerExecution> executions)
     {
         var actionsByKind = new Dictionary<SymbolKind, List<DocumentSymbolAnalyzerAction>>();
-        foreach (var execution in executions.OrderBy(static execution => execution.Stats.AnalyzerName, StringComparer.Ordinal))
+        foreach (var execution in executions)
         {
-            foreach (var (kind, actions) in execution.SymbolActionsByKind.OrderBy(static pair => pair.Key))
+            foreach (var (kind, actions) in execution.SymbolActionsByKind)
             {
                 if (!actionsByKind.TryGetValue(kind, out var mergedActions))
                 {
@@ -560,9 +577,9 @@ internal sealed class DocumentAnalyzerDriver
         IReadOnlyList<AnalyzerExecution> executions)
     {
         var actionsByKind = new Dictionary<SyntaxKind, List<DocumentSyntaxNodeAnalyzerAction>>();
-        foreach (var execution in executions.OrderBy(static execution => execution.Stats.AnalyzerName, StringComparer.Ordinal))
+        foreach (var execution in executions)
         {
-            foreach (var (kind, actions) in execution.SyntaxNodeActionsByKind.OrderBy(static pair => pair.Key))
+            foreach (var (kind, actions) in execution.SyntaxNodeActionsByKind)
             {
                 if (!actionsByKind.TryGetValue(kind, out var mergedActions))
                 {
@@ -581,9 +598,9 @@ internal sealed class DocumentAnalyzerDriver
         IReadOnlyList<AnalyzerExecution> executions)
     {
         var actionsByKind = new Dictionary<OperationKind, List<DocumentOperationAnalyzerAction>>();
-        foreach (var execution in executions.OrderBy(static execution => execution.Stats.AnalyzerName, StringComparer.Ordinal))
+        foreach (var execution in executions)
         {
-            foreach (var (kind, actions) in execution.OperationActionsByKind.OrderBy(static pair => pair.Key))
+            foreach (var (kind, actions) in execution.OperationActionsByKind)
             {
                 if (!actionsByKind.TryGetValue(kind, out var mergedActions))
                 {
@@ -600,7 +617,7 @@ internal sealed class DocumentAnalyzerDriver
 
     private void MergeDiagnostics(IReadOnlyList<AnalyzerExecution> executions)
     {
-        foreach (var execution in executions.OrderBy(static execution => execution.Stats.AnalyzerName, StringComparer.Ordinal))
+        foreach (var execution in executions)
         {
             foreach (var diagnostic in execution.Diagnostics.OrderBy(static diagnostic => diagnostic, DiagnosticComparer.Instance))
             {
@@ -610,7 +627,7 @@ internal sealed class DocumentAnalyzerDriver
         }
     }
 
-    private void ReportSyntaxTraversalStats(IReadOnlyList<AnalyzerExecution> executions)
+    private void ReportSyntaxTraversalStats()
     {
         if (_syntaxTraversalTicks == 0)
             return;
@@ -731,7 +748,7 @@ internal sealed class DocumentAnalyzerDriver
     }
 
     private void RunSymbolAction(
-        ISymbol symbol,
+        Symbol symbol,
         DocumentSymbolAnalyzerAction action)
     {
         var context = new SymbolAnalysisContext(
@@ -760,7 +777,7 @@ internal sealed class DocumentAnalyzerDriver
     }
 
     private void RunOperationAction(
-        IOperation operation,
+        Operation operation,
         SemanticModel semanticModel,
         DocumentOperationAnalyzerAction action)
     {
@@ -795,7 +812,7 @@ internal sealed class DocumentAnalyzerDriver
         stats.Failures++;
         // A failing node callback may throw thousands of times. Keep one detailed
         // event per phase and analyzer, while retaining the total failure count.
-        if (stats.ReportedFailurePhases.Add(phase))
+        if (_eventSink is not null && stats.ReportedFailurePhases.Add(phase))
             ReportWorkspaceEvent("documentAnalyzer.failure", 0, $"{stats.AnalyzerName}: phase={phase}, exception={exception}");
     }
 
@@ -821,23 +838,22 @@ internal sealed class DocumentAnalyzerDriver
             elapsedMilliseconds,
             detail));
 
-    private static bool ShouldRunAnalyzer(
+    internal static bool ShouldRunAnalyzer(
         DiagnosticAnalyzer analyzer,
-        CompilationOptions? compilationOptions,
-        CompilationWithAnalyzersOptions? analyzerOptions)
+        CompilationOptions options)
     {
-        _ = analyzerOptions;
-
-        var options = compilationOptions ?? new CompilationOptions();
         return !AnalyzerOptionUtilities.IsAnalyzerDisabled(analyzer.GetType(), options.DisabledAnalyzers) &&
             (analyzer is not ICompilationOptionsAwareAnalyzer awareAnalyzer ||
              awareAnalyzer.ShouldAnalyze(options));
     }
 
     private IEnumerable<DiagnosticAnalyzer> GetEnabledAnalyzers()
-        => _project.AnalyzerReferences
+    {
+        var options = _project.CompilationOptions ?? new CompilationOptions();
+        return _project.AnalyzerReferences
             .SelectMany(static reference => reference.GetAnalyzers())
-            .Where(analyzer => ShouldRunAnalyzer(analyzer, _project.CompilationOptions, _analyzerOptions));
+            .Where(analyzer => ShouldRunAnalyzer(analyzer, options));
+    }
 
     private static double TicksToMilliseconds(long ticks)
         => ticks * 1000.0 / Stopwatch.Frequency;

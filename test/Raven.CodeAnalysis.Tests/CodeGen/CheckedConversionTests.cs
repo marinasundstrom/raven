@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Threading.Tasks;
 
 using Raven.CodeAnalysis.Operations;
 using Raven.CodeAnalysis.Syntax;
@@ -10,6 +11,36 @@ namespace Raven.CodeAnalysis.Tests;
 
 public class CheckedConversionTests
 {
+    [Fact, Trait("Target", "DotNet")]
+    public async Task DotNetCheckedConversionAfterAwaitPreservesOverflow()
+    {
+        using var loaded = Load("""
+            import System.Threading.Tasks.*
+
+            class Runner {
+                static async func Run(value: int) -> Task<byte> {
+                    await Task.Delay(1)
+                    return checked((byte)value)
+                }
+            }
+            """);
+        var method = loaded.Assembly.GetType("Runner")!.GetMethod("Run")!;
+        Task<byte> Run(int value) => (Task<byte>)method.Invoke(null, [value])!;
+
+        Assert.Equal((byte)255, await Run(255));
+        await Assert.ThrowsAsync<OverflowException>(() => Run(256));
+    }
+
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNetNullableUnboxingPreservesNullAndChecksTheBoxedType()
+    {
+        using var loaded = Load("class Runner { static func Run(value: object?) -> int? => (int?)value }");
+        var run = loaded.Assembly.GetType("Runner")!.GetMethod("Run")!;
+        Assert.Null(run.Invoke(null, [null]));
+        Assert.Equal(42, run.Invoke(null, [42]));
+        Assert.IsType<InvalidCastException>(Assert.Throws<TargetInvocationException>(() => run.Invoke(null, [42L])).InnerException);
+    }
+
     [Fact]
     public void NativeIntegerConversionsPreserveSignednessAndCheckedBounds()
     {
@@ -65,7 +96,7 @@ public class CheckedConversionTests
         Assert.Equal(expected, loaded.Assembly.GetType("Runner")!.GetMethod("Run")!.Invoke(null, [value]));
         var tree = compilation.SyntaxTrees.Single();
         var cast = tree.GetRoot().DescendantNodes().OfType<CastExpressionSyntax>().Single();
-        Assert.True(Assert.IsAssignableFrom<IConversionOperation>(compilation.GetSemanticModel(tree).GetOperation(cast)).IsChecked);
+        Assert.True(Assert.IsAssignableFrom<ConversionOperation>(compilation.GetSemanticModel(tree).GetOperation(cast)).IsChecked);
     }
 
     [Theory]
@@ -126,7 +157,7 @@ public class CheckedConversionTests
         using var image = Emit(consumer);
         var tree = consumer.SyntaxTrees.Single();
         var cast = tree.GetRoot().DescendantNodes().OfType<CastExpressionSyntax>().Single();
-        var operation = Assert.IsAssignableFrom<IConversionOperation>(consumer.GetSemanticModel(tree).GetOperation(cast));
+        var operation = Assert.IsAssignableFrom<ConversionOperation>(consumer.GetSemanticModel(tree).GetOperation(cast));
         Assert.Equal("op_CheckedExplicit", operation.Conversion.MethodSymbol!.MetadataName);
     }
 

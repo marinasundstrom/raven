@@ -1,0 +1,96 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class ImplicitReferenceConversion {
+    internal static func Exists(host: StandardConversionServices, source: TypeSymbol, destination: TypeSymbol) -> bool {
+        if source.IsValueType || destination.IsValueType ||
+            source is NullableTypeSymbol && destination is not NullableTypeSymbol ||
+            source.MetadataIdentityEquals(destination) {
+            return false
+        }
+
+        if source is NamedTypeSymbol { TypeKind: TypeKind.Delegate } from &&
+            destination is NamedTypeSymbol { TypeKind: TypeKind.Delegate } to &&
+            from.OriginalDefinition is NamedTypeSymbol definition &&
+            definition.MetadataIdentityEquals(to.OriginalDefinition) {
+            return DelegateArgumentsMatch(host, definition, from, to)
+        }
+
+        if destination is NamedTypeSymbol { TypeKind: TypeKind.Interface } contract {
+            return SemanticFacts.ImplementsInterface(source, contract)
+        }
+
+        if let parameter: TypeParameterSymbol = source {
+            if HasClassConstraint(parameter, destination) {
+                return true
+            }
+
+            let baseType: NamedTypeSymbol = parameter.BaseType else {
+                return false
+            }
+            return baseType.MetadataIdentityEquals(destination) || SemanticFacts.IsDerivedFrom(baseType, destination)
+        }
+
+        return source.TypeKind == TypeKind.Interface && destination.SpecialType == SpecialType.System_Object ||
+            SemanticFacts.IsDerivedFrom(source, destination)
+    }
+
+    private static func DelegateArgumentsMatch(host: StandardConversionServices, definition: NamedTypeSymbol,
+        source: NamedTypeSymbol, destination: NamedTypeSymbol) -> bool {
+        let parameters = definition.TypeParameters
+        let inputs = source.TypeArguments
+        let outputs = destination.TypeArguments
+        if parameters.Length != inputs.Length || parameters.Length != outputs.Length {
+            return false
+        }
+
+        for i in 0..parameters.Length {
+            let from = inputs[i]
+            let to = outputs[i]
+            if SymbolEqualityComparer.Default.Equals(from, to) {
+                continue
+            }
+
+            let variance = parameters[i].Variance
+            if variance == VarianceKind.None || from.IsValueType || to.IsValueType ||
+                !StandardConversion.SupportsVariance(from) || !StandardConversion.SupportsVariance(to) {
+                return false
+            }
+
+            let conversion = if variance == VarianceKind.Out {
+                host.ClassifyStandard(from, to)
+            } else {
+                host.ClassifyStandard(to, from)
+            }
+            if !conversion.IsImplicit || !(conversion.IsIdentity || conversion.IsReference) {
+                return false
+            }
+        }
+
+        return true
+    }
+
+    private static func HasClassConstraint(source: TypeParameterSymbol, destination: TypeSymbol) -> bool {
+        let pending = Stack<TypeParameterSymbol>()
+        let visited = HashSet<TypeParameterSymbol>(SymbolEqualityComparer.Default)
+        pending.Push(source)
+        while pending.TryPop(out let parameter) {
+            if !visited.Add(parameter) {
+                continue
+            }
+
+            for constraint in parameter.ConstraintTypes {
+                if let next: TypeParameterSymbol = constraint {
+                    pending.Push(next)
+                } else if constraint is NamedTypeSymbol { TypeKind: TypeKind.Class } bound &&
+                    (bound.MetadataIdentityEquals(destination) || SemanticFacts.IsDerivedFrom(bound, destination)) {
+                    return true
+                }
+            }
+        }
+
+        return false
+    }
+}

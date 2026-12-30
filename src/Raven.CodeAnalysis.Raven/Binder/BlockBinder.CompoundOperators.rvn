@@ -1,0 +1,37 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : ObjectInitializerServices {
+    private func BindCompoundRight(syntax: ExpressionSyntax, targetType: TypeSymbol, binary: SyntaxKind) -> BoundExpression =>
+        if CompoundOperatorBinding.IsShift(binary) {
+            BindExpression(syntax)
+        } else {
+            BindExpressionWithTargetType(syntax, targetType)
+        }
+
+    private func BindCompoundAssignmentValue(left: BoundExpression, right: BoundExpression, target: TypeSymbol,
+        binary: SyntaxKind, syntax: ExpressionSyntax) -> BoundExpression =>
+        CompoundOperatorBinding.Bind(self, _diagnostics, left, right, target, binary, syntax)
+
+    val RightOperandServices.ErrorType: TypeSymbol => Compilation.ErrorTypeSymbol
+
+    func CompoundOperatorServices.Checked(syntax: SyntaxNode?) -> bool => IsCheckedContext(syntax)
+
+    func RightOperandServices.Prepare(right: BoundExpression, target: TypeSymbol, syntax: ExpressionSyntax) -> BoundExpression =>
+        ConvertAssignmentInput(right, target, target, syntax, bindLambda: false)
+
+    func CompoundOperatorServices.Binary(kind: SyntaxKind, left: BoundExpression, right: BoundExpression,
+        syntax: ExpressionSyntax) -> BoundExpression =>
+        BinaryExpressionBinding.Resolve(self, kind, left, right, syntax.GetLocation(), null, null, syntax.Parent)
+
+    func CompoundOperatorServices.Classify(source: TypeSymbol, target: TypeSymbol) -> Conversion =>
+        Compilation.ClassifyConversion(source, target)
+
+    func CompoundOperatorServices.ConvertResult(value: BoundExpression, target: TypeSymbol,
+        syntax: ExpressionSyntax) -> BoundExpression => ConvertValueForAssignment(value, target, syntax)
+
+    private func TryBindInstanceCompoundAssignment(left: BoundExpression, rightSyntax: ExpressionSyntax?,
+        leftSyntax: SyntaxNode, operatorToken: SyntaxKind, returnInvocation: bool = false) -> BoundExpression? =>
+        InstanceOperatorBinding.Bind(self, self, _diagnostics, left, rightSyntax, leftSyntax, operatorToken, returnInvocation)
+}

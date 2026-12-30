@@ -48,7 +48,7 @@ result for the same expression.
 
 ## Nullable values must be handled explicitly
 
-A member cannot be accessed through `T?`:
+A member of the contained `T` cannot be accessed through `T?`:
 
 ```raven
 func PrintLength(value: string?) -> unit {
@@ -56,6 +56,13 @@ func PrintLength(value: string?) -> unit {
     WriteLine(value.Length)
 }
 ```
+
+An extension method can accept the nullable value itself. For example, a .NET
+extension declared as `IsPresent<T>(this T? value) where T : struct` can be
+called as `value.IsPresent()` when `value` has type `int?`. The extension
+receives the original value, including null. Overload resolution checks the
+receiver parameter’s nullability. Accessing a member of the contained type
+still requires explicit handling.
 
 Prefer a pattern that both checks the value and introduces a non-null binding:
 
@@ -178,11 +185,29 @@ Use `_` instead when the remaining non-null value is intentionally ignored.
 ## Explicit escape hatches
 
 Conditional access handles a nullable receiver without changing the receiver's
-type:
+type. It also permits defensive access on a non-nullable reference, for example
+when guarding against a null supplied by external .NET code. The result remains
+nullable, and the receiver's annotation is unchanged. Non-nullable value types
+still require ordinary access (or a nullable value-type receiver):
 
 ```raven
 let length: int? = value?.Length
 ```
+
+Member, invocation and index access that follow `?.`, `?(` or `?[` belong to
+its conditional branch:
+
+```raven
+let length: int? = name?.Trim().Length
+let first: char? = name?.ToCharArray()[0]
+```
+
+The receiver is evaluated once. If it is null, the rest of the chain (including
+argument and index expressions) is skipped. Each additional conditional access
+checks its own receiver. Ordinary `.` still requires a nonnullable intermediate
+value. Parentheses end the chain: `(name?.Trim()).Length` attempts ordinary access
+on `string?` and requires unwrapping. Postfix `!` applies to the conditional
+result rather than extending its access chain.
 
 Postfix `!` explicitly suppresses nullability for one expression and reports
 warning `RAV0403`:
@@ -190,6 +215,12 @@ warning `RAV0403`:
 ```raven
 let length = value!.Length
 ```
+
+When calling or indexing an explicitly suppressed value, parenthesize it:
+`(callback!)(args)` and `(array!)[index]`. The unparenthesized forms
+`callback!(args)` and `array![index]` are macro-shaped syntax, not ordinary value
+access. Conditional invocation `callback?(args)` and conditional indexing
+`array?[index]` remain valid and skip the operation when the receiver is null.
 
 For references, `!` inserts no runtime null check. For nullable value types,
 it extracts the underlying value and throws `InvalidOperationException` if
@@ -222,6 +253,12 @@ model, but it projects to CLR `int` because the generic signature cannot become
 `Nullable<int>`. A `T?` whose type parameter has a value-type constraint
 projects to `Nullable<T>`. The same projection is used by conversions and
 emission, so constructed symbols, hover information, and emitted calls agree.
+
+On .NET, `values.Min!` on a `SortedSet<int>` suppresses the annotation
+on the result. The getter already returns an `int`, so suppression leaves
+the stored value unchanged. By contrast, `!` on an actual `int?` reads
+`Nullable<int>.Value` and throws if the value is absent. Both expressions
+still produce the suppression warning `RAV0403`.
 
 This distinction is especially important at metadata boundaries. C# nullable
 annotations on an unconstrained type parameter are imported as Raven nullable
@@ -282,3 +319,40 @@ better expressed with `Optional`. Analyzer severity is configurable through
 Continue with [Pattern matching](features/patterns.md),
 [Raven.Core and `Optional`](../compiler/raven-core-library.md), and
 [Analyzer configuration](../compiler/analyzers/configuration.md).
+
+## Nullable runtime members (.NET only)
+
+For nullable value types, .NET's `System.Nullable<T>` instance APIs operate on
+the wrapper itself and do not require unwrapping:
+
+```raven
+func ReadCount(value: int?) -> int => value.GetValueOrDefault(7)
+func HasCount(value: int?) -> bool => value.HasValue
+```
+
+`GetValueOrDefault()` returns the contained value or `default(T)`;
+`GetValueOrDefault(fallback)` returns the fallback when absent. `Value` throws
+`InvalidOperationException` when absent. These APIs do not apply to nullable
+references. Members of the contained value still require explicit handling.
+The neoCLR target owns its nullable representation and runtime APIs separately.
+
+## Nullable value conversions
+
+Adding `?` to a value type preserves the conversion required for its present
+values. A narrowing conversion such as `long` to `int?` still needs a cast.
+
+**.NET only — nullable unboxing.** Given `value: object?`, the expression
+`(int?)value` produces null for a null reference and the original integer for
+a boxed `int`. A boxed `long` throws `InvalidCastException` even if its value
+would fit in an `int`. Unboxing checks the runtime type before any numeric
+conversion can take place.
+
+## Explicit reference casts
+
+An ordinary `(T)value` cast accepts a nullable reference operand when its
+underlying reference type has the requested conversion. It retains the CLR
+behavior: null passes through, an incompatible runtime type throws
+`InvalidCastException`, and a compatible object retains identity. The written
+target is the expression's static type. Like reference suppression, an explicit
+cast can assert a nonnullable result without checking for null. This does not
+refine the original nullable storage or enable implicit annotation narrowing.

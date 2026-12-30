@@ -1,0 +1,16 @@
+import System.*
+import System.Console.*
+
+func Check(value: (long, double, int, int)) -> int {
+    let (42, 42, _, result) = value else {
+        return 0
+    }
+    return result
+}
+
+func Main() {
+    let hit = Check((42L, 42.0, 0, 42))
+    let firstMiss = Check((43L, 42.0, 0, 1))
+    let secondMiss = Check((42L, 42.5, 0, 2))
+    WriteLine(hit + firstMiss + secondMiss)
+}

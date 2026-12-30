@@ -1,0 +1,4 @@
+namespace Raven.CodeAnalysis.Documentation
+
+/// Associates documentation with a name or symbol reference.
+public record class DocumentationAssociation(Kind: DocumentationAssociationKind, Name: string?, Reference: string?, Content: string)

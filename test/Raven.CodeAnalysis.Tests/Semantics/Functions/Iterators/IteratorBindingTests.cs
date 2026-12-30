@@ -25,7 +25,7 @@ public sealed class IteratorBindingTests : CompilationTestBase
         var model = compilation.GetSemanticModel(tree);
         var syntax = tree.GetRoot().DescendantNodes().OfType<YieldStatementSyntax>().Single();
         Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
-        var operation = Assert.IsAssignableFrom<Raven.CodeAnalysis.Operations.IYieldOperation>(model.GetOperation(syntax));
+        var operation = Assert.IsAssignableFrom<Raven.CodeAnalysis.Operations.YieldOperation>(model.GetOperation(syntax));
         Assert.True(operation.IsDelegating);
         Assert.Equal(SpecialType.System_Int64, operation.ElementType.SpecialType);
         Assert.NotNull(operation.ReturnedValue);
@@ -66,7 +66,7 @@ func Numbers() -> IEnumerable<int> {
 
         var firstYield = Assert.IsType<BoundYieldStatement>(model.GetBoundNode(yieldStatements[0]));
         var secondYield = Assert.IsType<BoundYieldStatement>(model.GetBoundNode(yieldStatements[1]));
-        var method = Assert.IsAssignableFrom<IMethodSymbol>(model.GetDeclaredSymbol(methodDeclaration));
+        var method = Assert.IsAssignableFrom<MethodSymbol>(model.GetDeclaredSymbol(methodDeclaration));
 
         Assert.Empty(compilation.GetDiagnostics().Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
         Assert.Equal(IteratorMethodKind.Enumerable, firstYield.IteratorKind);

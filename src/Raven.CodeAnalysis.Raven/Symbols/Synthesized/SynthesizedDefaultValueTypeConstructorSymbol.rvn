@@ -1,0 +1,77 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+
+internal class SynthesizedDefaultValueTypeConstructorSymbol(
+    type: NamedTypeSymbol, services: IntrinsicTypeServices)
+    : SymbolBase(SymbolKind.Method, ".ctor", type, type, type.ContainingNamespace,
+        type.Locations.ToArray(), [], Accessibility.Public), MethodSymbol {
+    override val ContainingAssembly: AssemblySymbol? => ContainingType?.ContainingAssembly
+
+    override val ContainingModule: ModuleSymbol? => ContainingType?.ContainingModule
+
+    override val IsImplicitlyDeclared: bool => true
+
+    val MethodKind: MethodKind => MethodKind.Constructor
+
+    val ReturnType: TypeSymbol => services.GetSpecialType(SpecialType.System_Unit)
+
+    val Parameters: ImmutableArray<ParameterSymbol> => []
+
+    val OriginalDefinition: MethodSymbol? => self
+
+    val IsAbstract: bool => false
+
+    val IsAsync: bool => false
+
+    val IsCheckedBuiltin: bool => false
+
+    val IsDefinition: bool => true
+
+    val IsExtensionMethod: bool => false
+
+    val IsExtern: bool => false
+
+    val IsUnsafe: bool => false
+
+    val IsGenericMethod: bool => false
+
+    val IsOverride: bool => false
+
+    val IsReadOnly: bool => false
+
+    val IsFinal: bool => false
+
+    val IsVirtual: bool => false
+
+    val IsIterator: bool => false
+
+    val IteratorKind: IteratorMethodKind => IteratorMethodKind.None
+
+    val IteratorElementType: TypeSymbol? => null
+
+    val ExplicitInterfaceImplementations: ImmutableArray<MethodSymbol> => []
+
+    val TypeParameters: ImmutableArray<TypeParameterSymbol> => []
+
+    val TypeArguments: ImmutableArray<TypeSymbol> => []
+
+    val ConstructedFrom: MethodSymbol? => self
+
+    val SetsRequiredMembers: bool => false
+
+    func GetReturnTypeAttributes() -> ImmutableArray<AttributeData> => []
+
+    func Construct(params typeArguments: TypeSymbol[]) -> MethodSymbol {
+        if typeArguments.Length!= 0 {
+            throw InvalidOperationException("Default value-type constructors are not generic methods.")
+        }
+        return self
+    }
+
+    override func Accept(visitor: SymbolVisitor) => visitor.VisitMethod(self)
+
+    override func Accept<TResult>(visitor: SymbolVisitor<TResult>) -> TResult => visitor.VisitMethod(self)
+}

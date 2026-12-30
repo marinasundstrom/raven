@@ -1,0 +1,24 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+
+internal static partial class BoundExpressionConversions {
+    internal static func Classify(compilation: Compilation, expression: BoundExpression,
+        destination: TypeSymbol, binder: Binder? = null, includeUserDefined: bool = true) -> Conversion =>
+        Classify(CompilationServices(compilation, binder), expression, destination, includeUserDefined)
+
+    private readonly struct CompilationServices(compilation: Compilation, binder: Binder?) : ExpressionConversionServices {
+        func ClassifyConversion(source: TypeSymbol, destination: TypeSymbol, includeUserDefined: bool) -> Conversion =>
+            compilation.ClassifyConversion(source, destination, includeUserDefined)
+
+        func NormalizeDestination(destination: TypeSymbol) -> TypeSymbol =>
+            NullableConversion.NormalizeExplicitGeneric(destination)
+
+        func IsChecked(expression: BoundExpression) -> bool =>
+            CheckedBinding.IsCheckedContext(binder?.SemanticModel?.GetSyntax(expression), defaultValue: true)
+
+        func ClassifyConstantConversion(source: TypeSymbol, value: object?, destination: TypeSymbol) -> Conversion =>
+            compilation.ClassifyConversion(LiteralTypeSymbol(source, value, compilation.Assembly),
+                destination, includeUserDefined: false)
+    }
+}

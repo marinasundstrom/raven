@@ -1,0 +1,175 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal class LambdaClosure(val Symbol: SourceNamedTypeSymbol, private val host: TypeGenerator, val TypeBuilder: TypeBuilder,
+    val Constructor: ConstructorBuilder, val AliasTypeParameters: ImmutableArray<TypeParameterSymbol>) {
+    private readonly field _fields: Dictionary<Symbol, FieldBuilder> = Dictionary<Symbol, FieldBuilder>(SymbolEqualityComparer.Default)
+
+    private field _createdType: Type?
+
+    internal val AliasRuntimeTypes: Type[]? { get; } = GetAliases(TypeBuilder, AliasTypeParameters.Length)
+
+    val RuntimeTypeSymbol: NamedTypeSymbol { get; } = CreateRuntimeTypeSymbol(Symbol, AliasTypeParameters)
+
+    val Parent: LambdaClosure? { get; private set; }
+
+    val ParentField: FieldBuilder? { get; private set; }
+
+    val CapturedSymbols: ImmutableArray<Symbol> { get; private set; } = ImmutableArray<Symbol>.Empty
+
+    private static func GetAliases(builder: TypeBuilder, count: int) -> Type[]? {
+        if count == 0 {
+            return null
+        }
+
+        // Enclosing type parameters precede the method parameters lifted onto the frame.
+        let arguments = builder.GetGenericArguments()
+        if arguments.Length == count {
+            return arguments
+        }
+
+        let aliases = Type[](count)
+        Array.Copy(arguments, arguments.Length - count, aliases, 0, count)
+        return aliases
+    }
+
+    private static func CreateRuntimeTypeSymbol(frame: SourceNamedTypeSymbol, aliases: ImmutableArray<TypeParameterSymbol>) -> NamedTypeSymbol {
+        if !aliases.IsDefaultOrEmpty {
+            return ConstructedNamedTypeSymbol(frame, ImmutableArray<TypeSymbol>.CastUp<TypeParameterSymbol>(aliases))
+        }
+
+        let owner: NamedTypeSymbol = frame.ContainingType else {
+            return frame
+        }
+        if owner is SourceNamedTypeSymbol { IsExtensionDeclaration: true } or
+            ConstructedNamedTypeSymbol { ConstructedFrom: SourceNamedTypeSymbol { IsExtensionDeclaration: true } } ||
+            owner.TypeParameters.IsDefaultOrEmpty {
+            return frame
+        }
+
+        let arguments = ImmutableArray.CreateBuilder<TypeSymbol>()
+        for parameter in owner.TypeParameters {
+            if parameter.OwnerKind == TypeParameterOwnerKind.Type {
+                arguments.Add(parameter)
+            }
+        }
+
+        if arguments.Count == 0 {
+            return frame
+        }
+
+        let containing = ConstructedNamedTypeSymbol(owner, arguments.ToImmutable())
+        return ConstructedNamedTypeSymbol.ReanchorNested(frame, containing, null, ImmutableArray<TypeSymbol>.Empty)
+    }
+
+    func GetRuntimeType(codeGen: CodeGenerator) -> Type {
+        ArgumentNullException.ThrowIfNull(codeGen, nameof(codeGen))
+        return if let constructed: ConstructedNamedTypeSymbol = RuntimeTypeSymbol {
+            ConstructedTypeCodeGenResolver.GetTypeInfo(constructed, codeGen).AsType()
+        } else {
+            codeGen.RuntimeSymbolResolver.GetType(RuntimeTypeSymbol, true, RuntimeTypeUsage.MethodBody)
+        }
+    }
+
+    func SetParent(parent: LambdaClosure, codeGen: CodeGenerator) {
+        if Parent is not null {
+            if !object.ReferenceEquals(Parent, parent) {
+                throw InvalidOperationException("Conflicting lexical parents for a closure.")
+            }
+            return
+        }
+
+        let scope: IDisposable? = if let aliases: Type[] = AliasRuntimeTypes {
+            codeGen.PushGenericParameterAliases(AliasTypeParameters, aliases)
+        } else {
+            null
+        }
+        try {
+            ParentField = TypeBuilder.DefineField("<>parent", parent.GetRuntimeType(codeGen), FieldAttributes.Public)
+            Parent = parent
+        } finally {
+            scope?.Dispose()
+        }
+    }
+
+    func ResolveField(definition: FieldBuilder, codeGen: CodeGenerator) -> FieldInfo {
+        let type = GetRuntimeType(codeGen)
+        return if type == TypeBuilder then definition else System.Reflection.Emit.TypeBuilder.GetField(type, definition)
+    }
+
+    func TryGetField(key: Symbol, out builder: FieldBuilder) -> bool => _fields.TryGetValue(key, out builder)
+
+    func GetField(key: Symbol) -> FieldBuilder => _fields[key]
+
+    func EnsureFields(captures: ImmutableArray<Symbol>) {
+        if captures.IsDefaultOrEmpty {
+            return
+        }
+        if _createdType is not null {
+            throw InvalidOperationException("Cannot add closure fields after the closure type has been created.")
+        }
+
+        var updated: ImmutableArray<Symbol>.Builder? = null
+        var scope: IDisposable? = null
+        try {
+            for capture in captures {
+                if capture is null || _fields.ContainsKey(capture) {
+                    continue
+                }
+
+                if updated is null {
+                    updated = CapturedSymbols.ToBuilder()
+                    if let aliases: Type[] = AliasRuntimeTypes {
+                        scope = host.CodeGen.PushGenericParameterAliases(AliasTypeParameters, aliases)
+                    }
+                }
+
+                _fields.Add(capture, DefineField(capture, _fields.Count))
+                updated!.Add(capture)
+            }
+
+            if let symbols: ImmutableArray<Symbol>.Builder = updated {
+                CapturedSymbols = symbols.ToImmutable()
+            }
+        } finally {
+            scope?.Dispose()
+        }
+    }
+
+    private func DefineField(capture: Symbol, ordinal: int) -> FieldBuilder {
+        let type: TypeSymbol = match capture {
+            LocalSymbol local when local.Type is not null => local.Type
+            ParameterSymbol parameter when parameter.Type is not null => parameter.Type
+            FieldSymbol storage => storage.Type
+            PropertySymbol property => property.Type
+            TypeSymbol receiver => receiver
+            _ => host.Compilation.ErrorTypeSymbol
+        }
+        let name = match capture {
+            LocalSymbol or ParameterSymbol => "<${capture.Name}>__${ordinal}"
+            TypeSymbol => "<>self__${ordinal}"
+            _ => "<>capture__${ordinal}"
+        }
+        let builder = TypeBuilder.DefineField(name, host.ResolveClrType(type), FieldAttributes.Public)
+        FieldMetadataEmission.ApplyTypeAttributes(host.CodeGen, builder, type)
+        return builder
+    }
+
+    func EnsureCreatedType() -> Type {
+        CreateType()
+        return _createdType ?? throw InvalidOperationException("Lambda closure type was not created.")
+    }
+
+    func CreateType() {
+        if _createdType is null {
+            _createdType = TypeBuilder.CreateType()
+        }
+    }
+}

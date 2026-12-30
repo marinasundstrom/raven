@@ -7,6 +7,36 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class ResultPropagationImplicitErrorConversionDiagnosticTests : CompilationTestBase
 {
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData("int", "long", true)]
+    [InlineData("long", "int", false)]
+    public void PropagationRequiresImplicitResidualConversion(string sourceType, string targetType, bool accepted)
+    {
+        var source = $$"""
+            union Result<T, E> {
+                case Ok(value: T)
+                case Error(data: E)
+            }
+
+            func execute(input: Result<int, {{sourceType}}>) -> Result<int, {{targetType}}> {
+                let value = input?
+                return .Ok(value)
+            }
+            """;
+
+        var (compilation, _) = CreateCompilation(source);
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+        if (accepted)
+            Assert.Empty(errors);
+        else
+        {
+            var diagnostic = Assert.Single(errors);
+            Assert.Equal(CompilerDiagnostics.CannotConvertFromTypeToType, diagnostic.Descriptor);
+            Assert.Equal(source.IndexOf('?', StringComparison.Ordinal), diagnostic.Location.SourceSpan.Start);
+        }
+    }
+
     [Fact]
     public void ResultPropagation_UserDefinedImplicitErrorConversion_ReportsInfoDiagnostic()
     {

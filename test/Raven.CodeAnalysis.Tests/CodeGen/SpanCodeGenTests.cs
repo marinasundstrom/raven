@@ -155,6 +155,16 @@ class SpanOperations {
         sum
     }
 
+    static func ReadAndIterateReferences() -> int {
+        let array: string[] = ["a", "bc", "def"]
+        let values: System.ReadOnlySpan<string> = array
+        var length = values[1].Length
+        for value in values {
+            length += value.Length
+        }
+        length
+    }
+
     static func SumMutable() -> int {
         let array: int[] = [2, 4, 6]
         let values: System.Span<int> = array
@@ -186,6 +196,7 @@ class SpanOperations {
         Assert.Equal(2, Invoke(type, "SliceLength"));
         Assert.Equal(10, Invoke(type, "Sum"));
         Assert.Equal(12, Invoke(type, "SumMutable"));
+        Assert.Equal(8, Invoke(type, "ReadAndIterateReferences"));
 
         var readOnlyAt = type.GetMethod(
             "ReadOnlyAt",

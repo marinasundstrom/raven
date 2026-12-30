@@ -1,5 +1,4 @@
 using Raven.CodeAnalysis.Syntax;
-using Raven.CodeAnalysis.Text;
 
 namespace Raven.CodeAnalysis.Diagnostics;
 
@@ -16,29 +15,22 @@ public sealed class RedundantAccessorDeclarationRefactoringProvider : CodeRefact
 
         var isRedundant = accessorList.Parent switch
         {
-            PropertyDeclarationSyntax property => RedundantAccessorDeclarationAnalyzer.TryGetRedundantAccessorList(
+            PropertyDeclarationSyntax property => RedundantAccessorDeclarationAnalyzer.IsRedundant(
                 property.BindingKeyword.Kind,
-                property.AccessorList,
-                out _),
-            IndexerDeclarationSyntax indexer => RedundantAccessorDeclarationAnalyzer.TryGetRedundantAccessorList(
+                accessorList),
+            IndexerDeclarationSyntax indexer => RedundantAccessorDeclarationAnalyzer.IsRedundant(
                 indexer.BindingKeyword.Kind,
-                indexer.AccessorList,
-                out _),
+                accessorList),
             _ => false
         };
 
         if (!isRedundant)
             return;
 
-        var span = accessorList.Span;
-        var sourceText = context.Document.GetTextAsync(context.CancellationToken).GetAwaiter().GetResult().ToString();
-        if (span.Start > 0 && sourceText[span.Start - 1] == ' ')
-            span = new TextSpan(span.Start - 1, span.Length + 1);
-
         context.RegisterRefactoring(
             CodeAction.CreateTextChange(
                 "Remove redundant accessor list",
                 context.Document.Id,
-                new TextChange(span, string.Empty)));
+                RedundantAccessorDeclarationCodeFixProvider.CreateChange(context.Document.Text, accessorList.Span)));
     }
 }

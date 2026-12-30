@@ -12,6 +12,24 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class MethodOverloadTests : CompilationTestBase
 {
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_AppendCharAndCountSurvivesPointerOverload()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            import System.Text.*
+            func Repeat(builder: StringBuilder) {
+                builder.Append(',', 2)
+            }
+            """);
+
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var call = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
+        var method = Assert.IsAssignableFrom<MethodSymbol>(compilation.GetSemanticModel(tree).GetSymbolInfo(call).Symbol);
+        Assert.Equal(SpecialType.System_Char, method.Parameters[0].Type.SpecialType);
+        Assert.Equal(SpecialType.System_Int32, method.Parameters[1].Type.SpecialType);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -42,7 +60,7 @@ public class MethodOverloadTests : CompilationTestBase
         var model = compilation.GetSemanticModel(tree);
         var selected = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>()
             .Where(call => call.ToString().StartsWith("Choose."))
-            .Select(call => Assert.IsAssignableFrom<IMethodSymbol>(model.GetSymbolInfo(call).Symbol))
+            .Select(call => Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(call).Symbol))
             .ToArray();
         Assert.Collection(selected,
             method => Assert.Equal(SpecialType.System_Int32, method.TypeArguments[1].SpecialType),
@@ -73,8 +91,111 @@ public class MethodOverloadTests : CompilationTestBase
         Assert.Empty(errors);
         var read = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>()
             .Single(call => call.ToString().StartsWith("Read("));
-        var method = Assert.IsAssignableFrom<IMethodSymbol>(compilation.GetSemanticModel(tree).GetSymbolInfo(read).Symbol);
+        var method = Assert.IsAssignableFrom<MethodSymbol>(compilation.GetSemanticModel(tree).GetSymbolInfo(read).Symbol);
         Assert.Equal(SpecialType.System_Int32, method.TypeArguments[1].SpecialType);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Target", "DotNet")]
+    public void FirstOrDefault_GenuineNullableValue_RemainsNullable(bool predicate)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            import System.Linq.*
+            record struct Item(Value: int)
+            class Probe {
+                static func First(items: Item?[]) -> Item? => items.FirstOrDefault({{(predicate ? "item => true" : "")}})
+            }
+            """);
+        var compilation = Compilation.Create("FirstNullableValue", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var invocation = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
+        var type = compilation.GetSemanticModel(tree).GetTypeInfo(invocation).Type!;
+        Assert.True(type.IsNullable);
+        Assert.Equal(NullableAbiProjection.NullableValueType, type.GetNullableAbiProjection());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Target", "DotNet")]
+    public void FirstOrDefault_SourceStruct_ReturnsUnliftedValue(bool predicate)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            import System.Linq.*
+            record struct Item(Value: int)
+            class Probe {
+                static func First(items: Item[]) -> Item => items.FirstOrDefault({{(predicate ? "item => item.Value > 0" : "")}})
+            }
+            """);
+        var compilation = Compilation.Create("FirstValue", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var diagnostics = compilation.GetDiagnostics();
+        var invocation = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
+        var model = compilation.GetSemanticModel(tree);
+        var method = Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(invocation).Symbol);
+        Assert.True(!diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error),
+            $"{method.ToDisplayString()} projection={method.ReturnType.GetNullableAbiProjection()} expression={model.GetTypeInfo(invocation).Type?.GetNullableAbiProjection()}: {string.Join(Environment.NewLine, diagnostics)}");
+        Assert.False(model.GetTypeInfo(invocation).Type!.IsNullable);
+    }
+
+    [Theory]
+    [InlineData("new", false)]
+    [InlineData("", false)]
+    [InlineData("new", true)]
+    [InlineData("", true)]
+    [Trait("Target", "Shared")]
+    public void HiddenSameSignatureMethod_PrefersDerivedDeclaration(string modifier, bool reverse)
+    {
+        var baseTree = SyntaxTree.ParseText("""
+            open class Base {
+                virtual func Visit(value: int) -> object => value
+                func Visit(value: string) -> int => 7
+            }
+            """);
+        var derivedTree = SyntaxTree.ParseText($$"""
+            class Derived : Base {
+                {{modifier}} func Visit(value: int) -> int => value
+                func Run() -> int => Visit(42) + Visit("base overload")
+            }
+            """);
+        var compilation = Compilation.Create("HiddenSignature", reverse ? [derivedTree, baseTree] : [baseTree, derivedTree],
+            TestMetadataReferences.Default, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var model = compilation.GetSemanticModel(derivedTree);
+        var calls = derivedTree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().ToArray();
+        Assert.Equal("Derived", Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(calls[0]).Symbol).ContainingType.Name);
+        Assert.Equal("Base", Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(calls[1]).Symbol).ContainingType.Name);
+    }
+
+    [Theory]
+    [InlineData("int", SpecialType.System_Int32, false)]
+    [InlineData("int", SpecialType.System_Int32, true)]
+    [InlineData("long", SpecialType.System_Int64, false)]
+    [InlineData("float", SpecialType.System_Single, false)]
+    [InlineData("double", SpecialType.System_Double, false)]
+    [InlineData("decimal", SpecialType.System_Decimal, false)]
+    [Trait("Target", "DotNet")]
+    public void NumericSelector_SelectsMatchingSumOverload(string typeName, SpecialType expected, bool staticCall)
+    {
+        var call = staticCall ? "Enumerable.Sum(items, item => item.Width)" : "items.Sum(item => item.Width)";
+        var source = $$"""
+            import System.Linq.*
+            class Item {
+                val Width: {{typeName}} => 3
+            }
+            class Probe {
+                static func Sum(items: Item[]) -> {{typeName}} => {{call}}
+            }
+            """;
+        var (compilation, tree) = CreateCompilation(source);
+        var diagnostics = compilation.GetDiagnostics();
+        Assert.DoesNotContain(diagnostics, d => d.Severity == DiagnosticSeverity.Error);
+        var invocation = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
+        var method = Assert.IsAssignableFrom<MethodSymbol>(compilation.GetSemanticModel(tree).GetSymbolInfo(invocation).Symbol);
+        Assert.Equal(expected, method.ReturnType.SpecialType);
     }
 
     [Theory]
@@ -95,7 +216,7 @@ let map = Map<int, string>(Same, Hash)
         var (compilation, tree) = CreateCompilation(source);
         Assert.DoesNotContain(compilation.GetDiagnostics(), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
         var call = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
-        var constructor = Assert.IsAssignableFrom<IMethodSymbol>(compilation.GetSemanticModel(tree).GetSymbolInfo(call).Symbol);
+        var constructor = Assert.IsAssignableFrom<MethodSymbol>(compilation.GetSemanticModel(tree).GetSymbolInfo(call).Symbol);
         Assert.Equal(TypeKind.Delegate, constructor.Parameters[0].Type.TypeKind);
     }
 
@@ -130,9 +251,9 @@ class Derived : Base<int> {
         Assert.DoesNotContain(compilation.GetDiagnostics(), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
         var model = compilation.GetSemanticModel(tree);
         var calls = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().ToArray();
-        var selected = Assert.IsAssignableFrom<IMethodSymbol>(model.GetSymbolInfo(calls[0]).Symbol);
+        var selected = Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(calls[0]).Symbol);
         Assert.Equal("Derived", selected.ContainingType.Name);
-        var inherited = Assert.IsAssignableFrom<IMethodSymbol>(model.GetSymbolInfo(calls[1]).Symbol);
+        var inherited = Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(calls[1]).Symbol);
         Assert.Equal("Base", inherited.ContainingType.Name);
     }
 
@@ -157,7 +278,7 @@ let pair = Reader.Read<int, string>("value")
         Assert.Empty(compilation.GetDiagnostics());
         var model = compilation.GetSemanticModel(tree);
         var methods = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>()
-            .Select(node => Assert.IsAssignableFrom<IMethodSymbol>(model.GetSymbolInfo(node).Symbol));
+            .Select(node => Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(node).Symbol));
         Assert.Equal(new[] { 0, 1, 2 }, methods.Select(method => method.Arity));
     }
 
@@ -180,8 +301,66 @@ let typed = reader.Read<int>("value")
         var model = compilation.GetSemanticModel(tree);
         var methods = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>()
             .Where(node => node.Expression is MemberAccessExpressionSyntax)
-            .Select(node => Assert.IsAssignableFrom<IMethodSymbol>(model.GetSymbolInfo(node).Symbol));
+            .Select(node => Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(node).Symbol));
         Assert.Equal(new[] { 0, 1 }, methods.Select(method => method.Arity));
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("T", "A", true)]
+    [InlineData("U[]", "B[]", true)]
+    [InlineData("System.Collections.Generic.List<T>", "System.Collections.Generic.List<A>", true)]
+    [InlineData("T", "B", false)]
+    [InlineData("T[]", "B[]", false)]
+    [InlineData("System.Collections.Generic.List<U>", "System.Collections.Generic.List<A>", false)]
+    public void GenericMemberSignaturesCompareParameterPositions(string first, string second, bool duplicate)
+    {
+        var (compilation, _) = CreateCompilation($$"""
+            class Reader {
+                static func Read<T, U>(value: {{first}}) -> int => 1
+                static func Read<A, B>(value: {{second}}) -> int => 2
+            }
+            """);
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error);
+        if (duplicate)
+            Assert.Equal(CompilerDiagnostics.TypeAlreadyDefinesMember.Id, Assert.Single(errors).Id);
+        else
+            Assert.Empty(errors);
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DuplicateMethodDiagnosticFollowsCompilationOrder(bool querySecondFirst)
+    {
+        var first = SyntaxTree.ParseText("partial class Reader { func Read<T>(value: T) {} }", path: "z.rvn");
+        var second = SyntaxTree.ParseText("partial class Reader { func Read<U>(value: U) {} }", path: "a.rvn");
+        var compilation = Compilation.Create("Duplicates", [first, second], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var declaration = second.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
+        if (querySecondFirst)
+            Assert.IsAssignableFrom<MethodSymbol>(compilation.GetSemanticModel(second).GetDeclaredSymbol(declaration));
+
+        var error = Assert.Single(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        Assert.Equal(CompilerDiagnostics.TypeAlreadyDefinesMember.Id, error.Id);
+        Assert.Same(second, error.Location.SourceTree);
+        Assert.Equal(declaration.Identifier.Span, error.Location.SourceSpan);
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void DuplicateMethodsReportOnlyLaterDeclarations()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            class Reader {
+                func Read(value: int) {}
+                func Read(value: int) {}
+                func Read(value: int) {}
+            }
+            """);
+        var declarations = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().ToArray();
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+        Assert.All(errors, d => Assert.Equal(CompilerDiagnostics.TypeAlreadyDefinesMember.Id, d.Id));
+        Assert.Equal(declarations.Skip(1).Select(d => d.Identifier.Span.Start),
+            errors.Select(d => d.Location.SourceSpan.Start).Order());
     }
 
     [Fact]
@@ -219,7 +398,7 @@ let result = Runner.Choose(handler)
         Assert.Empty(compilation.GetDiagnostics());
         var invocation = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>()
             .Single(node => node.Expression.ToString() == "Runner.Choose");
-        var method = Assert.IsAssignableFrom<IMethodSymbol>(compilation.GetSemanticModel(tree).GetSymbolInfo(invocation).Symbol);
+        var method = Assert.IsAssignableFrom<MethodSymbol>(compilation.GetSemanticModel(tree).GetSymbolInfo(invocation).Symbol);
         Assert.Equal(SpecialType.System_Int32, Assert.Single(method.TypeArguments).SpecialType);
     }
 
@@ -245,9 +424,9 @@ let result = Runner.Choose(handler)
         var boundInvocation = Assert.IsType<BoundInvocationExpression>(model.GetBoundNode(invocation));
 
         Assert.Equal("CreateInstance", boundInvocation.Method.Name);
-        Assert.IsAssignableFrom<IArrayTypeSymbol>(boundInvocation.Method.Parameters[1].Type.GetNonNullableType());
+        Assert.IsAssignableFrom<ArrayTypeSymbol>(boundInvocation.Method.Parameters[1].Type.GetNonNullableType());
         var argument = Assert.IsType<BoundCollectionExpression>(boundInvocation.Arguments.ElementAt(1));
-        Assert.IsAssignableFrom<IArrayTypeSymbol>(argument.Type.GetNonNullableType());
+        Assert.IsAssignableFrom<ArrayTypeSymbol>(argument.Type.GetNonNullableType());
         Assert.Empty(compilation.GetDiagnostics());
     }
 
@@ -376,7 +555,7 @@ let result = Runner.Choose(handler)
             .DescendantNodes()
             .OfType<InvocationExpressionSyntax>()
             .Single(i => i.Expression is IdentifierNameSyntax { Identifier.Text: "m" });
-        var symbol = (IMethodSymbol)model.GetSymbolInfo(invocation).Symbol!;
+        var symbol = (MethodSymbol)model.GetSymbolInfo(invocation).Symbol!;
 
         Assert.Equal("Base", symbol.Parameters[0].Type.Name);
         Assert.Empty(compilation.GetDiagnostics());
@@ -420,7 +599,7 @@ let result = Runner.Choose(handler)
             }
             else
             {
-                var method = Assert.IsAssignableFrom<IMethodSymbol>(symbol.Symbol);
+                var method = Assert.IsAssignableFrom<MethodSymbol>(symbol.Symbol);
                 Assert.Equal(expectedParameter, method.Parameters[0].Name);
                 Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
             }
@@ -445,7 +624,7 @@ let result = Runner.Choose(handler)
         var invocation = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
         var methodGroup = Assert.IsType<BoundMethodGroupExpression>(model.GetBoundNode(invocation.Expression));
         var boundInvocation = Assert.IsType<BoundInvocationExpression>(model.GetBoundNode(invocation));
-        var method = Assert.IsAssignableFrom<IMethodSymbol>(model.GetSymbolInfo(invocation).Symbol);
+        var method = Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(invocation).Symbol);
 
         Assert.Equal(2, methodGroup.Methods.Length);
         Assert.Equal(SpecialType.System_Int64, Assert.Single(boundInvocation.Method.Parameters).Type.SpecialType);
@@ -485,7 +664,7 @@ let result = Runner.Choose(handler)
             Assert.Empty(compilation.GetDiagnostics());
 
         var invocation = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
-        var method = Assert.IsAssignableFrom<IMethodSymbol>(
+        var method = Assert.IsAssignableFrom<MethodSymbol>(
             compilation.GetSemanticModel(tree).GetSymbolInfo(invocation).Symbol);
 
         Assert.Equal(SpecialType.System_Int64, Assert.Single(method.Parameters).Type.SpecialType);
@@ -522,7 +701,7 @@ let result = Runner.Choose(handler)
             Assert.Empty(compilation.GetDiagnostics());
 
         var invocation = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
-        var method = Assert.IsAssignableFrom<IMethodSymbol>(
+        var method = Assert.IsAssignableFrom<MethodSymbol>(
             compilation.GetSemanticModel(tree).GetSymbolInfo(invocation).Symbol);
         var parameterType = Assert.IsType<NullableTypeSymbol>(Assert.Single(method.Parameters).Type);
 
@@ -556,7 +735,7 @@ let result = Runner.Choose(handler)
             source,
             options: new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         var invocation = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
-        var method = Assert.IsAssignableFrom<IMethodSymbol>(
+        var method = Assert.IsAssignableFrom<MethodSymbol>(
             compilation.GetSemanticModel(tree).GetSymbolInfo(invocation).Symbol);
 
         Assert.False(method.IsGenericMethod);
@@ -592,7 +771,7 @@ let result = Runner.Choose(handler)
         var invocation = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
         var methodGroup = Assert.IsType<BoundMethodGroupExpression>(model.GetBoundNode(invocation.Expression));
         var boundInvocation = Assert.IsType<BoundInvocationExpression>(model.GetBoundNode(invocation));
-        var method = Assert.IsAssignableFrom<IMethodSymbol>(model.GetSymbolInfo(invocation).Symbol);
+        var method = Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(invocation).Symbol);
 
         Assert.Equal(2, methodGroup.Methods.Length);
         Assert.Equal(SpecialType.System_String, Assert.Single(boundInvocation.Method.Parameters).Type.GetNonNullableType().SpecialType);
@@ -694,8 +873,8 @@ let result = Runner.Choose(handler)
 
         var model = compilation.GetSemanticModel(tree);
         var invocations = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().ToArray();
-        var textMethod = Assert.IsAssignableFrom<IMethodSymbol>(model.GetSymbolInfo(invocations[0]).Symbol);
-        var numberMethod = Assert.IsAssignableFrom<IMethodSymbol>(model.GetSymbolInfo(invocations[1]).Symbol);
+        var textMethod = Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(invocations[0]).Symbol);
+        var numberMethod = Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(invocations[1]).Symbol);
 
         Assert.False(textMethod.IsGenericMethod);
         Assert.Equal(SpecialType.System_Object, Assert.Single(textMethod.Parameters).Type.SpecialType);
@@ -759,7 +938,7 @@ let result = Runner.Choose(handler)
             .OfType<InvocationExpressionSyntax>()
             .Single();
 
-        var symbol = (IMethodSymbol)model.GetSymbolInfo(invocation).Symbol!;
+        var symbol = (MethodSymbol)model.GetSymbolInfo(invocation).Symbol!;
         Assert.Equal(SpecialType.System_Delegate, symbol.Parameters[0].Type.SpecialType);
         Assert.DoesNotContain(compilation.GetDiagnostics(), diagnostic => diagnostic.Id == "RAV1501");
     }
@@ -773,7 +952,7 @@ let result = Runner.Choose(handler)
         record Person(val Name: string)
 
         func Test() -> ImmutableList<Person> {
-            let people = [Person("Alice")]
+            let people: ImmutableList<Person> = [Person("Alice")]
             return people.Add(Person("Test"))
         }
         """;
@@ -788,7 +967,7 @@ let result = Runner.Choose(handler)
                 Name.Identifier.Text: "Add"
             });
 
-        var type = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetTypeInfo(invocation).Type);
+        var type = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetTypeInfo(invocation).Type);
         Assert.Equal("ImmutableList", type.Name);
         var typeArgument = Assert.Single(type.TypeArguments);
         Assert.Equal("Person", typeArgument.Name);
@@ -804,7 +983,7 @@ let result = Runner.Choose(handler)
         record Person(val Name: string)
 
         func Test() -> ImmutableList<Person> {
-            let people = [Person("Alice")]
+            let people: ImmutableList<Person> = [Person("Alice")]
             return people.Add([Person("Test")])
         }
         """;
@@ -821,7 +1000,7 @@ let result = Runner.Choose(handler)
 
         var diagnostics = compilation.GetDiagnostics();
         Assert.Contains(diagnostics, diagnostic => diagnostic.Descriptor == CompilerDiagnostics.CannotConvertFromTypeToType);
-        Assert.Contains(diagnostics, diagnostic => diagnostic.ToString().Contains("Cannot convert from 'ImmutableList<Person>' to 'Person'", StringComparison.Ordinal));
+        Assert.Contains(diagnostics, diagnostic => diagnostic.ToString().Contains("Cannot convert from 'List<Person>' to 'Person'", StringComparison.Ordinal));
         Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.ToString().Contains("Cannot convert from 'collection expression' to 'Person'", StringComparison.Ordinal));
     }
 
@@ -835,7 +1014,7 @@ let result = Runner.Choose(handler)
         record Person(val Name: string)
 
         func Test() -> int {
-            let people = [Person("Alice")]
+            let people: ImmutableList<Person> = [Person("Alice")]
             let values: IList = people
             return values.Add(Person("Test"))
         }
@@ -851,7 +1030,7 @@ let result = Runner.Choose(handler)
                 Name.Identifier.Text: "Add"
             });
 
-        var symbol = Assert.IsAssignableFrom<IMethodSymbol>(model.GetSymbolInfo(invocation).Symbol);
+        var symbol = Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(invocation).Symbol);
         Assert.Equal("IList", symbol.ContainingType?.Name);
         Assert.Equal("object?", symbol.Parameters[0].Type.Name);
         Assert.Equal(SpecialType.System_Int32, symbol.ReturnType.SpecialType);
@@ -919,7 +1098,7 @@ let result = Runner.Choose(handler)
             .OfType<InvocationExpressionSyntax>()
             .Single();
 
-        var symbol = Assert.IsAssignableFrom<IMethodSymbol>(model.GetSymbolInfo(invocation).Symbol);
+        var symbol = Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(invocation).Symbol);
         Assert.Equal(SpecialType.System_Object, symbol.Parameters[0].Type.SpecialType);
         Assert.Empty(compilation.GetDiagnostics());
     }
@@ -987,7 +1166,7 @@ let result = Runner.Choose(handler)
             .OfType<InvocationExpressionSyntax>()
             .Single();
 
-        var symbol = (IMethodSymbol)model.GetSymbolInfo(invocation).Symbol!;
+        var symbol = (MethodSymbol)model.GetSymbolInfo(invocation).Symbol!;
         Assert.Equal("Func", symbol.Parameters[0].Type.Name);
         Assert.Empty(compilation.GetDiagnostics());
     }
@@ -1013,7 +1192,7 @@ let result = Runner.Choose(handler)
             .OfType<InvocationExpressionSyntax>()
             .Single();
 
-        var symbol = (IMethodSymbol)model.GetSymbolInfo(invocation).Symbol!;
+        var symbol = (MethodSymbol)model.GetSymbolInfo(invocation).Symbol!;
         Assert.Equal(SpecialType.System_MulticastDelegate, symbol.Parameters[0].Type.SpecialType);
         Assert.DoesNotContain(compilation.GetDiagnostics(), diagnostic => diagnostic.Id == "RAV1501");
     }
@@ -1109,9 +1288,9 @@ let result = Runner.Choose(handler)
             .OfType<InvocationExpressionSyntax>()
             .Single(i => i.Expression is IdentifierNameSyntax { Identifier.Text: "Transform" });
 
-        var symbol = (IMethodSymbol)model.GetSymbolInfo(invocation).Symbol!;
+        var symbol = (MethodSymbol)model.GetSymbolInfo(invocation).Symbol!;
         Assert.Equal("Transform", symbol.Name);
-        var projectorType = Assert.IsAssignableFrom<INamedTypeSymbol>(symbol.Parameters[0].Type);
+        var projectorType = Assert.IsAssignableFrom<NamedTypeSymbol>(symbol.Parameters[0].Type);
         Assert.Equal(SpecialType.System_Int32, projectorType.TypeArguments[0].SpecialType);
 
         Assert.DoesNotContain(
@@ -1149,7 +1328,7 @@ let result = Runner.Choose(handler)
             .OfType<InvocationExpressionSyntax>()
             .Single(i => i.Expression is IdentifierNameSyntax { Identifier.Text: "map" });
 
-        var symbol = (IMethodSymbol)model.GetSymbolInfo(invocation).Symbol!;
+        var symbol = (MethodSymbol)model.GetSymbolInfo(invocation).Symbol!;
         Assert.Equal(SpecialType.System_Delegate, symbol.Parameters[0].Type.SpecialType);
         Assert.DoesNotContain(compilation.GetDiagnostics(), diagnostic => diagnostic.Id == "RAV1503");
     }
@@ -1183,7 +1362,7 @@ let result = Runner.Choose(handler)
             .OfType<InvocationExpressionSyntax>()
             .Single(i => i.Expression is IdentifierNameSyntax { Identifier.Text: "map" });
 
-        var symbol = (IMethodSymbol)model.GetSymbolInfo(invocation).Symbol!;
+        var symbol = (MethodSymbol)model.GetSymbolInfo(invocation).Symbol!;
         Assert.Equal("Func", symbol.Parameters[0].Type.Name);
         Assert.DoesNotContain(compilation.GetDiagnostics(), diagnostic => diagnostic.Id == "RAV1501");
     }

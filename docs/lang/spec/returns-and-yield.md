@@ -25,6 +25,9 @@ func log(message: string) {
 
 Every returned value must be implicitly convertible to the callable's declared
 return type. Property accessors follow the same rule using the property's type.
+This includes implicit constant conversions: a function returning `byte` may
+return the `int` constant `255`, but cannot implicitly return `256`, `-1`, or an
+ordinary `int` variable. Expression-bodied callables follow the same rule.
 
 Raven also supports `return` as an abrupt expression. This makes early exit
 available inside `if` and `match` branches, null-coalescing expressions, and
@@ -47,6 +50,10 @@ change this behavior:
 let result = if ready value else { return fallback }
 ```
 
+When a callable ends with a `match`, an arm that returns from both
+branches of an `if` or `if let` contributes no value to the match.
+The compiler checks each explicit return against the callable's result type.
+
 ### Return rules
 
 * A return value must be assignable to the enclosing callable's return type.
@@ -62,12 +69,27 @@ let result = if ready value else { return fallback }
 
 ## Producing an iterator
 
-A callable containing `yield` produces a lazily evaluated sequence. It must
-return one of the following iterator shapes:
+A callable containing `yield` produces a lazily evaluated sequence. A
+`yield` inside a nested function belongs to that function alone.
 
-* `IEnumerable<T>` or `IEnumerator<T>`
-* `IAsyncEnumerable<T>` or `IAsyncEnumerator<T>`
-* Their non-generic counterparts
+A final `match` can contain the first `yield` in the iterator. Both
+`match choice { … }` and `choice match { … }` publish elements from the
+selected arm. The arm does not have to return the sequence itself.
+
+Declaring a sequence return type alone does not make a callable an iterator.
+For example, a function returning `IEnumerable<int>` without a `yield` must
+return a sequence. A bare `return` in `input ?? return` follows the same
+value requirement as a standalone `return` in that function.
+
+Choose a standard .NET iterator return type according to how the sequence is consumed.
+
+* `IEnumerable<T>` or `IEnumerator<T>` for synchronous iteration
+* `IEnumerable` or `IEnumerator` for synchronous iteration with `object` elements
+* `IAsyncEnumerable<T>` or `IAsyncEnumerator<T>` for asynchronous iteration
+
+The async interfaces are top-level types in `System.Collections.Generic`.
+A nested type with the same name does not qualify as an async iterator
+return type.
 
 `yield value` publishes the next element, suspends execution, and resumes
 immediately after the yield when the consumer asks for another element.
@@ -82,8 +104,13 @@ func numbers(max: int) -> IEnumerable<int> {
 }
 ```
 
-The yielded value must be convertible to the iterator's element type. In an
-expression position, a yield evaluates to `unit` when execution resumes.
+A direct `yield` uses the iterator's element type as the expected type of its
+operand. The value must convert implicitly to that type. For example, an
+iterator of `byte` accepts `yield 255` but rejects `yield 256` and an arbitrary
+`int` variable. An iterator of `int[]` accepts `yield [1, 2]` as one array.
+For `yield from`, the source sequence's element type must convert implicitly
+to the iterator's element type. In an expression position, a yield evaluates
+to `unit` when execution resumes.
 
 Bare `return` completes the iterator without producing another element. It is
 valid in statement or expression position; as an expression, it never resumes
@@ -172,6 +199,9 @@ async func numbers(
 ```
 
 Without the attribute, the token supplied during enumeration is ignored and
-Raven warns when no `CancellationToken` parameter is marked. When the marked
-parameter receives both a direct argument and an enumerator token, Raven
-combines them so cancellation from either source is observed.
+Raven warns when no `CancellationToken` parameter is marked.
+
+With the attribute, Raven uses the other token if one token is default.
+When both are equal, Raven preserves the original token. For distinct
+non-default tokens, Raven links them so cancellation from either source
+is observed.

@@ -1,0 +1,41 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class BoxingConversion {
+    internal static func Classify(source: TypeSymbol, destination: TypeSymbol, supportsProjection: bool) -> Conversion {
+        // An open result may specialize to either a value or a reference.
+        if supportsProjection {
+            if source is FunctionReturnTypeSymbol && destination.SpecialType == SpecialType.System_Object {
+                return Conversion(isImplicit: true, isBoxing: true)
+            }
+
+            if destination is FunctionReturnTypeSymbol && source.GetNonNullableType().SpecialType == SpecialType.System_Object {
+                return Conversion(isUnboxing: true)
+            }
+        }
+
+        if source.IsValueType && CanBox(source, destination) {
+            return Conversion(isImplicit: true, isBoxing: true)
+        }
+
+        if destination.IsValueType && CanBox(destination, source) {
+            return Conversion(isUnboxing: true)
+        }
+
+        return Conversion.None
+    }
+
+    private static func CanBox(value: TypeSymbol, carrier: TypeSymbol) -> bool {
+        if carrier.SpecialType is SpecialType.System_Object or SpecialType.System_ValueType {
+            return true
+        }
+
+        if value.TypeKind == TypeKind.Enum && carrier.SpecialType == SpecialType.System_Enum {
+            return true
+        }
+
+        return carrier is NamedTypeSymbol { TypeKind: TypeKind.Interface } contract &&
+            SemanticFacts.ImplementsInterface(value, contract, SymbolEqualityComparer.Default)
+    }
+}

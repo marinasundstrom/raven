@@ -1,11 +1,10 @@
-using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
 internal sealed class InterfaceDeclarationBinder : TypeDeclarationBinder
 {
-    public InterfaceDeclarationBinder(Binder parent, INamedTypeSymbol containingType, InterfaceDeclarationSyntax syntax)
+    public InterfaceDeclarationBinder(Binder parent, NamedTypeSymbol containingType, InterfaceDeclarationSyntax syntax)
         : base(parent, containingType, syntax)
     {
         if (syntax.TypeParameterList?.Parameters.Any(parameter => parameter.Identifier.ValueText == "Self") == true)

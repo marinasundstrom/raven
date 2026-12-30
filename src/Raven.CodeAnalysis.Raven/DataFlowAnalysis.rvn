@@ -1,0 +1,34 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+
+public class DataFlowAnalysis {
+    val AlwaysAssigned: ImmutableArray<Symbol> { get; init; }
+
+    val Captured: ImmutableArray<Symbol> { get; init; }
+
+    val CapturedInside: ImmutableArray<Symbol> { get; init; }
+
+    val CapturedOutside: ImmutableArray<Symbol> { get; init; }
+
+    val DataFlowsIn: ImmutableArray<Symbol> { get; init; }
+
+    val DataFlowsOut: ImmutableArray<Symbol> { get; init; }
+
+    val DefinitelyAssignedOnEntry: ImmutableArray<Symbol> { get; init; }
+
+    val DefinitelyAssignedOnExit: ImmutableArray<Symbol> { get; init; }
+
+    val ReadInside: ImmutableArray<Symbol> { get; init; }
+
+    val ReadOutside: ImmutableArray<Symbol> { get; init; }
+
+    val VariablesDeclared: ImmutableArray<Symbol> { get; init; }
+
+    val WrittenInside: ImmutableArray<Symbol> { get; init; }
+
+    val WrittenOutside: ImmutableArray<Symbol> { get; init; }
+
+    val Succeeded: bool { get; init; }
+}

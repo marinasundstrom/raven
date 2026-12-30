@@ -1,0 +1,48 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Concurrent.*
+
+internal interface SynthesizedMethodBodyServices {
+    func CreateBody(method: MethodSymbol) -> BoundBlockStatement?
+
+    func LowerBody(method: MethodSymbol, original: BoundBlockStatement) -> BoundBlockStatement
+}
+
+public open partial class Compilation {
+    private readonly field _synthesizedMethodBodies: ConcurrentDictionary<MethodSymbol, BoundBlockStatement> =
+        ConcurrentDictionary<MethodSymbol, BoundBlockStatement>(SymbolEqualityComparer.Default)
+
+    private readonly field _loweredSynthesizedMethodBodies: ConcurrentDictionary<MethodSymbol, BoundBlockStatement> =
+        ConcurrentDictionary<MethodSymbol, BoundBlockStatement>(SymbolEqualityComparer.Default)
+
+    internal func GetSynthesizedMethodBody(services: SynthesizedMethodBodyServices, requestedMethod: MethodSymbol?,
+        view: BoundTreeView) -> BoundBlockStatement? {
+        if view is not (BoundTreeView.Original or BoundTreeView.Lowered) {
+            throw ArgumentOutOfRangeException(nameof(view))
+        }
+
+        let method: MethodSymbol = requestedMethod else {
+            return null
+        }
+
+        if view == BoundTreeView.Lowered && _loweredSynthesizedMethodBodies.TryGetValue(method, out var lowered) {
+            return lowered
+        }
+
+        if !_synthesizedMethodBodies.TryGetValue(method, out var original) {
+            let created: BoundBlockStatement = services.CreateBody(method) else {
+                return null
+            }
+
+            // Concurrent readers must lower the same published original.
+            original = _synthesizedMethodBodies.GetOrAdd(method, created)
+        }
+
+        if view == BoundTreeView.Original {
+            return original
+        }
+
+        return _loweredSynthesizedMethodBodies.GetOrAdd(method, services.LowerBody(method, original))
+    }
+}

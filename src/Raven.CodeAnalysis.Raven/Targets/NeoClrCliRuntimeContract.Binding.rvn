@@ -1,0 +1,129 @@
+namespace Raven.CodeAnalysis.Targets
+
+import System.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Metadata.*
+
+internal partial class NeoClrCliRuntimeContract {
+    internal override func CommonResultError(compilation: RuntimeContractServices, carrier: NamedTypeSymbol,
+        left: TypeSymbol, right: TypeSymbol) -> NamedTypeSymbol? =>
+        if Options.MetadataImportOptions?.UseNativeMetadata == true {
+            NeoClrResultErrors.Find(compilation, carrier, left, right)
+        } else {
+            null
+        }
+
+    internal override func IsInterpolationCapture(target: TypeSymbol?) -> bool =>
+        target is NamedTypeSymbol type && (type.Name == "FormattableText" || type.Name == "TaggedTemplate") &&
+        Options.MetadataImportOptions?.ObjectAssemblyName is string provider &&
+        type.ContainingAssembly?.Name == provider &&
+        (type.ToFullyQualifiedMetadataName() == "System.Text.FormattableText" ||
+            type.ToFullyQualifiedMetadataName() == "System.Text.TaggedTemplate")
+
+    internal override func InterpolationWriter(compilation: RuntimeContractServices) -> NamedTypeSymbol? {
+        let provider: string = Options.MetadataImportOptions?.ObjectAssemblyName else {
+            return null
+        }
+
+        let writer = compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.InterpolationWriter")
+        return if writer?.ContainingAssembly?.Name == provider then writer else null
+    }
+
+    internal override func ResolveMapLiteral(target: NamedTypeSymbol) -> MapLiteralBinding? =>
+        MapLiteralBinding.ResolveNeoClr(target, Options.RuntimeIterationContract?.AssemblyName)
+
+    internal override func PatternCollection(input: NamedTypeSymbol, keyed: bool) -> NamedTypeSymbol? {
+        let name = if keyed {
+            "System.Collections.Map`2"
+        } else {
+            "System.Collections.Sequence`1"
+        }
+        for candidate in input.AllInterfaces.Prepend(input) {
+            if candidate.ContainingAssembly?.Name == Options.RuntimeIterationContract?.AssemblyName &&
+                candidate.OriginalDefinition is NamedTypeSymbol definition && definition.ToFullyQualifiedMetadataName() == name {
+                return candidate
+            }
+        }
+        return null
+    }
+
+    internal override val DefaultItemCollectionTypes: (Exposed: string, Implementation: string) =>
+        ("System.Collections.List`1", "System.Collections.ArrayList`1")
+
+    internal override val DefaultKeyedCollectionTypes: (Exposed: string, Implementation: string) =>
+        ("System.Collections.Map`2", "System.Collections.HashMap`2")
+
+    internal override val SupportsFunctionTypeMethods: bool => true
+
+    internal override val ErasedValueCarrierMetadataName: string? => "System.Runtime.Value"
+
+    internal override val SupportsFunctionReturnTypeProjection: bool => true
+
+    internal override val SupportsIntersectionTypes: bool => true
+
+    internal override val SupportsCharKeyword: bool => false
+
+    protected override val CharacterMetadataName: string => "System.Character"
+
+    internal override func NormalizeResolvedType(compilation: RuntimeContractServices, type: TypeSymbol, definition: NamedTypeSymbol?) -> (Type: TypeSymbol, Definition: NamedTypeSymbol?) {
+        var normalizedType = type
+        var normalizedDefinition = definition
+        // Namespace spelling must select the explicitly owned Object, even when
+        // namespace lookup encounters the bootstrap declaration first.
+        if Options.MetadataImportOptions is { ObjectAssemblyName: not null } rootImports && normalizedType is NamedTypeSymbol { Arity: 0, ContainingType: null } objectType && objectType.ContainingAssembly?.Name == rootImports.CoreAssemblyName && objectType.ToFullyQualifiedMetadataName() == "System.Object" {
+            let selectedType = compilation.GetSpecialType(SpecialType.System_Object)
+            normalizedType = selectedType
+            normalizedDefinition = selectedType
+            if normalizedType.TypeKind == TypeKind.Error {
+                return (normalizedType, normalizedDefinition)
+            }
+        }
+        // Source handles implement runtime intrinsics while their signatures
+        // retain the canonical bootstrap identity.
+        if Options.MetadataImportOptions?.SourcePrimitiveTypes.Contains(SpecialType.System_RuntimeTypeHandle) == true && normalizedType is NamedTypeSymbol { Arity: 0, ContainingType: null } sourceHandle && SymbolEqualityComparer.Default.Equals(sourceHandle.ContainingAssembly, compilation.Assembly) && sourceHandle.ToFullyQualifiedMetadataName() == "System.RuntimeTypeHandle" {
+            let selectedType = compilation.GetSpecialType(SpecialType.System_RuntimeTypeHandle)
+            normalizedType = selectedType
+            normalizedDefinition = selectedType
+            if normalizedType.TypeKind == TypeKind.Error {
+                return (normalizedType, normalizedDefinition)
+            }
+        }
+        // A source Character provider uses canonical grapheme storage in signatures,
+        // just as scalar providers use their bootstrap primitive identities.
+        if Options.MetadataImportOptions?.SourcePrimitiveTypes.Contains(SpecialType.System_Char) == true && normalizedType is NamedTypeSymbol { Arity: 0, ContainingType: null } sourceCharacter && SymbolEqualityComparer.Default.Equals(sourceCharacter.ContainingAssembly, compilation.Assembly) && sourceCharacter.ToFullyQualifiedMetadataName() == "System.Character" {
+            let selectedType = compilation.GetSpecialType(SpecialType.System_Char)
+            normalizedType = selectedType
+            normalizedDefinition = selectedType
+            if normalizedType.TypeKind == TypeKind.Error {
+                return (normalizedType, normalizedDefinition)
+            }
+        }
+
+        // Keep the nominal definition while projecting the selected unit's value
+        // type, including bootstrap declarations found through merged namespaces.
+        if Options.RuntimeUnitContract is { } unitContract && unitContract.AssemblyName != Options.TargetCoreAssemblyName && compilation.ResolveRuntimeUnitType() is { } selectedUnit && (SymbolEqualityComparer.Default.Equals(normalizedType, selectedUnit) || unitContract.TypeName == "System.Void" && normalizedType is NamedTypeSymbol { Arity: 0, ContainingType: null, IsValueType: true } bootstrapUnit && bootstrapUnit.ToFullyQualifiedMetadataName() == unitContract.TypeName && bootstrapUnit.ContainingAssembly?.Name == Options.MetadataImportOptions?.CoreAssemblyName) {
+            normalizedType = compilation.GetSpecialType(SpecialType.System_Unit)
+        }
+        return base.NormalizeResolvedType(compilation, normalizedType, normalizedDefinition)
+    }
+
+    internal override func GetPointerElementType(compilation: RuntimeContractServices, type: TypeSymbol) -> TypeSymbol {
+
+    // Existing CLI bridge rule: a pointer to the selected Void unit is PTR
+        // VOID, not a pointer to its nominal storage carrier.
+        if Options.RuntimeUnitContract is { TypeName: "System.Void", MapClrVoidToUnit: false } && (type.SpecialType == SpecialType.System_Unit || SymbolEqualityComparer.Default.Equals(type, compilation.ResolveRuntimeUnitType())) {
+            return compilation.GetSpecialType(SpecialType.System_Void)
+        }
+        return type
+    }
+
+    internal override func GetSourceMemberLookupType(compilation: RuntimeContractServices, type: NamedTypeSymbol) -> NamedTypeSymbol? {
+        if Options.MetadataImportOptions?.SourcePrimitiveTypes.Contains(type.SpecialType) != true {
+            return type
+        }
+        // Member lookup follows the selected source implementation; signature and
+        // expression storage keep the bootstrap's canonical primitive identity.
+        return  compilation.Assembly.GetTypeByMetadataName(type.ToFullyQualifiedMetadataName())
+    }
+}

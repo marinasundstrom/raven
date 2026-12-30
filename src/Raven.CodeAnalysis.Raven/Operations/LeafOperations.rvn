@@ -1,0 +1,73 @@
+namespace Raven.CodeAnalysis.Operations
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal class EmptyCollectionOperationImplementation : OperationBase, EmptyCollectionOperation {
+    internal init(semanticModel: SemanticModel, bound: BoundEmptyCollectionExpression, syntax: SyntaxNode, isImplicit: bool)
+        : base(semanticModel, OperationKind.EmptyCollection, syntax, bound.Type, isImplicit) { }
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> => ImmutableArray<Operation>.Empty
+}
+
+internal class SelfOperationImplementation : OperationBase, SelfOperation {
+    internal init(semanticModel: SemanticModel, bound: BoundSelfExpression, syntax: SyntaxNode, isImplicit: bool)
+        : base(semanticModel, OperationKind.SelfReference, syntax, bound.Type, isImplicit) { }
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> => ImmutableArray<Operation>.Empty
+}
+
+internal class UnitOperationImplementation : OperationBase, UnitOperation {
+    internal init(semanticModel: SemanticModel, bound: BoundUnitExpression, syntax: SyntaxNode, isImplicit: bool)
+        : base(semanticModel, OperationKind.Unit, syntax, bound.Type, isImplicit) { }
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> => ImmutableArray<Operation>.Empty
+}
+
+internal class ConditionalAccessInstanceOperationImplementation : OperationBase, ConditionalAccessInstanceOperation {
+    internal init(semanticModel: SemanticModel, bound: BoundConditionalReceiverExpression, syntax: SyntaxNode)
+        : base(semanticModel, OperationKind.ConditionalAccessInstance, syntax, bound.Type, isImplicit: true) { }
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> => ImmutableArray<Operation>.Empty
+}
+
+internal class TypeOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundTypeExpression,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.TypeExpression, syntax, bound.Type, isImplicit), TypeOperation {
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        OperationUtilities.CreateChildOperations(SemanticModel, Syntax)
+}
+
+internal class NamespaceOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundNamespaceExpression,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.NamespaceExpression, syntax, bound.Type, isImplicit), NamespaceOperation {
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        OperationUtilities.CreateChildOperations(SemanticModel, Syntax)
+}
+
+internal class InvalidOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundErrorExpression,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.Invalid, syntax, bound.Type, isImplicit), InvalidOperation {
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        OperationUtilities.CreateChildOperations(SemanticModel, Syntax)
+}
+
+internal class SimpleOperationImplementation(
+    semanticModel: SemanticModel,
+    kind: OperationKind,
+    syntax: SyntaxNode,
+    type: TypeSymbol?,
+    isImplicit: bool
+) : OperationBase(semanticModel, kind, syntax, type, isImplicit) {
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        OperationUtilities.CreateChildOperations(SemanticModel, Syntax)
+}

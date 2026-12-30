@@ -1,0 +1,23 @@
+namespace Raven.CodeAnalysis.Targets
+
+import System.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Metadata.*
+
+internal partial class DotNetRuntimeContract {
+    internal override func GetNullableValueMemberLookupType(compilation: RuntimeContractServices, type: TypeSymbol, memberName: string) -> NamedTypeSymbol? {
+        if type is not NullableTypeSymbol { AbiProjection: NullableAbiProjection.NullableValueType, UnderlyingType.IsValueType: true } nullable || compilation.GetSpecialType(SpecialType.System_Nullable_T) is not NamedTypeSymbol { Arity: 1 } definition {
+            return null
+        }
+        if definition.Construct(nullable.UnderlyingType) is not NamedTypeSymbol runtimeType {
+            return null
+        }
+        return (if runtimeType.GetMembers(memberName).Any(func(member) => member is MethodSymbol { IsStatic: false } or PropertySymbol { IsStatic: false }) {
+            runtimeType
+        } else {
+            null
+        }
+        )
+    }
+}

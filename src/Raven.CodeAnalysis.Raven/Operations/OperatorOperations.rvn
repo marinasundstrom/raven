@@ -1,0 +1,206 @@
+namespace Raven.CodeAnalysis.Operations
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Syntax.*
+
+alias BoundOperator = Raven.CodeAnalysis.BinaryOperatorKind
+
+internal class UnaryOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundUnaryExpression,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.Unary, syntax, bound.Type, isImplicit), UnaryOperation {
+    internal val Operator: BoundUnaryOperator { get; } = bound.Operator
+
+    val IsChecked: bool => Operator.OperatorKind == BoundUnaryOperatorKind.CheckedUnaryMinus
+
+    val Operand: Operation? => OperationUtilities.FirstChild(ChildOperations)
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        OperationUtilities.ExpressionChild(SemanticModel, Syntax match {
+            PrefixOperatorExpressionSyntax prefix => prefix.Expression
+            PostfixOperatorExpressionSyntax postfix => postfix.Expression
+            _ => null
+        })
+}
+
+internal abstract class BinaryOperandsOperationBase(
+    semanticModel: SemanticModel, kind: OperationKind, syntax: SyntaxNode, type: TypeSymbol?, isImplicit: bool
+) : OperationBase(semanticModel, kind, syntax, type, isImplicit) {
+    private field _left: Operation? = null
+
+    private field _right: Operation? = null
+
+    val Left: Operation? {
+        get {
+            _ = ChildOperations
+            return _left
+        }
+    }
+
+    val Right: Operation? {
+        get {
+            _ = ChildOperations
+            return _right
+        }
+    }
+
+    protected func BindOperands(left: SyntaxNode?, right: SyntaxNode?) -> ImmutableArray<Operation> {
+        if let leftExpression: SyntaxNode = left {
+            _left = SemanticModel.GetOperation(leftExpression)
+        }
+
+        if let rightExpression: SyntaxNode = right {
+            _right = SemanticModel.GetOperation(rightExpression)
+        }
+
+        let first: Operation = _left else {
+            return OperationUtilities.OneOrNone(_right)
+        }
+
+        return if let second: Operation = _right {
+            ImmutableArray.Create<Operation>(first, second)
+        } else {
+            ImmutableArray.Create<Operation>(first)
+        }
+    }
+}
+
+internal class BinaryOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundBinaryExpression,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : BinaryOperandsOperationBase(semanticModel, OperationKind.Binary, syntax, bound.Type, isImplicit), BinaryOperation {
+    internal val Operator: BoundBinaryOperator { get; } = bound.Operator
+
+    val OperatorKind: BinaryOperatorKind => OperationClassification.Binary(Operator.OperatorKind)
+
+    val IsLifted: bool => (Operator.OperatorKind & BoundOperator.Lifted) != BoundOperator.None
+
+    val IsChecked: bool => (Operator.OperatorKind & BoundOperator.Checked) != BoundOperator.None
+
+    val OperatorMethod: MethodSymbol? => Operator.MethodSymbol
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        if let expression: InfixOperatorExpressionSyntax = Syntax {
+            BindOperands(expression.Left, expression.Right)
+        } else {
+            ImmutableArray<Operation>.Empty
+        }
+}
+
+internal class CoalesceOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundNullCoalesceExpression,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : BinaryOperandsOperationBase(semanticModel, OperationKind.Coalesce, syntax, bound.Type, isImplicit), CoalesceOperation {
+    val OperatorKind: BinaryOperatorKind => BinaryOperatorKind.None
+
+    val IsLifted: bool => false
+
+    val IsChecked: bool => false
+
+    val OperatorMethod: MethodSymbol? => null
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        if let expression: NullCoalesceExpressionSyntax = Syntax {
+            BindOperands(expression.Left, expression.Right)
+        } else {
+            ImmutableArray<Operation>.Empty
+        }
+}
+
+internal class NameOfOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundNameOfExpression,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.NameOf, syntax, bound.StringType, isImplicit), NameOfOperation {
+    val Name: string { get; } = bound.Name
+
+    val Operand: Operation? => OperationUtilities.FirstChild(ChildOperations)
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        OperationUtilities.ExpressionChild(SemanticModel, (Syntax as NameOfExpressionSyntax)?.Operand)
+}
+
+internal class ParenthesizedOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundParenthesizedExpression,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.Parenthesized, syntax, bound.Type, isImplicit), ParenthesizedOperation {
+    val Operand: Operation? => OperationUtilities.FirstChild(ChildOperations)
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        OperationUtilities.ExpressionChild(SemanticModel, Syntax match {
+            CheckedExpressionSyntax checkedExpression => checkedExpression.Expression
+            ParenthesizedExpressionSyntax group => group.Expression
+            _ => null
+        })
+}
+
+internal class ConversionOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundExpression,
+    conversion: Conversion,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.Conversion, syntax, bound.Type, isImplicit), ConversionOperation {
+    val Conversion: Conversion { get; } = conversion
+
+    val IsChecked: bool => bound is BoundConversionExpression { IsChecked: true }
+
+    val Operand: Operation? => OperationUtilities.FirstChild(ChildOperations)
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> {
+        let operand: Operation? = Syntax match {
+            CastExpressionSyntax cast => SemanticModel.GetOperation(cast.Expression)
+            AsExpressionSyntax safeCast => SemanticModel.GetOperation(safeCast.Expression)
+            _ => OperationUtilities.CreateOperationFromBound(SemanticModel, bound match {
+                BoundConversionExpression conversionExpression => conversionExpression.Expression
+                BoundAsExpression boundAs => boundAs.Expression
+                _ => null
+            }, Syntax)
+        }
+
+        return OperationUtilities.OneOrNone(operand)
+    }
+}
+
+internal class PropagationOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundPropagateExpression,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.Propagate, syntax, bound.Type, isImplicit), PropagationOperation {
+    val OkType: TypeSymbol => bound.OkType
+
+    val ErrorType: TypeSymbol? => bound.ErrorType
+
+    val EnclosingResultType: NamedTypeSymbol => bound.EnclosingResultType
+
+    val EnclosingErrorConstructor: MethodSymbol => bound.EnclosingErrorConstructor
+
+    val Operand: Operation? => OperationUtilities.FirstChild(ChildOperations)
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        OperationUtilities.OneOrNone(OperationUtilities.CreateOperationFromBound(
+            SemanticModel, bound.Operand, (Syntax as PropagateExpressionSyntax)?.Expression ?? Syntax))
+}
+
+internal class DereferenceOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundDereferenceExpression,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.Dereference, syntax, bound.Type, isImplicit), DereferenceOperation {
+    val Operand: Operation? => OperationUtilities.FirstChild(ChildOperations)
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        OperationUtilities.OneOrNone(OperationUtilities.CreateOperationFromBound(
+            SemanticModel, bound.Reference, (Syntax as PrefixOperatorExpressionSyntax)?.Expression ?? Syntax))
+}

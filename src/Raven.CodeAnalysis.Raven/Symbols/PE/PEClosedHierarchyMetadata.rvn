@@ -1,0 +1,136 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Metadata.*
+import System.IO.*
+import System.Reflection.Metadata.*
+import System.Reflection.Metadata.Ecma335.*
+import System.Reflection.PortableExecutable.*
+
+internal static class PEClosedHierarchyMetadata {
+    private const ClosedHierarchyAttributeNamespace: string = "System.Runtime.CompilerServices"
+
+    private const ClosedHierarchyAttributeName: string = "ClosedHierarchyAttribute"
+
+    internal static func TryReadTypeNames(typeInfo: System.Reflection.TypeInfo, provider: ReflectionAssemblySymbol?, out permittedTypeNames: ImmutableArray<string>) -> bool {
+        permittedTypeNames = ImmutableArray<string>.Empty
+        let assembly: ReflectionAssemblySymbol = provider else {
+            return false
+        }
+        try {
+            var assemblyPath = assembly.AssemblyPath
+            if string.IsNullOrWhiteSpace(assemblyPath) {
+                assemblyPath = assembly.GetAssemblyInfo().Location
+            }
+            if string.IsNullOrWhiteSpace(assemblyPath) || !File.Exists(assemblyPath) {
+                return false
+            }
+            use stream = File.OpenRead(assemblyPath!)
+            use peReader = PEReader(stream)
+            if !peReader.HasMetadata {
+                return false
+            }
+            let reader = peReader.GetMetadataReader()
+            let typeHandle = MetadataTokens.EntityHandle(typeInfo.MetadataToken)
+            if typeHandle.Kind != HandleKind.TypeDefinition {
+                return false
+            }
+            let typeDefinition = reader.GetTypeDefinition((TypeDefinitionHandle)typeHandle)
+            for attributeHandle in typeDefinition.GetCustomAttributes() {
+                let attribute = reader.GetCustomAttribute(attributeHandle)
+                if IsClosedHierarchyAttributeConstructor(reader, attribute.Constructor, "IsClosedTypeAttribute") {
+                    // Discover direct bases in the declaring module, as in C#.
+                    // DerivedTypes is the runtime JSON hint.
+                    let root = if typeInfo.IsGenericType {
+                        typeInfo.GetGenericTypeDefinition()
+                    } else {
+                        typeInfo.AsType()
+                    }
+                    permittedTypeNames = typeInfo.Module.GetTypes()
+                        .Where(func(type) => type.BaseType is { } baseType &&
+                            (if baseType.IsGenericType {
+                                baseType.GetGenericTypeDefinition()
+                            } else {
+                                baseType
+                            }) == root)
+                        .Select(func(type) => type.FullName!)
+                        .ToImmutableArray()
+                    return true
+                }
+                if !IsClosedHierarchyAttributeConstructor(reader, attribute.Constructor, ClosedHierarchyAttributeName) {
+                    continue
+                }
+                var valueReader = reader.GetBlobReader(attribute.Value)
+                if valueReader.ReadUInt16() != 1 {
+                    return true
+                }
+                let count = valueReader.ReadUInt32()
+                if count == uint.MaxValue {
+                    return true
+                }
+                if count > (uint)valueReader.RemainingBytes {
+                    return true
+                }
+                let builder = ImmutableArray.CreateBuilder<string>(checked((int)count))
+                for index in 0..count {
+                    let typeName = valueReader.ReadSerializedString()
+                    if !string.IsNullOrWhiteSpace(typeName) {
+                        builder.Add(typeName!)
+                    }
+                }
+                permittedTypeNames = builder.ToImmutable()
+                return true
+            }
+        } catch (Exception exception) when exception is BadImageFormatException or IOException or InvalidOperationException or NotSupportedException or UnauthorizedAccessException {
+        }
+        return false
+    }
+
+    private static func IsClosedHierarchyAttributeConstructor(reader: MetadataReader, constructor: EntityHandle, attributeName: string) -> bool {
+        let attributeType: EntityHandle = match constructor.Kind {
+            HandleKind.MemberReference => reader.GetMemberReference((MemberReferenceHandle)constructor).Parent
+            HandleKind.MethodDefinition => reader.GetMethodDefinition((MethodDefinitionHandle)constructor).GetDeclaringType()
+            _ => EntityHandle()
+        }
+        return match attributeType.Kind {
+            HandleKind.TypeReference => IsClosedHierarchyAttribute(reader, reader.GetTypeReference((TypeReferenceHandle)attributeType), attributeName)
+            HandleKind.TypeDefinition => IsClosedHierarchyAttribute(reader, reader.GetTypeDefinition((TypeDefinitionHandle)attributeType), attributeName)
+            _ => false
+        }
+    }
+
+    private static func IsClosedHierarchyAttribute(reader: MetadataReader, type: TypeReference, attributeName: string) -> bool => reader.StringComparer.Equals(type.Namespace, ClosedHierarchyAttributeNamespace) && reader.StringComparer.Equals(type.Name, attributeName)
+
+    private static func IsClosedHierarchyAttribute(reader: MetadataReader, type: TypeDefinition, attributeName: string) -> bool => reader.StringComparer.Equals(type.Namespace, ClosedHierarchyAttributeNamespace) && reader.StringComparer.Equals(type.Name, attributeName)
+
+    internal static func GetUnqualifiedMetadataName(serializedTypeName: string) -> string {
+        var depth = 0
+        var escaped = false
+        for index in 0..serializedTypeName.Length {
+            let character = serializedTypeName[index]
+            if escaped {
+                escaped = false
+                continue
+            }
+            match character {
+                '\\' => {
+                    escaped = true
+                }
+                '[' => {
+                    depth += 1
+                }
+                ']' when depth > 0 => {
+                    depth -= 1
+                }
+                ',' when depth == 0 => {
+                    return serializedTypeName[..index].Trim()
+                }
+                _ => { }
+            }
+        }
+        return serializedTypeName
+    }
+}

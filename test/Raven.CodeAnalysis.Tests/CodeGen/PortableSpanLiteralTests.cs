@@ -30,7 +30,7 @@ public class PortableSpanLiteralTests
         var syntax = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
         var model = compilation.GetSemanticModel(tree);
         Assert.DoesNotContain(model.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
-        var method = (IMethodSymbol)model.GetDeclaredSymbol(syntax)!;
+        var method = (MethodSymbol)model.GetDeclaredSymbol(syntax)!;
 
         bool CanLower(bool arrays, bool spans, out string? detail)
         {

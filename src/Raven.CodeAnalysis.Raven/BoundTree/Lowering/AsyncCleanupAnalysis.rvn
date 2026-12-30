@@ -1,0 +1,43 @@
+namespace Raven.CodeAnalysis
+
+// A use declaration must survive until await rewriting. An already expanded
+// finally only needs returns to leave its region before publishing completion.
+internal class AsyncCleanupAnalysis : BoundTreeWalker {
+    private var _hasFinally = false
+
+    internal val HasUsingDeclaration: bool { get; private set; }
+
+    internal val DeferCompletion: bool => HasUsingDeclaration || _hasFinally
+
+    internal static func Inspect(body: BoundBlockStatement) -> AsyncCleanupAnalysis {
+        let analysis = AsyncCleanupAnalysis()
+        analysis.VisitBlockStatement(body)
+        return analysis
+    }
+
+    override func VisitFunctionExpression(node: BoundFunctionExpression) { }
+
+    override func VisitFunctionStatement(node: BoundFunctionStatement) { }
+
+    override func VisitBlockStatement(node: BoundBlockStatement) {
+        for statement in node.Statements {
+            if HasUsingDeclaration {
+                break
+            }
+            VisitStatement(statement)
+        }
+    }
+
+    override func VisitLocalDeclarationStatement(node: BoundLocalDeclarationStatement) {
+        if node.IsUsing {
+            HasUsingDeclaration = true
+        } else {
+            base.VisitLocalDeclarationStatement(node)
+        }
+    }
+
+    override func VisitTryStatement(node: BoundTryStatement) {
+        _hasFinally = _hasFinally || node.FinallyBlock is not null
+        base.VisitTryStatement(node)
+    }
+}

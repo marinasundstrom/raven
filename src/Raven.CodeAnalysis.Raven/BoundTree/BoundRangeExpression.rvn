@@ -1,0 +1,18 @@
+namespace Raven.CodeAnalysis
+
+internal partial class BoundRangeExpression : BoundExpression {
+    init(left: BoundIndexExpression?, right: BoundIndexExpression?, type: TypeSymbol, isUpperExclusive: bool = true)
+        : base(type, null, BoundExpressionReason.None) {
+        Left = left
+        Right = right
+        IsUpperExclusive = isUpperExclusive
+    }
+
+    override val Type: TypeSymbol => base.Type ?? throw System.InvalidOperationException("A bound range must have a type.")
+
+    val Left: BoundIndexExpression? { get; }
+
+    val Right: BoundIndexExpression? { get; }
+
+    val IsUpperExclusive: bool { get; }
+}

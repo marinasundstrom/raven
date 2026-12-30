@@ -1,0 +1,84 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal readonly record struct AttributeArgumentTargets(Target: TypeSymbol?, EnumTarget: TypeSymbol?) {
+    static func GetPosition(attribute: AttributeSyntax, argument: ArgumentSyntax) -> int {
+        if argument.NameColon is not null {
+            return -1
+        }
+        let list: ArgumentListSyntax = attribute.ArgumentList else {
+            return -1
+        }
+
+        var position = 0
+        let arguments = list.Arguments
+        var i = 0
+        while i < arguments.Count {
+            // Accessing the list again can create a different red wrapper.
+            let current = arguments[i]
+            i++
+            if current.Position == argument.Position && object.ReferenceEquals(current.Green, argument.Green) &&
+                object.ReferenceEquals(current.SyntaxTree, argument.SyntaxTree) {
+                return position
+            }
+            if current.NameColon is null {
+                position++
+            }
+        }
+
+        return -1
+    }
+
+    static func Resolve(attributeType: NamedTypeSymbol, position: int) -> AttributeArgumentTargets {
+        if position < 0 {
+            return default(AttributeArgumentTargets)
+        }
+
+        var target: TypeSymbol? = null
+        var enumTarget: TypeSymbol? = null
+        var ambiguous = false
+        for constructor in attributeType.Constructors {
+            if constructor.IsStatic {
+                continue
+            }
+
+            let parameters = constructor.Parameters
+            if parameters.Length <= position {
+                continue
+            }
+
+            let candidate = parameters[position].Type
+            if target is null {
+                target = candidate
+            } else if !ambiguous && target is TypeSymbol general && !HaveSameTypeIdentity(general, candidate) {
+                ambiguous = true
+            }
+
+            // A leading dot can still select a unique enum among unrelated overloads.
+            let underlying = candidate.UnwrapLiteralType() ?? candidate
+            if underlying is not NamedTypeSymbol { TypeKind: TypeKind.Enum } {
+                continue
+            }
+
+            if enumTarget is TypeSymbol previous && !HaveSameTypeIdentity(previous, underlying) {
+                return default(AttributeArgumentTargets)
+            }
+
+            enumTarget = underlying
+        }
+
+        return AttributeArgumentTargets(if ambiguous then null else target, enumTarget)
+    }
+
+    private static func HaveSameTypeIdentity(left: TypeSymbol, right: TypeSymbol) -> bool {
+        if SymbolEqualityComparer.Default.Equals(left, right) {
+            return true
+        }
+
+        return left is NamedTypeSymbol a && right is NamedTypeSymbol b &&
+            string.Equals(a.ToFullyQualifiedMetadataName(), b.ToFullyQualifiedMetadataName(), StringComparison.Ordinal)
+    }
+}

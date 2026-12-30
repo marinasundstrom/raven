@@ -1,116 +1,72 @@
-using System.Linq;
-
-using Raven.CodeAnalysis;
+using System;
+using System.Collections.Generic;
 
 namespace Raven.CodeAnalysis.Diagnostics;
 
 public static class BuiltInAnalyzers
 {
-    private const string TypingCategory = "typing";
-    private const string InitializationCategory = "initialization";
-    private const string ImmutabilityCategory = "immutability";
-    private const string UsageCategory = "usage";
-    private const string ErrorHandlingCategory = "errorhandling";
-    private const string DesignCategory = "design";
-
+    // Keep enableSuggestions for callers. Optional analyzers use the project configuration.
     public static Project AddBuiltInAnalyzers(this Project project, bool enableSuggestions = false)
     {
-        project = AddTypingAnalyzers(project);
-        project = AddInitializationAnalyzers(project);
-        project = AddImmutabilityAnalyzers(project);
-        project = AddUsageAnalyzers(project);
-        project = AddErrorHandlingAnalyzers(project);
-        project = AddDesignAnalyzers(project);
+        var registration = new Registration(project);
+        registration.Add<MissingReturnTypeAnnotationAnalyzer>("typing");
+        registration.Add<EventDelegateMustBeNullableAnalyzer>();
+        registration.Add<VarCanBeLetAnalyzer>("typing");
+        registration.Add<NonNullDeclarationsAnalyzer>("typing");
+        registration.Add<PreferIsNullOverEqualityAnalyzer>();
 
-        if (!enableSuggestions)
-            return project;
+        registration.Add<UninitializedPropertyAnalyzer>();
+        registration.Add<UninitializedFieldAnalyzer>();
 
-        return project;
+        registration.Add<ImmutableCollectionOperationResultAnalyzer>();
+
+        registration.Add<UnusedPropertyAnalyzer>("usage");
+        registration.Add<UnusedMethodAnalyzer>("usage");
+        registration.Add<UnusedLocalAnalyzer>();
+        registration.Add<UnusedParameterAnalyzer>("usage");
+        registration.Add<UnusedImportDirectiveAnalyzer>();
+        registration.Add<DisposableObjectAnalyzer>();
+        registration.Add<UnusedExpressionResultAnalyzer>();
+        registration.Add<UnawaitedTaskAnalyzer>();
+
+        registration.Add<UnsafeUnwrapAnalyzer>();
+        registration.Add<ThrowStatementUseResultAnalyzer>("errorhandling");
+        registration.Add<PreferDuLinqExtensionsAnalyzer>("errorhandling");
+
+        registration.Add<MemberCanBePrivateAnalyzer>("design");
+        registration.Add<MemberCanBeStaticAnalyzer>("design");
+
+        return registration.Current;
     }
 
-    private static Project AddTypingAnalyzers(Project project)
+    private sealed class Registration(Project project)
     {
-        project = AddOptionalAnalyzerIfEnabled<MissingReturnTypeAnnotationAnalyzer>(project, TypingCategory);
-        project = AddAnalyzerIfMissing<EventDelegateMustBeNullableAnalyzer>(project);
-        project = AddOptionalAnalyzerIfEnabled<VarCanBeLetAnalyzer>(project, TypingCategory);
-        project = AddOptionalAnalyzerIfEnabled<NonNullDeclarationsAnalyzer>(project, TypingCategory);
-        project = AddAnalyzerIfMissing<PreferIsNullOverEqualityAnalyzer>(project);
+        private HashSet<Type>? _registered;
 
-        return project;
-    }
+        internal Project Current { get; private set; } = project;
 
-    private static Project AddInitializationAnalyzers(Project project)
-    {
-        project = AddAnalyzerIfMissing<UninitializedPropertyAnalyzer>(project);
-        project = AddAnalyzerIfMissing<UninitializedFieldAnalyzer>(project);
-
-        return project;
-    }
-
-    private static Project AddImmutabilityAnalyzers(Project project)
-    {
-        project = AddAnalyzerIfMissing<ImmutableCollectionOperationResultAnalyzer>(project);
-
-        return project;
-    }
-
-    private static Project AddUsageAnalyzers(Project project)
-    {
-        project = AddOptionalAnalyzerIfEnabled<UnusedPropertyAnalyzer>(project, UsageCategory);
-        project = AddOptionalAnalyzerIfEnabled<UnusedMethodAnalyzer>(project, UsageCategory);
-        project = AddAnalyzerIfMissing<UnusedLocalAnalyzer>(project);
-        project = AddOptionalAnalyzerIfEnabled<UnusedParameterAnalyzer>(project, UsageCategory);
-        project = AddAnalyzerIfMissing<UnusedImportDirectiveAnalyzer>(project);
-        project = AddAnalyzerIfMissing<DisposableObjectAnalyzer>(project);
-        project = AddAnalyzerIfMissing<UnusedExpressionResultAnalyzer>(project);
-        project = AddAnalyzerIfMissing<UnawaitedTaskAnalyzer>(project);
-
-        return project;
-    }
-
-    private static Project AddErrorHandlingAnalyzers(Project project)
-    {
-        project = AddAnalyzerIfMissing<UnsafeUnwrapAnalyzer>(project);
-        project = AddOptionalAnalyzerIfEnabled<ThrowStatementUseResultAnalyzer>(project, ErrorHandlingCategory);
-        project = AddOptionalAnalyzerIfEnabled<PreferDuLinqExtensionsAnalyzer>(project, ErrorHandlingCategory);
-
-        return project;
-    }
-
-    private static Project AddDesignAnalyzers(Project project)
-    {
-        project = AddOptionalAnalyzerIfEnabled<MemberCanBePrivateAnalyzer>(project, DesignCategory);
-        project = AddOptionalAnalyzerIfEnabled<MemberCanBeStaticAnalyzer>(project, DesignCategory);
-
-        return project;
-    }
-
-    private static Project AddOptionalAnalyzerIfEnabled<TAnalyzer>(
-        Project project,
-        string category)
-        where TAnalyzer : DiagnosticAnalyzer, new()
-    {
-        var options = project.CompilationOptions;
-        if (!AnalyzerOptionUtilities.IsAnalyzerEnabled(typeof(TAnalyzer), options?.EnabledAnalyzers ?? [], category))
+        internal void Add<TAnalyzer>(string? category = null) where TAnalyzer : DiagnosticAnalyzer, new()
         {
-            return project;
+            var options = Current.CompilationOptions;
+            var type = typeof(TAnalyzer);
+            if (category is not null && (options is null ||
+                !AnalyzerOptionUtilities.IsAnalyzerEnabled(type, options.EnabledAnalyzers, category)))
+                return;
+
+            if (options is not null && AnalyzerOptionUtilities.IsAnalyzerDisabled(type, options.DisabledAnalyzers))
+                return;
+
+            // Built-in analyzers are sealed. Resolve existing factories only once per registration pass.
+            if (_registered is null)
+            {
+                _registered = [];
+                foreach (var reference in Current.AnalyzerReferences)
+                    foreach (var analyzer in reference.GetAnalyzers())
+                        _registered.Add(analyzer.GetType());
+            }
+
+            if (_registered.Add(type))
+                Current = Current.AddAnalyzerReference(new AnalyzerReference(new TAnalyzer()));
         }
-
-        return AddAnalyzerIfMissing<TAnalyzer>(project);
-    }
-
-    private static Project AddAnalyzerIfMissing<TAnalyzer>(Project project)
-        where TAnalyzer : DiagnosticAnalyzer, new()
-    {
-        if (AnalyzerOptionUtilities.IsAnalyzerDisabled(typeof(TAnalyzer), project.CompilationOptions?.DisabledAnalyzers ?? []))
-            return project;
-
-        var exists = project.AnalyzerReferences
-            .SelectMany(static reference => reference.GetAnalyzers())
-            .Any(analyzer => analyzer is TAnalyzer);
-
-        return exists
-            ? project
-            : project.AddAnalyzerReference(new AnalyzerReference(new TAnalyzer()));
     }
 }

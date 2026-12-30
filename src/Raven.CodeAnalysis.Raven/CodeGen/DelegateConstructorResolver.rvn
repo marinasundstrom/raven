@@ -1,0 +1,110 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+
+// Each closed CLI delegate has one (object, native int) constructor. Keep the
+// runtime type identity, including its generic owner and metadata context.
+internal class DelegateConstructorResolver {
+    private readonly field _constructors: Dictionary<Type, ConstructorInfo> =
+        Dictionary<Type, ConstructorInfo>(ReferenceEqualityComparer.Instance)
+
+    private field _signature: Type[]?
+
+    internal func Resolve(host: Generator, symbol: TypeSymbol, runtime: Type) -> ConstructorInfo {
+        if _constructors.TryGetValue(runtime, out let cached) {
+            return cached
+        }
+
+        let candidate = if let named: NamedTypeSymbol = symbol then FromSymbol(host, named) else null
+        let normalized = if let found: ConstructorInfo = candidate then Normalize(host, runtime, found) else null
+        let constructor = normalized ?? FromRuntime(host, runtime)
+            ?? throw InvalidOperationException("Delegate '${runtime}' lacks the expected constructor.")
+        _constructors.Add(runtime, constructor)
+        return constructor
+    }
+
+    private static func FromSymbol(host: Generator, symbol: NamedTypeSymbol) -> ConstructorInfo? {
+        let compilation = host.Compilation
+        let target = compilation.GetSpecialType(SpecialType.System_Object)
+        let pointer = compilation.GetSpecialType(SpecialType.System_IntPtr)
+        for constructor in symbol.Constructors {
+            let parameters = constructor.Parameters
+            if constructor.MethodKind != MethodKind.Constructor || parameters.Length != 2 ||
+                !SymbolEqualityComparer.Default.Equals(parameters[0].Type, target) ||
+                !SymbolEqualityComparer.Default.Equals(parameters[1].Type, pointer) {
+                continue
+            }
+
+            try {
+                return host.GetConstructorInfo(constructor)
+            } catch (InvalidOperationException) {
+                // Reflection can still supply the constructor for an imported delegate.
+            }
+        }
+        return null
+    }
+
+    private static func Normalize(host: Generator, runtime: Type, constructor: ConstructorInfo) -> ConstructorInfo? {
+        // Metadata proxies already represent the closed target constructor.
+        if constructor is ProjectedDelegateConstructorInfo ||
+            host.MethodGenerator.TypeGenerator.CodeGen.IsMetadataConstructorProxy(constructor) {
+            return constructor
+        }
+
+        let owner = constructor.DeclaringType
+        if owner == runtime && !constructor.ContainsGenericParameters && !runtime.ContainsGenericParameters {
+            return constructor
+        }
+
+        if runtime.Assembly.IsDynamic && owner is { IsGenericTypeDefinition: true } {
+            return Project(runtime, constructor)
+        }
+
+        return null
+    }
+
+    private static func Project(runtime: Type, definition: ConstructorInfo) -> ConstructorInfo? {
+        try {
+            return TypeBuilder.GetConstructor(runtime, definition)
+        } catch (ArgumentException) {
+            return null
+        }
+    }
+
+    private func FromRuntime(host: Generator, runtime: Type) -> ConstructorInfo? {
+        let flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic
+        let signature: Type[] = _signature ?? [
+            host.ResolveClrType(host.Compilation.GetSpecialType(SpecialType.System_Object)),
+            host.ResolveClrType(host.Compilation.GetSpecialType(SpecialType.System_IntPtr))
+        ]
+        _signature = signature
+
+        try {
+            if let direct: ConstructorInfo = runtime.GetConstructor(flags, null, signature, null) {
+                return direct
+            }
+        } catch (NotSupportedException) {
+            // TypeBuilderInstantiation requires a lookup on its definition.
+        }
+
+        if !runtime.IsGenericType {
+            return null
+        }
+
+        let definition: ConstructorInfo = runtime.GetGenericTypeDefinition().GetConstructor(flags, null, signature, null) else {
+            return null
+        }
+
+        for argument in runtime.GetGenericArguments() {
+            if argument.HasElementType {
+                return ProjectedDelegateConstructorInfo(runtime, definition)
+            }
+        }
+
+        return Project(runtime, definition)
+    }
+}

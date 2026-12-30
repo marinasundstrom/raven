@@ -11,6 +11,178 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class ControlFlowExpressionTests : CompilationTestBase
 {
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void UnresolvedCall_ReportsDiagnosticsAndRejectsEmit(bool queryFlowFirst)
+    {
+        var (compilation, tree) = CreateCompilation("func Main() { missing() }");
+        if (queryFlowFirst)
+        {
+            var body = tree.GetRoot().DescendantNodes().OfType<BlockStatementSyntax>().Single();
+            Assert.True(compilation.GetSemanticModel(tree).AnalyzeControlFlow(body).EndPointIsReachable);
+        }
+
+        Assert.Contains(compilation.GetDiagnostics(), diagnostic => diagnostic.Id == "RAV0103");
+        using var output = new MemoryStream();
+        var result = compilation.Emit(output);
+        Assert.False(result.Success);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == "RAV0103");
+    }
+
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ForwardGotoReachesLabelWithoutReopeningSkippedStatements(bool diagnosticsFirst)
+    {
+        var (compilation, tree) = CreateCompilation("""
+            func Compute() -> int {
+                goto done
+                let skipped = 1
+            done:
+                return 42
+            }
+            """);
+        if (diagnosticsFirst)
+            _ = compilation.GetDiagnostics();
+
+        var model = compilation.GetSemanticModel(tree);
+        var block = tree.GetRoot().DescendantNodes().OfType<BlockStatementSyntax>().Single();
+        var statements = block.Statements;
+        var label = Assert.IsType<LabeledStatementSyntax>(statements[2]);
+        var whole = model.AnalyzeControlFlow(block);
+        Assert.Equal(statements[1].Span, Assert.Single(whole.UnreachableStatements).Span);
+        Assert.Equal(label.Statement.Span, Assert.Single(whole.ReturnStatements).Span);
+        Assert.Empty(whole.EntryPoints);
+        Assert.Empty(whole.ExitPoints);
+
+        var suffix = model.AnalyzeControlFlow(statements[1], label);
+        Assert.False(suffix.StartPointIsReachable);
+        Assert.Equal(label.Span, Assert.Single(suffix.EntryPoints).Span);
+        Assert.Equal(label.Statement.Span, Assert.Single(suffix.ReturnStatements).Span);
+        Assert.Equal(statements[0].Span, Assert.Single(model.AnalyzeControlFlow(statements[0]).ExitPoints).Span);
+    }
+
+    [Fact]
+    [Trait("Target", "Shared")]
+    public void ForwardGotoAfterReturnCannotReachLabelInRange()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            func Compute() -> int {
+                return 1
+                goto done
+            done:
+                return 42
+            }
+            """);
+        var block = tree.GetRoot().DescendantNodes().OfType<BlockStatementSyntax>().Single();
+        var label = block.Statements[2];
+        var flow = compilation.GetSemanticModel(tree).AnalyzeControlFlow(label, label);
+        Assert.False(flow.StartPointIsReachable);
+        Assert.Empty(flow.ReturnStatements);
+        Assert.Equal(label.Span, Assert.Single(flow.UnreachableStatements).Span);
+    }
+
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void StatementRangeStopsBeforeFollowingReturn(bool diagnosticsFirst)
+    {
+        var (compilation, tree) = CreateCompilation("""
+            func Compute() -> int {
+                let first = 1
+                let second = first + 1
+                return second
+            }
+            """);
+        if (diagnosticsFirst)
+            _ = compilation.GetDiagnostics();
+
+        var statements = tree.GetRoot().DescendantNodes().OfType<BlockStatementSyntax>().Single().Statements;
+        var model = compilation.GetSemanticModel(tree);
+        var flow = model.AnalyzeControlFlow(statements[0], statements[1]);
+        Assert.True(flow.Succeeded);
+        Assert.True(flow.StartPointIsReachable);
+        Assert.True(flow.EndPointIsReachable);
+        Assert.Empty(flow.ReturnStatements);
+
+        var includingReturn = model.AnalyzeControlFlow(statements[1], statements[2]);
+        Assert.False(includingReturn.EndPointIsReachable);
+        Assert.Equal(statements[2].Span, Assert.Single(includingReturn.ReturnStatements).Span);
+    }
+
+    [Fact]
+    [Trait("Target", "Shared")]
+    public void StatementRangeIncludesLastStatementInBlockExpression()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            func Compute() -> int {
+                let value = {
+                    let first = 1
+                    return first
+                }
+                return value
+            }
+            """);
+        var statements = tree.GetRoot().DescendantNodes().OfType<BlockSyntax>().Single().Statements;
+        var flow = compilation.GetSemanticModel(tree).AnalyzeControlFlow(statements[0], statements[1]);
+        Assert.True(flow.Succeeded);
+        Assert.False(flow.EndPointIsReachable);
+        Assert.Equal(statements[1].Span, Assert.Single(flow.ReturnStatements).Span);
+    }
+
+    [Fact]
+    [Trait("Target", "Shared")]
+    public void StatementRangeAfterReturnPreservesUnreachableStart()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            func Compute() -> int {
+                return 1
+                let second = 2
+                return second
+            }
+            """);
+        var statements = tree.GetRoot().DescendantNodes().OfType<BlockStatementSyntax>().Single().Statements;
+        var flow = compilation.GetSemanticModel(tree).AnalyzeControlFlow(statements[1], statements[2]);
+        Assert.True(flow.Succeeded);
+        Assert.False(flow.StartPointIsReachable);
+        Assert.False(flow.EndPointIsReachable);
+        Assert.Empty(flow.ReturnStatements);
+        Assert.Equal(new[] { statements[1].Span, statements[2].Span }, flow.UnreachableStatements.Select(s => s.Span));
+    }
+
+    [Theory]
+    [InlineData("if flag { return 1 } else { return 2 }", false)]
+    [InlineData("if let captured: int = value { return captured } else { return 2 }", false)]
+    [InlineData("if flag { return 1 } else { _ = value }", true)]
+    public void DiscardedConditionalInMatchArmPreservesReturnPaths(string conditional, bool reachable)
+    {
+        var source = $$"""
+            func Compute(ch: char, flag: bool, value: int?) -> int {
+                if flag {
+                    match ch {
+                        'a' => { {{conditional}} }
+                        _ => { return 3 }
+                    }
+                } else {
+                    return 4
+                }
+            }
+            """;
+        var (compilation, tree) = CreateCompilation(source);
+        var diagnostics = compilation.GetDiagnostics();
+        Assert.Equal(reachable, diagnostics.Any(d => d.Id == CompilerDiagnostics.NotAllCodePathsReturnAValue.Id));
+        Assert.DoesNotContain(diagnostics, d => d.Severity == DiagnosticSeverity.Error && d.Id != CompilerDiagnostics.NotAllCodePathsReturnAValue.Id);
+        var model = compilation.GetSemanticModel(tree);
+        var body = tree.GetRoot().DescendantNodes().OfType<BlockStatementSyntax>().First();
+        var analysis = model.AnalyzeControlFlow(body);
+        Assert.True(analysis.Succeeded);
+        Assert.Equal(reachable, analysis.EndPointIsReachable);
+    }
+
     [Fact]
     public void BreakExpressionInMatch_MakesInfiniteLoopEndpointReachable()
     {

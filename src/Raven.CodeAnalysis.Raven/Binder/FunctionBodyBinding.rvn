@@ -1,0 +1,106 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface FunctionReturnServices {
+    func AsStatement(expression: BoundExpression) -> BoundStatement
+
+    func CanConvert(expression: BoundExpression) -> bool
+
+    func ConvertTask(method: MethodSymbol, expression: BoundExpression, syntax: ExpressionSyntax) -> BoundExpression
+
+    func ConvertValue(target: TypeSymbol, expression: BoundExpression, syntax: ExpressionSyntax) -> BoundExpression
+
+    func ValidateReturn(method: MethodSymbol, target: TypeSymbol, expression: BoundExpression, syntax: ExpressionSyntax) -> BoundExpression
+}
+
+internal static class FunctionBodyBinding {
+    internal static func Bind(scope: BlockBinder, function: FunctionStatementSyntax) -> BoundFunctionStatement {
+        let model = scope.RequiredSemanticModel
+        let binder: FunctionBinder = model.GetBinder(function, scope) else {
+            throw InvalidOperationException("Expected FunctionBinder")
+        }
+
+        let method = binder.GetMethodSymbol()
+        let parent = binder.GetMethodBodyBinder()
+        var body: BoundBlockStatement? = null
+        if let block: BlockStatementSyntax = function.Body {
+            let blockBinder = (BlockBinder)model.GetBinder(block, parent)
+            body = blockBinder.BindBlockStatement(block)
+        } else if let clause: ArrowExpressionClauseSyntax = function.ExpressionBody {
+            let expressionBinder = (BlockBinder)model.GetBinder(clause, parent)
+            let bound = BindExpressionBody(expressionBinder, method, clause.Expression)
+            if method is SourceMethodSymbol { IsAsync: true } asyncMethod {
+                AsyncDiagnosticUtilities.AnalyzeBody(scope.Compilation, scope.Diagnostics, clause, asyncMethod, bound)
+            }
+
+            model.CacheBoundNode(clause, bound, scope)
+            body = bound
+        }
+
+        if method is SourceMethodSymbol source && body is BoundBlockStatement boundBody {
+            AnalyzeCaptures(source, boundBody, function.GetLocation(), scope.Diagnostics)
+        }
+
+        return BoundFunctionStatement(method)
+    }
+
+    private static func BindExpressionBody(binder: BlockBinder, method: MethodSymbol, syntax: ExpressionSyntax) -> BoundBlockStatement {
+        let prologue = binder.BindNamedParameterPatterns(method)
+        let expression = binder.BindExpression(syntax, allowReturn: true)
+        let compilation = binder.Compilation
+        if method is SourceMethodSymbol { RequiresAsyncReturnTypeInference: true, AsyncReturnTypeInferenceComplete: false } source {
+            source.SetReturnType(AsyncReturnTypeUtilities.InferAsyncReturnType(compilation, expression.Type))
+            source.CompleteAsyncReturnTypeInference()
+        }
+
+        let declared = method.ReturnType
+        let services = (FunctionReturnServices)binder
+        let statement: BoundStatement = if SymbolEqualityComparer.Default.Equals(declared, compilation.GetSpecialType(SpecialType.System_Unit)) ||
+            declared.SpecialType == SpecialType.System_Void {
+            services.AsStatement(expression)
+        } else {
+            BoundReturnStatement(ReturnValue(services, compilation, method, declared, expression, syntax))
+        }
+
+        return BoundBlockStatement(prologue.Add(statement))
+    }
+
+    private static func ReturnValue(services: FunctionReturnServices, compilation: Compilation,
+        method: MethodSymbol, declared: TypeSymbol, value: BoundExpression, syntax: ExpressionSyntax) -> BoundExpression {
+        let target = if method.IsAsync {
+            AsyncReturnTypeUtilities.ExtractAsyncResultType(compilation, declared) ?? declared
+        } else {
+            declared
+        }
+        let skipConversion = method is SourceMethodSymbol { HasAsyncReturnTypeError: true } or
+            SourceMethodSymbol { ShouldDeferAsyncReturnDiagnostics: true }
+        var converted = value
+        if !skipConversion && value.Type is not null && services.CanConvert(value) && declared.TypeKind != TypeKind.Error {
+            converted = if method.IsAsync && AsyncReturnTypeUtilities.IsNonGenericTaskLike(declared) {
+                services.ConvertTask(method, value, syntax)
+            } else {
+                services.ConvertValue(target, value, syntax)
+            }
+        }
+
+        return services.ValidateReturn(method, target, converted, syntax)
+    }
+
+    private static func AnalyzeCaptures(method: SourceMethodSymbol, body: BoundBlockStatement, location: Location, diagnostics: DiagnosticBag) {
+        if method.IsIterator {
+            RefSafetyDiagnosticReporter.ReportIteratorStorage(body, method, diagnostics)
+        }
+
+        RefSafetyDiagnosticReporter.Report(body, location, method.ReturnType.SpecialType != SpecialType.System_Unit, diagnostics)
+
+        LocalFunctionCaptureAnalysis.Update(method, body)
+        let captures = method.CapturedVariables
+        RefSafetyDiagnosticReporter.ReportCaptures(captures, location, diagnostics)
+        if !captures.IsEmpty && method.ClosureFrameType is null {
+            method.SetClosureFrameType(ClosureFrameSymbolFactory.Create(method))
+        }
+    }
+}

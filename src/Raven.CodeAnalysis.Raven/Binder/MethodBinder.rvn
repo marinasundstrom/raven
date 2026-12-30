@@ -1,0 +1,131 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open class MethodBinder(methodSymbol: MethodSymbol, parent: Binder) : TypeMemberBinder(parent, methodSymbol.ContainingType!) {
+    private readonly field _methodSymbol: MethodSymbol = methodSymbol
+
+    private readonly field _scopeStateGate: object = object()
+
+    private field _scopeState: MethodScopeState?
+
+    private field _scopeStateBuildCount: int = 0
+
+    override val ContainingSymbol: Symbol => _methodSymbol
+
+    override func LookupType(name: string) -> TypeSymbol? {
+        // Signature binding can look up a type before the value parameters are complete.
+        for parameter in _methodSymbol.TypeParameters {
+            if parameter.Name == name {
+                return parameter
+            }
+        }
+
+        return base.LookupType(name)
+    }
+
+    override func LookupSymbol(name: string) -> Symbol? {
+        if GetScopeState().ParametersByName.TryGetValue(name, out let parameter) {
+            return parameter
+        }
+
+        return base.LookupSymbol(name) ?? BindingRuntime.SymbolLookup.GetGlobalMembersSourceFirst(name).FirstOrDefault()
+    }
+
+    override func BindDeclaredSymbol(node: SyntaxNode) -> Symbol? {
+        if let parameter: ParameterSyntax = node {
+            if SyntaxReferenceKey.TryCreate(parameter, out let key) &&
+                GetScopeState().ParametersBySyntax.TryGetValue(key, out let symbol) {
+                return symbol
+            }
+            return null
+        }
+
+        return node match {
+            MethodDeclarationSyntax or ConstructorDeclarationSyntax or ParameterlessConstructorDeclarationSyntax or
+                InitializerBlockDeclarationSyntax or FinallyDeclarationSyntax or OperatorDeclarationSyntax or
+                ConversionOperatorDeclarationSyntax or AccessorDeclarationSyntax or PropertyDeclarationSyntax or
+                ArrowTypeClauseSyntax => _methodSymbol
+            _ => base.BindDeclaredSymbol(node)
+        }
+    }
+
+    func GetMethodSymbol() -> MethodSymbol => _methodSymbol
+
+    internal func GetCachedParametersForTesting() -> ImmutableArray<ParameterSymbol> => GetScopeState().Parameters
+
+    internal val ScopeStateBuildCountForTesting: int => _scopeStateBuildCount
+
+    private val SignatureVersion: int => if let source: SourceMethodSymbol = _methodSymbol then source.SignatureVersion else 0
+
+    private func GetScopeState() -> MethodScopeState {
+        if Volatile.Read(ref _scopeState) is MethodScopeState state && state.SignatureVersion == SignatureVersion {
+            return state
+        }
+
+        lock _scopeStateGate {
+            let version = SignatureVersion
+            if _scopeState is MethodScopeState current && current.SignatureVersion == version {
+                return current
+            }
+
+            let created = CreateScopeState(version)
+            _scopeStateBuildCount++
+            Volatile.Write(ref _scopeState, created)
+            return created
+        }
+    }
+
+    private func CreateScopeState(version: int) -> MethodScopeState {
+        let parameters = _methodSymbol.Parameters
+        let names = Dictionary<string, ParameterSymbol>(parameters.Length, StringComparer.Ordinal)
+        let declarations = Dictionary<SyntaxReferenceKey, ParameterSymbol>(parameters.Length)
+        for parameter in parameters {
+            if parameter.Name != "_" && !parameter.HasImplicitName {
+                names.TryAdd(parameter.Name, parameter)
+            }
+
+            for reference in parameter.DeclaringSyntaxReferences {
+                declarations.TryAdd(SyntaxReferenceKey(reference.SyntaxTree, reference.Span), parameter)
+            }
+        }
+
+        return MethodScopeState(version, parameters, names, declarations)
+    }
+
+    // The dictionaries are built privately and never mutated after publication.
+    private record class MethodScopeState(
+        SignatureVersion: int,
+        Parameters: ImmutableArray<ParameterSymbol>,
+        ParametersByName: IReadOnlyDictionary<string, ParameterSymbol>,
+        ParametersBySyntax: IReadOnlyDictionary<SyntaxReferenceKey, ParameterSymbol>)
+
+    protected override val IsInUnsafeContext: bool => {
+        if _methodSymbol.IsUnsafe {
+            return true
+        }
+
+        for reference in _methodSymbol.DeclaringSyntaxReferences {
+            let modifiers = reference.GetSyntax() match {
+                MethodDeclarationSyntax method => method.Modifiers
+                ConstructorDeclarationSyntax constructor => constructor.Modifiers
+                ParameterlessConstructorDeclarationSyntax initializer => initializer.Modifiers
+                InitializerBlockDeclarationSyntax block => block.Modifiers
+                FinallyDeclarationSyntax finalizer => finalizer.Modifiers
+                FunctionStatementSyntax function => function.Modifiers
+                _ => SyntaxTokenList.Empty
+            }
+            if modifiers.Any(static func(m) => m.Kind == SyntaxKind.UnsafeKeyword) {
+                return true
+            }
+        }
+
+        return base.IsInUnsafeContext
+    }
+}

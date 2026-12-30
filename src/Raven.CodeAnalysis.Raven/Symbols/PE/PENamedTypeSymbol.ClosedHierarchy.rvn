@@ -1,0 +1,36 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Reflection.*
+import System.IO.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.*
+import System.Runtime.CompilerServices.*
+import System.Linq.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Documentation.*
+import Raven.CodeAnalysis.Metadata.*
+import Raven.CodeAnalysis.Syntax.*
+import System.Threading.*
+
+internal partial open class PENamedTypeSymbol {
+    private func EnsureClosedHierarchyMetadata() {
+        if _isSealedHierarchy is not null {
+            return
+        }
+        let permittedTypes = ImmutableArray.CreateBuilder<NamedTypeSymbol>()
+        let isSealedHierarchy = PEClosedHierarchyMetadata.TryReadTypeNames(_typeInfo, ContainingAssembly as ReflectionAssemblySymbol, out let permittedTypeNames)
+        if isSealedHierarchy {
+            for permittedTypeName in permittedTypeNames {
+                let metadataName = PEClosedHierarchyMetadata.GetUnqualifiedMetadataName(permittedTypeName)
+                if _typeInfo.Assembly.GetType(metadataName, throwOnError: false, ignoreCase: false) is { } type && _reflectionTypeLoader.ResolveType(type) is NamedTypeSymbol permittedType {
+                    permittedTypes.Add(permittedType)
+                }
+            }
+        }
+        _permittedDirectSubtypes = permittedTypes.Distinct(SymbolEqualityComparer.Default).OfType<NamedTypeSymbol>().ToImmutableArray()
+        _isSealedHierarchy = isSealedHierarchy
+    }
+}

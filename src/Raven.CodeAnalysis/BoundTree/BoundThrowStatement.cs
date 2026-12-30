@@ -1,8 +1,8 @@
 namespace Raven.CodeAnalysis;
 
-internal partial class BoundThrowStatement : BoundStatement
+internal sealed partial class BoundThrowStatement : BoundStatement
 {
-    public BoundThrowStatement(BoundExpression expression, string? compilerFailure = null)
+    public BoundThrowStatement(BoundExpression? expression, string? compilerFailure = null)
     {
         Expression = expression;
         CompilerFailure = compilerFailure;
@@ -11,5 +11,5 @@ internal partial class BoundThrowStatement : BoundStatement
     // Only compiler-generated invariant guards may opt into target terminal failure.
     public string? CompilerFailure { get; }
 
-    public BoundExpression Expression { get; }
+    public BoundExpression? Expression { get; }
 }

@@ -11,6 +11,75 @@ namespace Raven.CodeAnalysis.Tests;
 
 public sealed class HeapAsyncStateMachineTests
 {
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DotNetKickoffPreservesReceiverAndOrderedParameters(bool heap)
+    {
+        const string source = """
+            import System.Threading.Tasks.*
+            class Calculator(val Bias: int) {
+                async func Run(first: int, second: int, gate: Task<int>) -> Task<int> {
+                    let offset = await gate
+                    return self.Bias + first * 10 + second + offset
+                }
+            }
+            """;
+        var references = TestMetadataReferences.Default;
+        var options = new CompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+            .WithHeapAsyncStateMachines(heap);
+        var compilation = Compilation.Create("kickoff", options)
+            .AddSyntaxTrees(SyntaxTree.ParseText(source)).AddReferences(references);
+        using var stream = new MemoryStream();
+        var emitted = compilation.Emit(stream);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(stream, references);
+        var type = loaded.Assembly.GetType("Calculator")!;
+        var receiver = Activator.CreateInstance(type, 100);
+        var gate = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var task = Assert.IsAssignableFrom<Task<int>>(type.GetMethod("Run")!.Invoke(receiver, [2, 3, gate.Task]));
+        Assert.False(task.IsCompleted);
+        gate.SetResult(4);
+        Assert.Equal(127, await task.WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DotNetFaultedAwaitReleasesSavedAwaiter(bool heap)
+    {
+        const string source = """
+            import System.Threading.Tasks.*
+            class Program {
+                static async func Run(input: Task<int>) -> Task<int> {
+                    return await input
+                }
+            }
+            """;
+        var references = TestMetadataReferences.Default;
+        var options = new CompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+            .WithAsyncExceptionCapture(false).WithHeapAsyncStateMachines(heap);
+        var compilation = Compilation.Create("faulted-await", options)
+            .AddSyntaxTrees(SyntaxTree.ParseText(source)).AddReferences(references);
+        using var stream = new MemoryStream();
+        var emitted = compilation.Emit(stream);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(stream, references);
+        var method = loaded.Assembly.GetType("Program")!.GetMethod("Run")!;
+        var type = method.GetCustomAttribute<AsyncStateMachineAttribute>()!.StateMachineType;
+
+        // Drive the machine directly so its storage stays observable after the fault.
+        var machine = (IAsyncStateMachine)RuntimeHelpers.GetUninitializedObject(type);
+        var fields = type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        var error = new InvalidOperationException("fault");
+        Assert.Single(fields, f => f.FieldType == typeof(int)).SetValue(machine, -1);
+        Assert.Single(fields, f => f.FieldType == typeof(Task<int>)).SetValue(machine, Task.FromException<int>(error));
+
+        Assert.Same(error, Assert.Throws<InvalidOperationException>(machine.MoveNext));
+        var saved = Assert.Single(fields, f => f.FieldType == typeof(TaskAwaiter<int>));
+        Assert.Equal(default(TaskAwaiter<int>), Assert.IsType<TaskAwaiter<int>>(saved.GetValue(machine)));
+    }
+
     [Theory]
     [InlineData(false, false, OptimizationLevel.Debug)]
     [InlineData(false, true, OptimizationLevel.Debug)]

@@ -1,0 +1,247 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+
+internal class RefSafetyAnalysis : BoundTreeWalker {
+    private val _locals = Dictionary<LocalSymbol, Origins>(SymbolEqualityComparer.Default)
+
+    private val _stackEscapes = List<BoundExpression>()
+
+    private val _referenceEscapes = List<BoundExpression>()
+
+    private val _scopedEscapes = List<RefSafetyViolation>()
+
+    private readonly record struct Origins(val Stack: bool, val LocalReference: bool, val Scoped: Symbol?) {
+        func Combine(other: Origins) -> Origins
+            => Origins(Stack || other.Stack, LocalReference || other.LocalReference, Scoped ?? other.Scoped)
+    }
+
+    static func Analyze(body: BoundNode, expressionResultEscapes: bool = false) -> RefSafetyAnalysisResult {
+        let analysis = RefSafetyAnalysis()
+        analysis.Visit(body)
+        if expressionResultEscapes {
+            if let expression: BoundExpression = TryGetResultExpression(body) {
+                analysis.CheckReturn(expression)
+            }
+        }
+
+        return analysis.ToResult()
+    }
+
+    private func ToResult() -> RefSafetyAnalysisResult {
+        let violations = ImmutableArray.CreateBuilder<RefSafetyViolation>(
+            _stackEscapes.Count + _referenceEscapes.Count + _scopedEscapes.Count)
+        for expression in _stackEscapes {
+            violations.Add(RefSafetyViolation(RefSafetyViolationKind.StackAllocationEscape, expression))
+        }
+        for expression in _referenceEscapes {
+            violations.Add(RefSafetyViolation(RefSafetyViolationKind.LocalReferenceEscape, expression))
+        }
+        violations.AddRange(_scopedEscapes)
+        return RefSafetyAnalysisResult(violations.MoveToImmutable())
+    }
+
+    override func VisitVariableDeclarator(node: BoundVariableDeclarator) {
+        base.VisitVariableDeclarator(node)
+        if let initializer: BoundExpression = node.Initializer {
+            Track(node.Local, GetOrigins(initializer))
+        }
+    }
+
+    override func VisitLocalAssignmentExpression(node: BoundLocalAssignmentExpression) {
+        base.VisitLocalAssignmentExpression(node)
+        Track(node.Local, GetOrigins(node.Right))
+    }
+
+    private func Track(local: LocalSymbol, origins: Origins) {
+        if origins.Stack || origins.LocalReference || origins.Scoped is not null {
+            _locals[local] = origins.Combine(_locals.GetValueOrDefault(local))
+        }
+    }
+
+    override func VisitParameterAssignmentExpression(node: BoundParameterAssignmentExpression) {
+        base.VisitParameterAssignmentExpression(node)
+        if node.Parameter.RefKind != RefKind.None {
+            CheckReferenceWrite(node.Right)
+        }
+    }
+
+    override func VisitByRefAssignmentExpression(node: BoundByRefAssignmentExpression) {
+        base.VisitByRefAssignmentExpression(node)
+        CheckReferenceWrite(node.Right)
+    }
+
+    // Ordinary value copies through a reference do not carry the scoped lifetime.
+    private func CheckReferenceWrite(value: BoundExpression) {
+        if value.Type is { } type && SemanticFacts.MayBeRefLike(type) && GetOrigins(value).Scoped is { } origin {
+            AddScopedEscape(value, origin)
+        }
+    }
+
+    override func VisitFieldAssignmentExpression(node: BoundFieldAssignmentExpression) {
+        base.VisitFieldAssignmentExpression(node)
+        let receiver: BoundExpression = node.Receiver else {
+            return
+        }
+
+        let target = Unwrap(receiver)
+        let refLike = SemanticFacts.MayBeRefLike(node.Field.Type)
+        let local: LocalSymbol? = target match {
+            BoundLocalAccess access => access.Local
+            BoundVariableExpression variable => variable.Variable
+            _ => null
+        }
+        if let storage: LocalSymbol = local {
+            let refersToLocal = node.Field.RefKind != RefKind.None &&
+                Unwrap(node.Right) is BoundAddressOfExpression { Storage: BoundLocalAccess or BoundVariableExpression }
+            let value = if refLike { GetOrigins(node.Right) } else { default(Origins) }
+            Track(storage, Origins(value.Stack, refersToLocal, value.Scoped))
+        } else if refLike && (receiver is BoundSelfExpression ||
+            target is BoundParameterAccess { Parameter: { RefKind: not RefKind.None } }) &&
+            GetOrigins(node.Right).Scoped is { } origin {
+            AddScopedEscape(node.Right, origin)
+        }
+    }
+
+    override func VisitReturnStatement(node: BoundReturnStatement) {
+        base.VisitReturnStatement(node)
+        if let expression: BoundExpression = node.Expression {
+            CheckReturn(expression)
+        }
+    }
+
+    override func VisitReturnExpression(node: BoundReturnExpression) {
+        base.VisitReturnExpression(node)
+        if let expression: BoundExpression = node.Expression {
+            CheckReturn(expression)
+        }
+    }
+
+    override func VisitFunctionExpression(node: BoundFunctionExpression) { }
+
+    override func VisitFunctionStatement(node: BoundFunctionStatement) { }
+
+    private func CheckReturn(expression: BoundExpression) {
+        let origins = GetOrigins(expression)
+        if origins.Stack && !_stackEscapes.Contains(expression) {
+            _stackEscapes.Add(expression)
+        }
+        if origins.LocalReference && !_referenceEscapes.Contains(expression) {
+            _referenceEscapes.Add(expression)
+        }
+        if origins.Scoped is { } origin && expression.Type is { } type && SemanticFacts.MayBeRefLike(type) {
+            AddScopedEscape(expression, origin)
+        }
+    }
+
+    private func AddScopedEscape(expression: BoundExpression, origin: Symbol) {
+        for item in _scopedEscapes {
+            if Object.ReferenceEquals(item.Expression, expression) && SymbolEqualityComparer.Default.Equals(item.Origin, origin) {
+                return
+            }
+        }
+
+        _scopedEscapes.Add(RefSafetyViolation(RefSafetyViolationKind.ScopedValueEscape, expression, origin))
+    }
+
+    private static func Unwrap(expression: BoundExpression) -> BoundExpression {
+        return expression match {
+            BoundRequiredResultExpression required => Unwrap(required.Operand)
+            BoundConversionExpression conversion => Unwrap(conversion.Expression)
+            BoundParenthesizedExpression parenthesized => Unwrap(parenthesized.Expression)
+            _ => expression
+        }
+    }
+
+    private func GetOrigins(expression: BoundExpression) -> Origins {
+        match Unwrap(expression) {
+            BoundStackAllocExpression => {
+                return Origins(true, false, null)
+            }
+            BoundParameterAccess access when access.Parameter.ScopedKind != ScopedKind.None => {
+                return Origins(false, false, access.Parameter)
+            }
+            BoundLocalAccess access => {
+                return GetLocalOrigins(access.Local)
+            }
+            BoundVariableExpression variable => {
+                return GetLocalOrigins(variable.Variable)
+            }
+            BoundIfExpression conditional => {
+                let first = GetOrigins(conditional.ThenBranch)
+                return if let alternative: BoundExpression = conditional.ElseBranch {
+                    first.Combine(GetOrigins(alternative))
+                } else {
+                    first
+                }
+            }
+            BoundMatchExpression selection => {
+                var origins = default(Origins)
+                for arm in selection.Arms {
+                    origins = origins.Combine(GetOrigins(arm.Expression))
+                }
+                return origins
+            }
+            BoundBlockExpression block => {
+                if let result: BoundExpression = TryGetResultExpression(block) {
+                    return GetOrigins(result)
+                }
+            }
+            BoundInvocationExpression invocation => {
+                if invocation.Type is { } type && SemanticFacts.MayBeRefLike(type) {
+                    return GetInvocationOrigins(invocation)
+                }
+            }
+            _ => {}
+        }
+
+        return default(Origins)
+    }
+
+    private func GetLocalOrigins(local: LocalSymbol) -> Origins {
+        let value = _locals.GetValueOrDefault(local)
+        return if local.ScopedKind == ScopedKind.None {
+            value
+        } else {
+            Origins(value.Stack, value.LocalReference, local)
+        }
+    }
+
+    // A ref-like result can retain its receiver or any unscoped argument.
+    private func GetInvocationOrigins(invocation: BoundInvocationExpression) -> Origins {
+        var result = if let receiver: BoundExpression = invocation.Receiver {
+            GetOrigins(receiver)
+        } else {
+            default(Origins)
+        }
+        if invocation.ExtensionReceiver is { } extra && !Object.ReferenceEquals(extra, invocation.Receiver) {
+            result = result.Combine(GetOrigins(extra))
+        }
+
+        let parameters = invocation.Method.Parameters
+        var index = 0
+        for argument in invocation.Arguments {
+            if index >= parameters.Length {
+                break
+            }
+            if parameters[index].ScopedKind == ScopedKind.None {
+                result = result.Combine(GetOrigins(argument))
+            }
+            index++
+        }
+
+        return result
+    }
+
+    private static func TryGetResultExpression(node: BoundNode) -> BoundExpression? {
+        return node match {
+            BoundBlockStatement block => (block.Statements.LastOrDefault() as BoundExpressionStatement)?.Expression
+            BoundBlockExpression block => (block.Statements.LastOrDefault() as BoundExpressionStatement)?.Expression
+            BoundExpression expression => expression
+            _ => null
+        }
+    }
+}

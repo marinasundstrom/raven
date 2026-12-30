@@ -1,0 +1,118 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Concurrent.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private readonly field _asyncLoweringInProgress = ConcurrentDictionary<SyntaxNodeMapKey, byte>()
+
+    internal func EnsureAsyncLoweredForDeclaredMethod(methodDeclaration: MethodDeclarationSyntax, methodSymbol: MethodSymbol) {
+        let original: SourceMethodSymbol = methodSymbol else {
+            return
+        }
+
+        if original.IsSignatureSkeleton || original.AsyncStateMachine is not null {
+            return
+        }
+
+        let block = methodDeclaration.Body
+        let body = (block as SyntaxNode) ?? methodDeclaration.ExpressionBody?.Expression
+        let methodKey = GetSyntaxNodeMapKey(methodDeclaration)
+        if !_asyncLoweringInProgress.TryAdd(methodKey, 0) {
+            return
+        }
+
+        try {
+            var sourceMethod = original
+            if !sourceMethod.IsAsync &&
+                methodDeclaration.Modifiers.Any(modifier => modifier.Kind == SyntaxKind.AsyncKeyword) &&
+                sourceMethod.ContainingType is NamedTypeSymbol containingType {
+                for member in containingType.GetMembers(sourceMethod.Name) {
+                    if member is SourceMethodSymbol { IsAsync: true } candidate &&
+                        StateMachineIdentity.Matches(candidate, sourceMethod) {
+                        sourceMethod = candidate
+                        break
+                    }
+                }
+            }
+
+            if let syntax: SyntaxNode = body {
+                if Raven.CodeAnalysis.Compilation.ContainsAwaitExpressionOutsideNestedFunctions(syntax) {
+                    sourceMethod.SetContainsAwait(true)
+                }
+
+                _ = GetBoundNode(syntax, BoundTreeView.Lowered)
+                if sourceMethod.AsyncStateMachine is null &&
+                    GetBinder(syntax).ContainingSymbol is SourceMethodSymbol lowered &&
+                    lowered.AsyncStateMachine is SynthesizedAsyncStateMachineTypeSymbol machine &&
+                    StateMachineIdentity.Matches(machine.AsyncMethod, sourceMethod) {
+                    sourceMethod.SetAsyncStateMachine(machine)
+                }
+
+                if sourceMethod.AsyncStateMachine is null {
+                    let bound = GetBoundNode(syntax, BoundTreeView.Original)
+                    var originalBody = bound as BoundBlockStatement
+                    if let statements: BlockStatementSyntax = block {
+                        if statements.Statements.Count > 0 && originalBody?.Statements.Any() != true {
+                            originalBody = TryForceBindMethodBody(methodDeclaration, sourceMethod) ?? originalBody
+                        }
+                    } else if let expression: BoundExpression = bound {
+                        originalBody = ConvertExpressionBodyToBlock(sourceMethod, expression)
+                    }
+
+                    if originalBody is BoundBlockStatement resolvedBody && AsyncLowerer.ShouldRewrite(sourceMethod, resolvedBody) {
+                        _ = AsyncLowerer.Rewrite(sourceMethod, resolvedBody)
+                    }
+                }
+            }
+
+            if sourceMethod.AsyncStateMachine is null &&
+                sourceMethod.ContainingAssembly is SourceAssemblySymbol { Services: Raven.CodeAnalysis.Compilation owner } {
+                for candidate in owner.GetSynthesizedAsyncStateMachineTypes() {
+                    if StateMachineIdentity.Matches(candidate.AsyncMethod, sourceMethod) {
+                        sourceMethod.SetAsyncStateMachine(candidate)
+                        break
+                    }
+                }
+            }
+
+            if !object.ReferenceEquals(original, sourceMethod) && original.AsyncStateMachine is null &&
+                sourceMethod.AsyncStateMachine is SynthesizedAsyncStateMachineTypeSymbol resolved {
+                original.SetAsyncStateMachine(resolved)
+            }
+        } finally {
+            _asyncLoweringInProgress.TryRemove(methodKey, out _)
+        }
+    }
+
+    private func TryForceBindMethodBody(methodDeclaration: MethodDeclarationSyntax, sourceMethod: SourceMethodSymbol) -> BoundBlockStatement? {
+        let body: BlockStatementSyntax = methodDeclaration.Body else {
+            return null
+        }
+
+        let parent: SyntaxNode = methodDeclaration.Parent else {
+            return null
+        }
+
+        let methodBinder = MethodBinder(sourceMethod, GetBinder(parent))
+        CacheBinder(methodDeclaration, methodBinder)
+
+        let methodBodyBinder = MethodBodyBinder(sourceMethod, methodBinder)
+        CacheBinder(body, methodBodyBinder)
+        return methodBodyBinder.GetOrBind(body) as BoundBlockStatement
+    }
+
+    private static func ConvertExpressionBodyToBlock(method: SourceMethodSymbol, expression: BoundExpression) -> BoundBlockStatement {
+        if let block: BoundBlockExpression = expression {
+            return BoundBlockStatement(block.Statements, block.LocalsToDispose)
+        }
+
+        if method.ReturnType.SpecialType == SpecialType.System_Unit {
+            return BoundBlockStatement([BoundExpressionStatement(expression)])
+        }
+
+        return BoundBlockStatement([BoundReturnStatement(expression)])
+    }
+}

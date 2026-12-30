@@ -1,0 +1,6 @@
+namespace Raven.CodeAnalysis
+
+public open partial class Compilation : SourceMethodDeclarationServices {
+    func SourceMethodDeclarationServices.IsTerminalRuntimeCall(method: MethodSymbol) -> bool =>
+        RuntimeFailureContract.IsTerminal(method, Options)
+}

@@ -70,6 +70,34 @@ class Harness {
         Assert.Equal(42, loaded.Assembly.GetType("Harness")!.GetMethod("Run", BindingFlags.Public | BindingFlags.Static)!.Invoke(null, null));
     }
 
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_GenericExtensionIndexer_DescriptorUsesGroupParameterForKeyAndValue()
+    {
+        const string source = """
+            import System.Collections.Generic.*
+
+            public extension Access<T> for List<T> {
+                val self[key: T]: T => key
+            }
+            """;
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("GenericIndexer", [SyntaxTree.ParseText(source)], references,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var stream = new MemoryStream();
+        var result = compilation.Emit(stream);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        using var loaded = TestAssemblyLoader.LoadFromStream(stream, references);
+        var property = Assert.Single(loaded.Assembly.GetTypes()
+            .SelectMany(type => type.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly))
+            .Where(candidate => candidate.Name == "Item"));
+        var parameter = Assert.Single(property.DeclaringType!.GetGenericArguments());
+        Assert.Equal(parameter, property.PropertyType);
+        Assert.Equal(parameter, Assert.Single(property.GetIndexParameters()).ParameterType);
+        Assert.Equal(parameter, property.GetMethod!.ReturnType);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -104,10 +132,10 @@ class Harness {
         var references = TestMetadataReferences.Default;
         var compilation = Compilation.Create("ExtensionLibrary", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
             .AddSyntaxTrees(SyntaxTree.ParseText(library)).AddReferences(references);
-        var extensionType = (INamedTypeSymbol)compilation.GetSemanticModel(compilation.SyntaxTrees.First())
+        var extensionType = (NamedTypeSymbol)compilation.GetSemanticModel(compilation.SyntaxTrees.First())
             .GetDeclaredSymbol(compilation.SyntaxTrees.First().GetRoot().DescendantNodes().OfType<ExtensionDeclarationSyntax>().Single())!;
         Assert.Equal("T:Access", Raven.CodeAnalysis.Documentation.DocumentationCommentIdBuilder.GetTypeMemberId(extensionType));
-        Assert.Contains(extensionType.GetMembers().OfType<IPropertySymbol>(), p =>
+        Assert.Contains(extensionType.GetMembers().OfType<PropertySymbol>(), p =>
             Raven.CodeAnalysis.Documentation.DocumentationCommentIdBuilder.GetPropertyMemberId(p) == "P:Access.Item(System.Index)");
         using var libraryStream = new MemoryStream();
         if (metadata)
@@ -147,12 +175,12 @@ let value = "test"[true]
         Assert.Empty(compilation.GetDiagnostics());
         var model = compilation.GetSemanticModel(tree);
         var access = tree.GetRoot().DescendantNodes().OfType<ElementAccessExpressionSyntax>().Single();
-        var symbol = Assert.IsAssignableFrom<IPropertySymbol>(model.GetSymbolInfo(access).Symbol);
+        var symbol = Assert.IsAssignableFrom<PropertySymbol>(model.GetSymbolInfo(access).Symbol);
         Assert.True(symbol.IsIndexer);
         Assert.True(symbol.IsExtensionProperty);
         Assert.Contains("Reads the selected test value", symbol.GetDocumentationComment()!.Content);
         Assert.Single(symbol.Parameters);
-        var operation = Assert.IsAssignableFrom<Raven.CodeAnalysis.Operations.IElementAccessOperation>(model.GetOperation(access));
+        var operation = Assert.IsAssignableFrom<Raven.CodeAnalysis.Operations.ElementAccessOperation>(model.GetOperation(access));
         Assert.Equal(symbol, operation.Indexer);
     }
 

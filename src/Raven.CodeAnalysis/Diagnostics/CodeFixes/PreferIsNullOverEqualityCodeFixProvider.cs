@@ -23,16 +23,8 @@ public sealed class PreferIsNullOverEqualityCodeFixProvider : CodeFixProvider
         if (!diagnostic.Location.IsInSource)
             return;
 
-        var syntaxTree = context.Document.GetSyntaxTreeAsync(context.CancellationToken).GetAwaiter().GetResult();
-        var root = syntaxTree?.GetRoot(context.CancellationToken);
-        if (root is null)
-            return;
-
-        var binary = root.FindNode(diagnostic.Location.SourceSpan)
-            ?.AncestorsAndSelf()
-            .OfType<InfixOperatorExpressionSyntax>()
-            .FirstOrDefault();
-
+        var root = context.Document.SyntaxTree?.GetRoot(context.CancellationToken);
+        var binary = root?.FindNode(diagnostic.Location.SourceSpan).FirstAncestorOrSelf<InfixOperatorExpressionSyntax>();
         if (binary is null)
             return;
 
@@ -40,11 +32,20 @@ public sealed class PreferIsNullOverEqualityCodeFixProvider : CodeFixProvider
             return;
 
         var leftIsNull = IsNullLiteral(binary.Left);
-        var rightIsNull = IsNullLiteral(binary.Right);
-        if (!leftIsNull && !rightIsNull)
+        if (!leftIsNull && !IsNullLiteral(binary.Right))
             return;
 
         var expression = leftIsNull ? binary.Right : binary.Left;
+        // The retained operand keeps its own trivia. Never discard comments or directives.
+        var text = context.Document.Text;
+        var start = leftIsNull ? binary.Span.Start : expression.Span.End;
+        var end = leftIsNull ? expression.Span.Start : binary.Span.End;
+        for (var i = start; i < end; i++)
+        {
+            if (text[i] is '/' or '#')
+                return;
+        }
+
         var replacement = binary.OperatorToken.Kind == SyntaxKind.EqualsEqualsToken
             ? $"{expression} is null"
             : $"{expression} is not null";

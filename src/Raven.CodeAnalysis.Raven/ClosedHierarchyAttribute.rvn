@@ -1,0 +1,9 @@
+namespace System.Runtime.CompilerServices
+
+import System.*
+
+/// Carries the permitted direct subtypes of a closed class or interface hierarchy.
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Interface, Inherited: false)]
+public class ClosedHierarchyAttribute(params permittedTypes: Type[]) : Attribute {
+    val PermittedTypes: Type[] { get; } = permittedTypes
+}

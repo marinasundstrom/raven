@@ -1,0 +1,28 @@
+import System.*
+import System.Console.*
+
+func Check(value: double) -> int {
+    if value is Double.NaN {
+        return 40
+    }
+    if value is 42 {
+        return 2
+    }
+    return 0
+}
+
+func Run(zero: double) -> int {
+    return Check(zero / zero) + Check(42.0) + Check(42.5)
+}
+
+func Signed(value: nint) -> bool => value is 42
+
+func Unsigned(value: nuint) -> bool => value is 42
+
+func Main() {
+    if Signed((nint)42) && !Signed((nint)43) && Unsigned((nuint)42) && !Unsigned((nuint)43) {
+        WriteLine(Run(0.0))
+    } else {
+        WriteLine(0)
+    }
+}

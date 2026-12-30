@@ -1,0 +1,212 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal abstract partial class BlockDeclarationBinder {
+    protected abstract func GetIndexType() -> TypeSymbol
+
+    protected abstract func GetRangeType() -> TypeSymbol
+
+    protected abstract func TryInferBestCommonType(left: TypeSymbol, right: TypeSymbol, out bestCommonType: TypeSymbol) -> bool
+
+    private func BindForRangeIteration(statement: ForStatementSyntax, syntax: RangeExpressionSyntax) ->
+        (Collection: BoundExpression, Iteration: ForIterationInfo) {
+        let result = BindIterationRange(syntax)
+        let element = result.Element
+        let range: BoundRangeExpression = result.Collection else {
+            return (result.Collection, ForIterationInfo.ForNonGeneric(element))
+        }
+        let step: BoundExpression = BindRangeStep(statement, element) else {
+            let error = InvalidRange()
+            return (error.Collection, ForIterationInfo.ForNonGeneric(error.Element))
+        }
+        return (range, ForIterationInfo.ForRange(element, range.Left!.Value, range.Right!.Value, step, range, range.IsUpperExclusive))
+    }
+
+    private func BindRangeStep(statement: ForStatementSyntax, element: TypeSymbol) -> BoundExpression? {
+        if statement.ByKeyword.Kind != SyntaxKind.ByKeyword {
+            return RangeLiteral(element, 1)
+        }
+        let syntax: ExpressionSyntax = statement.StepExpression else {
+            DiagnosticBagExtensions.ReportRangeForLoopStepCannotBeZero(_diagnostics, statement.ByKeyword.GetLocation())
+            return null
+        }
+        let value = BindExpression(syntax)
+        if value is BoundErrorExpression {
+            return null
+        }
+        let step: BoundExpression = ConvertBoundary(value, element, syntax) else {
+            return null
+        }
+
+        let constant: object? = if let literal: BoundLiteralExpression = step {
+            literal.Value
+        } else if TryEvaluateInitializer(step, syntax, out let result) {
+            result
+        } else {
+            null
+        }
+        if !IsZeroStep(constant) {
+            return step
+        }
+        DiagnosticBagExtensions.ReportRangeForLoopStepCannotBeZero(_diagnostics, syntax.GetLocation())
+        return null
+    }
+
+    // Loops, comprehensions and range spreads share the same endpoint semantics.
+    protected func BindIterationRange(syntax: RangeExpressionSyntax) -> (Collection: BoundExpression, Element: TypeSymbol) {
+        let left = syntax.LeftExpression
+        let right = syntax.RightExpression
+        let start = BindRangeBoundary(left)
+        if start is BoundErrorExpression {
+            return InvalidRange()
+        }
+        let end: BoundExpression = BindRangeBoundary(right) else {
+            DiagnosticBagExtensions.ReportRangeForLoopRequiresEnd(_diagnostics, syntax.GetLocation())
+            return InvalidRange()
+        }
+        if end is BoundErrorExpression {
+            return InvalidRange()
+        }
+
+        let endType = TypeSymbolNormalization.NormalizeForInference(end.Type ?? BindingRuntime.ErrorTypeSymbol)
+        let startType = if let source: TypeSymbol = start?.Type {
+            TypeSymbolNormalization.NormalizeForInference(source)
+        } else {
+            endType
+        }
+        if !TryInferBestCommonType(startType, endType, out let inferred) {
+            ReportRangeMismatch(startType, endType, syntax)
+            return InvalidRange()
+        }
+        let element = inferred.UnwrapLiteralType() ?? inferred
+        if !SupportsRange(element.SpecialType) {
+            ReportRangeMismatch(element, BindingRuntime.GetSpecialType(SpecialType.System_Int32), syntax)
+            return InvalidRange()
+        }
+
+        let firstValue: BoundExpression? = if let value: BoundExpression = start {
+            ConvertBoundary(value, element, left!)
+        } else {
+            RangeLiteral(element, 0)
+        }
+        let first: BoundExpression = firstValue else {
+            return InvalidRange()
+        }
+        let last: BoundExpression = ConvertBoundary(end, element, right!) else {
+            return InvalidRange()
+        }
+        let index = GetIndexType()
+        return (BoundRangeExpression(BoundIndexExpression(first, false, index),
+            BoundIndexExpression(last, false, index), GetRangeType(), syntax.EqualsToken.Kind != SyntaxKind.EqualsToken), element)
+    }
+
+    private func InvalidRange() -> (Collection: BoundExpression, Element: TypeSymbol) {
+        let error = BindingRuntime.ErrorTypeSymbol
+        return (BoundErrorExpression(error, null, BoundExpressionReason.TypeMismatch), error)
+    }
+
+    private func BindRangeBoundary(syntax: ExpressionSyntax?) -> BoundExpression? {
+        let endpoint: ExpressionSyntax = syntax else {
+            return null
+        }
+        if endpoint.IsMissing {
+            return null
+        }
+        let value = BindExpression(endpoint)
+        let index: BoundIndexExpression = value else {
+            return value
+        }
+        if !index.IsFromEnd {
+            return index.Value
+        }
+        DiagnosticBagExtensions.ReportRangeForLoopFromEndNotSupported(_diagnostics, endpoint.GetLocation())
+        return InvalidRange().Collection
+    }
+
+    private func ConvertBoundary(value: BoundExpression, target: TypeSymbol, syntax: ExpressionSyntax) -> BoundExpression? {
+        if !ShouldAttemptConversion(value) {
+            return value
+        }
+        if !TryConvertValue(value, target, syntax, out let converted) {
+            ReportRangeMismatch(value.Type ?? BindingRuntime.ErrorTypeSymbol, target, syntax)
+            return null
+        }
+        return if converted is BoundErrorExpression {
+            null
+        } else {
+            converted
+        }
+    }
+
+    private func ReportRangeMismatch(source: TypeSymbol, target: TypeSymbol, syntax: ExpressionSyntax) =>
+        DiagnosticBagExtensions.ReportCannotConvertFromTypeToType(_diagnostics,
+            source.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            target.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat), syntax.GetLocation())
+
+    protected func ClassifyRangeIteration(range: BoundRangeExpression, syntax: ExpressionSyntax) -> ForIterationInfo {
+        let end: BoundIndexExpression = range.Right else {
+            DiagnosticBagExtensions.ReportRangeForLoopRequiresEnd(_diagnostics, syntax.GetLocation())
+            return ForIterationInfo.ForNonGeneric(BindingRuntime.ErrorTypeSymbol)
+        }
+        if range.Left?.IsFromEnd == true || end.IsFromEnd {
+            DiagnosticBagExtensions.ReportRangeForLoopFromEndNotSupported(_diagnostics, syntax.GetLocation())
+            return ForIterationInfo.ForNonGeneric(BindingRuntime.ErrorTypeSymbol)
+        }
+
+        let element = BindingRuntime.GetSpecialType(SpecialType.System_Int32)
+        let start = range.Left ?? BoundIndexExpression(RangeLiteral(element, 0), false, GetIndexType())
+        let normalized = if range.Left is null {
+            BoundRangeExpression(start, end, range.Type!, range.IsUpperExclusive)
+        } else {
+            range
+        }
+        return ForIterationInfo.ForRange(element, start.Value, end.Value, RangeLiteral(element, 1), normalized, range.IsUpperExclusive)
+    }
+
+    private static func SupportsRange(kind: SpecialType) -> bool => kind is (
+        SpecialType.System_Byte or SpecialType.System_SByte or SpecialType.System_Int16 or SpecialType.System_UInt16 or
+        SpecialType.System_Int32 or SpecialType.System_UInt32 or SpecialType.System_Int64 or SpecialType.System_UInt64 or
+        SpecialType.System_Char or SpecialType.System_Single or SpecialType.System_Double or SpecialType.System_Decimal)
+
+    private static func RangeLiteral(element: TypeSymbol, number: int) -> BoundLiteralExpression {
+        let value: object = match element.SpecialType {
+            SpecialType.System_Byte => (byte)number
+            SpecialType.System_SByte => (sbyte)number
+            SpecialType.System_Int16 => (short)number
+            SpecialType.System_UInt16 => (ushort)number
+            SpecialType.System_UInt32 => (uint)number
+            SpecialType.System_Int64 => (long)number
+            SpecialType.System_UInt64 => (ulong)number
+            SpecialType.System_Char => (char)number
+            SpecialType.System_Single => (float)number
+            SpecialType.System_Double => (double)number
+            SpecialType.System_Decimal => (decimal)number
+            _ => number
+        }
+        let kind = if element.SpecialType == SpecialType.System_Char {
+            BoundLiteralExpressionKind.CharLiteral
+        } else {
+            BoundLiteralExpressionKind.NumericLiteral
+        }
+        return BoundLiteralExpression(kind, value, element)
+    }
+
+    private static func IsZeroStep(value: object?) -> bool => match value {
+        byte n => n == 0
+        sbyte n => n == 0
+        short n => n == 0
+        ushort n => n == 0
+        int n => n == 0
+        uint n => n == 0
+        long n => n == 0
+        ulong n => n == 0
+        char n => n == (char)0
+        float n => n == 0
+        double n => n == 0
+        decimal n => n == 0
+        _ => false
+    }
+}

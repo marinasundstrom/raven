@@ -1,0 +1,118 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface DeconstructPatternServices {
+    val ErrorType: TypeSymbol { get; }
+
+    func AccessibleType(type: TypeSymbol, location: Location) -> TypeSymbol
+
+    func BindElement(element: PositionalPatternElementSyntax, type: TypeSymbol?,
+        keyword: SyntaxKind?, bindDesignation: bool) -> BoundPattern
+
+    func BindDesignation(syntax: VariableDesignationSyntax?, type: TypeSymbol) -> BoundDesignator?
+}
+
+internal static class DeconstructPatternBinding {
+    internal static func Bind(services: DeconstructPatternServices, diagnostics: DiagnosticBag,
+        elements: SeparatedSyntaxList<PositionalPatternElementSyntax>, method: MethodSymbol, input: TypeSymbol,
+        narrowed: TypeSymbol?, designation: VariableDesignationSyntax?, keyword: SyntaxKind?) -> BoundDeconstructPattern {
+        let parameters = method.Parameters
+        let offset = if method.IsExtensionMethod {
+            1
+        } else {
+            0
+        }
+        let receiver: TypeSymbol = if offset == 0 {
+            method.ContainingType!
+        } else {
+            parameters[0].Type
+        }
+        let count = parameters.Length - offset
+        let ordered = ImmutableArray.CreateBuilder<BoundPattern>(count)
+        var slots: BoundPattern?[]? = null
+        var names: Dictionary<string, int>? = null
+        var next = 0
+
+        // Bind in source order. Only named patterns need a parameter map and reorder buffer.
+        for element in elements {
+            var index = -1
+            if element.NameColon?.Name is IdentifierNameSyntax label &&
+                !label.Identifier.IsMissing && !string.IsNullOrEmpty(label.Identifier.ValueText) {
+                if names is null {
+                    let lookup = Dictionary<string, int>(count, StringComparer.Ordinal)
+                    slots = BoundPattern?[](count)
+                    for i in 0..count {
+                        lookup.TryAdd(parameters[i + offset].Name, i)
+                    }
+                    names = lookup
+                }
+
+                let name = label.Identifier.ValueText
+                if !names!.TryGetValue(name, out index) {
+                    DiagnosticBagExtensions.ReportPropertyPatternMemberNotFound(diagnostics, name,
+                        receiver.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), label.GetLocation())
+                    services.BindElement(element, services.ErrorType, keyword, false)
+                    continue
+                }
+
+                if index < ordered.Count || slots?[index] is not null {
+                    DiagnosticBagExtensions.ReportDuplicatePropertyPatternMember(diagnostics, name, label.GetLocation())
+                    let duplicate = services.AccessibleType(parameters[index + offset].Type, element.GetLocation())
+                    services.BindElement(element, duplicate, keyword, false)
+                    continue
+                }
+            } else {
+                while next < count && slots?[next] is not null {
+                    next++
+                }
+
+                if next >= count {
+                    let fallback = if keyword is null {
+                        null
+                    } else {
+                        services.ErrorType
+                    }
+                    services.BindElement(element, fallback, keyword, false)
+                    continue
+                }
+
+                index = next
+                next++
+            }
+
+            let expected = services.AccessibleType(parameters[index + offset].Type, element.GetLocation())
+            let pattern = services.BindElement(element, expected, keyword, true)
+            if let buffer: BoundPattern?[] = slots {
+                buffer[index] = pattern
+            } else {
+                ordered.Add(pattern)
+            }
+        }
+
+        for i in ordered.Count..count {
+            if let argument: BoundPattern = slots?[i] {
+                ordered.Add(argument)
+            } else {
+                let location = if elements.Count > 0 {
+                    elements[0].GetLocation()
+                } else {
+                    Location.None
+                }
+                let type = services.AccessibleType(parameters[i + offset].Type, location)
+                ordered.Add(BoundDiscardPattern(type, BoundExpressionReason.TypeMismatch))
+            }
+        }
+
+        let designator = if keyword is null {
+            services.BindDesignation(designation, narrowed ?? input)
+        } else {
+            null
+        }
+        return BoundDeconstructPattern(input, receiver, narrowed, method, ordered.MoveToImmutable(), designator)
+    }
+}

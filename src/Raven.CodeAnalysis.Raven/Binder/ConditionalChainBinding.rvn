@@ -1,0 +1,125 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface ConditionalChainServices : ConditionalAccessServices {
+    func Member(receiver: BoundExpression, name: SimpleNameSyntax, preferMethods: bool, conditional: bool, lookup: TypeSymbol?) -> BoundExpression
+
+    func Pointer(receiver: BoundExpression, member: MemberAccessExpressionSyntax, preferMethods: bool) -> BoundExpression
+
+    func Element(receiver: BoundExpression, arguments: BracketedArgumentListSyntax, syntax: ExpressionSyntax, conditional: bool) -> BoundExpression
+
+    func Invoke(target: BoundExpression, syntax: InvocationExpressionSyntax) -> BoundExpression
+
+    func Cache(syntax: ExpressionSyntax, result: BoundExpression) -> unit
+
+    func HasValue(receiver: BoundExpression) -> BoundExpression
+
+    func Assign(target: BoundExpression, right: ExpressionSyntax, node: SyntaxNode,
+        left: ConditionalAccessExpressionSyntax, op: SyntaxKind) -> BoundExpression
+}
+
+internal static class ConditionalChainBinding {
+    // Only the first access uses the guarded receiver. Ordinary links retain nullable warnings.
+    internal static func Bind(services: ConditionalChainServices, diagnostics: DiagnosticBag,
+        syntax: ExpressionSyntax, receiver: BoundExpression, lookup: TypeSymbol?, preferMethods: bool = false) -> BoundExpression {
+        let result: BoundExpression = match syntax {
+            MemberBindingExpressionSyntax member => services.Member(receiver, member.Name, preferMethods, true, lookup)
+            ReceiverBindingExpressionSyntax => receiver
+            ElementBindingExpressionSyntax element => services.Element(receiver, element.ArgumentList, element, true)
+            MemberAccessExpressionSyntax member => {
+                let owner = Bind(services, diagnostics, member.Expression, receiver, lookup)
+                if member.Kind == SyntaxKind.PointerMemberAccessExpression {
+                    services.Pointer(owner, member, preferMethods)
+                } else {
+                    services.Member(owner, member.Name, preferMethods, false, null)
+                }
+            }
+            ElementAccessExpressionSyntax element => {
+                let collection = Bind(services, diagnostics, element.Expression, receiver, lookup)
+                services.Element(collection, element.ArgumentList, element, false)
+            }
+            InvocationExpressionSyntax invocation => {
+                let target = Bind(services, diagnostics, invocation.Expression, receiver, lookup, preferMethods: true)
+                if target is BoundErrorExpression {
+                    target
+                } else if target is BoundMethodGroupExpression || invocation.Expression is ReceiverBindingExpressionSyntax ||
+                    target.Type?.GetNonNullableType().TypeKind == TypeKind.Delegate {
+                    services.Invoke(target, invocation)
+                } else {
+                    ReportInvalidCall(diagnostics, invocation.Expression, invocation.GetLocation())
+                    BoundErrorExpression(services.ErrorType, null, BoundExpressionReason.NotFound)
+                }
+            }
+            ConditionalAccessExpressionSyntax nested => {
+                let inner = Bind(services, diagnostics, nested.Expression, receiver, lookup)
+                ConditionalAccessBinding.Bind(services, diagnostics, nested, inner)
+            }
+            _ => BoundErrorExpression(services.ErrorType, null, BoundExpressionReason.NotFound)
+        }
+        services.Cache(syntax, result)
+        return result
+    }
+
+    internal static func ReportInvalidCall(diagnostics: DiagnosticBag, target: SyntaxNode, location: Location) -> unit {
+        let name: string? = match target {
+            IdentifierNameSyntax identifier => identifier.Identifier.ValueText
+            GenericNameSyntax generic => generic.Identifier.ValueText
+            MemberAccessExpressionSyntax member => member.Name.Identifier.ValueText
+            MemberBindingExpressionSyntax binding => binding.Name.Identifier.ValueText
+            _ => null
+        }
+        if string.IsNullOrEmpty(name) {
+            DiagnosticBagExtensions.ReportInvalidInvocation(diagnostics, location)
+        } else {
+            DiagnosticBagExtensions.ReportNonInvocableMember(diagnostics, name, location)
+        }
+    }
+
+    internal static func Assign(services: ConditionalChainServices, diagnostics: DiagnosticBag,
+        syntax: ConditionalAccessExpressionSyntax, receiver: BoundExpression, right: ExpressionSyntax, node: SyntaxNode, op: SyntaxKind) -> BoundExpression {
+        let type = receiver.Type ?? services.ErrorType
+        if type is NullableTypeSymbol { UnderlyingType.IsValueType: true } {
+            DiagnosticBagExtensions.ReportLeftOfAssignmentMustBeAVariablePropertyOrIndexer(diagnostics, node.GetLocation())
+            return BoundErrorExpression(services.ErrorType, null, BoundExpressionReason.UnsupportedOperation)
+        }
+
+        let local = services.Temp("conditionalReceiver", type, syntax.Expression)
+        let access = BoundLocalAccess(local)
+        let lookup = ConditionalAccessBinding.LookupType(type)
+        let target = Bind(services, diagnostics, syntax.WhenNotNull, PresentReceiver(access, type, lookup), lookup)
+        if target is BoundErrorExpression {
+            return target
+        }
+
+        let assignment = services.Assign(target, right, node, syntax, op)
+        if assignment is BoundErrorExpression {
+            return assignment
+        }
+
+        let condition = services.HasValue(access)
+        if condition is BoundErrorExpression {
+            return condition
+        }
+
+        return BoundBlockExpression([
+            BoundLocalDeclarationStatement([BoundVariableDeclarator(local, receiver)]),
+            BoundIfStatement(condition, BoundExpressionStatement(assignment))
+        ], services.UnitType)
+    }
+
+    private static func PresentReceiver(access: BoundExpression, type: TypeSymbol, lookup: TypeSymbol?) -> BoundExpression {
+        let target: TypeSymbol = lookup else {
+            return access
+        }
+        let plain = type.UnwrapLiteralType() ?? type
+        if SymbolEqualityComparer.Default.Equals(plain, target) ||
+            !SymbolEqualityComparer.Default.Equals(plain.GetNonNullableType(), target) {
+            return access
+        }
+        return BoundConversionExpression(access, target, Conversion(isImplicit: true, isIdentity: true,
+            isReference: !target.IsValueType, isLifted: plain is NullableTypeSymbol))
+    }
+}

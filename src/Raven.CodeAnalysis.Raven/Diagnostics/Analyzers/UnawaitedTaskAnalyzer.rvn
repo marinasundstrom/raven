@@ -1,0 +1,74 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Operations.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public class UnawaitedTaskAnalyzer : DiagnosticAnalyzer {
+    const DiagnosticId: string = "RAV9038"
+
+    private static readonly field Descriptor: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        id: DiagnosticId,
+        title: "Task-returning call is not awaited",
+        description: null,
+        helpLinkUri: string.Empty,
+        messageFormat: "Task-returning call is not awaited; use 'await' or assign the task to '_' to discard it explicitly.",
+        category: "Usage",
+        defaultSeverity: DiagnosticSeverity.Warning)
+
+    override val SupportedDiagnostics: ImmutableArray<DiagnosticDescriptor> => [Descriptor]
+
+    override func Initialize(context: AnalysisContext) =>
+        context.RegisterOperationAction(AnalyzeExpressionStatement, OperationKind.ExpressionStatement)
+
+    private static func AnalyzeExpressionStatement(context: OperationAnalysisContext) {
+        let statement: ExpressionStatementOperation = context.Operation else {
+            return
+        }
+        let syntax: ExpressionStatementSyntax = statement.Syntax else {
+            return
+        }
+        let operation: Operation = statement.Operation else {
+            return
+        }
+        if !IsInvocation(operation) || !IsTaskType(operation.Type) ||
+            UnusedExpressionResultAnalyzer.IsImplicitValueReturnTarget(syntax, context.SemanticModel, useAsyncResultType: true) {
+            return
+        }
+
+        context.ReportDiagnostic(Diagnostic.Create(Descriptor, operation.Syntax.GetLocation()))
+    }
+
+    private static func IsInvocation(operation: Operation) -> bool =>
+        match operation {
+            InvocationOperation => true
+            ParenthesizedOperation { Operand: Operation operand } => IsInvocation(operand)
+            ConversionOperation { Operand: Operation operand } => IsInvocation(operand)
+            ConditionalAccessOperation { WhenNotNull: Operation result } => IsInvocation(result)
+            _ => false
+        }
+
+    private static func IsTaskType(type: TypeSymbol?) -> bool {
+        let result: TypeSymbol = type?.GetNonNullableType() else {
+            return false
+        }
+        if result.TypeKind == TypeKind.Error {
+            return false
+        }
+        if AsyncReturnTypeUtilities.IsNonGenericValueTask(result) || AsyncReturnTypeUtilities.IsGenericValueTask(result) {
+            return true
+        }
+
+        var current = result as NamedTypeSymbol
+        while let candidate: NamedTypeSymbol = current {
+            if candidate.OriginalDefinition?.SpecialType is
+                SpecialType.System_Threading_Tasks_Task or SpecialType.System_Threading_Tasks_Task_T {
+                return true
+            }
+            current = candidate.BaseType
+        }
+        return false
+    }
+}

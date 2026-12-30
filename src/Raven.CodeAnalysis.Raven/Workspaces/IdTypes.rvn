@@ -1,0 +1,45 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+
+public readonly record struct SolutionId {
+    private readonly field _id: Guid
+
+    private init(id: Guid) : self() {
+        _id = id
+    }
+
+    static func CreateNew() -> SolutionId => SolutionId(Guid.NewGuid())
+
+    override func ToString() -> string => _id.ToString()
+}
+
+public readonly record struct ProjectId {
+    private readonly field _id: Guid
+
+    private init(solutionId: SolutionId, id: Guid) : self() {
+        SolutionId = solutionId
+        _id = id
+    }
+
+    val SolutionId: SolutionId { get; }
+
+    static func CreateNew(solutionId: SolutionId) -> ProjectId => ProjectId(solutionId, Guid.NewGuid())
+
+    override func ToString() -> string => "${SolutionId}/${_id}"
+}
+
+public readonly record struct DocumentId {
+    private readonly field _id: Guid
+
+    private init(projectId: ProjectId, id: Guid) : self() {
+        ProjectId = projectId
+        _id = id
+    }
+
+    val ProjectId: ProjectId { get; }
+
+    static func CreateNew(projectId: ProjectId) -> DocumentId => DocumentId(projectId, Guid.NewGuid())
+
+    override func ToString() -> string => "${ProjectId}/${_id}"
+}

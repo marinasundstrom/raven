@@ -1,0 +1,198 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+
+internal static class UnionPatternEmission {
+    private static func ResolveCase(host: Generator, pattern: BoundCasePattern,
+        out carrier: Type, out payload: Type) -> MethodInfo {
+        let symbol = pattern.TryGetMethod
+        let method = host.GetMethodInfo(symbol)
+        if host.MethodGenerator.TypeGenerator.CodeGen.UsesTargetMetadata {
+            // Metadata call proxies supply operands, not guest storage types.
+            carrier = Generator.InstantiateType(host.ResolveClrType(symbol.ContainingType!))
+            payload = Generator.InstantiateType(host.ResolveClrType(symbol.Parameters[0].GetByRefElementType()))
+            return method
+        }
+
+        carrier = method.DeclaringType ?? Generator.InstantiateType(host.ResolveClrType(pattern.CaseSymbol.Union))
+        payload = RuntimeCarrierProjection.TryGetOutLocalElementType(method, carrier)
+            ?? Generator.InstantiateType(host.ResolveClrType(pattern.CaseSymbol))
+        return method
+    }
+
+    internal static func EmitCase(host: ExpressionGenerator, pattern: BoundCasePattern, input: TypeSymbol,
+        scope: Generator, existingLocal: IILocal?, failure: ILLabel?) {
+        let il = host.ILGenerator
+        let failed = failure ?? il.DefineLabel()
+        let method = ResolveCase(host, pattern, out let carrier, out let payload)
+        let value = ExtractResolved(host, carrier, payload, method, pattern.CaseSymbol.Union, input, existingLocal, failed)
+        let parameters = pattern.CaseSymbol.ConstructorParameters
+        let count = Math.Min(parameters.Length, pattern.Arguments.Length)
+        for i in 0..count {
+            let argument = pattern.Arguments[i]
+            if argument is BoundDiscardPattern {
+                continue
+            }
+
+            let property: PropertySymbol = UnionPatternTargets.CaseProperty(pattern.CaseSymbol, parameters[i].Name) else {
+                il.Emit(OpCodes.Br, failed)
+                break
+            }
+            let getter: MethodSymbol = property.GetMethod else {
+                il.Emit(OpCodes.Br, failed)
+                break
+            }
+
+            il.Emit(if payload.IsValueType then OpCodes.Ldloca else OpCodes.Ldloc, value)
+            il.Emit(OpCodes.Call, host.GetMethodInfo(getter))
+            host.EmitPatternTestBranchFalse(argument, property.Type, scope, failed)
+        }
+
+        PatternCaptureEmission.FromLocal(host, pattern.Designator, value, scope)
+        if failure is null {
+            Complete(il, failed)
+        }
+    }
+
+    internal static func EmitMember(host: ExpressionGenerator, pattern: BoundUnionMemberPattern,
+        inputType: TypeSymbol, scope: Generator, existingLocal: IILocal?) {
+        let il = host.ILGenerator
+        let failed = il.DefineLabel()
+        let value = Extract(host, pattern.UnionType, pattern.MemberType, pattern.TryGetMethod, inputType, existingLocal, failed)
+        il.Emit(OpCodes.Ldloc, value)
+        host.EmitPatternTestBranchFalse(pattern.Pattern, pattern.MemberType, scope, failed, value)
+        Complete(il, failed)
+    }
+
+    internal static func TryEmitDeclaration(host: ExpressionGenerator, pattern: BoundDeclarationPattern,
+        carrier: NamedTypeSymbol, kind: TypeKind, scope: Generator, existingLocal: IILocal?) -> bool {
+        for member in carrier.GetMembers("TryGetValue") {
+            let method: MethodSymbol = member else {
+                continue
+            }
+            if method.IsStatic || method.ReturnType.SpecialType != SpecialType.System_Boolean ||
+                method.Parameters is not [{ RefKind: RefKind.Out } output] {
+                continue
+            }
+
+            let type = output.GetByRefElementType()
+            if !UnionPatternTargets.SameMember(type, pattern.DeclaredType) {
+                continue
+            }
+
+            let failed = host.ILGenerator.DefineLabel()
+            let value = Extract(host, carrier, type, method, carrier, existingLocal, failed)
+            PatternCaptureEmission.FromLocal(host, pattern.Designator, value, scope)
+            Complete(host.ILGenerator, failed)
+            return true
+        }
+
+        if kind != TypeKind.Class {
+            return false
+        }
+
+        let done = LoadClassValue(host, carrier)
+        host.EmitPattern(pattern, host.Compilation.GetSpecialType(SpecialType.System_Object), scope)
+        host.ILGenerator.MarkLabel(done)
+        return true
+    }
+
+    internal static func Getter(carrier: NamedTypeSymbol, name: string) -> MethodSymbol {
+        var getter: MethodSymbol? = null
+        for member in carrier.GetMembers(name) {
+            if member is not PropertySymbol { GetMethod: { } candidate } {
+                continue
+            }
+            getter ??= candidate
+            if SymbolEqualityComparer.Default.Equals(candidate.ContainingType, carrier) {
+                getter = candidate
+                break
+            }
+        }
+
+        return getter ?? throw InvalidOperationException("Missing union ${name} getter.")
+    }
+
+    internal static func LoadClassValue(host: Generator, carrier: NamedTypeSymbol, nullMatches: bool = false) -> ILLabel {
+        let il = host.ILGenerator
+        let present = il.DefineLabel()
+        let done = il.DefineLabel()
+        il.Emit(OpCodes.Dup)
+        il.Emit(OpCodes.Brtrue, present)
+        il.Emit(OpCodes.Pop)
+        il.Emit(if nullMatches then OpCodes.Ldc_I4_1 else OpCodes.Ldc_I4_0)
+        il.Emit(OpCodes.Br, done)
+        il.MarkLabel(present)
+        il.Emit(OpCodes.Callvirt, host.GetMethodInfo(Getter(carrier, "Value")))
+        return done
+    }
+
+    private static func Extract(host: Generator, owner: TypeSymbol, memberType: TypeSymbol, extractor: MethodSymbol,
+        inputType: TypeSymbol, existingLocal: IILocal?, failed: ILLabel) -> IILocal {
+        let carrier = Generator.InstantiateType(host.ResolveClrType(owner))
+        let method = RuntimeCarrierProjection.CloseMethod(carrier, host.GetMethodInfo(extractor))
+        let projected: Type? = if host.MethodGenerator.TypeGenerator.CodeGen.UsesTargetMetadata {
+            null
+        } else {
+            RuntimeCarrierProjection.TryGetOutLocalElementType(method)
+        }
+        let payload = projected ?? Generator.InstantiateType(host.ResolveClrType(memberType))
+        return ExtractResolved(host, carrier, payload, method, owner, inputType, existingLocal, failed)
+    }
+
+    private static func ExtractResolved(host: Generator, carrier: Type, payload: Type, method: MethodInfo,
+        owner: TypeSymbol, inputType: TypeSymbol, existingLocal: IILocal?, failed: ILLabel) -> IILocal {
+        let il = host.ILGenerator
+        let isStruct = carrier.IsValueType
+
+        if isStruct && inputType.TypeKind != TypeKind.Error &&
+            (object.ReferenceEquals(inputType, owner) || PatternTypeFacts.ClrTypesMatch(Generator.InstantiateType(host.ResolveClrType(inputType)), carrier)) {
+            let receiver = existingLocal ?? il.DeclareLocal(carrier)
+            if existingLocal is null {
+                il.Emit(OpCodes.Stloc, receiver)
+            } else {
+                il.Emit(OpCodes.Pop)
+            }
+            il.Emit(OpCodes.Ldloca, receiver)
+        } else {
+            if inputType.TypeKind != TypeKind.Error && PatternTypeFacts.RequiresValueTypeHandling(inputType) {
+                il.Emit(OpCodes.Box, host.ResolveClrType(inputType))
+            }
+
+            let present = il.DefineLabel()
+            il.Emit(OpCodes.Isinst, carrier)
+            il.Emit(OpCodes.Dup)
+            il.Emit(OpCodes.Brtrue, present)
+            il.Emit(OpCodes.Pop)
+            il.Emit(OpCodes.Br, failed)
+            il.MarkLabel(present)
+
+            // A reference receiver is already on the stack. A boxed struct needs
+            // its own typed copy, since the input local can have wider storage.
+            if isStruct {
+                let copy = il.DeclareLocal(carrier)
+                il.Emit(OpCodes.Unbox_Any, carrier)
+                il.Emit(OpCodes.Stloc, copy)
+                il.Emit(OpCodes.Ldloca, copy)
+            }
+        }
+
+        let value = il.DeclareLocal(payload)
+        il.Emit(OpCodes.Ldloca, value)
+        il.Emit(if isStruct then OpCodes.Call else OpCodes.Callvirt, method)
+        il.Emit(OpCodes.Brfalse, failed)
+        return value
+    }
+
+    private static func Complete(il: IILBuilder, failed: ILLabel) {
+        let done = il.DefineLabel()
+        il.Emit(OpCodes.Ldc_I4_1)
+        il.Emit(OpCodes.Br, done)
+        il.MarkLabel(failed)
+        il.Emit(OpCodes.Ldc_I4_0)
+        il.MarkLabel(done)
+    }
+}

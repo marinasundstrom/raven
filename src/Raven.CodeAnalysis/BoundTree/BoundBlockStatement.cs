@@ -6,15 +6,15 @@ using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
 
-internal partial class BoundBlockStatement : BoundStatement
+internal sealed partial class BoundBlockStatement : BoundStatement
 {
     public IEnumerable<BoundStatement> Statements { get; }
-    public ImmutableArray<ILocalSymbol> LocalsToDispose { get; }
+    public ImmutableArray<LocalSymbol> LocalsToDispose { get; }
     public bool IntroduceILScope { get; }
 
     public BoundBlockStatement(
-        IEnumerable<BoundStatement> statements,
-        ImmutableArray<ILocalSymbol> localsToDispose = default,
+        IEnumerable<BoundStatement>? statements,
+        ImmutableArray<LocalSymbol> localsToDispose = default,
         bool introduceILScope = true)
     {
         Statements = statements switch
@@ -22,9 +22,9 @@ internal partial class BoundBlockStatement : BoundStatement
             null => ImmutableArray<BoundStatement>.Empty,
             ImmutableArray<BoundStatement> immutable => immutable,
             BoundStatement[] array => ImmutableArray.CreateRange(array),
-            _ => statements.ToImmutableArray()
+            IEnumerable<BoundStatement> remaining => remaining.ToImmutableArray()
         };
-        LocalsToDispose = localsToDispose.IsDefault ? ImmutableArray<ILocalSymbol>.Empty : localsToDispose;
+        LocalsToDispose = localsToDispose.IsDefault ? ImmutableArray<LocalSymbol>.Empty : localsToDispose;
         IntroduceILScope = introduceILScope;
     }
 }

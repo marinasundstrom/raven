@@ -1,0 +1,96 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Linq.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class UnionProviderPatternEmission {
+    internal static func TryEmit(host: ExpressionGenerator, pattern: BoundPattern, carrier: NamedTypeSymbol,
+        provider: NamedTypeSymbol, scope: Generator, existingLocal: IILocal?) -> bool {
+        if pattern is not (BoundDeclarationPattern or BoundConstantPattern or BoundPropertyPattern or
+            BoundDeconstructPattern or BoundPositionalPattern or BoundComparisonPattern or BoundRangePattern) {
+            return false
+        }
+
+        // An inferred binding retains the carrier, just as for ordinary unions.
+        if pattern is BoundDeclarationPattern binding && SymbolEqualityComparer.Default.Equals(binding.Type, carrier) {
+            return false
+        }
+
+        let il = host.ILGenerator
+        let unionClr = Generator.InstantiateType(host.ResolveClrType(carrier))
+        let local = existingLocal ?? il.DeclareLocal(unionClr)
+        if existingLocal is null {
+            il.Emit(OpCodes.Stloc, local)
+        } else {
+            il.Emit(OpCodes.Pop)
+        }
+
+        let done = il.DefineLabel()
+        let objectType = host.Compilation.GetSpecialType(SpecialType.System_Object)
+        let isStruct = carrier.IsValueType
+        if !isStruct {
+            let present = il.DefineLabel()
+            il.Emit(OpCodes.Ldloc, local)
+            il.Emit(OpCodes.Brtrue, present)
+            il.Emit(OpCodes.Ldnull)
+            host.EmitPattern(pattern, objectType, scope)
+            il.Emit(OpCodes.Br, done)
+            il.MarkLabel(present)
+        }
+
+        let load = if isStruct { OpCodes.Ldloca } else { OpCodes.Ldloc }
+        let isNull = pattern is BoundConstantPattern constant && PatternTypeFacts.IsNullConstantPattern(constant) ||
+            pattern is BoundDeclarationPattern { Type: { TypeKind: TypeKind.Null } }
+        if isNull && FindHasValue(provider) is { } hasValue {
+            il.Emit(load, local)
+            CallInterface(host, isStruct, unionClr, hasValue)
+            il.Emit(OpCodes.Ldc_I4_0)
+            il.Emit(OpCodes.Ceq)
+        } else if pattern is BoundDeclarationPattern declaration &&
+            DiscriminatedUnionConversion.FindExtractor(provider, declaration.Type) is { } extraction {
+            let memberType = extraction.Parameters[0].GetByRefElementType()
+            let member = il.DeclareLocal(host.ResolveClrType(memberType))
+            let failed = il.DefineLabel()
+            il.Emit(load, local)
+            il.Emit(OpCodes.Ldloca, member)
+            CallInterface(host, isStruct, unionClr, extraction)
+            il.Emit(OpCodes.Brfalse, failed)
+            il.Emit(OpCodes.Ldloc, member)
+            host.EmitPattern(pattern, memberType, scope, member)
+            il.Emit(OpCodes.Br, done)
+            il.MarkLabel(failed)
+            il.Emit(OpCodes.Ldc_I4_0)
+        } else {
+            let getter = provider.GetMembers("Value").OfType<PropertySymbol>()
+                .Single(property => property.GetMethod is { IsStatic: false, DeclaredAccessibility: Accessibility.Public }).GetMethod!
+            il.Emit(load, local)
+            CallInterface(host, isStruct, unionClr, getter)
+            host.EmitPattern(pattern, objectType, scope)
+        }
+
+        il.MarkLabel(done)
+        return true
+    }
+
+    private static func CallInterface(host: Generator, isStruct: bool, unionClr: Type, method: MethodSymbol) {
+        let il = host.ILGenerator
+        if isStruct {
+            il.Emit(OpCodes.Constrained, unionClr)
+        }
+        il.Emit(OpCodes.Callvirt, host.GetMethodInfo(method))
+    }
+
+    private static func FindHasValue(provider: NamedTypeSymbol) -> MethodSymbol? {
+        for member in provider.GetMembers("HasValue") {
+            if member is PropertySymbol property && property.Type.SpecialType == SpecialType.System_Boolean &&
+                property.GetMethod is { IsStatic: false, DeclaredAccessibility: Accessibility.Public } getter {
+                return getter
+            }
+        }
+
+        return null
+    }
+}

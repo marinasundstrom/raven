@@ -1,0 +1,97 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface ParamsArgumentServices : CollectionElementServices {
+    func ConvertWhole(type: TypeSymbol, value: BoundExpression, syntax: SyntaxNode?) -> BoundExpression?
+
+    func ShouldConvert(value: BoundExpression) -> bool
+
+    func CanSpread(source: TypeSymbol, target: TypeSymbol) -> bool
+
+    func CanConvert(target: TypeSymbol, value: BoundExpression, out conversion: Conversion) -> bool
+
+    func MayBeDefault(parameter: ParameterSymbol, type: TypeSymbol, value: BoundExpression, syntax: SyntaxNode?) -> bool
+
+    func Apply(value: BoundExpression, type: TypeSymbol, conversion: Conversion, syntax: SyntaxNode?) -> BoundExpression
+
+    func ReportMismatch(source: TypeSymbol, target: TypeSymbol, location: Location) -> unit
+}
+
+internal static class ParamsArgumentBinding {
+    internal static func ElementType(type: TypeSymbol) -> TypeSymbol? => type.GetNonNullableType() match {
+        ArrayTypeSymbol { IsSZArray: true } array => array.ElementType
+        NamedTypeSymbol named => CollectionElementInference.EnumerableElement(named)
+        _ => null
+    }
+
+    internal static func ArgumentSyntaxNode(argument: BoundArgument) -> SyntaxNode? =>
+        if let syntax: ArgumentSyntax = argument.Syntax then syntax.Expression else argument.Syntax
+
+    internal static func Bind(host: ParamsArgumentServices, diagnostics: DiagnosticBag,
+        parameter: ParameterSymbol, arguments: BoundArgument[]) -> BoundExpression {
+        let type = parameter.Type
+        // A single unspread argument can supply the entire collection without copying.
+        if arguments is [{ IsSpread: false, Type: not null } single] {
+            if let whole: BoundExpression = host.ConvertWhole(type, single.Expression, ArgumentSyntaxNode(single)) {
+                return whole
+            }
+        }
+
+        let item: TypeSymbol = ElementType(type) else {
+            return BoundErrorExpression(type, null, BoundExpressionReason.ArgumentBindingFailed)
+        }
+
+        let elements = if arguments.Length == 0 then Array.Empty<BoundExpression>() else BoundExpression[](arguments.Length)
+        for i in 0..arguments.Length {
+            let argument = arguments[i]
+            let syntax = ArgumentSyntaxNode(argument)
+            elements[i] = if argument.IsSpread {
+                Spread(host, diagnostics, item, argument.Expression, syntax)
+            } else {
+                Element(host, parameter, item, argument.Expression, syntax)
+            }
+        }
+
+        return BoundCollectionExpression(type, elements, parameter)
+    }
+
+    private static func Spread(host: ParamsArgumentServices, diagnostics: DiagnosticBag,
+        item: TypeSymbol, value: BoundExpression, syntax: SyntaxNode?) -> BoundExpression {
+        if value.Type is not TypeSymbol source ||
+            CollectionElementInference.Spread(host, source) is not { IsEnumerable: true, Element: TypeSymbol element } {
+            let name = value.Type?.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat) ?? "unknown"
+            DiagnosticBagExtensions.ReportSpreadSourceMustBeEnumerable(diagnostics, name, syntax?.GetLocation() ?? Location.None)
+            return BoundErrorExpression(item, null, BoundExpressionReason.TypeMismatch)
+        }
+
+        if host.CanSpread(element, item) {
+            return BoundSpreadElement(value)
+        }
+
+        host.ReportMismatch(element, item, syntax?.GetLocation() ?? Location.None)
+        return BoundErrorExpression(item, null, BoundExpressionReason.TypeMismatch)
+    }
+
+    private static func Element(host: ParamsArgumentServices, parameter: ParameterSymbol,
+        item: TypeSymbol, value: BoundExpression, syntax: SyntaxNode?) -> BoundExpression {
+        if !host.ShouldConvert(value) || item.TypeKind == TypeKind.Error || value.Type is not TypeSymbol source {
+            return value
+        }
+
+        if !host.CanConvert(item, value, out let conversion) {
+            if let location: Location = syntax?.GetLocation() ?? parameter.Locations.FirstOrDefault() {
+                host.ReportMismatch(source, item, location)
+            }
+            return BoundErrorExpression(item, null, BoundExpressionReason.TypeMismatch)
+        }
+
+        if host.MayBeDefault(parameter, item, value, syntax) {
+            return BoundErrorExpression(item, null, BoundExpressionReason.ArgumentBindingFailed)
+        }
+        return host.Apply(value, item, conversion, syntax)
+    }
+}

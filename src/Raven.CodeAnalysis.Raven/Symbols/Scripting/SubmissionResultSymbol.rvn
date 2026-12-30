@@ -1,0 +1,20 @@
+namespace Raven.CodeAnalysis.Symbols
+
+internal class SubmissionResultSymbol(type: TypeSymbol, containingMethod: MethodSymbol)
+    : SymbolBase(SymbolKind.Local, "<submission-result>", containingMethod,
+        containingMethod.ContainingType, containingMethod.ContainingNamespace,
+        [], [], Accessibility.NotApplicable, addAsMember: false), LocalSymbol {
+    val Type: TypeSymbol { get; } = type
+
+    val ScopedKind: ScopedKind => ScopedKind.None
+
+    val IsMutable: bool => false
+
+    val IsConst: bool => false
+
+    val ConstantValue: object? => null
+
+    override func Accept(visitor: SymbolVisitor) => visitor.VisitLocal(self)
+
+    override func Accept<TResult>(visitor: SymbolVisitor<TResult>) -> TResult => visitor.VisitLocal(self)
+}

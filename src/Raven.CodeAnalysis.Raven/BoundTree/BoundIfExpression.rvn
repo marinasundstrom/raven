@@ -1,0 +1,37 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+
+internal partial class BoundIfExpression : BoundExpression {
+    init(condition: BoundExpression, thenBranch: BoundExpression, elseBranch: BoundExpression? = null)
+        : base(Handle(thenBranch, elseBranch), null, BoundExpressionReason.None) {
+        Condition = condition
+        ThenBranch = thenBranch
+        ElseBranch = elseBranch
+    }
+
+    val Condition: BoundExpression { get; }
+
+    val ThenBranch: BoundExpression { get; }
+
+    val ElseBranch: BoundExpression? { get; }
+
+    private static func Handle(thenBranch: BoundExpression, elseBranch: BoundExpression?) -> TypeSymbol {
+        let thenType: TypeSymbol = thenBranch.Type else {
+            return elseBranch?.Type ?? throw InvalidOperationException("If expression must have a type.")
+        }
+        let elseType: TypeSymbol = elseBranch?.Type else {
+            return thenType
+        }
+        if SymbolEqualityComparer.Default.Equals(elseType, thenType) {
+            return thenType
+        }
+
+        let exitsThen = BoundNodeFacts.IsAbruptExpression(thenBranch)
+        if exitsThen != BoundNodeFacts.IsAbruptExpression(elseBranch) {
+            return if exitsThen then elseType else thenType
+        }
+
+        return TypeSymbolNormalization.GetBestCommonType([thenType, elseType])
+    }
+}

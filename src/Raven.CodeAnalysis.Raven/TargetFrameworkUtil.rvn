@@ -1,0 +1,22 @@
+namespace Raven.CodeAnalysis
+
+public static class TargetFrameworkUtil {
+    static func Resolve(tfmOrFull: string? = null) -> string =>
+        TargetFrameworkResolver.ResolveVersion(tfmOrFull).ToFrameworkString()
+
+    static func GetLatestFramework() -> string =>
+        TargetFrameworkResolver.ResolveLatestInstalledVersion().ToFrameworkString()
+
+    static func EnsureInstalled(tfm: string) {
+        TargetFrameworkResolver.EnsureInstalled(TargetFrameworkMoniker.Parse(tfm))
+    }
+
+    static func ToFrameworkString(tfm: string) -> string =>
+        TargetFrameworkMoniker.Parse(tfm).ToFrameworkString()
+
+    static func ToTfm(framework: string) -> string =>
+        TargetFrameworkMoniker.Parse(framework).ToTfm()
+
+    static func GetDisplayName(frameworkOrTfm: string) -> string =>
+        TargetFrameworkMoniker.Parse(frameworkOrTfm).GetDisplayName()
+}

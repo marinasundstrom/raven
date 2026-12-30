@@ -26,8 +26,6 @@ public static class GreenNodeGenerator
 
         var ctorFields = allProperties.ToList();
 
-        ConstructorDeclarationSyntax? ctor = null;
-
         var members = new List<MemberDeclarationSyntax>();
 
         if (!isAbstract)
@@ -63,7 +61,7 @@ public static class GreenNodeGenerator
                                         Argument(IdentifierName(p.Name))))))))))))
                 ).ToArray();
 
-            ctor = ConstructorDeclaration(name)
+            var ctor = ConstructorDeclaration(name)
                 .AddModifiers(Token(SyntaxKind.PublicKeyword))
                 .WithParameterList(ParameterList(SeparatedList(parameters)))
                 .WithInitializer(ConstructorInitializer(SyntaxKind.BaseConstructorInitializer,
@@ -82,7 +80,7 @@ public static class GreenNodeGenerator
             members.Add(ctor);
         }
 
-        // Add new constructor taking (SyntaxKind kind, GreenNode[] slots)
+        // Add new constructor taking (SyntaxKind kind, GreenNode?[] slots)
         var rawCtor = ConstructorDeclaration(name)
             .AddModifiers(Token(SyntaxKind.ProtectedKeyword))
             .WithParameterList(ParameterList(SeparatedList(
@@ -90,7 +88,7 @@ public static class GreenNodeGenerator
             Parameter(Identifier("kind"))
                 .WithType(IdentifierName("SyntaxKind")),
             Parameter(Identifier("slots"))
-                .WithType(ArrayType(IdentifierName("GreenNode"))
+                .WithType(ArrayType(NullableType(IdentifierName("GreenNode")))
                     .WithRankSpecifiers(SingletonList(ArrayRankSpecifier(
                         SingletonSeparatedList<ExpressionSyntax>(
                             OmittedArraySizeExpression()))))),
@@ -310,7 +308,7 @@ public static class GreenNodeGenerator
             .AddModifiers(Token(SyntaxKind.InternalKeyword), Token(SyntaxKind.OverrideKeyword))
             .AddParameterListParameters(
                 Parameter(Identifier("children"))
-                    .WithType(ArrayType(IdentifierName("GreenNode"))
+                    .WithType(ArrayType(NullableType(IdentifierName("GreenNode")))
                         .WithRankSpecifiers(SingletonList(
                             ArrayRankSpecifier(
                                 SingletonSeparatedList<ExpressionSyntax>(
@@ -458,10 +456,10 @@ public static class GreenNodeGenerator
                 ReturnStatement(ThisExpression())));
     }
 
-    public static CompilationUnitSyntax GenerateFactoryMethod(SyntaxNodeModel node)
+    public static CompilationUnitSyntax? GenerateFactoryMethod(SyntaxNodeModel node)
     {
         if (node.IsAbstract)
-            return null!; // skip abstract nodes
+            return null; // skip abstract nodes
 
         var methodName = node.Name;
         var typeName = node.Name + "Syntax";

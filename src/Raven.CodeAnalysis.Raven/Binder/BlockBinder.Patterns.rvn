@@ -1,0 +1,30 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : PatternBindingServices {
+    val PatternBindingServices.BooleanType: TypeSymbol =>
+        Compilation.GetSpecialType(SpecialType.System_Boolean)
+
+    func PatternBindingServices.CachePattern(syntax: PatternSyntax, pattern: BoundPattern) =>
+        CacheBoundNode(syntax, pattern)
+
+    override func BindPattern(syntax: PatternSyntax, inputType: TypeSymbol? = null) -> BoundPattern =>
+        PatternBinding.Bind(self, _diagnostics, syntax, inputType)
+
+    private func BindIsPatternExpression(syntax: IsPatternExpressionSyntax) -> BoundExpression =>
+        PatternBinding.BindIs(self, _diagnostics, syntax)
+
+    private func BindPositionalPatternElement(syntax: PatternSyntax, expectedType: TypeSymbol?) -> BoundPattern =>
+        BindPattern(syntax, expectedType ?? Compilation.GetSpecialType(SpecialType.System_Object))
+
+    private func CanPatternMatchInputType(inputType: TypeSymbol, targetType: TypeSymbol) -> bool =>
+        PatternBinding.CanMatch(self, UnwrapAlias(inputType), UnwrapAlias(targetType))
+
+    private func BindSingleVariableDesignation(single: SingleVariableDesignationSyntax) -> BoundSingleVariableDesignator? =>
+        VariablePatternBinding.BindStandalone(self, _diagnostics, single) as BoundSingleVariableDesignator
+
+    private func FindDeconstructMethod(inputType: TypeSymbol, parameterCount: int) -> MethodSymbol? =>
+        DeconstructLookup.Find(self, inputType, parameterCount).Method
+}

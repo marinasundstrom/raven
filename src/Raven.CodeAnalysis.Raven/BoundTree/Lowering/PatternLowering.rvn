@@ -1,0 +1,198 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal readonly struct PatternLowering(visitor: BoundTreeRewriter, nullType: TypeSymbol) {
+    internal func RewriteIs(node: BoundIsPatternExpression) -> BoundIsPatternExpression {
+        let expression = visitor.VisitExpression(node.Expression) ?? node.Expression
+        let pattern = Rewrite(node.Pattern, expression.Type)
+        let booleanType = (visitor.VisitSymbol(node.BooleanType) as TypeSymbol) ?? node.BooleanType
+        return node.Update(expression, pattern, booleanType, node.Reason)
+    }
+
+    internal func Rewrite(pattern: BoundPattern, inputType: TypeSymbol?) -> BoundPattern {
+        let normalized: BoundPattern = pattern match {
+            BoundGuardedPattern guarded => RewriteGuarded(guarded, inputType)
+            BoundAndPattern andPattern => RewriteBinary(andPattern, inputType)
+            BoundOrPattern orPattern => RewriteBinary(orPattern, inputType)
+            BoundNotPattern negated => RewriteNot(negated, inputType)
+            BoundUnionMemberPattern member => RewriteMember(member)
+            BoundConstantPattern constant => RewriteConstant(constant)
+            BoundPropertyPattern property => RewriteProperty(property)
+            BoundRangePattern range => RewriteRange(range)
+            BoundDeclarationPattern { Type: { TypeKind: TypeKind.Null }, Designator: BoundDiscardDesignator } => NullConstant(pattern.Reason)
+            _ => pattern
+        }
+
+        // Empty properties and null discards can become union member tests.
+        let input: TypeSymbol = inputType else {
+            return normalized
+        }
+
+        return normalized match {
+            BoundDeclarationPattern declaration => RewriteUnionDeclaration(declaration, input)
+            BoundConstantPattern constant => RewriteUnionConstant(constant, input)
+            _ => normalized
+        }
+    }
+
+    private func RewriteGuarded(node: BoundGuardedPattern, inputType: TypeSymbol?) -> BoundPattern {
+        let pattern = Rewrite(node.Pattern, inputType)
+        let guard: BoundPattern? = if let test: BoundPattern = node.GuardPattern {
+            Rewrite(test, inputType)
+        } else {
+            null
+        }
+        let expression: BoundExpression? = if let value: BoundExpression = node.GuardExpression {
+            visitor.VisitExpression(value)
+        } else {
+            null
+        }
+        if object.ReferenceEquals(pattern, node.Pattern) && object.ReferenceEquals(guard, node.GuardPattern) &&
+            object.ReferenceEquals(expression, node.GuardExpression) {
+            return node
+        }
+        return BoundGuardedPattern(pattern, guard, expression, node.Reason)
+    }
+
+    private func RewriteBinary(node: BoundBinaryPattern, inputType: TypeSymbol?) -> BoundPattern {
+        let left = Rewrite(node.Left, inputType)
+        let right = Rewrite(node.Right, inputType)
+        if object.ReferenceEquals(left, node.Left) && object.ReferenceEquals(right, node.Right) {
+            return node
+        }
+
+        return if node is BoundAndPattern then BoundAndPattern(left, right) else BoundOrPattern(left, right)
+    }
+
+    private func RewriteNot(node: BoundNotPattern, inputType: TypeSymbol?) -> BoundPattern {
+        let pattern = Rewrite(node.Pattern, inputType)
+        return if object.ReferenceEquals(pattern, node.Pattern) then node else BoundNotPattern(pattern)
+    }
+
+    private func RewriteMember(node: BoundUnionMemberPattern) -> BoundPattern {
+        let pattern = Rewrite(node.Pattern, node.MemberType)
+        return if object.ReferenceEquals(pattern, node.Pattern) {
+            node
+        } else {
+            BoundUnionMemberPattern(node.UnionType, node.MemberType, node.TryGetMethod, pattern, node.Reason)
+        }
+    }
+
+    private func NullConstant(reason: BoundExpressionReason) -> BoundConstantPattern {
+        return BoundConstantPattern(BoundLiteralExpression(BoundLiteralExpressionKind.NullLiteral, null, nullType), reason: reason)
+    }
+
+    private func RewriteRange(node: BoundRangePattern) -> BoundPattern {
+        var lower: BoundPattern? = null
+        if let start: BoundExpression = node.LowerBound {
+            lower = BoundComparisonPattern(node.Type, BoundComparisonPatternOperator.GreaterThanOrEqual,
+                visitor.VisitExpression(start) ?? start, node.Reason)
+        }
+
+        let end: BoundExpression = node.UpperBound else {
+            return lower ?? BoundDiscardPattern(node.Type, node.Reason)
+        }
+
+        let op = if node.IsUpperExclusive {
+            BoundComparisonPatternOperator.LessThan
+        } else {
+            BoundComparisonPatternOperator.LessThanOrEqual
+        }
+        let upper = BoundComparisonPattern(node.Type, op, visitor.VisitExpression(end) ?? end, node.Reason)
+        return if let first: BoundPattern = lower then BoundAndPattern(first, upper) else upper
+    }
+
+    private func RewriteProperty(node: BoundPropertyPattern) -> BoundPattern {
+        if node.Properties.Length != 0 || node.Designator is not null {
+            return node
+        }
+
+        return if let narrowed: TypeSymbol = node.NarrowedType {
+            BoundDeclarationPattern(narrowed, BoundDiscardDesignator(narrowed), node.Reason)
+        } else {
+            BoundNotPattern(NullConstant(node.Reason))
+        }
+    }
+
+    private func RewriteConstant(node: BoundConstantPattern) -> BoundConstantPattern {
+        let value: BoundExpression = node.Expression else {
+            return node
+        }
+
+        let expression = visitor.VisitExpression(value) ?? value
+        return if object.ReferenceEquals(expression, value) {
+            node
+        } else {
+            BoundConstantPattern(expression, node.Designator, node.Reason)
+        }
+    }
+
+    private static func RewriteUnionDeclaration(node: BoundDeclarationPattern, input: TypeSymbol) -> BoundPattern {
+        let declared = node.DeclaredType
+        if declared.TypeKind is TypeKind.Error or TypeKind.Null {
+            return node
+        }
+
+        let inputCase = input.TryGetUnionCase()
+        if inputCase is not null && UnionPatternTargets.MatchesDeclaration(input, declared) {
+            return node
+        }
+
+        let unionType: UnionSymbol = input.TryGetUnion() ?? inputCase?.Union else {
+            return node
+        }
+        let members = unionType.MemberTypes
+        if members.IsDefaultOrEmpty {
+            return node
+        }
+
+        for member in members {
+            if UnionPatternTargets.MatchesDeclaration(member, declared) &&
+                UnionPatternAccessors.ForLowering(input, unionType, member) is MethodSymbol accessor {
+                return BoundUnionMemberPattern(input, member, accessor, node)
+            }
+        }
+
+        return node
+    }
+
+    private static func RewriteUnionConstant(node: BoundConstantPattern, input: TypeSymbol) -> BoundPattern {
+        let unionType: UnionSymbol = input.TryGetUnion() ?? input.TryGetUnionCase()?.Union else {
+            return node
+        }
+        let members = unionType.MemberTypes
+        if members.IsDefaultOrEmpty {
+            return node
+        }
+
+        let comparisonType: TypeSymbol? = if node.Type.TypeKind == TypeKind.Null {
+            node.Type
+        } else {
+            node.LiteralType?.UnderlyingType ?? node.Expression?.Type
+        }
+        let comparison: TypeSymbol = comparisonType else {
+            return node
+        }
+        if comparison.TypeKind == TypeKind.Error {
+            return node
+        }
+
+        var matches: BoundPattern? = null
+        for member in members {
+            if !UnionPatternTargets.MatchesConstant(member, comparison) {
+                continue
+            }
+
+            let accessor: MethodSymbol = UnionPatternAccessors.ForLowering(input, unionType, member) else {
+                continue
+            }
+
+            let alternative = BoundUnionMemberPattern(input, member, accessor, node)
+            matches = if let previous: BoundPattern = matches then BoundOrPattern(previous, alternative) else alternative
+        }
+
+        return matches ?? node
+    }
+}

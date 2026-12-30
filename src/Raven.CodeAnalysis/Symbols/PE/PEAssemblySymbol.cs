@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Immutable;
 using System.Reflection;
 
@@ -5,20 +6,24 @@ using Raven.CodeAnalysis.Metadata;
 
 namespace Raven.CodeAnalysis.Symbols;
 
-internal partial class PEAssemblySymbol : PESymbol, IImportedAssemblySymbol
+internal partial class PEAssemblySymbol : PESymbol, ImportedAssemblySymbol, ReflectionAssemblySymbol
 {
     private readonly Assembly _assembly;
+    private readonly Lazy<PEMetadataAssemblyState> _metadataState;
     private PEModuleSymbol[] _modules = [];
-    private INamespaceSymbol? _globalNamespace;
+    private NamespaceSymbol? _globalNamespace;
 
     public PEAssemblySymbol(Assembly assembly, Location[] locations, string? assemblyPath = null)
-        : base(null!, null, null, locations)
+        : base(null, null, null, locations)
     {
         _assembly = assembly;
+        _metadataState = PEMetadataAssemblyState.GetLazyState(assembly);
         AssemblyPath = assemblyPath;
     }
 
     internal string? AssemblyPath { get; private set; }
+
+    string? ReflectionAssemblySymbol.AssemblyPath => AssemblyPath;
 
     internal void SetAssemblyPath(string? assemblyPath)
     {
@@ -26,12 +31,14 @@ internal partial class PEAssemblySymbol : PESymbol, IImportedAssemblySymbol
             AssemblyPath = assemblyPath;
     }
 
-    public void AddModules(params PEModuleSymbol[] modules)
+    public void AddModules(params PEModuleSymbol?[] modules)
     {
         // Filter out invalid or null modules
         _modules = modules
-            .Where(m => m != null && m.GlobalNamespace != null)
+            .OfType<PEModuleSymbol>()
+            .Where(m => m.GlobalNamespace != null)
             .ToArray();
+        _globalNamespace = null;
     }
 
     public override SymbolKind Kind => SymbolKind.Assembly;
@@ -70,79 +77,62 @@ internal partial class PEAssemblySymbol : PESymbol, IImportedAssemblySymbol
         return names.ToImmutable();
     }
 
-    public INamespaceSymbol GlobalNamespace => _globalNamespace ??= (
+    public NamespaceSymbol GlobalNamespace => _globalNamespace ??= (
         _modules.Length == 1
             ? _modules[0].GlobalNamespace
             : new MergedNamespaceSymbol(_modules.Select(x => x.GlobalNamespace), null));
 
-    public IEnumerable<IModuleSymbol> Modules => _modules;
+    public IEnumerable<ModuleSymbol> Modules => _modules;
 
     internal PEModuleSymbol PrimaryModule =>
         _modules.Length > 0 ? _modules[0] : throw new InvalidOperationException("No modules assigned.");
 
-    public INamedTypeSymbol? GetTypeByMetadataName(string fullyQualifiedPEName)
+    public NamedTypeSymbol? GetTypeByMetadataName(string fullyQualifiedPEName)
     {
-        return _modules
-            .OfType<PEModuleSymbol>()
-            .Select(m => m.ResolveMetadataMember(GlobalNamespace, fullyQualifiedPEName))
-            .OfType<INamedTypeSymbol>()
-            .FirstOrDefault();
+        foreach (var module in _modules)
+        {
+            if (module.ResolveMetadataMember(GlobalNamespace, fullyQualifiedPEName) is NamedTypeSymbol type)
+                return type;
+        }
+
+        return null;
     }
 
-    public ITypeSymbol? GetType(Type type)
+    public TypeSymbol? GetType(Type type)
     {
-        return _modules
-            .OfType<PEModuleSymbol>()
-            .Select(m => m.GetType(type))
-            .FirstOrDefault();
+        foreach (var module in _modules)
+        {
+            if (module.GetType(type) is { } resolved)
+                return resolved;
+        }
+
+        return null;
     }
 
-    public INamedTypeSymbol? GetTypeBySimpleName(string name, int arity)
+    public NamedTypeSymbol? GetTypeBySimpleName(string name, int arity)
     {
         foreach (var type in MetadataState.GetTypesBySimpleName(name, arity))
         {
-            if (GetType(type) is INamedTypeSymbol typeSymbol)
+            if (GetType(type) is NamedTypeSymbol typeSymbol)
                 return typeSymbol;
         }
 
         return null;
     }
 
-    public ImmutableArray<INamedTypeSymbol> GetExtensionConversionContainers()
+    public ImmutableArray<NamedTypeSymbol> GetExtensionConversionContainers()
     {
-        var builder = ImmutableArray.CreateBuilder<INamedTypeSymbol>();
+        var builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>();
         foreach (var type in MetadataState.GetExtensionConversionContainers())
         {
-            if (GetType(type) is INamedTypeSymbol typeSymbol)
+            if (GetType(type) is NamedTypeSymbol typeSymbol)
                 builder.Add(typeSymbol);
         }
 
         return builder.ToImmutable();
     }
 
-    private INamespaceSymbol? TryGetNamespaceSymbol(string? ns)
-    {
-        if (ns is null)
-            return GlobalNamespace;
-
-        var namespaceParts = ns.Split('.');
-        var currentNamespace = GlobalNamespace;
-
-        foreach (var part in namespaceParts)
-        {
-            var next = currentNamespace.GetMembers()
-                .FirstOrDefault(n => n.Name == part) as INamespaceSymbol;
-
-            if (next is null)
-                return null;
-
-            currentNamespace = next;
-        }
-
-        return currentNamespace;
-    }
-
     public Assembly GetAssemblyInfo() => _assembly;
 
-    internal PEMetadataAssemblyState MetadataState => PEMetadataAssemblyState.Create(_assembly);
+    internal PEMetadataAssemblyState MetadataState => _metadataState.Value;
 }

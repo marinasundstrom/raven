@@ -5,7 +5,8 @@
 `--method-finality-import <native-project.rvnproj> <extended-core.dll>` checks
 compiler final/virtual flags against CLR reflection, constructed generic owner and
 method views, property accessors and production ArrayList Count/Capacity. The
-project supplies the matching native references and ownership configuration.
+project supplies the matching native references and ownership configuration. Use
+`OutputType=Library`: the probe emits library functions without an entry point.
 Build with the current `NeoClrMetadataProject`; no private reader model is used.
 The finality mode also checks the production `HashMap.Find` final virtual method
 and emits a caller through the project-selected backend, covering symbol-only
@@ -22,6 +23,7 @@ This regression alone does not qualify runtime execution or full libraries.
 
 `--generic-final-call-import <native-project.rvnproj>` requires the production
 Neo.Logging.Abstractions reference and its matching core/ownership configuration.
+Use a library project here as well; the generated caller has no `Main`.
 It verifies NullLogger.BeginScope<T> finality on ordinary and generic owners, then
 emits calls through concrete, constructed and interface receivers. Rebuild with
 the matching metadata SDK's `CreateMethodReference.isFinal` contract. Emission
@@ -42,9 +44,25 @@ contracts and rejected configurations. Runtime validation additionally needs a
 matching neoCLR executable, the empty System seed from neoCLR's
 `docs/experiments/native-core-bootstrap/System.neoil`, and the generated
 `SourceCore.dll` as an explicit Object root and module. `Consumer.dll` must return
-42; `ReadUninitialized.dll` and `NegativeLength.dll` must fault. The setup and
+42. `ReadUninitialized.dll` and `NegativeLength.dll` must fault.
+`ImportedConversions.dll` must return 42. The consumer imports a marked
+extension container from SourceCore, converts Quantity implicitly to int
+and explicitly to bool, and uses both results. The probe also verifies the
+selected method owner and conversion kind before emitting the consumer.
+The same consumer exercises unary negation on `Storage` and addition with
+`Storage` on the right. The probe checks that both operators import as
+static extension members with `Storage` as the lookup receiver. The setup and
 interpreter/JIT/AOT ownership are described in neoCLR's
 `docs/validation/native-core-removal/validate-source-core-storage.py`.
+`RecordCopy.dll` must return 42: it copies a derived record through a base-typed
+reference, retains derived state, and leaves the original unchanged. The probe
+also checks that native metadata contains the generated clone operation. The
+consumer tests nullable reference `as` casts for null, incompatible and matching
+values, including single evaluation of a side-effecting operand. It also checks
+class, struct and generic `: self(...)` constructor delegation and single
+execution of field initializers. The derived initializer expressions must
+produce 1 and 2 before the base initializer produces 3. This requires the native metadata-builder
+constructor-delegation correction (neoCLR `012474be0` or later).
 Compiler-only success does not establish execution or production-core coverage.
 
 ## Historical first integration

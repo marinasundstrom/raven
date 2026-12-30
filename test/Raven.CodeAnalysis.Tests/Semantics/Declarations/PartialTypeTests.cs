@@ -8,6 +8,81 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class PartialTypeTests : CompilationTestBase
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("class", TypeKind.Class, false)]
+    [InlineData("struct", TypeKind.Struct, false)]
+    [InlineData("record class", TypeKind.Class, true)]
+    [InlineData("record struct", TypeKind.Struct, true)]
+    public void NestedPartialTypeKeepsItsOwnerAndGenericIdentity(string kind, TypeKind expectedKind, bool isRecord)
+    {
+        var source = $"partial class Outer {{ partial {kind} Inner<T> {{ }} }}";
+        var first = SyntaxTree.ParseText(source, path: "First.rvn");
+        var second = SyntaxTree.ParseText(source, path: "Second.rvn");
+        var compilation = CreateCompilation(new[] { first, second },
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary), assemblyName: "lib");
+
+        SourceNamedTypeSymbol GetInner(SyntaxTree tree)
+        {
+            var outer = Assert.IsType<ClassDeclarationSyntax>(Assert.Single(tree.GetRoot().Members));
+            var inner = Assert.IsAssignableFrom<TypeDeclarationSyntax>(Assert.Single(outer.Members));
+            return Assert.IsType<SourceNamedTypeSymbol>(compilation.GetSemanticModel(tree).GetDeclaredSymbol(inner));
+        }
+
+        var symbol = GetInner(second);
+        Assert.Same(symbol, GetInner(first));
+        Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Equal(expectedKind, symbol.TypeKind);
+        Assert.Equal(isRecord, symbol.IsRecord);
+        Assert.Equal(Accessibility.Public, symbol.DeclaredAccessibility);
+        Assert.Equal(Accessibility.Internal, symbol.ContainingType!.DeclaredAccessibility);
+        Assert.Equal("T", Assert.Single(symbol.TypeParameters).Name);
+        Assert.Equal(2, symbol.DeclaringSyntaxReferences.Length);
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("interface", "T", false)]
+    [InlineData("interface", "U", true)]
+    [InlineData("union", "T", false)]
+    [InlineData("union", "U", true)]
+    public void PartialCompatibilityChecksGenericParameterNames(string kind, string parameter, bool mismatch)
+    {
+        var body = kind == "union" ? "case Some(value: T)" : "";
+        var first = SyntaxTree.ParseText($"partial {kind} Box<T> {{ {body} }}", path: "First.rvn");
+        var second = SyntaxTree.ParseText($"partial {kind} Box<{parameter}> {{}}", path: "Second.rvn");
+        var compilation = CreateCompilation(new[] { first, second }, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary),
+            assemblyName: "lib");
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error);
+        if (mismatch)
+        {
+            var diagnostic = Assert.Single(errors);
+            Assert.Equal(CompilerDiagnostics.PartialTypeDeclarationTypeParametersMustMatch, diagnostic.Descriptor);
+            Assert.Same(second, diagnostic.Location.SourceTree);
+            var declaration = Assert.IsAssignableFrom<BaseTypeDeclarationSyntax>(
+                Assert.Single(second.GetRoot().Members));
+            Assert.Equal(declaration.Identifier.Span, diagnostic.Location.SourceSpan);
+        }
+        else
+        {
+            Assert.Empty(errors);
+        }
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("ref")]
+    [InlineData("readonly")]
+    public void PartialCompatibilityOnlyFlagsConflictingParts(string modifier)
+    {
+        var first = SyntaxTree.ParseText("partial struct Buffer {}", path: "First.rvn");
+        var second = SyntaxTree.ParseText($"partial {modifier} struct Buffer {{}}", path: "Second.rvn");
+        var third = SyntaxTree.ParseText("partial struct Buffer {}", path: "Third.rvn");
+        var compilation = CreateCompilation(new[] { first, second, third }, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary),
+            assemblyName: "lib");
+        var diagnostic = Assert.Single(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Equal(modifier == "ref" ? CompilerDiagnostics.PartialTypeDeclarationRefModifierMismatch
+            : CompilerDiagnostics.PartialTypeDeclarationReadonlyModifierMismatch, diagnostic.Descriptor);
+        Assert.Same(second, diagnostic.Location.SourceTree);
+    }
+
     [Fact]
     public void PartialInterfaceDeclarationsAcrossSyntaxTrees_MergeMembers()
     {
@@ -34,8 +109,8 @@ partial interface IValueProvider {
         var modelB = compilation.GetSemanticModel(treeB);
         var declA = Assert.IsType<InterfaceDeclarationSyntax>(Assert.Single(treeA.GetRoot().Members));
         var declB = Assert.IsType<InterfaceDeclarationSyntax>(Assert.Single(treeB.GetRoot().Members));
-        var symbolA = Assert.IsAssignableFrom<INamedTypeSymbol>(modelA.GetDeclaredSymbol(declA));
-        var symbolB = Assert.IsAssignableFrom<INamedTypeSymbol>(modelB.GetDeclaredSymbol(declB));
+        var symbolA = Assert.IsAssignableFrom<NamedTypeSymbol>(modelA.GetDeclaredSymbol(declA));
+        var symbolB = Assert.IsAssignableFrom<NamedTypeSymbol>(modelB.GetDeclaredSymbol(declB));
 
         Assert.Same(symbolA, symbolB);
         Assert.Single(symbolA.GetMembers("GetA"));
@@ -106,7 +181,7 @@ fileprivate class Helper { }
 
         var model = compilation.GetSemanticModel(tree);
         var declaration = Assert.IsType<ClassDeclarationSyntax>(Assert.Single(tree.GetRoot().Members));
-        var symbol = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetDeclaredSymbol(declaration));
+        var symbol = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(declaration));
 
         Assert.Equal("Helper", symbol.Name);
         Assert.StartsWith("__fs$", symbol.MetadataName);

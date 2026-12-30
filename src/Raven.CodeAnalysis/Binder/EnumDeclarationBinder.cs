@@ -1,20 +1,15 @@
-using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal sealed class EnumDeclarationBinder : TypeDeclarationBinder
+internal sealed class EnumDeclarationBinder(Binder parent, NamedTypeSymbol containingType, EnumDeclarationSyntax syntax)
+    : TypeDeclarationBinder(parent, containingType, syntax)
 {
-    public override ISymbol? BindDeclaredSymbol(SyntaxNode node)
+    public override Symbol? BindDeclaredSymbol(SyntaxNode node)
     {
         if (node is EnumMemberDeclarationSyntax member && member.Parent == Syntax)
-            return ((INamedTypeSymbol)ContainingSymbol!).GetMembers(member.Identifier.ValueText).OfType<IFieldSymbol>().FirstOrDefault();
+            return ContainingSymbol.GetMembers(member.Identifier.ValueText).OfType<FieldSymbol>().FirstOrDefault();
 
         return base.BindDeclaredSymbol(node);
-    }
-
-    public EnumDeclarationBinder(Binder parent, INamedTypeSymbol containingType, EnumDeclarationSyntax syntax)
-        : base(parent, containingType, syntax)
-    {
     }
 }

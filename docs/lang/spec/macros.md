@@ -99,6 +99,10 @@ class Orders {
 }
 ```
 
+The bang must immediately follow the last token of the clause name.
+Whitespace or comments between the name and the bang prevent recognition
+as a clause, including for qualified names.
+
 Each clause supplies one expression to an attached macro that accepts the
 expression-header carrier without a token body. The method owns its opening
 brace, including when it follows the expression on the same line. The expression
@@ -146,7 +150,7 @@ A declaration may contain attributes, modifiers, generic parameters, ordinary
 parameters, constraints, a syntax return annotation, and a block or expression
 body. A compact macro is compiled into Raven's compile-time partition and is
 not emitted as an ordinary runtime function. Semantic APIs expose it as an
-`IMacroDeclarationSymbol`, not as an `IMethodSymbol`.
+`MacroDeclarationSymbol`, not as an `MethodSymbol`.
 
 Macro declarations are synchronous. `async` and `await` are not supported in a
 macro declaration.
@@ -253,7 +257,11 @@ the declaration-shaped syntax carrier before macro resolution.
 
 ### 4.4 Future sequence carrier
 
-`Name![item1, item2]` is reserved design direction and is not implemented.
+`Name![item1, item2]` is reserved macro syntax and is not implemented.
+It is not interpreted as suppression followed by indexing, even when `Name`
+resolves to a nullable variable. Write `(value!)[index]` for explicit
+suppression/unwrap followed by ordinary indexing, or `value?[index]` for
+conditional indexing. See the [bang syntax rules](../../compiler/architecture/bang-resolution.md).
 Its intended reading is a variable number of homogeneous items that the macro
 processes to produce a result. The application-model proposal associates it
 with a compiler-owned `MacroList<T>` input: ordinary `T` would request value
@@ -355,8 +363,20 @@ Suffix lookup uses the exported macro name, independently of the provider class
 name, so previously compiled providers remain discoverable without rebuilding.
 Explicitly authored provider classes retain their authored class names.
 
+Every freestanding macro name requires an adjacent bang, including keyword aliases:
+`if!(condition)` is a macro invocation, while `if !condition { ... }` is an
+ordinary conditional with a negated condition. `if! foo()` is an expression-header
+macro candidate, while `if !foo()` is an ordinary conditional. Whitespace or
+comments between any name and its bang prevent macro recognition. For keyword
+names, this preserves the keyword's language meaning.
+
 Aliases do not become lexical keywords. They resolve contextually through the
-macro registry and can be shadowed by an ordinary local name. After successful
+macro registry and can be shadowed by an ordinary local name. However, scope does
+not reinterpret a macro-shaped bang form as an ordinary value expression:
+`foo!(args)` is macro syntax, while `(foo!)(args)` explicitly invokes the
+suppressed/unwrapped value and `foo?(args)` conditionally invokes it. An invalid
+or shadowed macro invocation does not fall back to a value operation. See the
+[bang syntax rules](../../compiler/architecture/bang-resolution.md). After successful
 resolution, IDEs present the alias token with the contextual-keyword semantic
 classification. Canonical macro names retain the macro classification. This
 presentation rule applies equally to invocation and declaration-shaped forms
@@ -429,6 +449,17 @@ partition. Its implementation is compiled and activated before consumer
 binding, excluded from runtime emit, and included in diagnostics and language
 services. Supporting types may be marked with `LocalMacro` when a source file
 contains both compile-time and runtime declarations.
+
+Automatic classification of a type implementing `IMacroDefinition` or
+`IMacroExecutor` requires an implicit or declared parameterless instance
+constructor shape. A primary constructor or explicit instance constructors with
+parameters alone do not qualify, even when their arguments have defaults: plugin
+activation uses a parameterless runtime constructor. Static initialization and
+primary initializer blocks do not supply one. Constructor-injected adapters
+therefore remain ordinary runtime declarations and may use runtime helpers.
+An explicit `[LocalMacro]` marker still selects a compile-time helper regardless
+of its constructor shape. This is syntax-level candidate selection; semantic and
+export validation still apply. The rule is shared across output targets.
 
 A reusable macro project marks its output with `RavenCompilerPlugin`. Consumers
 use an ordinary project, assembly, or package reference. The marked provider is

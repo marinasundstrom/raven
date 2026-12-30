@@ -141,7 +141,7 @@ func RunCollectionComprehensionExamples() {
     WriteLine("Even squares:  ${DescribeInts(evenSquares)}")
     WriteLine("Range values:  ${DescribeInts(rangeValues)}")
 
-    let mutableSquares = ![for n in numbers => n * 10]
+    let mutableSquares = [for n in numbers => n * 10]
     WriteLine("Mutable form:  ${DescribeInts(mutableSquares)}")
 
     PrintSection("Dictionary comprehensions")

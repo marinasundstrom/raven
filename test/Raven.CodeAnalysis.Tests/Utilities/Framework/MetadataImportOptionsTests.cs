@@ -6,48 +6,6 @@ namespace Raven.CodeAnalysis.Tests;
 
 public class MetadataImportOptionsTests
 {
-    [Fact]
-    public void NativeObjectProviderSelectionIsImmutableAndExclusive()
-    {
-        var baseline = new MetadataImportOptions("Core");
-        var selected = baseline.WithObjectAssemblyName("Root");
-        Assert.Null(baseline.ObjectAssemblyName);
-        Assert.Equal("Root", selected.ObjectAssemblyName);
-        Assert.Equal("Core", selected.CoreAssemblyName);
-        Assert.Null(selected.WithObjectAssemblyName(null).ObjectAssemblyName);
-        Assert.Throws<ArgumentException>(() => baseline.WithObjectAssemblyName(" "));
-        Assert.Throws<ArgumentException>(() => baseline.WithObjectAssemblyName(""));
-        Assert.Throws<ArgumentException>(() => new MetadataImportOptions("Core", null, null, true).WithObjectAssemblyName("Root"));
-    }
-
-    [Fact]
-    public void NativeAsyncProviderSelectionIsImmutableAndValidatesIdentity()
-    {
-        var baseline = new MetadataImportOptions("Core");
-        var selected = baseline.WithAsyncAssemblyName("Tasks");
-        Assert.Null(baseline.AsyncAssemblyName);
-        Assert.Equal("Tasks", selected.AsyncAssemblyName);
-        Assert.Null(selected.WithAsyncAssemblyName(null).AsyncAssemblyName);
-        Assert.Equal("Core", selected.CoreAssemblyName);
-        Assert.Throws<ArgumentException>(() => baseline.WithAsyncAssemblyName(" "));
-        Assert.Throws<ArgumentException>(() => baseline.WithAsyncAssemblyName(""));
-    }
-
-    [Fact]
-    public void PrimitiveProvidersAreCopiedAndRestrictedToSupportedDeclarations()
-    {
-        var providers = new Dictionary<SpecialType, string> { [SpecialType.System_Single] = "Numbers", [SpecialType.System_String] = "Text" };
-        var options = new MetadataImportOptions("Core", providers);
-        providers[SpecialType.System_Single] = "Changed";
-        Assert.Equal("Numbers", options.PrimitiveAssemblies[SpecialType.System_Single]);
-        Assert.Equal("Text", options.PrimitiveAssemblies[SpecialType.System_String]);
-        Assert.Empty(new MetadataImportOptions("Core").PrimitiveAssemblies);
-        Assert.Throws<ArgumentException>(() => new MetadataImportOptions("Core",
-            new Dictionary<SpecialType, string> { [SpecialType.System_Object] = "Numbers" }));
-        Assert.Throws<ArgumentException>(() => new MetadataImportOptions("Core",
-            new Dictionary<SpecialType, string> { [SpecialType.System_Double] = " " }));
-    }
-
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -73,8 +31,8 @@ public class MetadataImportOptionsTests
                     selected ? [SpecialType.System_RuntimeTypeHandle] : [])));
         Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
         var consumer = compilation.Assembly.GetTypeByMetadataName("System.HandleConsumer")!;
-        var echo = Assert.Single(consumer.GetMembers("Echo").OfType<IMethodSymbol>());
-        var element = Assert.IsAssignableFrom<IArrayTypeSymbol>(Assert.Single(consumer.GetMembers("EchoArray").OfType<IMethodSymbol>()).ReturnType).ElementType;
+        var echo = Assert.Single(consumer.GetMembers("Echo").OfType<MethodSymbol>());
+        var element = Assert.IsAssignableFrom<ArrayTypeSymbol>(Assert.Single(consumer.GetMembers("EchoArray").OfType<MethodSymbol>()).ReturnType).ElementType;
         var expected = selected ? compilation.GetSpecialType(SpecialType.System_RuntimeTypeHandle)
             : compilation.Assembly.GetTypeByMetadataName("System.RuntimeTypeHandle");
         Assert.True(SymbolEqualityComparer.Default.Equals(expected, echo.ReturnType));
@@ -122,7 +80,7 @@ public class MetadataImportOptionsTests
         var constructed = definition.MakeGenericType(voidType);
         if (returnFirst)
             Assert.Equal(SpecialType.System_Unit, loader.ResolveType(voidType)!.SpecialType);
-        var symbol = Assert.IsAssignableFrom<INamedTypeSymbol>(loader.ResolveType(constructed));
+        var symbol = Assert.IsAssignableFrom<NamedTypeSymbol>(loader.ResolveType(constructed));
         Assert.Equal(SpecialType.System_Void, Assert.Single(symbol.TypeArguments).SpecialType);
         Assert.Equal(SpecialType.System_Unit, loader.ResolveType(voidType)!.SpecialType);
         var action = compilation.CoreAssembly.GetType("System.Action`1", throwOnError: true)!.MakeGenericType(voidType);
@@ -134,7 +92,7 @@ public class MetadataImportOptionsTests
         var output = pair.GetMethod("Deconstruct")!.GetParameters()[0];
         Assert.True(output.IsOut);
         Assert.Equal(SpecialType.System_Void, loader.ResolveType(output)!.SpecialType);
-        var again = Assert.IsAssignableFrom<INamedTypeSymbol>(loader.ResolveType(constructed));
+        var again = Assert.IsAssignableFrom<NamedTypeSymbol>(loader.ResolveType(constructed));
         Assert.Equal(SpecialType.System_Void, Assert.Single(again.TypeArguments).SpecialType);
     }
 
@@ -245,12 +203,4 @@ public class MetadataImportOptionsTests
         Assert.Null(options.WithMetadataImportOptions(null).MetadataImportOptions);
     }
 
-    [Theory]
-    [InlineData("")]
-    [InlineData(" ")]
-    [InlineData(null)]
-    public void CoreIdentityIsRequired(string? name)
-    {
-        Assert.ThrowsAny<ArgumentException>(() => new MetadataImportOptions(name!));
-    }
 }

@@ -11,6 +11,25 @@ namespace Raven.CodeAnalysis.Tests.Completion;
 
 public sealed class CompletionServiceMacroTests
 {
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData("typedQuery!(Di|alect: \"sql\") { body }", "Dialect")]
+    [InlineData("typedQuery!(Dialect: \"sql\", Di|alect: \"other\") { body }", null)]
+    public void EditingNamedMacroArgumentsPreservesTheSeparatorAndOtherNames(string marked, string? expected)
+    {
+        var source = "let value = " + marked;
+        var position = source.IndexOf('|');
+        var tree = SyntaxTree.ParseText(source.Remove(position, 1));
+        var compilation = Compilation.Create("test", [tree],
+            [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)],
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddMacroReferences(new MacroReference(new TypedQueryMacro()));
+
+        var items = new CompletionService().GetCompletions(compilation, tree, position);
+        var dialect = items.SingleOrDefault(item => item.DisplayText == "Dialect");
+        Assert.Equal(expected, dialect?.InsertionText);
+    }
+
     [Fact]
     public void GetCompletions_InsideReportedExpressionFragment_UsesCallerScope()
     {
@@ -464,7 +483,7 @@ class MacroHost {
         Assert.Equal("quote", quote.InsertionText);
         Assert.Null(quote.CursorOffset);
         Assert.Contains("token-tree body", quote.Description, StringComparison.OrdinalIgnoreCase);
-        var symbol = Assert.IsAssignableFrom<IMacroSymbol>(quote.Symbol);
+        var symbol = Assert.IsAssignableFrom<MacroSymbol>(quote.Symbol);
         Assert.Equal(SymbolKind.Macro, symbol.Kind);
         Assert.Equal("Raven.Macros.Quote", symbol.CanonicalName);
     }

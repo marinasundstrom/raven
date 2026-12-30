@@ -50,6 +50,15 @@ let pet = if flag { Dog() } else { Cat() }
 // pet has an inferred compatible type
 ```
 
+Explicit generic constructor type arguments are authoritative. For example,
+`Box<byte>(value)` must bind a constructor of `Box<byte>`; an incompatible
+argument produces a diagnostic rather than inferring a different construction.
+Constructor-argument inference still applies when type arguments are omitted.
+Arguments to methods and constructors, including expanded `params` elements,
+participate in implicit constant conversions. An in-range `int` constant can
+satisfy a `byte` parameter without changing the expression's ordinary `int` type;
+a nonconstant `int` argument still requires an explicit conversion.
+
 Literal expressions infer their ordinary primitive type when used to initialize
 `let` or `var` bindings. A literal such as `1` can also undergo an implicit
 constant conversion when a compatible target type requires it.
@@ -61,8 +70,37 @@ let j = 0       // j : int
 
 Control-flow expressions participate in the same inference. An `if` expression
 whose branches produce different types finds the nearest compatible type for
-those results. Literal branches use or widen from their primitive types as
-needed.
+those results. A shared base class may be abstract: the expression returns an
+existing derived instance rather than constructing the base class. Literal
+branches use or widen from their primitive types as needed.
+
+When one branch already has an interface type and the other produces a
+value type implicitly convertible to that interface, an unannotated
+`if` expression can infer the interface in either branch order. For
+example, on .NET, choosing between `IEnumerable<int>` and
+`ImmutableArray<int>` yields `IEnumerable<int>`. Selecting the array
+branch boxes the value.
+
+Common nominal inference prefers a shared class base more specific than `object`.
+Otherwise, a unique most-specific shared interface is retained with its generic
+arguments. An interface operand satisfies its own contract as well as its inherited
+contracts. If multiple incomparable shared interfaces remain, inference uses the
+class/object fallback instead of selecting an interface by metadata order. This
+also keeps typed contracts in null-coalescing expressions, such as an
+`IReadOnlyList<int>?` combined with an `IEnumerable<int>` fallback.
+
+Every operand participates in common-type inference, including nullable reference
+wrappers and arrays. A nullable reference operand contributes its underlying
+nominal type and makes the shared reference result nullable. For example, mixed
+lambda returns of `string` and `object?` infer `object?`; the nullable operand is
+not discarded. Operands outside nominal inheritance use the ordinary fallback
+rather than allowing a result inferred from only some branches.
+
+A conditional also retains its contextual nullable target. For example,
+`let value: int? = if flag { 7 } else { null }` converts both branches to `int?`,
+producing `7` or `null` according to the condition. The same rule applies to
+nullable return values, arguments and property initializers; the target is not
+stripped to its underlying non-nullable type before branch binding.
 
 ### Branch type inference
 
@@ -82,6 +120,14 @@ produce a compatible inferred result type.
 Numeric literals choose an underlying primitive type according to their form
 and optional suffix. The default rules are designed to be predictable while
 still allowing safe narrowing through implicit *constant* conversions.
+
+When a collection expression has an element target type, its ordinary elements
+use these same expression-level constant conversions. For example,
+`let bytes: byte[] = [0, 0xb0, 255]` is valid. Out-of-range constants and
+nonconstant `int` elements still require an explicit conversion. Spreading an
+`int` collection does not turn its elements into constants or permit implicit
+narrowing. The rule also applies to span, enumerable, `Add`-based and
+collection-builder targets.
 
 ### Integer literals
 
@@ -135,6 +181,12 @@ Literal values participate in overload resolution and type inference using
 their underlying primitive type. When a literal appears in a context that
 supplies a target type, the compiler may apply implicit constant conversions
 before considering explicit casts.
+
+Simple assignment also uses the destination type for constant conversions.
+For example, if `items` is a `byte[]`, `items[0] = 250 + 5` is valid.
+Assigning `256` or a nonconstant `int` requires an explicit conversion.
+This rule also applies to writable locals, parameters, fields, properties,
+and indexers, including conditional writes.
 
 Overload resolution applies the same rule: a literal argument converts to its
 underlying type when selecting among method overloads. For example,
@@ -207,3 +259,14 @@ The following clarifications extend the type inference model:
 * **Ref/out parameters**: `ref` requires exact type match; `out` contributes to inference of the parameter type.
 * **Type stability**: Variable declarations have a fixed static type. A successful pattern may introduce a separate binding, but it does not change the type of the matched variable.
 * **Diagnostics**: When conversion fails, diagnostics should identify the conflicting conversions and why. For overloads, diagnostics should explain alternative selections.
+
+A cast requires an operand after the closing parenthesis. In
+`(value) == other` and `((value)) != other`, the left side is a grouped
+expression, even if `value` also names a type.
+
+Parentheses preserve an expression's contextual target type. In particular, a
+lambda returning a nullable value type may parenthesize a conditional whose
+branches return null or the underlying value without changing its conversions.
+In `grade == (.B)` and `((.B)) != grade`, the type of `grade` supplies the
+context for `.B`. Two shorthand members alone cannot determine each other's
+type.

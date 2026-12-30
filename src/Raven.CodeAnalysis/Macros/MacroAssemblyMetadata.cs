@@ -9,6 +9,11 @@ internal static class MacroAssemblyMetadata
     private const string CompilerPluginAttributeNamespace = "Raven.CodeAnalysis.Macros";
     private const string CompilerPluginAttributeName = "RavenCompilerPluginAttribute";
 
+    // Check only likely candidates. A file name alone does not establish identity.
+    internal static bool IsContractsAssembly(string path)
+        => Path.GetFileNameWithoutExtension(path) is "Raven.CodeAnalysis" or "Raven.CodeAnalysis.Raven" &&
+           GetAssemblyName(path) is "Raven.CodeAnalysis" or "Raven.CodeAnalysis.Raven";
+
     public static bool HasCompilerPluginMarker(string assemblyPath)
     {
         try

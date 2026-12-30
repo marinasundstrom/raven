@@ -1,0 +1,113 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class InvocationTypeInference {
+    internal static func ParameterType(method: MethodSymbol, index: int, receiver: BoundExpression?, pipe: TypeSymbol? = null) -> TypeSymbol {
+        let parameters = method.Parameters
+        let type = parameters[index].Type
+        let source = receiver?.Type
+        if method.IsExtensionMethod {
+            let actual: TypeSymbol = source else {
+                return type
+            }
+            let pattern = method.GetExtensionReceiverType() ?? parameters[0].Type
+            return if pattern.TypeKind == TypeKind.Error then type else Apply(pattern, actual, type)
+        }
+
+        // A pipe supplies parameter zero. An ordinary instance can instead close
+        // the containing type of a callback such as Result<T, E>.MapError.
+        if pipe is TypeSymbol input && !method.TypeParameters.IsDefaultOrEmpty &&
+            TryApply(parameters[0].Type, input, type, out let inferred) {
+            return inferred
+        }
+
+        if source is TypeSymbol instance && method.ContainingType is NamedTypeSymbol owner &&
+            !TypeSubstitution.GetShallowTypeArguments(owner).IsDefaultOrEmpty {
+            return Apply(owner, instance, type)
+        }
+
+        return type
+    }
+
+    private static func Apply(pattern: TypeSymbol, source: TypeSymbol, type: TypeSymbol) -> TypeSymbol =>
+        if TryApply(pattern, source, type, out let result) then result else type
+
+    private static func TryApply(pattern: TypeSymbol, source: TypeSymbol, type: TypeSymbol, out result: TypeSymbol) -> bool {
+        let map = Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default)
+        let matched = ExtensionReceiverInference.Exact.TryUnify(pattern, source, map)
+        result = if matched && map.Count != 0 then Substitute(type, map) else type
+        return matched
+    }
+
+    internal static func Substitute(type: TypeSymbol, substitutions: Dictionary<TypeParameterSymbol, TypeSymbol>) -> TypeSymbol {
+        match type {
+            TypeParameterSymbol parameter => {
+                if substitutions.TryGetValue(parameter, out let replacement) {
+                    return replacement
+                }
+                if TypeSubstitution.TryGetEquivalentTypeParameterSubstitution(parameter, substitutions, out let equivalent) {
+                    return equivalent ?? type
+                }
+                return type
+            }
+            NullableTypeSymbol nullable => {
+                let underlying = Substitute(nullable.UnderlyingType, substitutions)
+                return if SymbolEqualityComparer.Default.Equals(underlying, nullable.UnderlyingType) {
+                    type
+                } else {
+                    underlying.ApplySubstitutedNullability(nullable)
+                }
+            }
+            RefTypeSymbol reference => {
+                let element = Substitute(reference.ElementType, substitutions)
+                return if SymbolEqualityComparer.Default.Equals(element, reference.ElementType) then type else RefTypeSymbol(element)
+            }
+            AddressTypeSymbol address => {
+                let element = Substitute(address.ReferencedType, substitutions)
+                return if SymbolEqualityComparer.Default.Equals(element, address.ReferencedType) then type else AddressTypeSymbolImplementation(element)
+            }
+            ArrayTypeSymbol array => {
+                let element = Substitute(array.ElementType, substitutions)
+                return if SymbolEqualityComparer.Default.Equals(element, array.ElementType) {
+                    type
+                } else {
+                    ArrayTypeSymbolImplementation.WithElement(array, element)
+                }
+            }
+            PointerTypeSymbol pointer => {
+                let element = Substitute(pointer.PointedAtType, substitutions)
+                return if SymbolEqualityComparer.Default.Equals(element, pointer.PointedAtType) then type else PointerTypeSymbolImplementation(element)
+            }
+            FunctionReturnTypeSymbolImplementation projection => return projection.Substitute(func(t) => Substitute(t, substitutions))
+            StructuralFunctionTypeSymbol function => return function.Substitute(func(t) => Substitute(t, substitutions))
+            StructuralUnionTypeSymbol @union => return TypeSubstitution.SubstituteStructuralUnion(@union, func(t) => Substitute(t, substitutions))
+            IntersectionTypeSymbol intersection => return TypeSubstitution.SubstituteIntersection(intersection, func(t) => Substitute(t, substitutions))
+            TupleTypeSymbol tuple => return TypeSubstitution.SubstituteTupleElements(tuple, func(t) => Substitute(t, substitutions))
+            NamedTypeSymbol named => {
+                let arguments = TypeSubstitution.GetShallowTypeArguments(named)
+                if arguments.IsDefaultOrEmpty {
+                    return type
+                }
+                var rewritten: TypeSymbol[]? = null
+                for i in 0..arguments.Length {
+                    let original = arguments[i]
+                    let replacement = Substitute(original, substitutions)
+                    if SymbolEqualityComparer.Default.Equals(original, replacement) {
+                        continue
+                    }
+                    let buffer = rewritten ?? arguments.ToArray()
+                    buffer[i] = replacement
+                    rewritten = buffer
+                }
+                if let updated: TypeSymbol[] = rewritten {
+                    return TypeSubstitution.GetDefinitionForSubstitution(named).Construct(updated)
+                }
+            }
+            _ => ()
+        }
+        return type
+    }
+}

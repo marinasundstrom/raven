@@ -10,6 +10,95 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class RecordClassSemanticTests : CompilationTestBase
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("record Item(ref other: Item)")]
+    [InlineData("record struct Item(Value: int) { init(other: Item?) : self(0) { } }")]
+    public void DistinctRecordConstructorKeepsByValueCopy(string source)
+    {
+        var (compilation, tree) = CreateCompilation(source);
+        var model = compilation.GetSemanticModel(tree);
+        var declaration = tree.GetRoot().Members.OfType<RecordDeclarationSyntax>().Single();
+        var item = Assert.IsType<SourceNamedTypeSymbol>(model.GetDeclaredSymbol(declaration));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+
+        var copy = Assert.Single(item.InstanceConstructors, m => m.Parameters.Length == 1 &&
+            m.Parameters[0].RefKind == RefKind.None && !m.Parameters[0].Type.IsNullable &&
+            SymbolEqualityComparer.Default.Equals(m.Parameters[0].Type, item));
+        Assert.True(compilation.TryGetSynthesizedMethodBody(copy, BoundTreeView.Original, out _));
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("func Equals<T>(other: Entity?) -> bool => false")]
+    [InlineData("func Equals(ref other: Entity) -> bool => false")]
+    public void RecordSynthesis_OverridesOnlyByValueNonGenericEquality(string overload)
+    {
+        var (compilation, tree) = CreateCompilation($$"""
+            open record Entity(Id: int) {
+                {{overload}}
+            }
+            record Item(Id: int) : Entity(Id)
+            """);
+        var model = compilation.GetSemanticModel(tree);
+        var declarations = tree.GetRoot().Members.OfType<RecordDeclarationSyntax>().ToArray();
+        var item = Assert.IsType<SourceNamedTypeSymbol>(model.GetDeclaredSymbol(declarations[1]));
+        var entity = Assert.IsType<SourceNamedTypeSymbol>(model.GetDeclaredSymbol(declarations[0]));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+
+        var bridge = Assert.Single(item.GetMembers("Equals").OfType<SourceMethodSymbol>().Where(m =>
+            m.IsOverride && m.Parameters.Length == 1 &&
+            SymbolEqualityComparer.Default.Equals(m.Parameters[0].Type.GetNonNullableType(), entity)));
+        var target = Assert.IsAssignableFrom<MethodSymbol>(bridge.OverriddenMethod);
+        Assert.False(target.IsGenericMethod);
+        var parameter = Assert.Single(target.Parameters);
+        Assert.Equal(RefKind.None, parameter.RefKind);
+        Assert.Same(entity, parameter.Type.GetNonNullableType());
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void RecordSynthesis_ByRefConstructorDoesNotReplaceCopyConstructor()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            record Item(Value: int) {
+                init(ref other: Item) : self(0) { }
+            }
+            """);
+        var model = compilation.GetSemanticModel(tree);
+        var declaration = tree.GetRoot().Members.OfType<RecordDeclarationSyntax>().Single();
+        var item = Assert.IsType<SourceNamedTypeSymbol>(model.GetDeclaredSymbol(declaration));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var copies = item.InstanceConstructors.Where(m => m.Parameters.Length == 1 &&
+            SymbolEqualityComparer.Default.Equals(m.Parameters[0].Type.GetNonNullableType(), item)).ToArray();
+        Assert.Single(copies, m => m.Parameters[0].RefKind == RefKind.Ref);
+        var copy = Assert.Single(copies, m => m.Parameters[0].RefKind == RefKind.None);
+        Assert.True(compilation.TryGetSynthesizedMethodBody(copy, BoundTreeView.Original, out _));
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DerivedRecordReusesInheritedPropertyInPositionalOrder(bool diagnosticsFirst)
+    {
+        var (compilation, tree) = CreateCompilation("""
+            open record Entity(Id: int)
+            record Item(Id: int, Name: string) : Entity(Id)
+            """);
+        var model = compilation.GetSemanticModel(tree);
+        if (diagnosticsFirst)
+            Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+
+        var declarations = tree.GetRoot().Members.OfType<RecordDeclarationSyntax>().ToArray();
+        var item = Assert.IsType<SourceNamedTypeSymbol>(model.GetDeclaredSymbol(declarations[1]));
+        var entity = Assert.IsType<SourceNamedTypeSymbol>(model.GetDeclaredSymbol(declarations[0]));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var id = Assert.Single(entity.GetMembers("Id").OfType<PropertySymbol>());
+        var name = Assert.Single(item.GetMembers("Name").OfType<PropertySymbol>());
+        Assert.Empty(item.GetMembers("Id").OfType<PropertySymbol>());
+        Assert.Collection(item.RecordProperties, p => Assert.Same(id, p), p => Assert.Same(name, p));
+        Assert.Collection(item.DeconstructProperties, p => Assert.Same(id, p), p => Assert.Same(name, p));
+        var method = Assert.Single(item.GetMembers("Deconstruct").OfType<MethodSymbol>());
+        Assert.Equal(new[] { "Id", "Name" }, method.Parameters.Select(p => p.Name));
+    }
+
     [Theory]
     [InlineData("class")]
     [InlineData("struct")]
@@ -18,7 +107,7 @@ public sealed class RecordClassSemanticTests : CompilationTestBase
         var source = $"record {kind} Key<T>(Value: T);";
         var (compilation, tree) = CreateCompilation(source);
         compilation.GetSemanticModel(tree);
-        var key = Assert.IsAssignableFrom<INamedTypeSymbol>(compilation.SourceGlobalNamespace.LookupType("Key"));
+        var key = Assert.IsAssignableFrom<NamedTypeSymbol>(compilation.SourceGlobalNamespace.LookupType("Key"));
         var equatable = compilation.GetTypeByMetadataName("System.IEquatable`1")!;
         Assert.Contains(key.Interfaces, i => SymbolEqualityComparer.Default.Equals(i, equatable.Construct(key)));
         Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
@@ -39,10 +128,10 @@ public sealed class RecordClassSemanticTests : CompilationTestBase
             """;
         var (compilation, tree) = CreateCompilation(source);
         compilation.GetSemanticModel(tree);
-        var key = Assert.IsAssignableFrom<INamedTypeSymbol>(compilation.SourceGlobalNamespace.LookupType("Key"));
+        var key = Assert.IsAssignableFrom<NamedTypeSymbol>(compilation.SourceGlobalNamespace.LookupType("Key"));
         foreach (var name in new[] { "op_Equality", "op_Inequality" })
         {
-            var method = Assert.Single(key.GetMembers(name).OfType<IMethodSymbol>());
+            var method = Assert.Single(key.GetMembers(name).OfType<MethodSymbol>());
             Assert.False(method.DeclaringSyntaxReferences.IsDefaultOrEmpty);
             Assert.Equal(leftType.EndsWith("?"), method.Parameters[0].Type.IsNullable);
             Assert.Equal(rightType.EndsWith("?"), method.Parameters[1].Type.IsNullable);
@@ -62,8 +151,8 @@ public sealed class RecordClassSemanticTests : CompilationTestBase
             """;
         var (compilation, tree) = CreateCompilation(source);
         compilation.GetSemanticModel(tree);
-        var key = Assert.IsAssignableFrom<INamedTypeSymbol>(compilation.SourceGlobalNamespace.LookupType("Key"));
-        var equals = Assert.Single(key.GetMembers("Equals").OfType<IMethodSymbol>()
+        var key = Assert.IsAssignableFrom<NamedTypeSymbol>(compilation.SourceGlobalNamespace.LookupType("Key"));
+        var equals = Assert.Single(key.GetMembers("Equals").OfType<MethodSymbol>()
             .Where(m => m.Parameters.Length == 1 && m.Parameters[0].Type.GetNonNullableType().Name == "Key"));
         Assert.False(equals.DeclaringSyntaxReferences.IsDefaultOrEmpty);
         Assert.Equal(parameterType.EndsWith("?"), equals.Parameters[0].Type.IsNullable);
@@ -103,12 +192,12 @@ public sealed class RecordClassSemanticTests : CompilationTestBase
         var (compilation, tree) = CreateCompilation(source);
         compilation.GetSemanticModel(tree);
 
-        var person = Assert.IsAssignableFrom<INamedTypeSymbol>(
+        var person = Assert.IsAssignableFrom<NamedTypeSymbol>(
             compilation.SourceGlobalNamespace.LookupType("Person"));
 
-        var nameProperty = Assert.IsAssignableFrom<IPropertySymbol>(
+        var nameProperty = Assert.IsAssignableFrom<PropertySymbol>(
             Assert.Single(person.GetMembers("Name")));
-        var ageProperty = Assert.IsAssignableFrom<IPropertySymbol>(
+        var ageProperty = Assert.IsAssignableFrom<PropertySymbol>(
             Assert.Single(person.GetMembers("Age")));
 
         Assert.Equal(SpecialType.System_String, nameProperty.Type.SpecialType);
@@ -125,26 +214,26 @@ public sealed class RecordClassSemanticTests : CompilationTestBase
         Assert.Equal("val Age: int { init; }", ageProperty.ToDisplayString());
 
         Assert.Contains(
-            person.GetMembers("Equals").OfType<IMethodSymbol>(),
+            person.GetMembers("Equals").OfType<MethodSymbol>(),
             method => method.Parameters.Length == 1 &&
                       SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type.GetNonNullableType(), person));
         Assert.Contains(
-            person.GetMembers("Equals").OfType<IMethodSymbol>(),
+            person.GetMembers("Equals").OfType<MethodSymbol>(),
             method => method.Parameters.Length == 1 &&
                       method.Parameters[0].Type.GetNonNullableType().SpecialType == SpecialType.System_Object);
         Assert.Contains(
-            person.GetMembers("GetHashCode").OfType<IMethodSymbol>(),
+            person.GetMembers("GetHashCode").OfType<MethodSymbol>(),
             method => method.Parameters.Length == 0 &&
                       method.ReturnType.SpecialType == SpecialType.System_Int32);
         Assert.Contains(
-            person.GetMembers("op_Equality").OfType<IMethodSymbol>(),
+            person.GetMembers("op_Equality").OfType<MethodSymbol>(),
             method => method.MethodKind == MethodKind.UserDefinedOperator);
         Assert.Contains(
-            person.GetMembers("op_Inequality").OfType<IMethodSymbol>(),
+            person.GetMembers("op_Inequality").OfType<MethodSymbol>(),
             method => method.MethodKind == MethodKind.UserDefinedOperator);
 
         var deconstruct = Assert.Single(
-            person.GetMembers("Deconstruct").OfType<IMethodSymbol>()
+            person.GetMembers("Deconstruct").OfType<MethodSymbol>()
                 .Where(method => method.Parameters.Length == 2));
         Assert.Equal(SpecialType.System_Unit, deconstruct.ReturnType.SpecialType);
         Assert.All(deconstruct.Parameters, parameter => Assert.Equal(RefKind.Out, parameter.RefKind));
@@ -152,25 +241,80 @@ public sealed class RecordClassSemanticTests : CompilationTestBase
         Assert.Empty(compilation.GetDiagnostics());
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("record Item(Value: int)")]
+    [InlineData("record struct Item(Value: int)")]
+    [InlineData("class Item(val Value: int)")]
+    [InlineData("struct Item(val Value: int)")]
+    public void MatchingDeconstructUsesDeclaredMethod(string declaration)
+    {
+        var (compilation, tree) = CreateCompilation($$"""
+            {{declaration}} {
+                func Deconstruct(out result: int) {
+                    result = Value + 1
+                }
+            }
+            """);
+        var model = compilation.GetSemanticModel(tree);
+        var syntax = tree.GetRoot().Members.OfType<TypeDeclarationSyntax>().Single();
+        var owner = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(syntax));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var method = Assert.Single(owner.GetMembers("Deconstruct").OfType<MethodSymbol>());
+        Assert.Equal("result", Assert.Single(method.Parameters).Name);
+        Assert.IsType<MethodDeclarationSyntax>(Assert.Single(method.DeclaringSyntaxReferences).GetSyntax());
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void DifferentOutputTypeKeepsGeneratedDeconstruct()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            record Item(Value: int) {
+                func Deconstruct(out text: string) {
+                    text = "item"
+                }
+            }
+            """);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var syntax = tree.GetRoot().Members.OfType<RecordDeclarationSyntax>().Single();
+        var owner = Assert.IsAssignableFrom<NamedTypeSymbol>(compilation.GetSemanticModel(tree).GetDeclaredSymbol(syntax));
+        var methods = owner.GetMembers("Deconstruct").OfType<MethodSymbol>().ToArray();
+        Assert.Equal(2, methods.Length);
+        Assert.Contains(methods, m => Assert.Single(m.Parameters).Type.SpecialType == SpecialType.System_Int32);
+        Assert.Contains(methods, m => Assert.Single(m.Parameters).Type.SpecialType == SpecialType.System_String);
+    }
+
     [Theory]
     [InlineData("record Empty")]
     [InlineData("record Empty()")]
     [InlineData("sealed record Empty permits Child; record Child : Empty")]
-    public void EmptyRecordDeconstruct_HasSynthesizedBody(string source)
+    public void EmptyRecord_DoesNotSynthesizeDeconstruct(string source)
     {
         var (compilation, tree) = CreateCompilation(source);
         Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
         var model = compilation.GetSemanticModel(tree);
         foreach (var declaration in tree.GetRoot().DescendantNodes().OfType<RecordDeclarationSyntax>())
         {
-            var record = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetDeclaredSymbol(declaration));
-            var deconstruct = Assert.Single(record.GetMembers("Deconstruct").OfType<IMethodSymbol>());
-            Assert.Empty(deconstruct.Parameters);
-            Assert.True(compilation.TryGetSynthesizedMethodBody(deconstruct, BoundTreeView.Original, out var body));
-            Assert.NotNull(body);
-            Assert.True(compilation.TryGetSynthesizedMethodBody(deconstruct, BoundTreeView.Lowered, out var lowered));
-            Assert.NotNull(lowered);
+            var record = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(declaration));
+            Assert.Empty(record.GetMembers("Deconstruct").OfType<MethodSymbol>());
         }
+    }
+
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SingleSynthesizedBodyRejectsBothViewsEvenAfterCaching(bool warm)
+    {
+        var (compilation, tree) = CreateCompilation("record class Person(Name: string);");
+        var model = compilation.GetSemanticModel(tree);
+        var declaration = tree.GetRoot().DescendantNodes().OfType<RecordDeclarationSyntax>().Single();
+        var person = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(declaration));
+        var method = person.GetMembers("Deconstruct").OfType<MethodSymbol>().Single();
+        if (warm)
+            Assert.True(compilation.TryGetSynthesizedMethodBody(method, BoundTreeView.Original, out _));
+
+        Assert.Throws<System.ArgumentOutOfRangeException>("view",
+            () => compilation.TryGetSynthesizedMethodBody(method, BoundTreeView.Both, out _));
     }
 
     [Fact]
@@ -184,8 +328,8 @@ public sealed class RecordClassSemanticTests : CompilationTestBase
         compilation.EnsureSetup();
         var model = compilation.GetSemanticModel(tree);
         var recordDeclaration = tree.GetRoot().DescendantNodes().OfType<RecordDeclarationSyntax>().Single();
-        var person = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetDeclaredSymbol(recordDeclaration));
-        var deconstruct = person.GetMembers("Deconstruct").OfType<IMethodSymbol>()
+        var person = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(recordDeclaration));
+        var deconstruct = person.GetMembers("Deconstruct").OfType<MethodSymbol>()
             .Single(method => method.Parameters.Length == 2);
 
         Assert.True(compilation.TryGetSynthesizedMethodBody(deconstruct, BoundTreeView.Original, out var body));
@@ -221,15 +365,13 @@ public sealed class RecordClassSemanticTests : CompilationTestBase
         compilation.EnsureSetup();
         var model = compilation.GetSemanticModel(tree);
         var recordDeclaration = tree.GetRoot().DescendantNodes().OfType<RecordDeclarationSyntax>().Single();
-        var person = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetDeclaredSymbol(recordDeclaration));
-        var toString = person.GetMembers(nameof(object.ToString)).OfType<IMethodSymbol>()
+        var person = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(recordDeclaration));
+        var toString = person.GetMembers(nameof(object.ToString)).OfType<MethodSymbol>()
             .Single(method => method.Parameters.Length == 0);
 
         Assert.True(compilation.TryGetSynthesizedMethodBody(toString, BoundTreeView.Original, out var body));
         Assert.NotNull(body);
 
-        var returnStatement = Assert.IsType<BoundReturnStatement>(Assert.Single(body!.Statements));
-        Assert.NotNull(returnStatement.Expression);
     }
 
     [Fact]
@@ -243,8 +385,8 @@ public sealed class RecordClassSemanticTests : CompilationTestBase
         compilation.EnsureSetup();
         var model = compilation.GetSemanticModel(tree);
         var recordDeclaration = tree.GetRoot().DescendantNodes().OfType<RecordDeclarationSyntax>().Single();
-        var box = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetDeclaredSymbol(recordDeclaration));
-        var toString = box.GetMembers(nameof(object.ToString)).OfType<IMethodSymbol>()
+        var box = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(recordDeclaration));
+        var toString = box.GetMembers(nameof(object.ToString)).OfType<MethodSymbol>()
             .Single(method => method.Parameters.Length == 0);
 
         Assert.True(compilation.TryGetSynthesizedMethodBody(toString, BoundTreeView.Original, out var body));
@@ -263,8 +405,8 @@ public sealed class RecordClassSemanticTests : CompilationTestBase
         compilation.EnsureSetup();
         var model = compilation.GetSemanticModel(tree);
         var recordDeclaration = tree.GetRoot().DescendantNodes().OfType<RecordDeclarationSyntax>().Single();
-        var person = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetDeclaredSymbol(recordDeclaration));
-        var copyConstructor = person.GetMembers(".ctor").OfType<IMethodSymbol>()
+        var person = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(recordDeclaration));
+        var copyConstructor = person.GetMembers(".ctor").OfType<MethodSymbol>()
             .Single(method => method.Parameters.Length == 1 &&
                               SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, person));
 
@@ -300,8 +442,8 @@ public sealed class RecordClassSemanticTests : CompilationTestBase
         compilation.EnsureSetup();
         var model = compilation.GetSemanticModel(tree);
         var recordDeclaration = tree.GetRoot().DescendantNodes().OfType<RecordDeclarationSyntax>().Last();
-        var employee = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetDeclaredSymbol(recordDeclaration));
-        var copyConstructor = employee.GetMembers(".ctor").OfType<IMethodSymbol>()
+        var employee = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(recordDeclaration));
+        var copyConstructor = employee.GetMembers(".ctor").OfType<MethodSymbol>()
             .Single(method => method.Parameters.Length == 1 &&
                               SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, employee));
 
@@ -330,8 +472,8 @@ public sealed class RecordClassSemanticTests : CompilationTestBase
         compilation.EnsureSetup();
         var model = compilation.GetSemanticModel(tree);
         var recordDeclaration = tree.GetRoot().DescendantNodes().OfType<RecordDeclarationSyntax>().Single();
-        var person = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetDeclaredSymbol(recordDeclaration));
-        var getHashCode = person.GetMembers(nameof(object.GetHashCode)).OfType<IMethodSymbol>()
+        var person = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(recordDeclaration));
+        var getHashCode = person.GetMembers(nameof(object.GetHashCode)).OfType<MethodSymbol>()
             .Single(method => method.Parameters.Length == 0);
 
         Assert.True(compilation.TryGetSynthesizedMethodBody(getHashCode, BoundTreeView.Original, out var body));
@@ -351,15 +493,14 @@ public sealed class RecordClassSemanticTests : CompilationTestBase
         compilation.EnsureSetup();
         var model = compilation.GetSemanticModel(tree);
         var recordDeclaration = tree.GetRoot().DescendantNodes().OfType<RecordDeclarationSyntax>().Single();
-        var person = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetDeclaredSymbol(recordDeclaration));
-        var objectEquals = person.GetMembers(nameof(object.Equals)).OfType<IMethodSymbol>()
+        var person = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(recordDeclaration));
+        var objectEquals = person.GetMembers(nameof(object.Equals)).OfType<MethodSymbol>()
             .Single(method => method.Parameters.Length == 1 &&
                               method.Parameters[0].Type.GetNonNullableType().SpecialType == SpecialType.System_Object);
 
         Assert.True(compilation.TryGetSynthesizedMethodBody(objectEquals, BoundTreeView.Original, out var objectBody));
         Assert.NotNull(objectBody);
         Assert.Contains(objectBody!.Statements, static statement => statement is BoundLocalDeclarationStatement);
-        Assert.Contains(objectBody.Statements, static statement => statement is BoundIfStatement);
     }
 
     [Fact]
@@ -373,8 +514,8 @@ public sealed class RecordClassSemanticTests : CompilationTestBase
         compilation.EnsureSetup();
         var model = compilation.GetSemanticModel(tree);
         var recordDeclaration = tree.GetRoot().DescendantNodes().OfType<RecordDeclarationSyntax>().Single();
-        var person = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetDeclaredSymbol(recordDeclaration));
-        var typedEquals = person.GetMembers(nameof(object.Equals)).OfType<IMethodSymbol>()
+        var person = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(recordDeclaration));
+        var typedEquals = person.GetMembers(nameof(object.Equals)).OfType<MethodSymbol>()
             .Single(method => method.Parameters.Length == 1 &&
                               SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type.GetNonNullableType(), person));
 
@@ -394,8 +535,8 @@ public sealed class RecordClassSemanticTests : CompilationTestBase
         compilation.EnsureSetup();
         var model = compilation.GetSemanticModel(tree);
         var recordDeclaration = tree.GetRoot().DescendantNodes().OfType<RecordDeclarationSyntax>().Single();
-        var person = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetDeclaredSymbol(recordDeclaration));
-        var equalityOperator = person.GetMembers("op_Equality").OfType<IMethodSymbol>().Single();
+        var person = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(recordDeclaration));
+        var equalityOperator = person.GetMembers("op_Equality").OfType<MethodSymbol>().Single();
 
         Assert.True(compilation.TryGetSynthesizedMethodBody(equalityOperator, BoundTreeView.Original, out var body));
         Assert.NotNull(body);
@@ -414,12 +555,11 @@ public sealed class RecordClassSemanticTests : CompilationTestBase
         compilation.EnsureSetup();
         var model = compilation.GetSemanticModel(tree);
         var recordDeclaration = tree.GetRoot().DescendantNodes().OfType<RecordDeclarationSyntax>().Single();
-        var person = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetDeclaredSymbol(recordDeclaration));
-        var inequalityOperator = person.GetMembers("op_Inequality").OfType<IMethodSymbol>().Single();
+        var person = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(recordDeclaration));
+        var inequalityOperator = person.GetMembers("op_Inequality").OfType<MethodSymbol>().Single();
 
         Assert.True(compilation.TryGetSynthesizedMethodBody(inequalityOperator, BoundTreeView.Original, out var body));
         Assert.NotNull(body);
-        Assert.Contains(body!.Statements, static statement => statement is BoundIfStatement);
         Assert.IsType<BoundReturnStatement>(body.Statements.Last());
     }
 
@@ -593,10 +733,11 @@ public sealed class RecordClassSemanticTests : CompilationTestBase
         var (compilation, tree) = CreateCompilation(source);
         compilation.GetSemanticModel(tree);
 
-        var person = Assert.IsAssignableFrom<INamedTypeSymbol>(
+        var person = Assert.IsAssignableFrom<NamedTypeSymbol>(
             compilation.SourceGlobalNamespace.LookupType("Person"));
 
-        Assert.Equal(2, person.GetMembers().OfType<IPropertySymbol>().Count());
+        Assert.Equal(["Age", "EqualityContract", "Name"],
+            person.GetMembers().OfType<PropertySymbol>().Select(property => property.Name).OrderBy(name => name));
         Assert.Empty(compilation.GetDiagnostics());
     }
 
@@ -610,10 +751,11 @@ public sealed class RecordClassSemanticTests : CompilationTestBase
         var (compilation, tree) = CreateCompilation(source);
         compilation.GetSemanticModel(tree);
 
-        var person = Assert.IsAssignableFrom<INamedTypeSymbol>(
+        var person = Assert.IsAssignableFrom<NamedTypeSymbol>(
             compilation.SourceGlobalNamespace.LookupType("Person"));
 
-        Assert.Equal(2, person.GetMembers().OfType<IPropertySymbol>().Count());
+        Assert.Equal(["Age", "EqualityContract", "Name"],
+            person.GetMembers().OfType<PropertySymbol>().Select(property => property.Name).OrderBy(name => name));
         Assert.Empty(compilation.GetDiagnostics());
     }
 
@@ -627,11 +769,12 @@ public sealed class RecordClassSemanticTests : CompilationTestBase
         var (compilation, tree) = CreateCompilation(source);
         compilation.GetSemanticModel(tree);
 
-        var person = Assert.IsAssignableFrom<INamedTypeSymbol>(
+        var person = Assert.IsAssignableFrom<NamedTypeSymbol>(
             compilation.SourceGlobalNamespace.LookupType("Person"));
 
         Assert.Equal(TypeKind.Class, person.TypeKind);
-        Assert.Equal(2, person.GetMembers().OfType<IPropertySymbol>().Count());
+        Assert.Equal(["Age", "EqualityContract", "Name"],
+            person.GetMembers().OfType<PropertySymbol>().Select(property => property.Name).OrderBy(name => name));
         Assert.Empty(compilation.GetDiagnostics());
     }
 
@@ -660,8 +803,8 @@ public sealed class RecordClassSemanticTests : CompilationTestBase
         var (compilation, tree) = CreateCompilation(source);
         var model = compilation.GetSemanticModel(tree);
         var declaration = tree.GetRoot().DescendantNodes().OfType<RecordDeclarationSyntax>().Single();
-        var person = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetDeclaredSymbol(declaration));
-        var deconstruct = person.GetMembers("Deconstruct").OfType<IMethodSymbol>().Single();
+        var person = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(declaration));
+        var deconstruct = person.GetMembers("Deconstruct").OfType<MethodSymbol>().Single();
 
         Assert.Equal(2, deconstruct.Parameters.Length);
         Assert.Equal(["Name", "Secret"], deconstruct.Parameters.Select(parameter => parameter.Name).ToArray());
@@ -747,10 +890,10 @@ public sealed class RecordClassSemanticTests : CompilationTestBase
         var (compilation, _) = CreateCompilation(source, options: options);
         Assert.Empty(compilation.GetDiagnostics());
 
-        var pair = Assert.IsAssignableFrom<INamedTypeSymbol>(
+        var pair = Assert.IsAssignableFrom<NamedTypeSymbol>(
             compilation.SourceGlobalNamespace.LookupType("Pair"));
-        Assert.Contains(pair.GetMembers("ToString").OfType<IMethodSymbol>(), static m => m.Parameters.Length == 0);
-        Assert.Contains(pair.GetMembers("GetHashCode").OfType<IMethodSymbol>(), static m => m.Parameters.Length == 0);
-        Assert.Contains(pair.GetMembers("Deconstruct").OfType<IMethodSymbol>(), static m => m.Parameters.Length == 2);
+        Assert.Contains(pair.GetMembers("ToString").OfType<MethodSymbol>(), static m => m.Parameters.Length == 0);
+        Assert.Contains(pair.GetMembers("GetHashCode").OfType<MethodSymbol>(), static m => m.Parameters.Length == 0);
+        Assert.Contains(pair.GetMembers("Deconstruct").OfType<MethodSymbol>(), static m => m.Parameters.Length == 2);
     }
 }

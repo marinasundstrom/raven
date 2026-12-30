@@ -1,0 +1,227 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Text.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public class PreferOptionOverNullableCodeFixProvider : CodeFixProvider {
+    private static readonly field FixableIds: ImmutableArray<string> =
+        ImmutableArray.Create<string>(NonNullDeclarationsAnalyzer.DiagnosticId)
+
+    override val FixableDiagnosticIds: IEnumerable<string> => FixableIds
+
+    override func GetFixAllProvider() -> FixAllProvider => WellKnownFixAllProviders.BatchFixer
+
+    override func RegisterCodeFixes(context: CodeFixContext) {
+        let diagnostic = context.Diagnostic
+        if !diagnostic.Location.IsInSource ||
+            !string.Equals(diagnostic.Id, NonNullDeclarationsAnalyzer.DiagnosticId, StringComparison.OrdinalIgnoreCase) {
+            return
+        }
+
+        let args = diagnostic.GetMessageArgs()
+        if args.Length == 0 {
+            return
+        }
+        let suggestedType: string = args[0] else {
+            return
+        }
+        if string.IsNullOrWhiteSpace(suggestedType) {
+            return
+        }
+
+        let document = context.Document
+        let span = diagnostic.Location.SourceSpan
+        let root: SyntaxNode = document.SyntaxTree?.GetRoot(context.CancellationToken) else {
+            return
+        }
+        let declarator: VariableDeclaratorSyntax = root.FindToken(span.Start).Parent?.FirstAncestorOrSelf<VariableDeclaratorSyntax>() else {
+            return
+        }
+
+        let identifier = declarator.Identifier
+        let annotation = declarator.TypeAnnotation?.Type
+        let onType = annotation is TypeSyntax target && target.Span.IntersectsWith(span)
+        if !onType && !identifier.Span.IntersectsWith(span) {
+            return
+        }
+
+        let typeChange = if let typeSyntax: TypeSyntax = annotation {
+            TextChange(typeSyntax.Span, suggestedType)
+        } else {
+            TextChange(TextSpan(identifier.Span.End, 0), ": " + suggestedType)
+        }
+        if onType {
+            context.RegisterCodeFix(CodeAction.Create("Use '${suggestedType}'",
+                func(solution, token) {
+                    token.ThrowIfCancellationRequested()
+                    if !object.ReferenceEquals(solution.GetDocument(document.Id)?.Text, document.Text) {
+                        return solution
+                    }
+                    return solution.WithDocumentText(document.Id, document.Text.WithChange(typeChange))
+                },
+                "${nameof(PreferOptionOverNullableCodeFixProvider)}.UseType:${suggestedType}"))
+        }
+
+        let local: LocalDeclarationStatementSyntax = declarator.FirstAncestorOrSelf<LocalDeclarationStatementSyntax>() else {
+            return
+        }
+        let block: BlockStatementSyntax = local.Parent else {
+            return
+        }
+        if local.Declaration.Declarators.Count != 1 ||
+            local.Declaration.BindingKeyword.Kind is not (SyntaxKind.ValKeyword or SyntaxKind.VarKeyword or SyntaxKind.LetKeyword) {
+            return
+        }
+
+        let name = identifier.ValueText
+        if string.IsNullOrWhiteSpace(name) || name.StartsWith("maybe", StringComparison.Ordinal) {
+            return
+        }
+
+        let guard: IfStatementSyntax = FindGuard(block, local) else {
+            return
+        }
+        let pattern: string = GetSomePattern(document.Text, guard.Condition, identifier) else {
+            return
+        }
+        let maybeName = "maybe${char.ToUpperInvariant(name[0])}${name[1..]}"
+        if !CanRename(block, guard, name, maybeName) {
+            return
+        }
+
+        let condition = guard.Condition.Span
+        context.RegisterCodeFix(CodeAction.Create("Rewrite nullable handling to Optional pattern matching",
+            func(solution, token) {
+                token.ThrowIfCancellationRequested()
+                if !object.ReferenceEquals(solution.GetDocument(document.Id)?.Text, document.Text) {
+                    return solution
+                }
+
+                let change = CreateRewrite(document.Text, identifier.Span, typeChange, condition, maybeName, pattern)
+                return solution.WithDocumentText(document.Id, document.Text.WithChange(change))
+            },
+            nameof(PreferOptionOverNullableCodeFixProvider) + ".RewriteNullableHandling"))
+    }
+
+    private static func CreateRewrite(
+        text: SourceText, identifier: TextSpan, typeChange: TextChange,
+        condition: TextSpan, maybeName: string, pattern: string
+    ) -> TextChange {
+        // Copy the intervening source verbatim and update the document only once.
+        let source = text.ToString()
+        let typeSpan = typeChange.Span
+        let builder = StringBuilder()
+        builder.Append(maybeName)
+        builder.Append(source, identifier.End, typeSpan.Start - identifier.End)
+        builder.Append(typeChange.NewText)
+        builder.Append(source, typeSpan.End, condition.Start - typeSpan.End)
+        builder.Append(maybeName).Append(" is ").Append(pattern)
+        return TextChange(TextSpan.FromBounds(identifier.Start, condition.End), builder.ToString())
+    }
+
+    private static func FindGuard(block: BlockStatementSyntax, local: LocalDeclarationStatementSyntax) -> IfStatementSyntax? {
+        for statement in block.Statements {
+            if statement.Span.Start >= local.Span.End && statement is IfStatementSyntax guard {
+                return guard
+            }
+        }
+        return null
+    }
+
+    private static func GetSomePattern(text: SourceText, condition: ExpressionSyntax, identifier: SyntaxToken) -> string? {
+        let span = condition.Span
+        for i in span.Start..span.End {
+            if text[i] is '/' or '#' {
+                return null
+            }
+        }
+
+        let name = identifier.ValueText
+        match Unwrap(condition) {
+            IsPatternExpressionSyntax test when IsName(test.Expression, name) => {
+                if let declaration: DeclarationPatternSyntax = test.Pattern {
+                    return ".Some(${text.ToString(declaration.Span)})"
+                }
+                if test.Pattern is UnaryPatternSyntax { Kind: SyntaxKind.NotPattern,
+                    Pattern: ConstantPatternSyntax { Expression.Kind: SyntaxKind.NullLiteralExpression } } {
+                    return ".Some(let ${identifier.Text})"
+                }
+            }
+            InfixOperatorExpressionSyntax binary when binary.OperatorToken.Kind == SyntaxKind.NotEqualsToken => {
+                if (IsName(binary.Left, name) && Unwrap(binary.Right).Kind == SyntaxKind.NullLiteralExpression) ||
+                    (IsName(binary.Right, name) && Unwrap(binary.Left).Kind == SyntaxKind.NullLiteralExpression) {
+                    return ".Some(let ${identifier.Text})"
+                }
+            }
+            _ => {}
+        }
+        return null
+    }
+
+    private static func CanRename(block: BlockStatementSyntax, guard: IfStatementSyntax, name: string, maybeName: string) -> bool {
+        let scope = block.Ancestors().FirstOrDefault(static func(node) => node is FunctionStatementSyntax or
+            MethodDeclarationSyntax or ConstructorDeclarationSyntax or FunctionExpressionSyntax) ?? block
+        let bindsOriginal = Unwrap(guard.Condition) is not IsPatternExpressionSyntax { Pattern: DeclarationPatternSyntax }
+        for node in scope.DescendantNodes() {
+            let declared: string? = match node {
+                VariableDeclaratorSyntax variable => variable.Identifier.ValueText
+                SingleVariableDesignationSyntax designation => designation.Identifier.ValueText
+                ParameterSyntax parameter => parameter.Identifier.ValueText
+                _ => null
+            }
+            if declared == maybeName {
+                return false
+            }
+
+            let reference: IdentifierNameSyntax = node else {
+                continue
+            }
+            if !block.Span.Contains(reference.Span) {
+                continue
+            }
+            let used = reference.Identifier.ValueText
+            if used == maybeName {
+                return false
+            }
+            if used != name || guard.Condition.Span.Contains(reference.Span) {
+                continue
+            }
+            if !bindsOriginal || !guard.ThenStatement.Span.Contains(reference.Span) || IsWrite(reference) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private static func IsWrite(reference: IdentifierNameSyntax) -> bool {
+        var current: SyntaxNode = reference
+        while let parent: ParenthesizedExpressionSyntax = current.Parent {
+            current = parent
+        }
+        return match current.Parent {
+            AssignmentStatementSyntax assignment => assignment.Left.Span == current.Span
+            AssignmentExpressionSyntax assignment => assignment.Left.Span == current.Span
+            PrefixOperatorExpressionSyntax prefix => prefix.OperatorToken.Kind is SyntaxKind.PlusPlusToken or SyntaxKind.MinusMinusToken
+            PostfixOperatorExpressionSyntax postfix => postfix.OperatorToken.Kind is SyntaxKind.PlusPlusToken or SyntaxKind.MinusMinusToken
+            ArgumentSyntax argument => argument.RefKindKeyword.Kind is SyntaxKind.RefKeyword or SyntaxKind.OutKeyword
+            _ => false
+        }
+    }
+
+    private static func IsName(expression: ExpressionSyntax, name: string) -> bool =>
+        Unwrap(expression) is IdentifierNameSyntax identifier && identifier.Identifier.ValueText == name
+
+    private static func Unwrap(expression: ExpressionSyntax) -> ExpressionSyntax {
+        var current = expression
+        while let parent: ParenthesizedExpressionSyntax = current {
+            current = parent.Expression
+        }
+        return current
+    }
+}

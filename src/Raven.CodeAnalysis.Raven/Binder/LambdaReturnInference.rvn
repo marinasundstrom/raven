@@ -1,0 +1,167 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class LambdaReturnInference {
+    internal static func Prepare(returns: AsyncReturnTypeServices, diagnostics: DiagnosticBag,
+        binder: FunctionExpressionBinder, symbol: SourceLambdaSymbol, annotation: TypeSyntax?, expected: TypeSymbol?,
+        candidates: ImmutableArray<NamedTypeSymbol>, out declared: TypeSymbol?, out invalid: bool) -> TypeSymbol? {
+        var context = expected
+        var result: TypeSymbol? = null
+        invalid = false
+        if let syntax: TypeSyntax = annotation {
+            let type = binder.BindTypeSyntaxAndReport(syntax, refKindHint: RefKind.None)
+            result = type
+            if symbol.IsAsync && !ValidAsync(returns, type) {
+                DiagnosticBagExtensions.ReportAsyncReturnTypeMustBeTaskLike(diagnostics,
+                    type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                    AsyncReturnTypeUtilities.GetSuggestedAsyncReturnTypeDisplay(returns, type), syntax.GetLocation())
+                result = returns.GetSpecialType(SpecialType.System_Threading_Tasks_Task)
+                invalid = true
+                symbol.MarkAsyncReturnTypeError()
+            }
+        } else if symbol.IsAsync {
+            let deferDiagnostics = if let target: TypeSymbol = expected {
+                candidates.Length > 1 || LambdaBodyReplay.ContainsTypeParameter(target)
+            } else {
+                true
+            }
+            symbol.SetShouldDeferAsyncReturnDiagnostics(deferDiagnostics)
+        } else if expected is TypeSymbol target && (LambdaBodyReplay.ContainsTypeParameter(target, binder) ||
+            (IsCompletion(target) && HasValueCandidate(candidates))) {
+            context = null
+        }
+        declared = result
+        symbol.SetReturnType(result ?? context ?? returns.ErrorTypeSymbol)
+        return context
+    }
+
+    private static func IsCompletion(type: TypeSymbol) -> bool =>
+        type.SpecialType is SpecialType.System_Unit or SpecialType.System_Void
+
+    private static func HasValueCandidate(candidates: ImmutableArray<NamedTypeSymbol>) -> bool {
+        for candidate in candidates {
+            if candidate.GetDelegateInvokeMethod()?.ReturnType is TypeSymbol result && !IsCompletion(result) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func ValidAsync(returns: AsyncReturnTypeServices, type: TypeSymbol) -> bool =>
+        AsyncReturnTypeUtilities.IsValidAsyncReturnType(type) ||
+        AsyncReturnTypeUtilities.TryGetRuntimeIterator(returns, type, out _, out _)
+
+    internal static func Select(returns: AsyncReturnTypeServices, conversions: FunctionExpressionServices,
+        symbol: SourceLambdaSymbol, body: BoundExpression, declared: TypeSymbol?, iteratorReturn: TypeSymbol?, yields: bool,
+        primary: NamedTypeSymbol?, candidates: ImmutableArray<NamedTypeSymbol>, out selected: NamedTypeSymbol?, out inferred: TypeSymbol?) -> TypeSymbol {
+        let collected = ReturnTypeCollector.Infer(body)
+        let unitType = returns.GetSpecialType(SpecialType.System_Unit)
+        var actual = body.Type
+        if declared is null && actual is TypeSymbol { TypeKind: not TypeKind.Error } value {
+            actual = TypeSymbolNormalization.NormalizeForInference(value)
+        }
+        if collected is not null && (actual is null || SymbolEqualityComparer.Default.Equals(actual, unitType)) {
+            actual = collected
+        }
+        inferred = actual
+
+        let asyncReturn: TypeSymbol? = if symbol.IsAsync then AsyncReturnTypeUtilities.InferAsyncReturnType(returns, collected) else null
+        let payload: TypeSymbol? = if let task: TypeSymbol = asyncReturn then AsyncReturnTypeUtilities.ExtractAsyncResultType(returns, task) else null
+        let result = if yields then iteratorReturn ?? actual else payload ?? actual
+        let choice = Choose(returns, conversions, candidates, primary, result, symbol.IsAsync, yields)
+        selected = choice
+        var target = choice?.GetDelegateInvokeMethod()?.ReturnType
+        if target?.TypeKind == TypeKind.Error {
+            target = null
+        }
+
+        if declared is TypeSymbol { TypeKind: not TypeKind.Error } explicitReturn {
+            return explicitReturn
+        }
+        if iteratorReturn is TypeSymbol { TypeKind: not TypeKind.Error } iterator {
+            return iterator
+        }
+        if symbol.IsIterator && target is TypeSymbol sequence && IteratorAnalysis.Kind(sequence) != IteratorMethodKind.None {
+            return sequence
+        }
+
+        let isOpen = target is TypeSymbol candidate && LambdaBodyReplay.ContainsTypeParameter(candidate)
+        if !symbol.IsAsync {
+            return if target is TypeSymbol concrete && !isOpen then concrete else actual ?? target ?? returns.ErrorTypeSymbol
+        }
+
+        // A concrete target owns the builder. An open Task<T> learns T from the body.
+        if target is TypeSymbol expected && !isOpen {
+            let valid = if expected.SpecialType == SpecialType.System_Void {
+                SymbolEqualityComparer.Default.Equals(payload, unitType)
+            } else {
+                ValidAsync(returns, expected)
+            }
+            if valid {
+                return expected
+            }
+        }
+        if asyncReturn is TypeSymbol { TypeKind: not TypeKind.Error } inferredTask {
+            return inferredTask
+        }
+        return if isOpen then AsyncReturnTypeUtilities.InferAsyncReturnType(returns, collected ?? actual ?? target) else returns.ErrorTypeSymbol
+    }
+
+    private static func Choose(returns: AsyncReturnTypeServices, conversions: FunctionExpressionServices,
+        candidates: ImmutableArray<NamedTypeSymbol>, primary: NamedTypeSymbol?, result: TypeSymbol?, isAsync: bool, yields: bool) -> NamedTypeSymbol? {
+        let taskBody = isAsync && !yields
+        if candidates.IsDefaultOrEmpty || (!taskBody && primary is null) {
+            return primary
+        }
+
+        var fallbackTask: NamedTypeSymbol? = null
+        var preferred: NamedTypeSymbol? = null
+        var synchronous: NamedTypeSymbol? = null
+        for candidate in candidates {
+            let target: TypeSymbol = candidate.GetDelegateInvokeMethod()?.ReturnType else {
+                continue
+            }
+            if target.TypeKind == TypeKind.Error {
+                continue
+            }
+            let compatible = isAsync && (if yields then IteratorAnalysis.Kind(target) != IteratorMethodKind.None else ValidAsync(returns, target))
+            if isAsync && !compatible && target.SpecialType != SpecialType.System_Void {
+                continue
+            }
+            let expected = if taskBody then AsyncReturnTypeUtilities.ExtractAsyncResultType(returns, target) ?? target else target
+            if taskBody && target.GetNonNullableType() is NamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Threading_Tasks_Task_T } {
+                fallbackTask ??= candidate
+            }
+            let source: TypeSymbol = result else {
+                continue
+            }
+            if source.TypeKind == TypeKind.Error || expected.TypeKind == TypeKind.Error {
+                continue
+            }
+
+            // An unfixed result remains eligible. A concrete identity match wins over
+            // earlier task candidates whose payload needs conversion or cannot bind.
+            if expected is not TypeParameterSymbol {
+                let conversion = conversions.ClassifyConversion(source, expected, includeUserDefined: true)
+                if !conversion.Exists || !conversion.IsImplicit {
+                    continue
+                }
+                if taskBody && conversion.IsIdentity {
+                    return candidate
+                }
+            }
+            if !isAsync {
+                return candidate
+            }
+            if compatible {
+                preferred ??= candidate
+            } else {
+                synchronous ??= candidate
+            }
+        }
+        return preferred ?? fallbackTask ?? synchronous ?? primary
+    }
+}

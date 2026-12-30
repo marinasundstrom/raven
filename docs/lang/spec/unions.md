@@ -167,11 +167,21 @@ let missing: LookupResult = Missing
 ```
 
 * Each `case` declaration declares one synthesized case type.
+* Case payloads are getter-only values. `let`, `val` and `var` binding prefixes
+  are not allowed in case parameter lists (`RAV0342`); previously ignored
+  prefixes are now diagnosed.
+* Value-type carriers and immutable case types expose readonly semantics. Their
+  generated instance storage is initialized by constructors and cannot be
+  mutated afterwards. This does not make a reference-type payload deeply immutable.
 * A case-declaration union must declare at least one case. Other members do not
   count as variants.
 * A case payload uses either positional types (`case Pair(int, string)`) or
   named members (`case Range(start: int, end: int)`). A single case cannot mix
   the two forms.
+* A bare case such as `.None` supplies no arguments. For a case with a
+  single `unit` payload, `.Done` also supplies the unique value `()`.
+  Other required payloads must be provided explicitly, as in `.Some(42)`.
+  Omitting a required payload produces `RAV1501` at the case expression.
 * Positional payloads project stable generated members: a single value is
   exposed as `Value`, while multiple values are exposed as `Item1`, `Item2`,
   and so on. Normal Raven signatures preserve the declaration spelling and do
@@ -185,7 +195,8 @@ let missing: LookupResult = Missing
   constants, events, constructors and initializer blocks, operators and
   conversions, finalizers, and nested types.
 * All authored properties must be computed and cannot declare initializers,
-  auto-accessors, or `field`-backed accessors.
+  auto-accessors, or `field`-backed accessors. A single automatic accessor
+  is enough to trigger `RAV2115`, even when the other accessor has a body.
 * These restrictions apply to Raven `union` declarations. A manually authored
   CLR type that implements the .NET union ABI owns its representation and may
   use other members and storage, provided it maintains that ABI's invariants.
@@ -197,9 +208,19 @@ let missing: LookupResult = Missing
 * Generic unions are allowed in both forms, for example
   `union Result<T, E> { case Ok(value: T) case Failure(error: E) }`.
 * `union` declarations may be `partial`. Cases and ordinary members may be
-  distributed across partial declarations of the same union. A union with no
+  distributed across partial declarations of the same union. In the parenthesized
+  form, alternatives from all parts combine in compilation source order. A
+  nullable alternative in any part allows null content. A union with no
   cases reports one cardinality diagnostic on its first declaration in
   compilation source order.
+* Attached macros can replace the body of a case-declaration union and
+  introduce cases and other permitted members. Introduced cases follow
+  cases in the effective body and count toward the case requirement.
+  A nested union owns these members even when its enclosing type also
+  has macros.
+* If an attached macro replaces the union, the resulting form determines
+  the minimum variant count. A case-based union needs at least one case,
+  and a parenthesized union needs at least two variant types.
 * The carrier reserves the member names `Value` and `HasValue` for synthesized
   members.
 * As with records, an authored `override ToString()` suppresses the synthesized
@@ -235,6 +256,11 @@ let left = (int)outcome
 * `.Case(...)` resolves the case from the target type's union case set.
 * Unqualified `Case(...)` is valid only when case lookup is unambiguous. Normal
   lexical lookup wins before union-case lookup.
+* Trailing field assignments on a case use named constructor argument
+  matching. The matching parameter supplies the expected type of the
+  assigned expression. For example, when a case declares `Phase: Phase`,
+  both `Phase = .Ready` and `phase = .Ready` resolve `.Ready` against
+  `Phase`. Omitted fields use their declared defaults when available.
 * Every union carrier exposes a conventional `Value` property whose runtime
   value is the currently stored member or case value.
 * `Value` has a C#-compatible `object` or `object?` shape. This property shape
@@ -243,11 +269,19 @@ let left = (int)outcome
 * Every union carrier also exposes `HasValue: bool`, which follows the
   C# union access pattern and reports whether `Value` is not `null`.
 * Public one-parameter constructors define the C#-compatible variant set.
+  Constructor lookup distinguishes closed generic variants, including after
+  metadata import. For example, a constructor accepting `List<int>` cannot
+  construct the `List<string>` alternative.
+  An exact input type takes precedence over an implicit widening conversion.
+  For example, an `int` assigned to `Choice(long | int)` selects `int`, regardless
+  of the order of the alternatives.
   `TryGetValue(out CaseType)` exposes carrier inspection for each case type but
   does not add extra variants when constructors already define that set.
-* An explicit cast from the carrier to a variant type succeeds only when the
-  carrier currently holds that variant; otherwise it throws
-  `InvalidCastException`.
+* Explicit extraction requires a matching variant type, including its generic
+  arguments. For example, `Choice(List<int> | List<string>)` supports extraction
+  as `List<string>` but provides no union conversion to `List<bool>`.
+  A cast to a declared variant throws `InvalidCastException` if a different
+  variant is active.
 * Pattern matching is preferred to explicit casts for ordinary extraction.
 
 In pattern position:
@@ -258,6 +292,9 @@ In pattern position:
 * `.Case(...)` remains available as target-typed shorthand when the scrutinee
   already determines the union.
 * Parenthesized unions use ordinary patterns over their declared variant types.
+  Type arguments participate in the match. For example, in a union of
+  `List<int>` and `List<string>`, a `List<string>` pattern selects only the
+  second alternative.
 
 The generated prelude imports the standard `Result` and `Optional` case types
 into scope. In ordinary Raven files, prefer the unqualified forms `Ok`,
@@ -330,6 +367,10 @@ Union invariants:
 * Local values initialized from a union variant or assigned an active union value
   are known active. Matching such a local requires only the declared variant set;
   a catch-all arm after all cases is redundant.
+* After a `loop`, a local is known active when it is active at every
+  reachable `break` that exits the loop. A `continue` carries the current
+  state into the next iteration. A `while` or `for` loop may also execute
+  zero times, so its incoming state matters after the loop.
 * Passing a `union struct` value to a `union struct` parameter requires the
   argument to be known active at the call site. A value that flow analysis knows
   may still be the inactive/default carrier is rejected before entering the
@@ -369,10 +410,10 @@ let err = Result<int, string>.Failure("boom")
 Console.WriteLine(ok)
 ```
 
-Each case struct also exposes its payload via `get`-only properties and a
-`Deconstruct(out ...)` method matching the payload order. These synthesized
-members make deconstruction and positional patterns available in Raven and
-improve interoperability with other .NET languages.
+Each stored case payload has a getter-only property. A case with at least
+one stored payload also has a `Deconstruct(out ...)` method whose outputs
+follow declaration order. By-reference constructor inputs do not produce
+properties or deconstruction outputs.
 
 Pattern matching exhaustively checks every case; see
 [Pattern matching](pattern-matching.md) for case-pattern forms (unqualified

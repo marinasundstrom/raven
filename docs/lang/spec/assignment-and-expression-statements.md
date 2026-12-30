@@ -45,9 +45,40 @@ receiver?.Member += delta
 
 Raven evaluates the receiver once and skips the write when it is `null`.
 
+An object initializer can also update a field or property. The update
+reads the value on the newly constructed instance and uses the selected
+binary operator and result conversion. For example, `Holder { Text += 2 }`
+appends `2` to the initial text. In `Holder { Text ??= Make() }`, the
+getter runs once. Only a null value causes `Make()` and the setter to run.
+
 Pattern assignments can update several existing locations at once. Their forms
 and extraction rules are described under [Matching and
 deconstruction](pattern-matching.md#matching-and-deconstruction).
+
+### Null-coalescing assignment
+
+For `ref` and `out` parameters, the null test reads the stored value through the
+parameter reference once; it does not dereference the value again. An `out`
+parameter must be assigned before this read. The right-hand side is skipped when
+the stored value is already non-null.
+
+`location ??= value` assigns only when the current value is `null`. The location
+must be writable and have a reference or nullable value type. The right-hand side
+must be assignable to that storage type. As with other assignments, the result is
+`unit`, not the stored value. A value-returning arrow body such as
+`func Value() -> int => cache ??= 42` is therefore invalid, just as an explicit
+`return cache ??= 42` is invalid. Assign first and return the stored value separately.
+
+```raven
+var cached: string? = null
+cached ??= CreateText()
+```
+
+The receiver and index arguments are evaluated once, before reading the location.
+If the read produces a non-null value, neither the right-hand side nor a property
+or indexer setter runs. The null test uses null identity or nullable presence,
+not an overloaded equality operator. Read-only storage remains invalid even when
+its current value is non-null.
 
 ## Expression statements
 
@@ -139,6 +170,8 @@ cannot acquire the same monitor accidentally.
 On .NET, the statement has the same effect as storing the gate in a hidden
 local, calling `System.Threading.Monitor.Enter`, executing the body in a `try`,
 and calling `System.Threading.Monitor.Exit` from `finally`.
+If the target cannot supply the required acquisition and release operations,
+the compiler reports RAVT008 at `lock`.
 
 Named positional declaration patterns may omit `else` when their input type and
 components make the match irrefutable. This includes record class/struct bindings

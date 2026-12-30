@@ -1,68 +1,67 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 
 namespace Raven.CodeAnalysis.Symbols;
 
 internal interface IConstructedTypeSubstitutionInfo
 {
-    INamedTypeSymbol DefinitionForSubstitution { get; }
-    ImmutableArray<ITypeSymbol> ExplicitTypeArgumentsForSubstitution { get; }
+    NamedTypeSymbol DefinitionForSubstitution { get; }
+    ImmutableArray<TypeSymbol> ExplicitTypeArgumentsForSubstitution { get; }
 }
 
 internal static class TypeSubstitution
 {
-    internal static ITypeSymbol SubstituteStructuralUnion(
-        IStructuralUnionTypeSymbol union, Func<ITypeSymbol, ITypeSymbol> substitute)
+    internal static TypeSymbol SubstituteStructuralUnion(
+        StructuralUnionTypeSymbol union, Func<TypeSymbol, TypeSymbol> substitute)
     {
         var types = union.ConstituentTypes.Select(substitute).ToImmutableArray();
         return types.Where((type, index) => !ReferenceEquals(type, union.ConstituentTypes[index])).Any()
-            ? StructuralUnionTypeSymbol.Create(types)
+            ? StructuralUnionTypeSymbolImplementation.Create(types)
             : union;
     }
 
-    internal static ITypeSymbol SubstituteIntersection(
-        IIntersectionTypeSymbol intersection, Func<ITypeSymbol, ITypeSymbol> substitute)
+    internal static TypeSymbol SubstituteIntersection(
+        IntersectionTypeSymbol intersection, Func<TypeSymbol, TypeSymbol> substitute)
     {
         var types = intersection.ConstituentTypes.Select(substitute).ToImmutableArray();
         return types.Where((type, index) => !ReferenceEquals(type, intersection.ConstituentTypes[index])).Any()
-            ? IntersectionTypeSymbol.Create(types)
+            ? IntersectionTypeSymbolImplementation.Create(types)
             : intersection;
     }
 
-    internal static INamedTypeSymbol GetDefinitionForSubstitution(INamedTypeSymbol type)
+    internal static NamedTypeSymbol GetDefinitionForSubstitution(NamedTypeSymbol type)
     {
         if (type is IConstructedTypeSubstitutionInfo constructed)
             return constructed.DefinitionForSubstitution;
 
-        return (INamedTypeSymbol?)(type.ConstructedFrom ?? type) ?? type;
+        return (NamedTypeSymbol?)(type.ConstructedFrom ?? type) ?? type;
     }
 
-    internal static ImmutableArray<ITypeSymbol> GetShallowTypeArguments(INamedTypeSymbol type)
+    internal static ImmutableArray<TypeSymbol> GetShallowTypeArguments(NamedTypeSymbol type)
     {
         if (type is IConstructedTypeSubstitutionInfo constructed)
             return constructed.ExplicitTypeArgumentsForSubstitution;
 
-        if ((type.TypeArguments.IsDefaultOrEmpty || type.TypeArguments.Length == 0) &&
-            !type.TypeParameters.IsDefaultOrEmpty &&
-            type.TypeParameters.Length > 0)
-        {
-            return type.TypeParameters.Cast<ITypeSymbol>().ToImmutableArray();
-        }
+        var arguments = type.TypeArguments;
+        if (!arguments.IsDefaultOrEmpty)
+            return arguments;
 
-        return type.TypeArguments;
+        var parameters = type.TypeParameters;
+        return parameters.IsDefaultOrEmpty ? arguments : parameters.Cast<TypeSymbol>().ToImmutableArray();
     }
 
-    internal static ITypeSymbol SubstituteTupleElements(
-        ITupleTypeSymbol tuple,
-        Func<ITypeSymbol, ITypeSymbol> substitute)
+    internal static TypeSymbol SubstituteTupleElements(
+        TupleTypeSymbol tuple,
+        Func<TypeSymbol, TypeSymbol> substitute)
     {
         var elements = tuple.TupleElements;
         if (elements.IsDefaultOrEmpty)
             return tuple;
 
-        var substitutedElements = new ITypeSymbol[elements.Length];
+        var substitutedElements = new TypeSymbol[elements.Length];
         var changed = false;
         for (var i = 0; i < elements.Length; i++)
         {
@@ -76,47 +75,29 @@ internal static class TypeSubstitution
         if (tuple is StructuralTupleTypeSymbol)
             return new StructuralTupleTypeSymbol(elements.Select((element, index) => ((string?)element.Name, substitutedElements[index])));
 
-        var underlyingDefinition = GetDefinitionForSubstitution(tuple.UnderlyingTupleType!);
-        if (underlyingDefinition.Arity != substitutedElements.Length)
-            return tuple;
-
-        var underlying = underlyingDefinition.Construct(substitutedElements) as INamedTypeSymbol;
-        if (underlying is null)
-            return tuple;
-
-        var substitutedTuple = new TupleTypeSymbol(
-            underlying,
-            tuple.ContainingSymbol!,
-            tuple.ContainingType,
-            tuple.ContainingNamespace,
-            []);
-        var underlyingFields = new IFieldSymbol[elements.Length];
-        for (var i = 0; i < underlyingFields.Length; i++)
+        var originalStorage = tuple.UnderlyingTupleType!;
+        NamedTypeSymbol? ResolveDefinition(int arity)
         {
-            var metadataName = $"Item{i + 1}";
-            var underlyingField = underlying.GetMembers(metadataName)
-                .OfType<IFieldSymbol>()
-                .FirstOrDefault(field => !field.IsStatic);
-            if (underlyingField is null)
-                return tuple;
-
-            underlyingFields[i] = underlyingField;
+            var owner = originalStorage;
+            while (owner.Arity != arity)
+            {
+                if (!TupleStorageLayout.HasRest(owner) || owner.TypeArguments[7] is not NamedTypeSymbol tail)
+                    return null;
+                owner = tail;
+            }
+            return GetDefinitionForSubstitution(owner);
         }
 
-        substitutedTuple.SetTupleElements(elements.Select((element, index) =>
-            new TupleFieldSymbol(
-                element.Name,
-                underlyingFields[index],
-                underlying,
-                [],
-                substitutedElements[index])));
-        return substitutedTuple;
+        var storage = TupleStorageLayout.Construct(substitutedElements, ResolveDefinition);
+        if (storage is null) return tuple;
+        var logical = elements.Select((field, index) => ((string?)field.Name, substitutedElements[index])).ToArray();
+        return (TypeSymbol?)TupleStorageLayout.Project(storage, TupleStorageLayout.Describe(storage), logical, tuple) ?? tuple;
     }
 
     internal static bool TryGetEquivalentTypeParameterSubstitution(
-        ITypeParameterSymbol parameter,
-        IReadOnlyDictionary<ITypeParameterSymbol, ITypeSymbol> substitutions,
-        out ITypeSymbol replacement)
+        TypeParameterSymbol parameter,
+        IReadOnlyDictionary<TypeParameterSymbol, TypeSymbol> substitutions,
+        [NotNullWhen(true)] out TypeSymbol? replacement)
     {
         foreach (var entry in substitutions)
         {
@@ -127,13 +108,13 @@ internal static class TypeSubstitution
             return true;
         }
 
-        replacement = null!;
+        replacement = null;
         return false;
     }
 
     internal static bool AreEquivalentTypeParameters(
-        ITypeParameterSymbol left,
-        ITypeParameterSymbol right)
+        TypeParameterSymbol left,
+        TypeParameterSymbol right)
     {
         if (SymbolEqualityComparer.Default.Equals(left, right))
             return true;
@@ -148,8 +129,8 @@ internal static class TypeSubstitution
     }
 
     private static bool HaveEquivalentTypeParameterOwners(
-        ISymbol? leftOwner,
-        ISymbol? rightOwner)
+        Symbol? leftOwner,
+        Symbol? rightOwner)
     {
         if (leftOwner is null || rightOwner is null)
             return false;
@@ -157,16 +138,16 @@ internal static class TypeSubstitution
         if (SymbolEqualityComparer.Default.Equals(leftOwner, rightOwner))
             return true;
 
-        if (leftOwner is INamedTypeSymbol leftType &&
-            rightOwner is INamedTypeSymbol rightType)
+        if (leftOwner is NamedTypeSymbol leftType &&
+            rightOwner is NamedTypeSymbol rightType)
         {
             return SymbolEqualityComparer.Default.Equals(
                 GetDefinitionForSubstitution(leftType),
                 GetDefinitionForSubstitution(rightType));
         }
 
-        if (leftOwner is IMethodSymbol leftMethod &&
-            rightOwner is IMethodSymbol rightMethod)
+        if (leftOwner is MethodSymbol leftMethod &&
+            rightOwner is MethodSymbol rightMethod)
         {
             return SymbolEqualityComparer.Default.Equals(
                 leftMethod.OriginalDefinition ?? leftMethod,
@@ -176,27 +157,14 @@ internal static class TypeSubstitution
         return false;
     }
 
-    internal static INamedTypeSymbol ReanchorNested(
-        INamedTypeSymbol nestedDefinition,
-        INamedTypeSymbol containingOverride,
-        Dictionary<ITypeParameterSymbol, ITypeSymbol>? inheritedSubstitution,
-        ImmutableArray<ITypeSymbol> typeArguments)
-    {
-        return ConstructedNamedTypeSymbol.ReanchorNested(
-            nestedDefinition,
-            containingOverride,
-            inheritedSubstitution,
-            typeArguments);
-    }
-
     internal static void AddContainingTypeSubstitutions(
-        INamedTypeSymbol? containingType,
-        Dictionary<ITypeParameterSymbol, ITypeSymbol> substitutionMap)
+        NamedTypeSymbol? containingType,
+        Dictionary<TypeParameterSymbol, TypeSymbol> substitutionMap)
     {
         if (containingType is null)
             return;
 
-        if (containingType.ContainingType is INamedTypeSymbol outer)
+        if (containingType.ContainingType is NamedTypeSymbol outer)
             AddContainingTypeSubstitutions(outer, substitutionMap);
 
         var definition = GetDefinitionForSubstitution(containingType);
@@ -211,10 +179,10 @@ internal static class TypeSubstitution
         var arity = Math.Min(typeParameters.Length, typeArguments.Length);
         for (var i = 0; i < arity; i++)
         {
-            var key = (ITypeParameterSymbol)(typeParameters[i].OriginalDefinition ?? typeParameters[i]);
+            var key = (TypeParameterSymbol)(typeParameters[i].OriginalDefinition ?? typeParameters[i]);
             var value = typeArguments[i];
 
-            if (!substitutionMap.TryGetValue(key, out var existing) || existing is ITypeParameterSymbol)
+            if (!substitutionMap.TryGetValue(key, out var existing) || existing is TypeParameterSymbol)
                 substitutionMap[key] = value;
         }
     }

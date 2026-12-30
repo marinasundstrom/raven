@@ -1,0 +1,216 @@
+namespace Raven.CodeAnalysis.Operations
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal class ConditionalOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundNode,
+    syntax: SyntaxNode,
+    type: TypeSymbol?,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.Conditional, syntax, type, isImplicit), ConditionalOperation {
+    private field _condition: Operation? = null
+
+    val Condition: Operation? {
+        get {
+            _ = ChildOperations
+            return _condition
+        }
+    }
+
+    private field _whenTrue: Operation? = null
+
+    val WhenTrue: Operation? {
+        get {
+            _ = ChildOperations
+            return _whenTrue
+        }
+    }
+
+    private field _whenFalse: Operation? = null
+
+    val WhenFalse: Operation? {
+        get {
+            _ = ChildOperations
+            return _whenFalse
+        }
+    }
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> {
+        Syntax match {
+            IfStatementSyntax statement => {
+                _condition = SemanticModel.GetOperation(statement.Condition)
+                _whenTrue = SemanticModel.GetOperation(statement.ThenStatement)
+                _whenFalse = GetOptionalOperation(statement.ElseClause?.Statement)
+            }
+            IfPatternStatementSyntax patternStatement => {
+                if let conditional: BoundIfStatement = bound {
+                    _condition = OperationUtilities.CreateOperationFromBound(SemanticModel, conditional.Condition, patternStatement.Expression)
+                }
+                _whenTrue = SemanticModel.GetOperation(patternStatement.ThenStatement)
+                _whenFalse = GetOptionalOperation(patternStatement.ElseClause?.Statement)
+            }
+            IfExpressionSyntax expression => {
+                _condition = SemanticModel.GetOperation(expression.Condition)
+                _whenTrue = SemanticModel.GetOperation(expression.Expression)
+                _whenFalse = GetOptionalOperation(expression.ElseClause?.Expression)
+            }
+            IfPatternExpressionSyntax patternExpression => {
+                if let conditionalExpression: BoundIfExpression = bound {
+                    _condition = OperationUtilities.CreateOperationFromBound(SemanticModel, conditionalExpression.Condition, patternExpression.Value)
+                }
+                _whenTrue = SemanticModel.GetOperation(patternExpression.Expression)
+                _whenFalse = GetOptionalOperation(patternExpression.ElseClause?.Expression)
+            }
+            _ => {}
+        }
+
+        let builder = ImmutableArray.CreateBuilder<Operation>(3)
+        OperationUtilities.AddIfNotNull(builder, _condition)
+        OperationUtilities.AddIfNotNull(builder, _whenTrue)
+        OperationUtilities.AddIfNotNull(builder, _whenFalse)
+        return builder.DrainToImmutable()
+    }
+
+    private func GetOptionalOperation(node: SyntaxNode?) -> Operation? =>
+        if let source: SyntaxNode = node {
+            SemanticModel.GetOperation(source)
+        } else {
+            null
+        }
+}
+
+internal class ConditionalAccessOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundExpression,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.ConditionalAccess, syntax, bound.Type, isImplicit), ConditionalAccessOperation {
+    private field _receiver: Operation? = null
+
+    val Receiver: Operation? {
+        get {
+            _ = ChildOperations
+            return _receiver
+        }
+    }
+
+    private field _whenNotNull: Operation? = null
+
+    val WhenNotNull: Operation? {
+        get {
+            _ = ChildOperations
+            return _whenNotNull
+        }
+    }
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> {
+        bound match {
+            BoundConditionalAccessExpression access => {
+                _receiver = OperationUtilities.CreateOperationFromBound(SemanticModel, access.Receiver, Syntax)
+                _whenNotNull = OperationUtilities.CreateOperationFromBound(SemanticModel, access.WhenNotNull, Syntax)
+            }
+            BoundCarrierConditionalAccessExpression carrier => {
+                _receiver = OperationUtilities.CreateOperationFromBound(SemanticModel, carrier.Receiver, Syntax)
+                _whenNotNull = OperationUtilities.CreateOperationFromBound(SemanticModel, carrier.WhenPresent, Syntax)
+            }
+            _ when Syntax is ConditionalAccessExpressionSyntax conditional => {
+                _receiver = SemanticModel.GetOperation(conditional.Expression)
+                _whenNotNull = SemanticModel.GetOperation(conditional.WhenNotNull)
+            }
+            _ when Syntax is TryExpressionSyntax attempt => {
+                _receiver = SemanticModel.GetOperation(attempt.Expression)
+            }
+            _ => {}
+        }
+
+        let builder = ImmutableArray.CreateBuilder<Operation>(2)
+        OperationUtilities.AddIfNotNull(builder, _receiver)
+        OperationUtilities.AddIfNotNull(builder, _whenNotNull)
+        return builder.DrainToImmutable()
+    }
+}
+
+internal class AwaitOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundAwaitExpression,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.Await, syntax, bound.Type, isImplicit), AwaitOperation {
+    val Operation: Operation? => OperationUtilities.FirstChild(ChildOperations)
+
+    val GetAwaiterMethod: MethodSymbol => bound.GetAwaiterMethod
+
+    val GetResultMethod: MethodSymbol => bound.GetResultMethod
+
+    val IsCompletedProperty: PropertySymbol => bound.IsCompletedProperty
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        OperationUtilities.ExpressionChild(SemanticModel, Syntax match {
+            PrefixOperatorExpressionSyntax prefix => prefix.Expression
+            _ => null
+        })
+}
+
+internal class ArgumentOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundExpression,
+    syntax: ArgumentSyntax,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.Argument, syntax, bound.Type, isImplicit), ArgumentOperation {
+    val Value: Operation? => OperationUtilities.FirstChild(ChildOperations)
+
+    val Name: string? { get; } = syntax.NameColon?.Name match {
+        IdentifierNameSyntax identifier => identifier.Identifier.ValueText
+        _ => null
+    }
+
+    val IsNamed: bool => Name is not null
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        OperationUtilities.ExpressionChild(SemanticModel, (Syntax as ArgumentSyntax)?.Expression)
+}
+
+internal class InvocationOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundInvocationExpression,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.Invocation, syntax, bound.Type, isImplicit), InvocationOperation {
+    val TargetMethod: MethodSymbol => bound.Method
+
+    private field _instance: Operation? = null
+
+    val Instance: Operation? {
+        get {
+            _ = ChildOperations
+            return _instance
+        }
+    }
+
+    private field _arguments: ImmutableArray<Operation> = ImmutableArray<Operation>.Empty
+
+    val Arguments: ImmutableArray<Operation> {
+        get {
+            _ = ChildOperations
+            return _arguments
+        }
+    }
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> {
+        if !TargetMethod.IsStatic {
+            _instance = OperationUtilities.CreateOperationFromBound(SemanticModel, bound.Receiver, Syntax)
+        }
+
+        if let invocation: InvocationExpressionSyntax = Syntax {
+            _arguments = OperationUtilities.CreateChildOperations(SemanticModel, invocation.ArgumentList.Arguments)
+        }
+
+        let receiver: Operation = _instance else {
+            return _arguments
+        }
+
+        return _arguments.Insert(0, receiver)
+    }
+}

@@ -1,0 +1,7 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import Raven.CodeAnalysis.Metadata.*
+
+internal partial open class PEMethodSymbol {
+    func IMethodOverloadPriority.TryGetOverloadResolutionPriority(out priority: int) -> bool => PEOverloadPriority.TryRead(ReflectionMethodBase, out priority)
+}

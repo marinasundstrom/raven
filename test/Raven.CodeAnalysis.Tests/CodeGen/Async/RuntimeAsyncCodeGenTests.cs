@@ -15,6 +15,222 @@ public sealed class RuntimeAsyncCodeGenTests
     private const int RuntimeAsyncMethodImplBit = 0x2000;
 
     [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(false, "task")]
+    [InlineData(true, "task")]
+    [InlineData(false, "task.ConfigureAwait(false)")]
+    [InlineData(true, "task.ConfigureAwait(false)")]
+    [InlineData(false, "valueTask")]
+    [InlineData(true, "valueTask")]
+    [InlineData(false, "valueTask.ConfigureAwait(false)")]
+    [InlineData(true, "valueTask.ConfigureAwait(false)")]
+    public async Task DotNet_AwaitPreservesNullablePayload(bool useRuntimeAsync, string operand)
+    {
+        var code = $$"""
+            import System.Threading.Tasks.*
+
+            class Program {
+                static async func Read(task: Task<int?>, valueTask: ValueTask<int?>) -> Task<int> {
+                    let result = await {{operand}}
+                    return result ?? -1
+                }
+            }
+            """;
+        using var loaded = EmitAssembly(code, useRuntimeAsync);
+        var read = loaded.Assembly.GetType("Program")!.GetMethod("Read")!;
+        foreach (var value in new int?[] { null, 42 })
+        {
+            var task = Task.FromResult(value);
+            var result = Assert.IsAssignableFrom<Task<int>>(read.Invoke(null, [task, new ValueTask<int?>(task)]));
+            Assert.Equal(value ?? -1, await result.WaitAsync(TimeSpan.FromSeconds(10)));
+        }
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DotNet_AsyncAddressesUseParameterAndLocalStorageAfterSuspension(bool useRuntimeAsync)
+    {
+        const string code = """
+class Program {
+    static func Combine(in input: int, ref item: int) -> int {
+        item += input
+        return item
+    }
+
+    static async func Run(input: int) -> System.Threading.Tasks.Task<int> {
+        var item = 2
+        await System.Threading.Tasks.Task.Yield()
+        Program.Combine(&input, &item)
+        return item
+    }
+}
+""";
+
+        using var loaded = EmitAssembly(code, useRuntimeAsync);
+        var run = loaded.Assembly.GetType("Program", throwOnError: true)!.GetMethod("Run")!;
+        var result = Assert.IsAssignableFrom<Task<int>>(run.Invoke(null, [40]));
+        Assert.Equal(42, await result.WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DotNet_AsyncGenericExtensionEvaluatesReceiverOnce(bool useRuntimeAsync)
+    {
+        const string code = """
+import System.Threading.Tasks.*
+
+extension Values<T> for T {
+    func FirstOf(other: T) -> T => self
+}
+
+class Program {
+    static var Calls: int = 0
+
+    static func Record<T>(value: T) -> T {
+        Program.Calls += 1
+        return value
+    }
+
+    static async func Read<T>(value: T, other: T) -> Task<T> {
+        await Task.Yield()
+        return Program.Record(value).FirstOf(other)
+    }
+}
+""";
+
+        using var loaded = EmitAssembly(code, useRuntimeAsync);
+        var program = loaded.Assembly.GetType("Program", throwOnError: true)!;
+        var read = program.GetMethod("Read")!;
+        var number = Assert.IsAssignableFrom<Task<int>>(read.MakeGenericMethod(typeof(int)).Invoke(null, [42, 7]));
+        Assert.Equal(42, await number.WaitAsync(TimeSpan.FromSeconds(10)));
+        var text = Assert.IsAssignableFrom<Task<string>>(read.MakeGenericMethod(typeof(string)).Invoke(null, ["first", "other"]));
+        Assert.Equal("first", await text.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Equal(2, program.GetProperty("Calls")!.GetValue(null));
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DotNet_AsyncClosurePreservesDistinctReceiversAfterSuspension(bool useRuntimeAsync)
+    {
+        const string code = """
+import System.Threading.Tasks.*
+
+class Counter {
+    field Value: int
+
+    async func Sum(other: Counter) -> Task<int> {
+        let read = async () => {
+            await Task.Yield()
+            return self.Value + other.Value
+        }
+        return await read()
+    }
+
+    static async func Run() -> Task<int> {
+        let first = Counter()
+        first.Value = 40
+        let second = Counter()
+        second.Value = 2
+        return await first.Sum(second)
+    }
+}
+""";
+
+        using var loaded = EmitAssembly(code, useRuntimeAsync);
+        var counter = loaded.Assembly.GetType("Counter", throwOnError: true)!;
+        var task = Assert.IsAssignableFrom<Task<int>>(counter.GetMethod("Run")!.Invoke(null, null));
+        Assert.Equal(42, await task.WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DotNet_ResumeEntersNestedTryRegionsWithoutRepeatingEffects(bool useRuntimeAsync)
+    {
+        const string code = """
+import System.Threading.Tasks.*
+
+class Program {
+    static var Trace: string = ""
+
+    static async func Run() -> Task {
+        try {
+            Program.Trace += "outer;"
+            await Task.Yield()
+            try {
+                Program.Trace += "inner;"
+                await Task.Yield()
+                Program.Trace += "resumed;"
+            } finally {
+                Program.Trace += "inner-finally;"
+            }
+            await Task.Yield()
+            Program.Trace += "done;"
+        } finally {
+            Program.Trace += "outer-finally;"
+        }
+    }
+}
+""";
+
+        using var loaded = EmitAssembly(code, useRuntimeAsync);
+        var program = loaded.Assembly.GetType("Program", throwOnError: true)!;
+        var task = Assert.IsAssignableFrom<Task>(program.GetMethod("Run")!.Invoke(null, null));
+        await task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal("outer;inner;resumed;inner-finally;done;outer-finally;", program.GetProperty("Trace")!.GetValue(null));
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DotNet_SynchronousLambdaOwnsDisposalInsideAsyncUse(bool useRuntimeAsync)
+    {
+        const string code = """
+import System.*
+import System.Threading.Tasks.*
+
+class Probe : IDisposable, IAsyncDisposable {
+    func Dispose() -> unit {
+        Program.Trace += "sync;"
+    }
+
+    func DisposeAsync() -> ValueTask {
+        Program.Trace += "async;"
+        return ValueTask.CompletedTask
+    }
+}
+
+class Program {
+    static var Trace: string = ""
+
+    static async func Run() -> Task {
+        use outer = Probe()
+        let run = () => {
+            use inner = Probe()
+            Program.Trace += "body;"
+        }
+        run()
+        await Task.Yield()
+    }
+}
+""";
+
+        using var loaded = EmitAssembly(code, useRuntimeAsync);
+        var program = loaded.Assembly.GetType("Program", throwOnError: true)!;
+        var task = Assert.IsAssignableFrom<Task>(program.GetMethod("Run")!.Invoke(null, null));
+        await task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal("body;sync;async;", program.GetProperty("Trace")!.GetValue(null));
+    }
+
+    [Theory]
     [InlineData("Task", "{}")]
     [InlineData("ValueTask", "{}")]
     [InlineData("Task", "{ return await Task.FromResult(()).ConfigureAwait(false) }")]
@@ -353,6 +569,84 @@ class Program {
         var fetchMethod = programType.GetMethod("Fetch", methodFlags)!;
         var task = Assert.IsAssignableFrom<Task<int>>(fetchMethod.Invoke(Activator.CreateInstance(programType), null));
         Assert.Equal(42, task.WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult());
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DotNet_AsyncMixedHandlersPreserveExceptionAcrossRethrowAndFinally(bool useRuntimeAsync)
+    {
+        const string code = """
+import System.*
+import System.Threading.Tasks.*
+
+class Program {
+    static async func Run(error: Exception) -> Task<string> {
+        try {
+            throw error
+        } catch (ArgumentException argument) {
+            return "immediate"
+        } catch (InvalidOperationException failure) {
+            await Task.Yield()
+            throw
+        } catch (Exception other) {
+            await Task.Yield()
+            return other.Message
+        } finally {
+            await Task.Yield()
+        }
+    }
+}
+""";
+
+        using var loaded = EmitAssembly(code, useRuntimeAsync);
+        var method = loaded.Assembly.GetType("Program", throwOnError: true)!.GetMethod("Run")!;
+        Task<string> Run(Exception ex) => Assert.IsAssignableFrom<Task<string>>(method.Invoke(null, [ex]))
+            .WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal("immediate", await Run(new ArgumentException()));
+        var original = new InvalidOperationException("original");
+        Assert.Same(original, await Assert.ThrowsAsync<InvalidOperationException>(() => Run(original)));
+        Assert.Equal("fallback", await Run(new Exception("fallback")));
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DotNet_AwaitInFinallyCompletesBeforeContinueAndBreak(bool useRuntimeAsync)
+    {
+        const string code = """
+import System.Threading.Tasks.*
+
+class Program {
+    static async func Run() -> Task<string> {
+        var trace = ""
+        var step = 0
+        while step < 3 {
+            step += 1
+            try {
+                if step == 1 {
+                    trace += "continue;"
+                    continue
+                }
+                trace += "break;"
+                break
+            } finally {
+                await Task.Yield()
+                trace += "finally:$step;"
+            }
+        }
+        return trace
+    }
+}
+""";
+
+        using var loaded = EmitAssembly(code, useRuntimeAsync);
+        var method = loaded.Assembly.GetType("Program", throwOnError: true)!.GetMethod("Run")!;
+        var task = Assert.IsAssignableFrom<Task<string>>(method.Invoke(null, null));
+        Assert.Equal("continue;finally:1;break;finally:2;", await task.WaitAsync(TimeSpan.FromSeconds(10)));
     }
 
     [Fact]

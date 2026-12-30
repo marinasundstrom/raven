@@ -1,0 +1,33 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+
+internal class AsyncForLowerer(owner: Symbol, operators: BinaryOperatorServices) : AsyncLoopLoweringServices {
+    private var _ordinal: int = 0
+
+    internal static func Rewrite(owner: Symbol, body: BoundBlockStatement, operators: BinaryOperatorServices,
+        disposal: UseLoweringServices, useExceptionHandling: bool) -> BoundBlockStatement {
+        let services = AsyncForLowerer(owner, operators)
+        return (BoundBlockStatement)AsyncLoopLowering(services, operators, disposal, useExceptionHandling).VisitStatement(body)!
+    }
+
+    func Temporary(name: string, type: TypeSymbol) -> LocalSymbol {
+        let localName = "<${name}>__asyncFor${_ordinal}"
+        _ordinal += 1
+        return SourceLocalSymbol(localName, type, true, owner, owner.ContainingType,
+            owner.ContainingNamespace, [Location.None], [])
+    }
+
+    func Label(name: string) -> LabelSymbol {
+        let labelName = "${name}__asyncFor${_ordinal}"
+        _ordinal += 1
+        return LabelSymbolImplementation(labelName, owner, owner.ContainingType, owner.ContainingNamespace, [Location.None], [])
+    }
+
+    func Convert(value: BoundExpression, type: TypeSymbol) -> BoundExpression =>
+        if SymbolEqualityComparer.Default.Equals(value.Type, type) {
+            value
+        } else {
+            BoundConversionExpression(value, type, operators.ClassifyConversion(value.Type!, type, includeUserDefined: true))
+        }
+}

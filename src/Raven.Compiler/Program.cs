@@ -166,6 +166,7 @@ var run = false;
 var publish = false;
 var restoreProjectReferences = true;
 var emitDocs = false;
+var skipDocumentation = false;
 string? documentationOutputPath = null;
 var documentationFormat = DocumentationFormat.Markdown;
 var documentationTool = DocumentationTool.RavenDoc;
@@ -316,6 +317,9 @@ for (int i = 0; i < args.Length; i++)
         case "--quote":
         case "-q":
             quote = true;
+            break;
+        case "--no-docs":
+            skipDocumentation = true;
             break;
         case "--doc":
         case "--emit-docs":
@@ -517,6 +521,12 @@ for (int i = 0; i < args.Length; i++)
                 sourceFiles.Add(args[i]);
             break;
     }
+}
+
+if (skipDocumentation && emitDocs)
+{
+    AnsiConsole.MarkupLine("[red]--no-docs cannot be combined with explicit documentation output.[/]");
+    hasInvalidOption = true;
 }
 
 if (showHelp || hasInvalidOption)
@@ -1071,6 +1081,11 @@ var ravenCodeAnalysisPath = ResolveAndCopyLocalDependency(
     path => IsAssemblyCompatibleWithTargetFramework(path, version.Moniker),
     copyLocal: false,
     ravenCodeAnalysisCandidates.ToArray());
+
+// The standard plugin can be built for a different compiler than the driver.
+if (string.Equals(assemblyName, "Raven.Macros", StringComparison.OrdinalIgnoreCase))
+    ravenCodeAnalysisPath = additionalRefs.FirstOrDefault(MacroAssemblyMetadata.IsContractsAssembly) ?? ravenCodeAnalysisPath;
+
 var ravenMacrosCandidates = RepositoryDependencyCandidates.Create(
     AppContext.BaseDirectory,
     repositoryRoot,
@@ -1452,7 +1467,7 @@ var projectDocumentationOptions = project.DocumentationOptions;
 var automaticDocumentationOutputs = new List<(DocumentationFormat Format, string OutputPath)>();
 var requiresWorkspaceDiagnostics = noEmit || project.AnalyzerReferences.Any() || project.GeneratorReferences.Any();
 ImmutableArray<Diagnostic> diagnostics = requiresWorkspaceDiagnostics
-    ? workspace.GetDiagnostics(projectId)
+    ? workspace.GetDiagnostics(project, compilation)
     : ImmutableArray<Diagnostic>.Empty;
 
 EmitResult? result = null;
@@ -1471,14 +1486,26 @@ if (!noEmit)
         TryDeleteFile(tempOutputFilePath);
         TryDeleteFile(tempPdbFilePath);
 
-        using (var stream = File.Open(tempOutputFilePath, FileMode.Create, FileAccess.Write, FileShare.None))
-        using (var pdbStream = File.Open(tempPdbFilePath, FileMode.Create, FileAccess.Write, FileShare.None))
+        try
         {
-            result = compilation.Emit(
-                stream,
-                pdbStream,
-                requiresWorkspaceDiagnostics ? diagnostics : null,
-                targetCoreLibraryIdentity is null ? null : new EmitOptions(targetCoreLibraryIdentity));
+            using (var stream = File.Open(tempOutputFilePath, FileMode.Create, FileAccess.Write, FileShare.None))
+            using (var pdbStream = File.Open(tempPdbFilePath, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                result = compilation.Emit(
+                    stream,
+                    pdbStream,
+                    requiresWorkspaceDiagnostics ? diagnostics : null,
+                    (targetCoreLibraryIdentity is null ? new EmitOptions() : new EmitOptions(targetCoreLibraryIdentity))
+                        .WithManifestResources(project.EmbeddedResources.Select(static resource => resource.ToResourceDescription())));
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            TryDeleteFile(tempOutputFilePath);
+            TryDeleteFile(tempPdbFilePath);
+            Console.Error.WriteLine($"Cannot emit '{outputFilePath}': {exception.Message}");
+            Environment.ExitCode = 1;
+            return;
         }
 
         if (result.Success)
@@ -1487,7 +1514,8 @@ if (!noEmit)
             ReplaceFile(tempPdbFilePath, pdbFilePath);
             CopyEmittedLocalDependencies(project, outputFilePath, outputDirectory, targetFramework);
             if (!string.IsNullOrWhiteSpace(dependencyFilePath))
-                WriteDependencyFile(dependencyFilePath, compilation.GetObservedMacroFilePaths());
+                WriteDependencyFile(dependencyFilePath, compilation.GetObservedMacroFilePaths()
+                    .Concat(project.EmbeddedResources.Select(static resource => resource.FilePath)));
         }
         else
         {
@@ -1548,7 +1576,7 @@ static void WriteDependencyFile(string path, IEnumerable<string> dependencies)
     ReplaceFile(temporaryPath, fullPath);
 }
 
-if (!emitDocs &&
+if (!emitDocs && !skipDocumentation &&
     projectFileInput is not null &&
     projectDocumentationOptions is not null &&
     (projectDocumentationOptions.GenerateMarkdownDocumentation || projectDocumentationOptions.GenerateXmlDocumentation))
@@ -1865,7 +1893,7 @@ else if (writeDebugSourceArtifacts)
 
 if (symbolDumpMode != SymbolDumpMode.None)
 {
-    var filter = static (ISymbol symbol) =>
+    var filter = static (Symbol symbol) =>
         symbol.Kind is SymbolKind.Assembly or SymbolKind.Module or SymbolKind.Namespace ||
         !symbol.DeclaringSyntaxReferences.IsDefaultOrEmpty;
 
@@ -2804,6 +2832,7 @@ static void PrintHelp(bool compilerDriverOnly)
         Console.WriteLine("  --no-project-restore");
         Console.WriteLine("                     Use already resolved references instead of restoring project packages");
         Console.WriteLine("  -o <path>          Output path.");
+        Console.WriteLine("  --no-docs          Disable automatic project documentation output");
         Console.WriteLine("  --no-emit          Skip emitting the output assembly");
         Console.WriteLine("  -h, --help         Display help");
         return;
@@ -2821,6 +2850,7 @@ static void PrintHelp(bool compilerDriverOnly)
     Console.WriteLine("  --constant <name=value> Supply or override a typed extern const (repeatable)");
     Console.WriteLine("  --raven-core <path> Reference a prebuilt Raven.Core.dll instead of embedding compiler shims");
     Console.WriteLine("  --emit-core-types-only Embed Raven.Core shims even when Raven.Core.dll is available");
+    Console.WriteLine("  --no-docs         Disable automatic project documentation output");
     Console.WriteLine("  --emit-docs       Emit documentation from comments");
     Console.WriteLine("  --output-type <console|classlib>");
     Console.WriteLine("                     Output kind for the produced assembly.");

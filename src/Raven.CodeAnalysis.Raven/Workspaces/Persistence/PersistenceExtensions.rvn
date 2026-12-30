@@ -1,0 +1,46 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.IO.*
+import System.Runtime.CompilerServices.*
+
+public static class PersistenceExtensions {
+    [Extension]
+    static func OpenProject(workspace: Workspace, projectFilePath: string) -> ProjectId {
+        let service: PersistenceService = workspace.Services.PersistenceService else {
+            throw NotSupportedException("Persistence service is not available.")
+        }
+        return service.OpenProject(workspace, projectFilePath)
+    }
+
+    [Extension]
+    static func SaveProject(workspace: Workspace, projectId: ProjectId, filePath: string) {
+        let service: PersistenceService = workspace.Services.PersistenceService else {
+            throw NotSupportedException("Persistence service is not available.")
+        }
+        let project: Project = workspace.CurrentSolution.GetProject(projectId) else {
+            throw ArgumentException("Project not found", nameof(projectId))
+        }
+        service.SaveProject(project, filePath)
+    }
+
+    [Extension]
+    static func SaveDocument(document: Document, filePath: string) {
+        ArgumentNullException.ThrowIfNull(document, nameof(document))
+        ArgumentNullException.ThrowIfNull(filePath, nameof(filePath))
+        let fullPath = Path.GetFullPath(filePath)
+        Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!)
+        File.WriteAllText(fullPath, document.Text.ToString())
+    }
+
+    [Extension]
+    static func EnableFileWatching(workspace: Workspace) -> IDisposable {
+        let service: PersistenceService = workspace.Services.PersistenceService else {
+            throw NotSupportedException("Persistence service is not available.")
+        }
+        let raven: RavenWorkspace = workspace else {
+            throw NotSupportedException("File watching requires a RavenWorkspace.")
+        }
+        return service.EnableFileWatching(raven)
+    }
+}

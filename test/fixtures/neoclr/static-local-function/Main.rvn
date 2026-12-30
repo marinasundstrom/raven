@@ -1,0 +1,21 @@
+module Examples.LocalFunctionCheck
+import System.*
+
+func Compute(x: int) -> int {
+    static func Apply(value: int) -> int => AddTwo(value)
+    static func AddTwo(value: int) -> int => value + 2
+    return Apply(x)
+}
+
+func Other(x: int) -> int {
+    static func Apply(value: int) -> int {
+        static func Twice(n: int) -> int => n * 2
+        return Twice(value)
+    }
+    return Apply(x)
+}
+
+func Main() {
+    Console.WriteLine(Compute(6))
+    Console.WriteLine(Other(3))
+}

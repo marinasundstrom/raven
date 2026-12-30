@@ -1,0 +1,48 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Threading.*
+import System.Threading.Tasks.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class Compilation {
+    /// Gets completion items at a position in a tree belonging to this compilation.
+    func GetCompletions(syntaxTree: SyntaxTree, position: int) -> IEnumerable<CompletionItem> {
+        ArgumentNullException.ThrowIfNull(syntaxTree, nameof(syntaxTree))
+        return GetSemanticModel(syntaxTree).GetCompletions(position)
+    }
+
+    /// Gets a materialized set of completion items asynchronously.
+    func GetCompletionsAsync(syntaxTree: SyntaxTree, position: int,
+        cancellationToken: CancellationToken = default) -> Task<ImmutableArray<CompletionItem>> {
+        ArgumentNullException.ThrowIfNull(syntaxTree, nameof(syntaxTree))
+        return GetSemanticModel(syntaxTree).GetCompletionsAsync(position, cancellationToken)
+    }
+}
+
+public open partial class SemanticModel {
+    private static readonly field s_completionService: CompletionService = CompletionService()
+
+    /// Gets completion items at a position in this model's syntax tree.
+    func GetCompletions(position: int) -> IEnumerable<CompletionItem> {
+        use semanticAccess = EnterSemanticAccess(CancellationToken.None)
+        if position < 0 || position > SyntaxTree.GetRoot().FullSpan.End {
+            throw ArgumentOutOfRangeException(nameof(position))
+        }
+
+        return s_completionService.GetCompletions(self, position)
+    }
+
+    /// Gets a materialized set of completion items asynchronously.
+    func GetCompletionsAsync(position: int,
+        cancellationToken: CancellationToken = default) -> Task<ImmutableArray<CompletionItem>> {
+        use semanticAccess = EnterSemanticAccess(cancellationToken)
+        if position < 0 || position > SyntaxTree.GetRoot().FullSpan.End {
+            throw ArgumentOutOfRangeException(nameof(position))
+        }
+
+        return s_completionService.GetCompletionsAsync(self, position, cancellationToken)
+    }
+}

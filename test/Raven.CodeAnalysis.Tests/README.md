@@ -63,13 +63,59 @@ Run suites because their owning behavior changed, not because they are nearby:
 
 Do not run `Raven.LanguageServer.Tests` merely because a language feature changed. Run it when the change touches language-server code, editor-facing presentation, or a bug was observed only through the language-server path and needs an LSP-specific guard.
 
+## Compiler documentation sidecars
+
+The metadata reader tests in `MetadataReferenceResolutionTests` use a copy
+of the compiler under test and small XML and Markdown files in a temporary
+directory. Both parity hosts check XML lookup, Markdown precedence, refresh
+and mismatched cross-references. The original C# project also runs
+`CompilerXmlDocumentationTests` against the real XML file produced by
+Raven.CodeAnalysis.csproj. Leave the project's XML output and reference
+copying enabled when checking that artifact.
+
+```bash
+dotnet test test/Raven.CodeAnalysis.Tests/Raven.CodeAnalysis.Tests.csproj --filter 'FullyQualifiedName~MetadataReferenceResolutionTests|FullyQualifiedName~CompilerXmlDocumentationTests' -p:WarningLevel=0 -p:RavenGenerateDocumentation=false
+```
+
+`AttributedCustomUnionTests` checks imported union metadata on both compilers.
+Its separate RavenDoc partial class in `Documentation` owns the site and
+cross-reference assertions. Run those only in the `documentation-e2e` profile.
+Routine compiler parity does not generate a site.
+
 ## Coverage Gaps
 
 A skipped test is not covered by the baseline. Keep skipped tests visible and either restore them as fast syntax/semantic coverage, move them into isolated runtime coverage, or delete/replace them when they are stale.
 
 Enabled runtime tests must execute their output assertions. Runtime helpers must propagate execution failures, including missing runtime members, rather than returning a sentinel that lets the test pass without checking behavior. `MatchExpressionCodeGenTests` follows this rule, including list middle-rest captures with empty and non-empty slices and inputs too short to match.
 
+`MatchStatementCodeGenTests` covers the final discard arm in both statement
+and expression forms on .NET. Run it in the runtime tier with
+`scripts/test-feature-suite.sh patterns --runtime`. These cases check
+input evaluation and which arm runs. The fast `MatchLoweringTests` check
+that the lowered view has eliminated match nodes.
+
+`RuntimeSymbolResolverTests` checks .NET generic method ownership, task
+and value-task suspension, closed union case signatures and JSON overload
+selection. Run it in the runtime tier with
+`scripts/test-feature-suite.sh overload-resolution --runtime`. Keep the
+binding checks alongside execution so a different overload producing the
+same JSON cannot silently pass.
+
+Run `CollectionExpressionTests` and `CollectionExpressionDiagnosticTests`
+together for collection changes. The runtime cases check spread order,
+independent storage, immutable collection results, deconstruction and
+dictionary patterns including missing keys. Measure copy strategies and
+allocation costs separately with benchmarks. The remaining opcode reader
+is local to `CodeGen/Development`.
+
 ## Project Boundaries
+
+Keep target and metadata tests that exercise the compiler library in
+`Utilities/Framework`. The partial test classes in `Utilities/Driver`
+launch the repository's `rvnc.dll` and run only in the original project.
+These cover platform diagnostics, target references and the ASP.NET Core
+project PDB. Their test names stay unchanged. A passing driver process cannot establish
+which compiler library the parity test host exercised.
 
 Keep compiler and editor-adjacent coverage in the project that owns the behavior:
 

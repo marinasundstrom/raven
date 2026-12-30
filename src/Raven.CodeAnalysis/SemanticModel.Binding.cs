@@ -1,12 +1,10 @@
 using System;
-using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Collections.ObjectModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Threading;
 
@@ -20,13 +18,8 @@ namespace Raven.CodeAnalysis;
 
 public partial class SemanticModel
 {
-    private readonly Dictionary<LabeledStatementSyntax, ILabelSymbol> _labelDeclarations = new();
-    private readonly Dictionary<ILabelSymbol, LabeledStatementSyntax> _labelSyntax = new(SymbolEqualityComparer.Default);
-    private readonly Dictionary<string, List<ILabelSymbol>> _labelsByName = new(StringComparer.Ordinal);
-    private readonly Dictionary<GotoStatementSyntax, ILabelSymbol> _gotoTargets = new();
+    private readonly ConcurrentDictionary<SyntaxReferenceKey, (GotoStatementSyntax Jump, LabeledStatementSyntax Target)> _gotoTargets = new();
     private readonly Dictionary<AttributeSyntax, AttributeData?> _attributeCache = new();
-    private static readonly object s_boundChildPropertyCacheGate = new();
-    private static readonly Dictionary<Type, PropertyInfo[]> s_boundChildPropertyCache = new();
     private static readonly DiagnosticDescriptor s_globalStatementsDisabled = DiagnosticDescriptor.Create(
         "RAV7001",
         "Top-level statements are disabled",
@@ -55,6 +48,10 @@ public partial class SemanticModel
         DiagnosticSeverity.Error,
         true);
 
+    // Use the declaring part’s imports without completing sibling declarations.
+    internal Binder GetOperatorSignatureBinder(SyntaxNode owner)
+        => Compilation.GetSemanticModel(owner.SyntaxTree!).GetBinderForIncrementalSemanticQuery(owner);
+
     internal AttributeData? BindAttribute(AttributeSyntax attribute)
     {
         if (attribute is null)
@@ -82,43 +79,10 @@ public partial class SemanticModel
         return data;
     }
 
-    private BoundExpression? BindAttributeExpression(AttributeSyntax attribute)
+    internal void RegisterGoto(GotoStatementSyntax syntax, LabeledStatementSyntax target)
     {
-        BoundExpression? boundExpression = TryGetCachedBoundNode(attribute) as BoundExpression;
-        var binderNode = (SyntaxNode?)attribute.Parent ?? attribute;
-        var binder = GetBinderForIncrementalSemanticQuery(binderNode);
-
-        if (boundExpression is null)
-        {
-            var attributeBinder = binder as AttributeBinder
-                ?? new AttributeBinder(binder.ContainingSymbol, binder);
-            boundExpression = attributeBinder.GetOrBindForSemanticQuery(attribute) as BoundExpression;
-        }
-
-        if (boundExpression is null)
-            return null;
-
-        return boundExpression;
-    }
-
-    internal void RegisterLabel(LabeledStatementSyntax syntax, ILabelSymbol symbol)
-    {
-        _labelDeclarations[syntax] = symbol;
-        _labelSyntax[symbol] = syntax;
-
-        if (!_labelsByName.TryGetValue(symbol.Name, out var list))
-        {
-            list = new List<ILabelSymbol>();
-            _labelsByName[symbol.Name] = list;
-        }
-
-        if (!list.Any(existing => SymbolEqualityComparer.Default.Equals(existing, symbol)))
-            list.Add(symbol);
-    }
-
-    internal void RegisterGoto(GotoStatementSyntax syntax, ILabelSymbol target)
-    {
-        _gotoTargets[syntax] = target;
+        if (SyntaxReferenceKey.TryCreate(syntax, out var key))
+            _gotoTargets[key] = (syntax, target);
     }
 
     internal void EnsureDeclarations()
@@ -163,24 +127,21 @@ public partial class SemanticModel
     internal bool DeclarationsComplete => _declarationsComplete;
 
     private void DeclareCompilationUnit(CompilationUnitSyntax cu)
+        => DeclareNamespaceMembers(cu, GetCompilationUnitNamespace(cu));
+
+    private NamespaceSymbol GetCompilationUnitNamespace(CompilationUnitSyntax root)
+        => root.Members.OfType<FileScopedNamespaceDeclarationSyntax>().FirstOrDefault() is { } file
+            ? Compilation.GetOrCreateNamespaceSymbol(file.Name.ToValueString())
+            : Compilation.GlobalNamespace;
+
+    private NamespaceSymbol GetNestedDeclarationNamespace(BaseNamespaceDeclarationSyntax declaration, NamespaceSymbol parent)
     {
-        var fileScopedNamespace = cu.Members.OfType<FileScopedNamespaceDeclarationSyntax>().FirstOrDefault();
-        INamespaceSymbol targetNamespace;
-
-        if (fileScopedNamespace is not null)
-        {
-            targetNamespace = Compilation.GetOrCreateNamespaceSymbol(fileScopedNamespace.Name.ToValueString())
-                ?? throw new Exception("Namespace not found");
-        }
-        else
-        {
-            targetNamespace = Compilation.GlobalNamespace;
-        }
-
-        DeclareNamespaceMembers(cu, targetNamespace);
+        var name = declaration.Name.ToValueString();
+        return Compilation.GetOrCreateNamespaceSymbol(
+            declaration is FileScopedNamespaceDeclarationSyntax ? name : parent.QualifyName(name));
     }
 
-    private void DeclareNamespaceMembers(SyntaxNode containerNode, INamespaceSymbol parentNamespace)
+    private void DeclareNamespaceMembers(SyntaxNode containerNode, NamespaceSymbol parentNamespace)
     {
         var objectType = Compilation.TryGetMetadataReferenceTypeByMetadataName("System.Object");
 
@@ -211,14 +172,7 @@ public partial class SemanticModel
             {
                 case BaseNamespaceDeclarationSyntax nsDecl:
                     {
-                        var namespaceName = nsDecl is FileScopedNamespaceDeclarationSyntax
-                            ? nsDecl.Name.ToValueString()
-                            : parentNamespace.QualifyName(nsDecl.Name.ToValueString());
-
-                        var nsSymbol = Compilation.GetOrCreateNamespaceSymbol(namespaceName)
-                            ?? throw new Exception($"Unable to resolve namespace '{namespaceName}'.");
-
-                        DeclareNamespaceMembers(nsDecl, nsSymbol);
+                        DeclareNamespaceMembers(nsDecl, GetNestedDeclarationNamespace(nsDecl, parentNamespace));
                         break;
                     }
 
@@ -280,23 +234,17 @@ public partial class SemanticModel
             return;
         _sourceCoreNamespaceValuesDeclared = true;
         var root = (CompilationUnitSyntax)SyntaxTree.GetRoot();
-        var fileNamespace = root.Members.OfType<FileScopedNamespaceDeclarationSyntax>().FirstOrDefault();
-        var owner = fileNamespace is null ? Compilation.GlobalNamespace
-            : Compilation.GetOrCreateNamespaceSymbol(fileNamespace.Name.ToString())!;
-        DeclareNamespaceValueMembers(root, owner);
+        DeclareNamespaceValueMembers(root, GetCompilationUnitNamespace(root));
     }
 
-    private void DeclareNamespaceValueMembers(SyntaxNode containerNode, INamespaceSymbol parentNamespace)
+    private void DeclareNamespaceValueMembers(SyntaxNode containerNode, NamespaceSymbol parentNamespace)
     {
         foreach (var member in Compilation.GetEffectiveNamespaceMembers(containerNode))
         {
             switch (member)
             {
                 case BaseNamespaceDeclarationSyntax nsDecl when Compilation.Options.MetadataImportOptions?.UseSourceCore == true:
-                    var namespaceName = nsDecl is FileScopedNamespaceDeclarationSyntax
-                        ? nsDecl.Name.ToString()
-                        : parentNamespace.QualifyName(nsDecl.Name.ToString());
-                    DeclareNamespaceValueMembers(nsDecl, Compilation.GetOrCreateNamespaceSymbol(namespaceName)!);
+                    DeclareNamespaceValueMembers(nsDecl, GetNestedDeclarationNamespace(nsDecl, parentNamespace));
                     break;
                 case GlobalStatementSyntax globalStatement
                     when Compilation.IsTopLevelFunctionMember(globalStatement) &&
@@ -325,19 +273,20 @@ public partial class SemanticModel
 
     private void DeclareMacroSymbol(
         MacroDeclarationSyntax declaration,
-        INamespaceSymbol parentNamespace)
+        NamespaceSymbol parentNamespace)
     {
         if (TryGetMacroSymbol(declaration, out _))
             return;
 
-        ReportUnsupportedMacroAsyncSyntax(declaration);
+        MacroDeclarationValidation.ReportUnsupportedAsyncSyntax(declaration, _declarationDiagnostics);
 
         var sourceNamespace = parentNamespace.AsSourceNamespace()
             ?? throw new InvalidOperationException("Macro declarations require a source namespace.");
-        ITypeSymbol returnType = Compilation.GetSpecialType(SpecialType.System_Unit);
+        var identifier = declaration.Identifier;
+        TypeSymbol returnType = Compilation.GetSpecialType(SpecialType.System_Unit);
         var symbol = new SourceMacroSymbol(
             Compilation,
-            declaration.Identifier.ValueText,
+            identifier.ValueText,
             returnType,
             sourceNamespace,
             sourceNamespace,
@@ -353,7 +302,8 @@ public partial class SemanticModel
             _declarationDiagnostics);
         ResolveMacroConstraintTypes(symbol);
 
-        if (declaration.ReturnType is { } returnTypeSyntax)
+        var annotation = declaration.ReturnType;
+        if (annotation is { } returnTypeSyntax)
         {
             returnType = MemberSignatureDeclarationPass.ResolveSkeletonType(
                 this,
@@ -364,8 +314,10 @@ public partial class SemanticModel
             symbol.SetReturnType(returnType);
         }
 
-        var parameters = ImmutableArray.CreateBuilder<SourceParameterSymbol>();
-        foreach (var parameter in declaration.ParameterList.Parameters)
+        var syntaxParameters = declaration.ParameterList.Parameters;
+        var parameters = ImmutableArray.CreateBuilder<SourceParameterSymbol>(syntaxParameters.Count);
+        var targetIndex = -1;
+        foreach (var parameter in syntaxParameters)
         {
             var parameterType = ResolveMacroParameterType(
                 parameter,
@@ -373,6 +325,8 @@ public partial class SemanticModel
             var macroRole = parameter.OnKeyword.Kind == SyntaxKind.None
                 ? MacroParameterRoleFacts.GetRole(parameterType)
                 : MacroParameterRole.AttachedTarget;
+            if (macroRole == MacroParameterRole.AttachedTarget && targetIndex < 0)
+                targetIndex = parameters.Count;
             parameters.Add(MemberSignatureDeclarationPass.CreateSkeletonParameterSymbol(
                 this,
                 parameter,
@@ -383,7 +337,7 @@ public partial class SemanticModel
                 macroRole));
         }
 
-        var declaredParameters = parameters.ToImmutable();
+        var declaredParameters = parameters.DrainToImmutable();
         symbol.SetParameters(declaredParameters);
 
         TypeMemberBinder.ValidateTypeParameterConstraintAccessibility(
@@ -401,11 +355,11 @@ public partial class SemanticModel
             symbol.Name,
             "return",
             _declarationDiagnostics,
-            declaration.ReturnType?.Type.GetLocation() ?? declaration.Identifier.GetLocation());
+            annotation?.Type.GetLocation() ?? identifier.GetLocation());
         for (var i = 0; i < declaredParameters.Length; i++)
         {
             var parameter = declaredParameters[i];
-            var parameterSyntax = declaration.ParameterList.Parameters[i];
+            var parameterSyntax = syntaxParameters[i];
             TypeMemberBinder.ValidateTypeAccessibility(
                 parameter.Type,
                 symbol.DeclaredAccessibility,
@@ -417,70 +371,57 @@ public partial class SemanticModel
                 parameterSyntax.TypeAnnotation?.Type.GetLocation() ?? parameterSyntax.GetLocation());
         }
 
-        var targetParameters = declaration.ParameterList.Parameters
-            .Select((syntax, index) => (Syntax: syntax, Symbol: declaredParameters[index]))
-            .Where(static parameter => parameter.Syntax.OnKeyword.Kind != SyntaxKind.None)
-            .ToArray();
-        if (targetParameters.FirstOrDefault().Syntax is { } targetSyntax)
+        if (targetIndex >= 0)
         {
-            var targetParameter = targetParameters[0].Symbol;
-            var target = GetMacroTarget(targetParameter.Type);
+            var targetParameter = declaredParameters[targetIndex];
+            var target = MacroDeclarationTargets.GetAttachedTarget(Compilation, targetParameter.Type);
             symbol.SetTarget(target, targetParameter);
             if (target == MacroTarget.None)
             {
+                var targetSyntax = syntaxParameters[targetIndex];
                 _declarationDiagnostics.ReportUnknownMacroTarget(
                     targetParameter.Type.ToDisplayString(),
                     targetSyntax.TypeAnnotation?.Type.GetLocation() ?? targetSyntax.GetLocation());
             }
         }
 
-
-        if (declaration.ReturnType is null)
+        if (annotation is not null)
         {
-            symbol.SetInvocationTargets(MacroInvocationTargets.Expression);
+            var targets = MacroDeclarationTargets.GetInvocationTargets(Compilation, symbol.ReturnType, annotation.Type);
+            symbol.SetInvocationTargets(targets);
+            if (targetIndex >= 0)
+            {
+                _declarationDiagnostics.ReportAttachedMacroCannotDeclareInvocationTarget(
+                    identifier.ValueText, symbol.ReturnType.ToDisplayString(), annotation.Type.GetLocation());
+            }
+            else if (targets == MacroInvocationTargets.None && symbol.ReturnType.TypeKind != TypeKind.Error)
+            {
+                _declarationDiagnostics.ReportUnsupportedMacroReturnType(
+                    symbol.ReturnType.ToDisplayString(), annotation.Type.GetLocation());
+            }
         }
         else
         {
-            var invocationTargets = GetMacroInvocationTargets(
-                symbol.ReturnType,
-                declaration.ReturnType.Type);
-            symbol.SetInvocationTargets(invocationTargets);
-            if (targetParameters.Length > 0)
-            {
-                _declarationDiagnostics.ReportAttachedMacroCannotDeclareInvocationTarget(
-                    declaration.Identifier.ValueText,
-                    symbol.ReturnType.ToDisplayString(),
-                    declaration.ReturnType.Type.GetLocation());
-            }
-            else if (invocationTargets == MacroInvocationTargets.None &&
-                     symbol.ReturnType.TypeKind != TypeKind.Error)
-            {
-                _declarationDiagnostics.ReportUnsupportedMacroReturnType(
-                    symbol.ReturnType.ToDisplayString(),
-                    declaration.ReturnType.Type.GetLocation());
-            }
+            symbol.SetInvocationTargets(MacroInvocationTargets.Expression);
         }
 
-        ValidateMacroParameters(declaration, symbol);
-        ValidateMacroContributionStatements(declaration, symbol);
-        ValidateMacroCapabilityClauses(declaration, symbol);
+        MacroDeclarationValidation.Validate(declaration, symbol, _declarationDiagnostics);
         RegisterMacroDeclarationSymbol(declaration, symbol);
-
-        if (sourceNamespace.GetMembers(symbol.Name)
-            .OfType<IMacroDeclarationSymbol>()
-            .Any(existing => HaveSameMacroSignature(existing, symbol)))
+        foreach (var member in sourceNamespace.GetMembers(symbol.Name))
         {
-            _declarationDiagnostics.ReportMacroAlreadyDefined(
-                symbol.Name,
-                declaration.Identifier.GetLocation());
+            if (member is MacroDeclarationSymbol existing && HaveSameMacroSignature(existing, symbol))
+            {
+                _declarationDiagnostics.ReportMacroAlreadyDefined(symbol.Name, identifier.GetLocation());
+                break;
+            }
         }
 
         sourceNamespace.AddMember(symbol);
     }
 
-    private ITypeSymbol ResolveMacroParameterType(
+    private TypeSymbol ResolveMacroParameterType(
         ParameterSyntax parameter,
-        ImmutableArray<ITypeParameterSymbol> typeParameters)
+        ImmutableArray<TypeParameterSymbol> typeParameters)
     {
         if (parameter.TypeAnnotation is not { } typeAnnotation)
             return Compilation.ErrorTypeSymbol;
@@ -494,326 +435,19 @@ public partial class SemanticModel
         if (parameterType.TypeKind != TypeKind.Error)
             return parameterType;
 
-        return MacroParameterRoleFacts.TryResolveKnownType(
-            Compilation,
-            typeAnnotation.Type,
-            out var knownType)
-                ? knownType
-                : parameterType;
-    }
-
-    private void ValidateMacroParameters(
-        MacroDeclarationSyntax declaration,
-        SourceMacroSymbol symbol)
-    {
-        var parameters = declaration.ParameterList.Parameters
-            .Select((syntax, index) => (Syntax: syntax, Symbol: symbol.Parameters[index]))
-            .ToArray();
-        var tokenStreamParameters = parameters
-            .Where(static parameter =>
-                parameter.Symbol.MacroRole == MacroParameterRole.TokenBody)
-            .ToArray();
-
-        foreach (var defaultedParameter in tokenStreamParameters
-            .Where(static parameter => parameter.Syntax.DefaultValue is not null))
-        {
-            _declarationDiagnostics.ReportMacroTokenStreamParameterCannotHaveDefault(
-                defaultedParameter.Symbol.Name,
-                defaultedParameter.Syntax.DefaultValue!.GetLocation());
-        }
-
-        var targetParameters = parameters
-            .Where(static parameter => parameter.Symbol.MacroRole == MacroParameterRole.AttachedTarget)
-            .ToArray();
-
-        foreach (var defaultedParameter in targetParameters
-            .Where(static parameter => parameter.Syntax.DefaultValue is not null))
-        {
-            _declarationDiagnostics.ReportMacroTargetParameterCannotHaveDefault(
-                defaultedParameter.Symbol.Name,
-                defaultedParameter.Syntax.DefaultValue!.GetLocation());
-        }
-
-        if (targetParameters.Length > 1)
-        {
-            _declarationDiagnostics.ReportMultipleMacroTargetParameters(
-                declaration.Identifier.ValueText,
-                targetParameters[1].Syntax.OnKeyword.GetLocation());
-        }
-
-        if (targetParameters.Length > 0 &&
-            tokenStreamParameters.FirstOrDefault().Syntax is { } tokenStreamParameter)
-        {
-            _declarationDiagnostics.ReportMacroTokenStreamCannotBeAttached(
-                declaration.Identifier.ValueText,
-                tokenStreamParameter.TypeAnnotation!.Type.GetLocation());
-        }
-
-        if (tokenStreamParameters.Length > 1)
-        {
-            _declarationDiagnostics.ReportMultipleMacroTokenStreamParameters(
-                declaration.Identifier.ValueText,
-                tokenStreamParameters[1].Syntax.TypeAnnotation!.Type.GetLocation());
-        }
-
-        foreach (var expressionParameter in parameters
-            .Where(static parameter =>
-                parameter.Symbol.MacroRole == MacroParameterRole.SyntaxInput &&
-                parameter.Syntax.DefaultValue is not null))
-        {
-            _declarationDiagnostics.ReportExpressionSyntaxMacroParameterCannotHaveDefault(
-                expressionParameter.Symbol.Name,
-                expressionParameter.Syntax.DefaultValue!.GetLocation());
-        }
-
-        foreach (var contextParameter in parameters.Where(static parameter =>
-            parameter.Symbol.MacroRole == MacroParameterRole.Context))
-        {
-            var contextKind = MacroParameterRoleFacts.GetContextKind(contextParameter.Symbol.Type);
-            var requiredMacroKind = contextKind switch
-            {
-                MacroContextKind.Attached => "attached",
-                MacroContextKind.TokenTree => "token-tree macro",
-                _ => "argument-style macro"
-            };
-            var isValid = contextKind switch
-            {
-                MacroContextKind.Attached => targetParameters.Length > 0,
-                MacroContextKind.TokenTree => targetParameters.Length == 0,
-                MacroContextKind.Freestanding => targetParameters.Length == 0 &&
-                    tokenStreamParameters.Length == 0 &&
-                    parameters.All(static parameter =>
-                        MacroParameterRoleFacts.GetContextKind(parameter.Symbol.Type) != MacroContextKind.TokenTree),
-                _ => true
-            };
-
-            if (!isValid)
-            {
-                _declarationDiagnostics.ReportMacroContextParameterKindMismatch(
-                    contextParameter.Symbol.Name,
-                    contextParameter.Symbol.Type.Name,
-                    requiredMacroKind,
-                    contextParameter.Syntax.TypeAnnotation!.Type.GetLocation());
-            }
-        }
-    }
-
-    private ITypeSymbol GetMacroTargetSyntaxType(MacroTarget target)
-    {
-        var metadataName = target switch
-        {
-            MacroTarget.Type => "Raven.CodeAnalysis.Syntax.BaseTypeDeclarationSyntax",
-            MacroTarget.Method => "Raven.CodeAnalysis.Syntax.MethodDeclarationSyntax",
-            MacroTarget.Property => "Raven.CodeAnalysis.Syntax.PropertyDeclarationSyntax",
-            MacroTarget.Field => "Raven.CodeAnalysis.Syntax.FieldDeclarationSyntax",
-            MacroTarget.Event => "Raven.CodeAnalysis.Syntax.EventDeclarationSyntax",
-            MacroTarget.Parameter => "Raven.CodeAnalysis.Syntax.ParameterSyntax",
-            MacroTarget.Accessor => "Raven.CodeAnalysis.Syntax.AccessorDeclarationSyntax",
-            MacroTarget.Constructor => "Raven.CodeAnalysis.Syntax.ConstructorDeclarationSyntax",
-            _ => "Raven.CodeAnalysis.Syntax.SyntaxNode"
-        };
-
-        return Compilation.GetTypeByMetadataName(metadataName)
-            ?? Compilation.ErrorTypeSymbol;
-    }
-
-    private MacroTarget GetMacroTarget(ITypeSymbol type)
-    {
-        var unionCaseType = Compilation.GetTypeByMetadataName(
-            "Raven.CodeAnalysis.Syntax.CaseDeclarationSyntax");
-        if (unionCaseType is not null &&
-            (SymbolEqualityComparer.Default.Equals(type, unionCaseType) ||
-             type.IsDerivedFrom(unionCaseType)))
-        {
-            return MacroTarget.Type;
-        }
-
-        foreach (var target in new[]
-        {
-            MacroTarget.Type,
-            MacroTarget.Method,
-            MacroTarget.Property,
-            MacroTarget.Field,
-            MacroTarget.Event,
-            MacroTarget.Parameter,
-            MacroTarget.Accessor,
-            MacroTarget.Constructor
-        })
-        {
-            var targetType = GetMacroTargetSyntaxType(target);
-            if (SymbolEqualityComparer.Default.Equals(type, targetType) ||
-                type.IsDerivedFrom(targetType))
-            {
-                return target;
-            }
-        }
-
-        return MacroTarget.None;
-    }
-
-    private MacroInvocationTargets GetMacroInvocationTargets(
-        ITypeSymbol type,
-        TypeSyntax? syntax = null)
-    {
-        if (MacroParameterRoleFacts.IsExpressionSyntaxFacade(type))
-            return MacroInvocationTargets.Expression;
-
-        if (type is INamedTypeSymbol { TypeArguments.Length: 1 } namedType &&
-            Compilation.GetTypeByMetadataName(
-                "Raven.CodeAnalysis.Syntax.SyntaxList`1") is INamedTypeSymbol syntaxListType &&
-            SymbolEqualityComparer.Default.Equals(
-                namedType.OriginalDefinition,
-                syntaxListType) &&
-            IsMacroSyntaxType(
-                namedType.TypeArguments[0],
-                "Raven.CodeAnalysis.Syntax.MemberDeclarationSyntax"))
-        {
-            return MacroInvocationTargets.NamespaceMember | MacroInvocationTargets.TypeMember;
-        }
-
-        if (syntax is UnionTypeSyntax && type is INamedTypeSymbol inlineUnion)
-        {
-            var targets = MacroInvocationTargets.None;
-            foreach (var memberType in inlineUnion.TypeArguments)
-                targets |= GetMacroInvocationTargets(memberType);
-
-            return targets;
-        }
-
-        if (type is IUnionSymbol union)
-        {
-            var targets = MacroInvocationTargets.None;
-            foreach (var memberType in union.MemberTypes)
-                targets |= GetMacroInvocationTargets(memberType);
-
-            if (targets != MacroInvocationTargets.None)
-                return targets;
-        }
-
-        if (IsExactMacroSyntaxType(type, "Raven.CodeAnalysis.Syntax.SyntaxNode"))
-            return MacroInvocationTargets.AllSingleNode;
-        if (IsMacroSyntaxType(type, "Raven.CodeAnalysis.Syntax.ExpressionSyntax"))
-            return MacroInvocationTargets.Expression;
-        if (IsMacroSyntaxType(type, "Raven.CodeAnalysis.Syntax.StatementSyntax"))
-            return MacroInvocationTargets.Statement;
-        if (IsMacroSyntaxType(type, "Raven.CodeAnalysis.Syntax.MemberDeclarationSyntax"))
-            return MacroInvocationTargets.NamespaceMember | MacroInvocationTargets.TypeMember;
-        if (IsMacroSyntaxType(type, "Raven.CodeAnalysis.Syntax.TypeSyntax"))
-            return MacroInvocationTargets.Type;
-        if (IsMacroSyntaxType(type, "Raven.CodeAnalysis.Syntax.PatternSyntax"))
-            return MacroInvocationTargets.Pattern;
-
-        return MacroInvocationTargets.None;
-    }
-
-    private bool IsMacroSyntaxType(ITypeSymbol type, string metadataName)
-    {
-        var categoryType = Compilation.GetTypeByMetadataName(metadataName);
-        return categoryType is not null &&
-            (SymbolEqualityComparer.Default.Equals(type, categoryType) ||
-             type.IsDerivedFrom(categoryType));
-    }
-
-    private bool IsExactMacroSyntaxType(ITypeSymbol type, string metadataName)
-    {
-        var categoryType = Compilation.GetTypeByMetadataName(metadataName);
-        return categoryType is not null &&
-            SymbolEqualityComparer.Default.Equals(type, categoryType);
-    }
-
-    private void ValidateMacroContributionStatements(
-        MacroDeclarationSyntax declaration,
-        SourceMacroSymbol symbol)
-    {
-        foreach (var contribution in declaration.DescendantNodes()
-            .Select(static node => node switch
-            {
-                MacroExpansionStatementSyntax statement =>
-                    (Node: (SyntaxNode)statement, statement.Keyword),
-                MacroExpansionExpressionSyntax expression =>
-                    (Node: (SyntaxNode)expression, expression.Keyword),
-                _ => (Node: (SyntaxNode?)null, Keyword: default)
-            })
-            .Where(static contribution => contribution.Node is not null))
-        {
-            var instruction = contribution.Keyword.ValueText;
-            var valid = symbol.MacroKind switch
-            {
-                MacroKind.Freestanding => instruction == "expand" ||
-                    (instruction is "fragment" or "token") && symbol.Parameters.Any(static parameter =>
-                        parameter.MacroRole is MacroParameterRole.TokenBody or MacroParameterRole.Context),
-                MacroKind.AttachedDeclaration => instruction is "expand" or "replace" or "introduce",
-                _ => false
-            };
-
-            if (!valid)
-            {
-                _declarationDiagnostics.ReportInvalidMacroContribution(
-                    instruction,
-                    symbol.MacroKind == MacroKind.Freestanding
-                        ? "freestanding"
-                        : "attached",
-                    contribution.Keyword.GetLocation());
-            }
-        }
-    }
-
-    private void ValidateMacroCapabilityClauses(
-        MacroDeclarationSyntax declaration,
-        SourceMacroSymbol symbol)
-    {
-        var hasTokenTreeInput = symbol.Parameters.Any(static parameter =>
-            parameter.MacroRole == MacroParameterRole.TokenBody ||
-            parameter.MacroRole == MacroParameterRole.Context &&
-                MacroParameterRoleFacts.GetContextKind(parameter.Type) == MacroContextKind.TokenTree);
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-
-        foreach (var clause in declaration.CapabilityClauses)
-        {
-            var capability = clause.CapabilityKeyword.ValueText;
-            if (!seen.Add(capability))
-            {
-                _declarationDiagnostics.ReportDuplicateMacroCapability(
-                    capability,
-                    clause.CapabilityKeyword.GetLocation());
-            }
-
-            if (!hasTokenTreeInput)
-            {
-                _declarationDiagnostics.ReportMacroCapabilityRequiresTokenTree(
-                    capability,
-                    clause.CapabilityKeyword.GetLocation());
-            }
-        }
-    }
-
-    private void ReportUnsupportedMacroAsyncSyntax(MacroDeclarationSyntax declaration)
-    {
-        foreach (var modifier in declaration.Modifiers)
-        {
-            if (modifier.Kind == SyntaxKind.AsyncKeyword)
-            {
-                _declarationDiagnostics.ReportMacroCannotBeAsync(
-                    declaration.Identifier.ValueText,
-                    modifier.GetLocation());
-            }
-        }
-
-        foreach (var awaitExpression in declaration.DescendantNodes()
-            .OfType<PrefixOperatorExpressionSyntax>()
-            .Where(static expression => expression.Kind == SyntaxKind.AwaitExpression))
-        {
-            _declarationDiagnostics.ReportAwaitNotSupportedInMacro(
-                awaitExpression.OperatorToken.GetLocation());
-        }
+        return MacroParameterRoleFacts.ResolveKnownType(Compilation, typeAnnotation.Type) ?? parameterType;
     }
 
     private void ResolveMacroConstraintTypes(SourceMacroSymbol symbol)
     {
-        foreach (var typeParameter in symbol.TypeParameters.OfType<SourceTypeParameterSymbol>())
+        foreach (var parameter in symbol.TypeParameters)
         {
-            var constraints = ImmutableArray.CreateBuilder<ITypeSymbol>();
-            foreach (var reference in typeParameter.ConstraintTypeReferences)
+            if (parameter is not SourceTypeParameterSymbol typeParameter)
+                continue;
+
+            var references = typeParameter.ConstraintTypeReferences;
+            var constraints = ImmutableArray.CreateBuilder<TypeSymbol>(references.Length);
+            foreach (var reference in references)
             {
                 if (reference.GetSyntax() is not TypeSyntax constraintType)
                     continue;
@@ -826,30 +460,32 @@ public partial class SemanticModel
                     symbol.TypeParameters));
             }
 
-            typeParameter.SetConstraintTypes(constraints.ToImmutable());
+            typeParameter.SetConstraintTypes(constraints.DrainToImmutable());
         }
     }
 
     private static bool HaveSameMacroSignature(
-        IMacroDeclarationSymbol first,
-        IMacroDeclarationSymbol second)
+        MacroDeclarationSymbol first,
+        MacroDeclarationSymbol second)
     {
-        if (first.Parameters.Length != second.Parameters.Length ||
+        var left = first.Parameters;
+        var right = second.Parameters;
+        if (left.Length != right.Length ||
             first.TypeParameters.Length != second.TypeParameters.Length)
         {
             return false;
         }
 
-        for (var i = 0; i < first.Parameters.Length; i++)
+        for (var i = 0; i < left.Length; i++)
         {
-            if (!SymbolEqualityComparer.Default.Equals(first.Parameters[i].Type, second.Parameters[i].Type))
+            if (!SymbolEqualityComparer.Default.Equals(left[i].Type, right[i].Type))
                 return false;
         }
 
         return true;
     }
 
-    private SourceNamedTypeSymbol GetOrCreateNamespaceMembersContainer(SyntaxNode declaration, INamespaceSymbol parentNamespace)
+    private SourceNamedTypeSymbol GetOrCreateNamespaceMembersContainer(SyntaxNode declaration, NamespaceSymbol parentNamespace)
     {
         var sourceNamespace = parentNamespace.AsSourceNamespace()
             ?? throw new InvalidOperationException("Top-level members require a source namespace.");
@@ -857,43 +493,58 @@ public partial class SemanticModel
         return Compilation.GetOrCreateNamespaceMembersContainer(sourceNamespace, declaration);
     }
 
-    private void DeclareTopLevelFunctionSymbol(FunctionStatementSyntax functionStatement, INamespaceSymbol parentNamespace)
+    private void DeclareTopLevelFunctionSymbol(FunctionStatementSyntax functionStatement, NamespaceSymbol parentNamespace)
     {
+        var identifier = functionStatement.Identifier;
         if (!Compilation.Options.AllowNamespaceMembers)
         {
-            _declarationDiagnostics.Report(Diagnostic.Create(s_namespaceMembersDisabled, functionStatement.Identifier.GetLocation()));
+            _declarationDiagnostics.Report(Diagnostic.Create(s_namespaceMembersDisabled, identifier.GetLocation()));
             return;
         }
 
-        ReportInvalidTopLevelFunctionModifiers(functionStatement);
+        var name = identifier.ValueText;
+        var modifiers = functionStatement.Modifiers;
+        var isAsync = false;
+        var isExtern = false;
+        for (var i = 0; i < modifiers.Count; i++)
+        {
+            var modifier = modifiers[i];
+            switch (modifier.Kind)
+            {
+                case SyntaxKind.AsyncKeyword:
+                    isAsync = true;
+                    break;
+                case SyntaxKind.ExternKeyword:
+                    isExtern = true;
+                    break;
+                case SyntaxKind.PublicKeyword or SyntaxKind.InternalKeyword or SyntaxKind.FileprivateKeyword or SyntaxKind.UnsafeKeyword:
+                    break;
+                default:
+                    _declarationDiagnostics.ReportModifierNotValidOnMember(
+                        modifier.Text, "top-level function", name, modifier.GetLocation());
+                    break;
+            }
+        }
 
         var container = GetOrCreateNamespaceMembersContainer(functionStatement, parentNamespace);
-
-        if (container.GetMembers(functionStatement.Identifier.ValueText)
-            .OfType<IMethodSymbol>()
-            .Any(method => method.DeclaringSyntaxReferences.Any(reference => reference.GetSyntax() == functionStatement)))
+        foreach (var member in container.GetMembers(name))
         {
-            return;
+            if (member is MethodSymbol method && DeclaresFunction(method, functionStatement))
+                return;
         }
 
-        var isAsync = functionStatement.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.AsyncKeyword);
-        var isExtern = functionStatement.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.ExternKeyword);
         if (isExtern && (functionStatement.Body is not null || functionStatement.ExpressionBody is not null))
-        {
-            _declarationDiagnostics.ReportExternMemberCannotHaveBody(
-                functionStatement.Identifier.ValueText,
-                functionStatement.Identifier.GetLocation());
-        }
+            _declarationDiagnostics.ReportExternMemberCannotHaveBody(name, identifier.GetLocation());
 
-        ITypeSymbol returnType = isAsync
+        TypeSymbol returnType = isAsync
             ? Compilation.GetSpecialType(SpecialType.System_Threading_Tasks_Task)
             : Compilation.GetSpecialType(SpecialType.System_Unit);
         var accessibility = Compilation.IsSubmission
-            ? AccessibilityUtilities.DetermineAccessibility(functionStatement.Modifiers, Accessibility.Public)
-            : DetermineNamespaceMemberAccessibility(functionStatement.Modifiers);
+            ? AccessibilityUtilities.DetermineAccessibility(modifiers, Accessibility.Public)
+            : DetermineNamespaceMemberAccessibility(modifiers);
 
         var methodSymbol = new SourceMethodSymbol(
-            functionStatement.Identifier.ValueText,
+            name,
             returnType,
             ImmutableArray<SourceParameterSymbol>.Empty,
             container,
@@ -940,45 +591,54 @@ public partial class SemanticModel
             }
         }
 
-        var parameters = ImmutableArray.CreateBuilder<SourceParameterSymbol>();
-        if (functionStatement.ParameterList is not null)
+        var syntaxParameters = functionStatement.ParameterList.Parameters;
+        if (syntaxParameters.Count > 0)
         {
-            foreach (var parameter in functionStatement.ParameterList.Parameters)
+            var parameters = ImmutableArray.CreateBuilder<SourceParameterSymbol>(syntaxParameters.Count);
+            foreach (var parameter in syntaxParameters)
                 parameters.Add(MemberSignatureDeclarationPass.CreateSkeletonParameterSymbol(this, parameter, methodSymbol, container));
+            methodSymbol.SetParameters(parameters.DrainToImmutable());
         }
-
-        methodSymbol.SetParameters(parameters.ToImmutable());
         methodSymbol.MarkSignatureSkeleton();
 
-        if (HasFileScopeModifier(functionStatement.Modifiers))
+        if (HasFileScopeModifier(modifiers))
             methodSymbol.MarkFileScoped(functionStatement.SyntaxTree?.FilePath);
 
         RegisterMethodSymbol(functionStatement, methodSymbol);
-        if (container.GetMembers(functionStatement.Identifier.ValueText)
-            .OfType<IMethodSymbol>()
-            .Any(existing =>
-                !existing.DeclaringSyntaxReferences.Any(reference => reference.GetSyntax() == functionStatement) &&
-                HaveSameSignature(existing, methodSymbol)))
+        foreach (var member in container.GetMembers(name))
         {
-            _declarationDiagnostics.ReportFunctionAlreadyDefined(
-                methodSymbol.Name,
-                functionStatement.Identifier.GetLocation());
+            if (member is MethodSymbol existing && !DeclaresFunction(existing, functionStatement) &&
+                HaveSameSignature(existing, methodSymbol))
+            {
+                ReportTopLevelFunctionAlreadyDefined(methodSymbol.Name, identifier.GetLocation());
+                break;
+            }
         }
 
         container.AddMember(methodSymbol);
     }
 
-    private static bool HaveSameSignature(IMethodSymbol first, IMethodSymbol second)
+    private static bool DeclaresFunction(MethodSymbol method, FunctionStatementSyntax declaration)
     {
-        if (first.Parameters.Length != second.Parameters.Length ||
-            first.TypeParameters.Length != second.TypeParameters.Length)
+        foreach (var reference in method.DeclaringSyntaxReferences)
         {
-            return false;
+            if (reference.GetSyntax() == declaration)
+                return true;
         }
 
-        for (var i = 0; i < first.Parameters.Length; i++)
+        return false;
+    }
+
+    private static bool HaveSameSignature(MethodSymbol first, MethodSymbol second)
+    {
+        var left = first.Parameters;
+        var right = second.Parameters;
+        if (left.Length != right.Length || first.TypeParameters.Length != second.TypeParameters.Length)
+            return false;
+
+        for (var i = 0; i < left.Length; i++)
         {
-            if (!SymbolEqualityComparer.Default.Equals(first.Parameters[i].Type, second.Parameters[i].Type))
+            if (!SymbolEqualityComparer.Default.Equals(left[i].Type, right[i].Type))
                 return false;
         }
 
@@ -988,158 +648,87 @@ public partial class SemanticModel
     private static Accessibility DetermineNamespaceMemberAccessibility(SyntaxTokenList modifiers)
         => AccessibilityUtilities.DetermineAccessibility(modifiers, Accessibility.Internal);
 
-    private void ReportInvalidTopLevelFunctionModifiers(FunctionStatementSyntax functionStatement)
-    {
-        foreach (var modifier in functionStatement.Modifiers)
-        {
-            if (modifier.Kind is SyntaxKind.PublicKeyword
-                or SyntaxKind.InternalKeyword
-                or SyntaxKind.FileprivateKeyword
-                or SyntaxKind.AsyncKeyword
-                or SyntaxKind.ExternKeyword
-                or SyntaxKind.UnsafeKeyword)
-            {
-                continue;
-            }
-
-            _declarationDiagnostics.ReportModifierNotValidOnMember(
-                modifier.Text,
-                "top-level function",
-                functionStatement.Identifier.ValueText,
-                modifier.GetLocation());
-        }
-    }
-
     private SourceNamedTypeSymbol DeclareClassSymbol(
-        TypeDeclarationSyntax classDecl,
-        INamespaceSymbol parentNamespace,
-        INamedTypeSymbol? objectType)
+        TypeDeclarationSyntax declaration,
+        NamespaceOrTypeSymbol container,
+        NamedTypeSymbol? objectType,
+        NamedTypeSymbol? valueType = null)
     {
-        var isPartial = classDecl.Modifiers.Any(m => m.Kind == SyntaxKind.PartialKeyword);
-        if (TryReuseDeclaredTypeSymbol(
-            classDecl,
-            classDecl.Identifier.ValueText,
-            supportsPartial: true,
-            isPartial,
-            classDecl.Identifier.GetLocation(),
-            out var alreadyDeclaredType))
+        var identifier = declaration.Identifier;
+        var name = identifier.ValueText;
+        var modifiers = declaration.Modifiers;
+        var isPartial = modifiers.Any(static m => m.Kind == SyntaxKind.PartialKeyword);
+        if (TryReuseDeclaredTypeSymbol(declaration, name, true, isPartial, identifier.GetLocation(), out var reused))
+            return reused;
+
+        var parent = container as NamedTypeSymbol;
+        ReportInvalidTypeModifiers(declaration, parent is not null, _declarationDiagnostics);
+        if (parent is not null)
+            ReportRedundantPublicTypeModifierIfNeeded(declaration, _declarationDiagnostics);
+        ReportRedundantTypeModifiers(declaration, _declarationDiagnostics);
+
+        var kind = IsStructLikeNominalType(declaration) ? TypeKind.Struct : TypeKind.Class;
+        var hasSealed = modifiers.Any(static m => m.Kind == SyntaxKind.SealedKeyword);
+        var isStatic = modifiers.Any(static m => m.Kind == SyntaxKind.StaticKeyword);
+        var isAbstract = isStatic || hasSealed || modifiers.Any(static m => m.Kind == SyntaxKind.AbstractKeyword);
+        var isHierarchy = hasSealed && !isStatic;
+        var isSealed = isStatic || (!isAbstract && !modifiers.Any(static m => m.Kind == SyntaxKind.OpenKeyword));
+        var hasPermits = SealedHierarchyBinding.GetPermitsClause(declaration) is not null;
+        if (parent is null && hasPermits && !hasSealed)
+            _declarationDiagnostics.ReportPermitsClauseRequiresSealed(identifier.GetLocation());
+
+        var isRecord = declaration is RecordDeclarationSyntax || modifiers.Any(static m => m.Kind == SyntaxKind.RecordKeyword);
+        var isFileScoped = HasFileScopeModifier(modifiers);
+        var defaultAccessibility = parent is not null
+            ? AccessibilityUtilities.GetDefaultTypeAccessibility(parent)
+            : Compilation.IsSubmission ? Accessibility.Public : Accessibility.Internal;
+        var accessibility = AccessibilityUtilities.DetermineAccessibility(modifiers, defaultAccessibility);
+
+        // Only source declarations compete for a name. Referenced metadata can be shadowed.
+        NamespaceOrTypeSymbol? owner = container is NamespaceSymbol ns ? ns.AsSourceNamespace() : parent;
+        var parameters = GetTypeParameterList(declaration);
+        var existing = owner is null ? null : FindExistingDeclaredType(owner, name, kind, parameters?.Parameters.Count ?? 0);
+        SourceNamedTypeSymbol symbol;
+        if (existing is not null)
         {
-            return alreadyDeclaredType;
-        }
-
-        ReportInvalidTypeModifiers(classDecl, isNestedType: false, _declarationDiagnostics);
-        ReportRedundantTypeModifiers(classDecl, _declarationDiagnostics);
-
-        var declaredTypeKind = IsStructLikeNominalType(classDecl)
-            ? TypeKind.Struct
-            : TypeKind.Class;
-        var defaultBaseType = declaredTypeKind == TypeKind.Struct
-            ? Compilation.TryGetMetadataReferenceTypeByMetadataName("System.ValueType")
-            : objectType;
-
-        var hasSealedModifier = classDecl.Modifiers.Any(m => m.Kind == SyntaxKind.SealedKeyword);
-        var isStatic = classDecl.Modifiers.Any(m => m.Kind == SyntaxKind.StaticKeyword);
-        var isAbstract = isStatic || classDecl.Modifiers.Any(m => m.Kind == SyntaxKind.AbstractKeyword) || hasSealedModifier;
-        var isSealedHierarchy = hasSealedModifier && !isStatic;
-        var isSealed = isStatic || (!isSealedHierarchy && !classDecl.Modifiers.Any(m => m.Kind == SyntaxKind.OpenKeyword) && !isAbstract);
-        var hasPermitsClause = GetPermitsClause(classDecl) is not null;
-
-        if (hasPermitsClause && !hasSealedModifier)
-        {
-            _declarationDiagnostics.ReportPermitsClauseRequiresSealed(
-                classDecl.Identifier.GetLocation());
-        }
-        var isRecord = classDecl is RecordDeclarationSyntax || classDecl.Modifiers.Any(m => m.Kind == SyntaxKind.RecordKeyword);
-        var isFileScoped = HasFileScopeModifier(classDecl.Modifiers);
-        var typeAccessibility = AccessibilityUtilities.DetermineAccessibility(
-            classDecl.Modifiers,
-            Compilation.IsSubmission ? Accessibility.Public : Accessibility.Internal);
-
-        var declarationLocation = classDecl.GetLocation();
-        var declarationReference = classDecl.GetReference();
-
-        var parentSourceNamespace = parentNamespace.AsSourceNamespace();
-        SourceNamedTypeSymbol classSymbol;
-        var isNewSymbol = true;
-
-        ReportExternalTypeRedeclaration(
-            parentNamespace,
-            classDecl.Identifier,
-            GetTypeParameterList(classDecl)?.Parameters.Count ?? 0,
-            _declarationDiagnostics);
-
-        var existingType = parentSourceNamespace is not null
-            ? FindExistingDeclaredType(parentSourceNamespace, classDecl.Identifier.ValueText, declaredTypeKind, GetDeclaredTypeParameterArity(classDecl))
-            : null;
-
-        if (existingType is not null)
-        {
-            var hadPartial = existingType.HasPartialModifier;
-            var hadNonPartial = existingType.HasNonPartialDeclaration;
-            var previouslyMixed = hadPartial && hadNonPartial;
-            var willBeMixed = (hadPartial || isPartial) && (hadNonPartial || !isPartial);
-
-            if (willBeMixed && !previouslyMixed)
-            {
-                _declarationDiagnostics.ReportPartialTypeDeclarationMissingPartial(
-                    classDecl.Identifier.ValueText,
-                    classDecl.Identifier.GetLocation());
-            }
+            var hadPartial = existing.HasPartialModifier;
+            var hadNonPartial = existing.HasNonPartialDeclaration;
+            if (hadPartial != hadNonPartial && isPartial != hadPartial)
+                _declarationDiagnostics.ReportPartialTypeDeclarationMissingPartial(name, identifier.GetLocation());
             else if (hadNonPartial && !isPartial)
-            {
-                _declarationDiagnostics.ReportTypeAlreadyDefined(
-                    classDecl.Identifier.ValueText,
-                    classDecl.Identifier.GetLocation());
-            }
+                _declarationDiagnostics.ReportTypeAlreadyDefined(name, identifier.GetLocation());
 
-            existingType.AddDeclaration(declarationLocation, declarationReference);
-            existingType.UpdateDeclarationModifiers(isSealed, isAbstract, isStatic);
-            existingType.RegisterPartialModifier(isPartial);
-            existingType.RegisterRecordModifier(isRecord);
-            ReportPartialTypeCompatibility(existingType, classDecl, typeAccessibility, isFileScoped, _declarationDiagnostics);
-
-            if (isFileScoped)
-                existingType.MarkFileScoped(classDecl.SyntaxTree.FilePath);
-
-            if (isSealedHierarchy)
-                existingType.MarkAsSealedHierarchy(classDecl.SyntaxTree.FilePath, hasPermitsClause);
-
-            classSymbol = existingType;
-            isNewSymbol = false;
+            existing.AddDeclaration(declaration.GetLocation(), declaration.GetReference());
+            existing.UpdateDeclarationModifiers(isSealed, isAbstract, isStatic);
+            symbol = existing;
         }
         else
         {
-            classSymbol = new SourceNamedTypeSymbol(
-                classDecl.Identifier.ValueText,
-                defaultBaseType!,
-                declaredTypeKind,
-                parentNamespace.AsSourceNamespace(),
-                null,
-                parentNamespace.AsSourceNamespace(),
-                new[] { declarationLocation },
-                new[] { declarationReference },
-                isSealed,
-                isAbstract,
-                isStatic,
-                declaredAccessibility: typeAccessibility,
-                metadataName: GetFileScopedMetadataName(classDecl, classDecl.Identifier.ValueText));
-
-            classSymbol.RegisterPartialModifier(isPartial);
-            classSymbol.RegisterRecordModifier(isRecord);
-
-            if (isFileScoped)
-                classSymbol.MarkFileScoped(classDecl.SyntaxTree.FilePath);
-
-            if (isSealedHierarchy)
-                classSymbol.MarkAsSealedHierarchy(classDecl.SyntaxTree.FilePath, hasPermitsClause);
+            if (parent is null && kind == TypeKind.Struct)
+                valueType = Compilation.TryGetMetadataReferenceTypeByMetadataName("System.ValueType");
+            symbol = new SourceNamedTypeSymbol(name, kind == TypeKind.Struct ? valueType : objectType,
+                kind, owner!, parent, owner as NamespaceSymbol ?? parent?.ContainingNamespace,
+                [declaration.GetLocation()], [declaration.GetReference()],
+                isSealed, isAbstract, isStatic, declaredAccessibility: accessibility,
+                metadataName: GetFileScopedMetadataName(declaration, name));
         }
 
-        if (isNewSymbol)
-            InitializeTypeParameters(classSymbol, GetTypeParameterList(classDecl), GetConstraintClauses(classDecl));
+        symbol.RegisterPartialModifier(isPartial);
+        symbol.RegisterRecordModifier(isRecord);
+        if (existing is not null)
+            ReportPartialTypeCompatibility(symbol, declaration, accessibility, isFileScoped, _declarationDiagnostics);
 
-        RegisterDeclaredTypeSymbol(classDecl, classSymbol);
+        if (isFileScoped)
+            symbol.MarkFileScoped(declaration.SyntaxTree.FilePath);
+        if (parent is not null && hasPermits && !hasSealed)
+            _declarationDiagnostics.ReportPermitsClauseRequiresSealed(identifier.GetLocation());
+        if (isHierarchy)
+            symbol.MarkAsSealedHierarchy(declaration.SyntaxTree.FilePath, hasPermits);
+        if (existing is null)
+            TypeParameterInitializer.InitializeTypeParameters(symbol, parameters, GetConstraintClauses(declaration));
 
-        return classSymbol;
+        RegisterDeclaredTypeSymbol(declaration, symbol);
+        return symbol;
     }
 
     private bool TryReuseDeclaredTypeSymbol(
@@ -1185,146 +774,76 @@ public partial class SemanticModel
            left.Span == right.Span &&
            left.Kind == right.Kind;
 
-    private void ReportPartialTypeCompatibility(
+    private static void ReportPartialTypeCompatibility(
         SourceNamedTypeSymbol existingType,
-        TypeDeclarationSyntax declaration,
+        BaseTypeDeclarationSyntax declaration,
         Accessibility declaredAccessibility,
         bool isFileScoped,
         DiagnosticBag diagnostics)
     {
+        var identifier = declaration.Identifier;
+        var name = identifier.ValueText;
         if (existingType.DeclaredAccessibility != declaredAccessibility)
-        {
-            diagnostics.ReportPartialTypeDeclarationAccessibilityMismatch(
-                declaration.Identifier.ValueText,
-                declaration.Identifier.GetLocation());
-        }
+            diagnostics.ReportPartialTypeDeclarationAccessibilityMismatch(name, identifier.GetLocation());
 
         if (existingType.IsFileScoped != isFileScoped)
-        {
-            diagnostics.ReportPartialTypeDeclarationFileScopeMismatch(
-                declaration.Identifier.ValueText,
-                declaration.Identifier.GetLocation());
-        }
-
-        if (isFileScoped &&
-            existingType.IsFileScoped &&
-            !existingType.IsAccessibleFromFile(declaration.SyntaxTree.FilePath))
-        {
-            diagnostics.ReportFileScopedPartialTypeMustRemainInSingleFile(
-                declaration.Identifier.ValueText,
-                declaration.Identifier.GetLocation());
-        }
+            diagnostics.ReportPartialTypeDeclarationFileScopeMismatch(name, identifier.GetLocation());
+        else if (isFileScoped && !existingType.IsAccessibleFromFile(declaration.SyntaxTree.FilePath))
+            diagnostics.ReportFileScopedPartialTypeMustRemainInSingleFile(name, identifier.GetLocation());
 
         if (!DoTypeParametersMatch(existingType, GetTypeParameterList(declaration)))
-        {
-            diagnostics.ReportPartialTypeDeclarationTypeParametersMustMatch(
-                declaration.Identifier.ValueText,
-                declaration.Identifier.GetLocation());
-        }
+            diagnostics.ReportPartialTypeDeclarationTypeParametersMustMatch(name, identifier.GetLocation());
 
-        var refModifierStates = existingType.DeclaringSyntaxReferences
-            .Select(reference => reference.GetSyntax())
-            .OfType<TypeDeclarationSyntax>()
-            .Select(typeDeclaration => typeDeclaration.Modifiers.Any(modifier => modifier.IsKind(SyntaxKind.RefKeyword)))
-            .Distinct()
-            .Take(2)
-            .Count();
-        if (refModifierStates > 1)
-        {
-            diagnostics.ReportPartialTypeDeclarationRefModifierMismatch(
-                declaration.Identifier.ValueText,
-                declaration.Identifier.GetLocation());
-        }
+        // Compare this part to the primary declaration. A conflict in another part
+        // must not produce a diagnostic on a later matching declaration.
+        if (declaration is not TypeDeclarationSyntax ||
+            existingType.DeclaringSyntaxReferences[0].GetSyntax() is not TypeDeclarationSyntax primary)
+            return;
 
-        var readonlyModifierStates = existingType.DeclaringSyntaxReferences
-            .Select(reference => reference.GetSyntax())
-            .OfType<TypeDeclarationSyntax>()
-            .Select(typeDeclaration => typeDeclaration.Modifiers.Any(modifier => modifier.IsKind(SyntaxKind.ReadonlyKeyword)))
-            .Distinct()
-            .Take(2)
-            .Count();
-        if (readonlyModifierStates > 1)
-        {
-            diagnostics.ReportPartialTypeDeclarationReadonlyModifierMismatch(
-                declaration.Identifier.ValueText,
-                declaration.Identifier.GetLocation());
-        }
+        var expected = GetPartialModifiers(primary.Modifiers);
+        var actual = GetPartialModifiers(declaration.Modifiers);
+        if (expected.IsRef != actual.IsRef)
+            diagnostics.ReportPartialTypeDeclarationRefModifierMismatch(name, identifier.GetLocation());
+        if (expected.IsReadOnly != actual.IsReadOnly)
+            diagnostics.ReportPartialTypeDeclarationReadonlyModifierMismatch(name, identifier.GetLocation());
     }
 
-    private void ReportPartialTypeCompatibility(
-        SourceNamedTypeSymbol existingType,
-        UnionDeclarationSyntax declaration,
-        Accessibility declaredAccessibility,
-        bool isFileScoped,
-        DiagnosticBag diagnostics)
+    private static (bool IsRef, bool IsReadOnly) GetPartialModifiers(SyntaxTokenList modifiers)
     {
-        if (existingType.DeclaredAccessibility != declaredAccessibility)
+        var isRef = false;
+        var isReadOnly = false;
+        foreach (var modifier in modifiers)
         {
-            diagnostics.ReportPartialTypeDeclarationAccessibilityMismatch(
-                declaration.Identifier.ValueText,
-                declaration.Identifier.GetLocation());
+            if (modifier.Kind == SyntaxKind.RefKeyword)
+                isRef = true;
+            else if (modifier.Kind == SyntaxKind.ReadonlyKeyword)
+                isReadOnly = true;
         }
 
-        if (existingType.IsFileScoped != isFileScoped)
-        {
-            diagnostics.ReportPartialTypeDeclarationFileScopeMismatch(
-                declaration.Identifier.ValueText,
-                declaration.Identifier.GetLocation());
-        }
-
-        if (isFileScoped &&
-            existingType.IsFileScoped &&
-            !existingType.IsAccessibleFromFile(declaration.SyntaxTree.FilePath))
-        {
-            diagnostics.ReportFileScopedPartialTypeMustRemainInSingleFile(
-                declaration.Identifier.ValueText,
-                declaration.Identifier.GetLocation());
-        }
-
-        if (!DoTypeParametersMatch(existingType, declaration.TypeParameterList))
-        {
-            diagnostics.ReportPartialTypeDeclarationTypeParametersMustMatch(
-                declaration.Identifier.ValueText,
-                declaration.Identifier.GetLocation());
-        }
+        return (isRef, isReadOnly);
     }
 
-    private static bool DoTypeParametersMatch(
-        SourceNamedTypeSymbol existingType,
-        TypeParameterListSyntax? typeParameterList)
+    private static bool DoTypeParametersMatch(SourceNamedTypeSymbol existingType, TypeParameterListSyntax? typeParameterList)
     {
-        var existingParameters = existingType.TypeParameters;
-        var declaredCount = typeParameterList?.Parameters.Count ?? 0;
+        var existing = existingType.TypeParameters;
+        if (typeParameterList is null)
+            return existing.IsEmpty;
 
-        if (existingParameters.Length != declaredCount)
+        var parameters = typeParameterList.Parameters;
+        if (existing.Length != parameters.Count)
             return false;
 
-        if (typeParameterList is null)
-            return existingParameters.Length == 0;
-
-        for (var i = 0; i < existingParameters.Length; i++)
+        for (var i = 0; i < existing.Length; i++)
         {
-            if (!string.Equals(existingParameters[i].Name, typeParameterList.Parameters[i].Identifier.ValueText, StringComparison.Ordinal))
+            if (!string.Equals(existing[i].Name, parameters[i].Identifier.ValueText, StringComparison.Ordinal))
                 return false;
         }
 
         return true;
     }
 
-    private static int GetDeclaredTypeParameterArity(SyntaxNode declaration)
-    {
-        if (declaration is InterfaceDeclarationSyntax interfaceDeclaration)
-            return interfaceDeclaration.TypeParameterList?.Parameters.Count ??
-                (interfaceDeclaration.Members.OfType<AssociatedTypeMemberSyntax>().Count());
-
-        if (declaration is TypeDeclarationSyntax typeDeclaration)
-            return GetTypeParameterList(typeDeclaration)?.Parameters.Count ?? 0;
-
-        return 0;
-    }
-
     private static SourceNamedTypeSymbol? FindExistingDeclaredType(
-        INamespaceOrTypeSymbol container,
+        NamespaceOrTypeSymbol container,
         string name,
         TypeKind typeKind,
         int arity)
@@ -1333,9 +852,13 @@ public partial class SemanticModel
             ? sourceType.GetDeclaredMembersWithoutEnsuring(name)
             : container.GetMembers(name);
 
-        return members
-            .OfType<SourceNamedTypeSymbol>()
-            .FirstOrDefault(type => type.TypeKind == typeKind && type.Arity == arity);
+        foreach (var member in members)
+        {
+            if (member is SourceNamedTypeSymbol type && type.TypeKind == typeKind && type.Arity == arity)
+                return type;
+        }
+
+        return null;
     }
 
     private readonly record struct EffectiveMemberDeclaration(
@@ -1344,33 +867,35 @@ public partial class SemanticModel
 
     private ImmutableArray<EffectiveMemberDeclaration> GetEffectiveTypeMembers(TypeDeclarationSyntax typeDeclaration)
     {
-        var builder = ImmutableArray.CreateBuilder<EffectiveMemberDeclaration>();
+        var builder = ImmutableArray.CreateBuilder<EffectiveMemberDeclaration>(typeDeclaration.Members.Count);
 
         foreach (var member in typeDeclaration.Members)
-            AppendExpandedMember(builder, member);
+            AppendExpandedMember(builder, member, typeDeclaration);
 
-        foreach (var attribute in typeDeclaration.AttributeLists.SelectMany(static list => list.Attributes))
-        {
-            if (!attribute.IsMacroAttribute())
-                continue;
-
-            var expansion = GetMacroExpansion(attribute);
-            if (expansion is null)
-                continue;
-
-            foreach (var introducedMember in expansion.IntroducedMembers)
+        foreach (var list in typeDeclaration.AttributeLists)
+            foreach (var attribute in list.Attributes)
             {
-                RegisterMacroContainingTypeSyntax(introducedMember, typeDeclaration);
-                builder.Add(new EffectiveMemberDeclaration(introducedMember));
-            }
-        }
+                if (!attribute.IsMacroAttribute())
+                    continue;
 
-        return builder.ToImmutable();
+                var expansion = GetMacroExpansion(attribute);
+                if (expansion is null)
+                    continue;
+
+                foreach (var introducedMember in expansion.IntroducedMembers)
+                {
+                    RegisterMacroContainingTypeSyntax(introducedMember, typeDeclaration);
+                    builder.Add(new EffectiveMemberDeclaration(introducedMember));
+                }
+            }
+
+        return builder.DrainToImmutable();
     }
 
     private void AppendExpandedMember(
         ImmutableArray<EffectiveMemberDeclaration>.Builder builder,
-        MemberDeclarationSyntax member)
+        MemberDeclarationSyntax member,
+        TypeDeclarationSyntax containingType)
     {
         if (member is FreestandingMacroMemberDeclarationSyntax or FreestandingMacroDeclarationSyntax)
         {
@@ -1389,7 +914,6 @@ public partial class SemanticModel
             if (expandedMembers.Length > 0)
                 RegisterMacroReplacementSyntaxTrees(member, expandedMembers);
 
-            var containingType = (TypeDeclarationSyntax)member.Parent!;
             foreach (var generatedMember in expandedMembers)
             {
                 RegisterMacroContainingTypeSyntax(generatedMember, containingType);
@@ -1400,38 +924,45 @@ public partial class SemanticModel
         }
 
         MemberDeclarationSyntax effectiveMember = member;
-        var peerDeclarations = ImmutableArray.CreateBuilder<MemberDeclarationSyntax>();
+        List<MemberDeclarationSyntax>? peerDeclarations = null;
 
         foreach (var attribute in MacroExpansionService.GetAttachments(member))
         {
-
             var expansion = GetMacroExpansion(attribute);
             if (expansion is null)
                 continue;
 
-            foreach (var introducedMember in expansion.IntroducedMembers)
+            // The union binder owns its replacement and introduced members.
+            // Only peers of a nested union belong to the enclosing type.
+            if (member is not UnionDeclarationSyntax)
             {
-                RegisterMacroContainingTypeSyntax(introducedMember, containingTypeDeclaration: (TypeDeclarationSyntax)member.Parent!);
-                builder.Add(new EffectiveMemberDeclaration(introducedMember));
-            }
+                foreach (var introducedMember in expansion.IntroducedMembers)
+                {
+                    RegisterMacroContainingTypeSyntax(introducedMember, containingType);
+                    builder.Add(new EffectiveMemberDeclaration(introducedMember));
+                }
 
-            if (expansion.ReplacementDeclaration is MemberDeclarationSyntax replacementMember)
-            {
-                effectiveMember = replacementMember;
-                RegisterMacroReplacementSyntaxTrees(
-                    member,
-                    [replacementMember, .. expansion.IntroducedMembers, .. expansion.PeerDeclarations]);
-                RegisterMacroContainingTypeSyntax(replacementMember, containingTypeDeclaration: (TypeDeclarationSyntax)member.Parent!);
+                if (expansion.ReplacementDeclaration is MemberDeclarationSyntax replacementMember)
+                {
+                    effectiveMember = replacementMember;
+                    RegisterMacroReplacementSyntaxTrees(
+                        member,
+                        [replacementMember, .. expansion.IntroducedMembers, .. expansion.PeerDeclarations]);
+                    RegisterMacroContainingTypeSyntax(replacementMember, containingType);
+                }
             }
 
             foreach (var peerDeclaration in expansion.PeerDeclarations)
             {
-                RegisterMacroContainingTypeSyntax(peerDeclaration, containingTypeDeclaration: (TypeDeclarationSyntax)member.Parent!);
-                peerDeclarations.Add(peerDeclaration);
+                RegisterMacroContainingTypeSyntax(peerDeclaration, containingType);
+                (peerDeclarations ??= []).Add(peerDeclaration);
             }
         }
 
         builder.Add(new EffectiveMemberDeclaration(effectiveMember, member));
+
+        if (peerDeclarations is null)
+            return;
 
         foreach (var peerDeclaration in peerDeclarations)
             builder.Add(new EffectiveMemberDeclaration(peerDeclaration));
@@ -1447,708 +978,265 @@ public partial class SemanticModel
     {
         var objectType = Compilation.TryGetMetadataReferenceTypeByMetadataName("System.Object");
         var valueType = Compilation.TryGetMetadataReferenceTypeByMetadataName("System.ValueType");
-        var parentType = (INamedTypeSymbol)classSymbol;
 
-        foreach (var effectiveMember in GetEffectiveTypeMembers(classDecl))
+        foreach (var member in GetEffectiveTypeMembers(classDecl))
         {
-            var member = effectiveMember.EffectiveSyntax;
-            switch (member)
+            switch (member.EffectiveSyntax)
             {
-                case TypeDeclarationSyntax nestedClass when nestedClass is ClassDeclarationSyntax or StructDeclarationSyntax or RecordDeclarationSyntax:
-                    {
-                        var nestedPartial = nestedClass.Modifiers.Any(m => m.Kind == SyntaxKind.PartialKeyword);
-                        if (TryReuseDeclaredTypeSymbol(
-                            nestedClass,
-                            nestedClass.Identifier.ValueText,
-                            supportsPartial: true,
-                            nestedPartial,
-                            nestedClass.Identifier.GetLocation(),
-                            out var alreadyDeclaredNestedType))
-                        {
-                            DeclareClassMemberTypes(nestedClass, alreadyDeclaredNestedType);
-                            break;
-                        }
-
-                        ReportInvalidTypeModifiers(nestedClass, isNestedType: true, _declarationDiagnostics);
-                        ReportRedundantPublicTypeModifierIfNeeded(nestedClass, _declarationDiagnostics);
-                        ReportRedundantTypeModifiers(nestedClass, _declarationDiagnostics);
-
-                        var nestedTypeKind = IsStructLikeNominalType(nestedClass)
-                            ? TypeKind.Struct
-                            : TypeKind.Class;
-                        var nestedBaseType = nestedTypeKind == TypeKind.Struct ? valueType : objectType;
-                        var nestedHasSealedModifier = nestedClass.Modifiers.Any(m => m.Kind == SyntaxKind.SealedKeyword);
-                        var nestedStatic = nestedClass.Modifiers.Any(m => m.Kind == SyntaxKind.StaticKeyword);
-                        var nestedAbstract = nestedStatic || nestedClass.Modifiers.Any(m => m.Kind == SyntaxKind.AbstractKeyword) || nestedHasSealedModifier;
-                        var nestedIsSealedHierarchy = nestedHasSealedModifier && !nestedStatic;
-                        var nestedSealed = nestedStatic || (!nestedIsSealedHierarchy && !nestedClass.Modifiers.Any(m => m.Kind == SyntaxKind.OpenKeyword) && !nestedAbstract);
-                        var nestedRecord = nestedClass is RecordDeclarationSyntax || nestedClass.Modifiers.Any(m => m.Kind == SyntaxKind.RecordKeyword);
-                        var nestedHasPermitsClause = GetPermitsClause(nestedClass) is not null;
-                        var nestedFileScoped = HasFileScopeModifier(nestedClass.Modifiers);
-                        var nestedAccessibility = AccessibilityUtilities.DetermineAccessibility(
-                            nestedClass.Modifiers,
-                            AccessibilityUtilities.GetDefaultTypeAccessibility(parentType));
-
-                        var nestedLocation = nestedClass.GetLocation();
-                        var nestedReference = nestedClass.GetReference();
-
-                        SourceNamedTypeSymbol nestedSymbol;
-                        var isNewNestedSymbol = true;
-
-                        var existingNested = FindExistingDeclaredType(
-                            parentType,
-                            nestedClass.Identifier.ValueText,
-                            nestedTypeKind,
-                            GetDeclaredTypeParameterArity(nestedClass));
-
-                        if (existingNested is not null)
-                        {
-                            var hadPartial = existingNested.HasPartialModifier;
-                            var hadNonPartial = existingNested.HasNonPartialDeclaration;
-                            var previouslyMixed = hadPartial && hadNonPartial;
-                            var willBeMixed = (hadPartial || nestedPartial) && (hadNonPartial || !nestedPartial);
-
-                            if (willBeMixed && !previouslyMixed)
-                            {
-                                _declarationDiagnostics.ReportPartialTypeDeclarationMissingPartial(
-                                    nestedClass.Identifier.ValueText,
-                                    nestedClass.Identifier.GetLocation());
-                            }
-                            else if (hadNonPartial && !nestedPartial)
-                            {
-                                _declarationDiagnostics.ReportTypeAlreadyDefined(
-                                    nestedClass.Identifier.ValueText,
-                                    nestedClass.Identifier.GetLocation());
-                            }
-
-                            existingNested.AddDeclaration(nestedLocation, nestedReference);
-                            existingNested.UpdateDeclarationModifiers(nestedSealed, nestedAbstract, nestedStatic);
-                            existingNested.RegisterPartialModifier(nestedPartial);
-                            existingNested.RegisterRecordModifier(nestedRecord);
-                            ReportPartialTypeCompatibility(existingNested, nestedClass, nestedAccessibility, nestedFileScoped, _declarationDiagnostics);
-
-                            if (nestedFileScoped)
-                                existingNested.MarkFileScoped(nestedClass.SyntaxTree.FilePath);
-                            if (nestedHasPermitsClause && !nestedHasSealedModifier)
-                            {
-                                _declarationDiagnostics.ReportPermitsClauseRequiresSealed(
-                                    nestedClass.Identifier.GetLocation());
-                            }
-                            if (nestedIsSealedHierarchy)
-                                existingNested.MarkAsSealedHierarchy(nestedClass.SyntaxTree.FilePath, nestedHasPermitsClause);
-
-                            nestedSymbol = existingNested;
-                            isNewNestedSymbol = false;
-                        }
-                        else
-                        {
-                            nestedSymbol = new SourceNamedTypeSymbol(
-                                nestedClass.Identifier.ValueText,
-                                nestedBaseType!,
-                                nestedTypeKind,
-                                parentType,
-                                parentType,
-                                classSymbol.ContainingNamespace,
-                                [nestedLocation],
-                                [nestedReference],
-                                nestedSealed,
-                                nestedAbstract,
-                                nestedStatic,
-                                declaredAccessibility: nestedAccessibility,
-                                metadataName: GetFileScopedMetadataName(nestedClass, nestedClass.Identifier.ValueText)
-                            );
-
-                            nestedSymbol.RegisterPartialModifier(nestedPartial);
-                            nestedSymbol.RegisterRecordModifier(nestedRecord);
-
-                            if (nestedFileScoped)
-                                nestedSymbol.MarkFileScoped(nestedClass.SyntaxTree.FilePath);
-                            if (nestedHasPermitsClause && !nestedHasSealedModifier)
-                            {
-                                _declarationDiagnostics.ReportPermitsClauseRequiresSealed(
-                                    nestedClass.Identifier.GetLocation());
-                            }
-                            if (nestedIsSealedHierarchy)
-                                nestedSymbol.MarkAsSealedHierarchy(nestedClass.SyntaxTree.FilePath, nestedHasPermitsClause);
-                        }
-
-                        if (isNewNestedSymbol)
-                            InitializeTypeParameters(nestedSymbol, GetTypeParameterList(nestedClass), GetConstraintClauses(nestedClass));
-
-                        RegisterDeclaredTypeSymbol(nestedClass, nestedSymbol);
-                        DeclareClassMemberTypes(nestedClass, nestedSymbol);
-                        break;
-                    }
+                case TypeDeclarationSyntax nested when IsNominalTypeDeclaration(nested):
+                    var symbol = DeclareClassSymbol(nested, classSymbol, objectType, valueType);
+                    DeclareClassMemberTypes(nested, symbol);
+                    break;
 
                 case InterfaceDeclarationSyntax nestedInterface:
-                    {
-                        var nestedPartial = nestedInterface.Modifiers.Any(m => m.Kind == SyntaxKind.PartialKeyword);
-                        if (TryReuseDeclaredTypeSymbol(
-                            nestedInterface,
-                            nestedInterface.Identifier.ValueText,
-                            supportsPartial: true,
-                            nestedPartial,
-                            nestedInterface.Identifier.GetLocation(),
-                            out var alreadyDeclaredNestedInterface))
-                        {
-                            DeclareClassMemberTypes(nestedInterface, alreadyDeclaredNestedInterface);
-                            break;
-                        }
-
-                        ReportInvalidTypeModifiers(nestedInterface, isNestedType: true, _declarationDiagnostics);
-                        ReportRedundantPublicTypeModifierIfNeeded(nestedInterface, _declarationDiagnostics);
-
-                        var nestedHasSealedModifier = nestedInterface.Modifiers.Any(m => m.Kind == SyntaxKind.SealedKeyword);
-                        var nestedHasPermitsClause = nestedInterface.PermitsClause is not null;
-                        if (nestedHasPermitsClause && !nestedHasSealedModifier)
-                        {
-                            _declarationDiagnostics.ReportPermitsClauseRequiresSealed(
-                                nestedInterface.Identifier.GetLocation());
-                        }
-
-                        var nestedFileScoped = HasFileScopeModifier(nestedInterface.Modifiers);
-                        var nestedAccessibility = AccessibilityUtilities.DetermineAccessibility(
-                            nestedInterface.Modifiers,
-                            AccessibilityUtilities.GetDefaultTypeAccessibility(parentType));
-                        var existingNested = FindExistingDeclaredType(
-                            parentType,
-                            nestedInterface.Identifier.ValueText,
-                            TypeKind.Interface,
-                            GetDeclaredTypeParameterArity(nestedInterface));
-                        SourceNamedTypeSymbol nestedInterfaceSymbol;
-
-                        if (existingNested is not null)
-                        {
-                            var hadPartial = existingNested.HasPartialModifier;
-                            var hadNonPartial = existingNested.HasNonPartialDeclaration;
-                            var previouslyMixed = hadPartial && hadNonPartial;
-                            var willBeMixed = (hadPartial || nestedPartial) && (hadNonPartial || !nestedPartial);
-
-                            if (willBeMixed && !previouslyMixed)
-                            {
-                                _declarationDiagnostics.ReportPartialTypeDeclarationMissingPartial(
-                                    nestedInterface.Identifier.ValueText,
-                                    nestedInterface.Identifier.GetLocation());
-                            }
-                            else if (hadNonPartial && !nestedPartial)
-                            {
-                                _declarationDiagnostics.ReportTypeAlreadyDefined(
-                                    nestedInterface.Identifier.ValueText,
-                                    nestedInterface.Identifier.GetLocation());
-                            }
-
-                            existingNested.AddDeclaration(nestedInterface.GetLocation(), nestedInterface.GetReference());
-                            existingNested.RegisterPartialModifier(nestedPartial);
-                            ReportPartialTypeCompatibility(existingNested, nestedInterface, nestedAccessibility, nestedFileScoped, _declarationDiagnostics);
-
-                            if (nestedFileScoped)
-                                existingNested.MarkFileScoped(nestedInterface.SyntaxTree.FilePath);
-                            if (nestedHasSealedModifier)
-                                existingNested.MarkAsSealedHierarchy(nestedInterface.SyntaxTree.FilePath, nestedHasPermitsClause);
-                            nestedInterfaceSymbol = existingNested;
-                        }
-                        else
-                        {
-                            nestedInterfaceSymbol = new SourceNamedTypeSymbol(
-                                nestedInterface.Identifier.ValueText,
-                                objectType!,
-                                TypeKind.Interface,
-                                parentType,
-                                parentType,
-                                classSymbol.ContainingNamespace,
-                                [nestedInterface.GetLocation()],
-                                [nestedInterface.GetReference()],
-                                true,
-                                isAbstract: true,
-                                declaredAccessibility: nestedAccessibility,
-                                metadataName: GetFileScopedMetadataName(nestedInterface, nestedInterface.Identifier.ValueText)
-                            );
-
-                            nestedInterfaceSymbol.RegisterPartialModifier(nestedPartial);
-
-                            if (nestedFileScoped)
-                                nestedInterfaceSymbol.MarkFileScoped(nestedInterface.SyntaxTree.FilePath);
-                            if (nestedHasSealedModifier)
-                                nestedInterfaceSymbol.MarkAsSealedHierarchy(nestedInterface.SyntaxTree.FilePath, nestedHasPermitsClause);
-                            InitializeTypeParameters(nestedInterfaceSymbol, nestedInterface.TypeParameterList, nestedInterface.ConstraintClauses);
-                        }
-
-                        RegisterDeclaredTypeSymbol(nestedInterface, nestedInterfaceSymbol);
-                        break;
-                    }
+                    DeclareInterfaceSymbol(nestedInterface, classSymbol, objectType);
+                    break;
 
                 case EnumDeclarationSyntax enumDecl:
-                    {
-                        if (TryReuseDeclaredTypeSymbol(
-                            enumDecl,
-                            enumDecl.Identifier.ValueText,
-                            supportsPartial: false,
-                            isPartial: false,
-                            enumDecl.Identifier.GetLocation(),
-                            out _))
-                        {
-                            break;
-                        }
-
-                        ReportInvalidTypeModifiers(enumDecl, isNestedType: true, _declarationDiagnostics);
-                        ReportRedundantPublicTypeModifierIfNeeded(enumDecl, _declarationDiagnostics);
-
-                        var enumSymbol = new SourceNamedTypeSymbol(
-                            enumDecl.Identifier.ValueText,
-                            Compilation.GetSpecialType(SpecialType.System_Enum),
-                            TypeKind.Enum,
-                            parentType,
-                            parentType,
-                            classSymbol.ContainingNamespace,
-                            [enumDecl.GetLocation()],
-                            [enumDecl.GetReference()],
-                            true,
-                            declaredAccessibility: AccessibilityUtilities.DetermineAccessibility(
-                                enumDecl.Modifiers,
-                                AccessibilityUtilities.GetDefaultTypeAccessibility(parentType)),
-                            metadataName: GetFileScopedMetadataName(enumDecl, enumDecl.Identifier.ValueText)
-                        );
-
-                        if (HasFileScopeModifier(enumDecl.Modifiers))
-                            enumSymbol.MarkFileScoped(enumDecl.SyntaxTree.FilePath);
-
-                        RegisterDeclaredTypeSymbol(enumDecl, enumSymbol);
-                        break;
-                    }
+                    DeclareEnumSymbol(enumDecl, classSymbol);
+                    break;
 
                 case UnionDeclarationSyntax nestedUnion:
-                    {
-                        var nestedUnionPartial = nestedUnion.Modifiers.Any(m => m.Kind == SyntaxKind.PartialKeyword);
-                        if (TryReuseDeclaredTypeSymbol(
-                            nestedUnion,
-                            nestedUnion.Identifier.ValueText,
-                            supportsPartial: true,
-                            nestedUnionPartial,
-                            nestedUnion.Identifier.GetLocation(),
-                            out _))
-                        {
-                            break;
-                        }
+                    DeclareUnionSymbol(nestedUnion, classSymbol);
+                    break;
 
-                        ReportInvalidTypeModifiers(nestedUnion, isNestedType: true, _declarationDiagnostics);
-                        ReportRedundantPublicTypeModifierIfNeeded(nestedUnion, _declarationDiagnostics);
-                        var nestedUnionTypeKind = GetUnionTypeKind(nestedUnion);
-                        var nestedUnionBaseType = GetUnionBaseType(nestedUnionTypeKind);
-
-                        var unionSymbol = new SourceUnionSymbol(
-                            nestedUnion.Identifier.ValueText,
-                            nestedUnionBaseType,
-                            nestedUnionTypeKind,
-                            parentType,
-                            parentType,
-                            classSymbol.ContainingNamespace,
-                            [nestedUnion.GetLocation()],
-                            [nestedUnion.GetReference()],
-                            AccessibilityUtilities.DetermineAccessibility(
-                                nestedUnion.Modifiers,
-                                AccessibilityUtilities.GetDefaultTypeAccessibility(parentType)),
-                            metadataName: GetFileScopedMetadataName(nestedUnion, nestedUnion.Identifier.ValueText));
-
-                        if (HasFileScopeModifier(nestedUnion.Modifiers))
-                            unionSymbol.MarkFileScoped(nestedUnion.SyntaxTree.FilePath);
-
-                        InitializeTypeParameters(unionSymbol, nestedUnion.TypeParameterList, nestedUnion.ConstraintClauses);
-                        RegisterDeclaredTypeSymbol(nestedUnion, unionSymbol);
-                        break;
-                    }
-
-                case DelegateDeclarationSyntax delegateDecl:
-                    {
-                        if (TryReuseDeclaredTypeSymbol(
-                            delegateDecl,
-                            delegateDecl.Identifier.ValueText,
-                            supportsPartial: false,
-                            isPartial: false,
-                            delegateDecl.Identifier.GetLocation(),
-                            out _))
-                        {
-                            break;
-                        }
-
-                        ReportInvalidTypeModifiers(delegateDecl, isNestedType: true, _declarationDiagnostics);
-                        ReportRedundantPublicTypeModifierIfNeeded(delegateDecl, _declarationDiagnostics);
-
-                        var delegateAccessibility = AccessibilityUtilities.DetermineAccessibility(
-                            delegateDecl.Modifiers,
-                            AccessibilityUtilities.GetDefaultTypeAccessibility(parentType));
-
-                        var delegateSymbol = new SourceNamedTypeSymbol(
-                            delegateDecl.Identifier.ValueText,
-                            Compilation.GetSpecialType(SpecialType.System_MulticastDelegate)!,
-                            TypeKind.Delegate,
-                            parentType,
-                            parentType,
-                            classSymbol.ContainingNamespace,
-                            [delegateDecl.GetLocation()],
-                            [delegateDecl.GetReference()],
-                            isSealed: true,
-                            isAbstract: true,
-                            isStatic: false,
-                            declaredAccessibility: delegateAccessibility,
-                            metadataName: GetFileScopedMetadataName(delegateDecl, delegateDecl.Identifier.ValueText));
-
-                        if (HasFileScopeModifier(delegateDecl.Modifiers))
-                            delegateSymbol.MarkFileScoped(delegateDecl.SyntaxTree.FilePath);
-
-                        InitializeTypeParameters(delegateSymbol, delegateDecl.TypeParameterList, delegateDecl.ConstraintClauses);
-                        RegisterDeclaredTypeSymbol(delegateDecl, delegateSymbol);
-                        break;
-                    }
+                case DelegateDeclarationSyntax callback:
+                    DeclareDelegateSymbol(callback, classSymbol);
+                    break;
             }
         }
     }
 
-    private void DeclareDelegateSymbol(DelegateDeclarationSyntax delegateDecl, INamespaceSymbol parentNamespace)
+    private void DeclareDelegateSymbol(DelegateDeclarationSyntax declaration, NamespaceOrTypeSymbol container)
     {
-        if (TryReuseDeclaredTypeSymbol(
-            delegateDecl,
-            delegateDecl.Identifier.ValueText,
-            supportsPartial: false,
-            isPartial: false,
-            delegateDecl.Identifier.GetLocation(),
-            out _))
-        {
+        var identifier = declaration.Identifier;
+        var name = identifier.ValueText;
+        if (TryReuseDeclaredTypeSymbol(declaration, name, false, false, identifier.GetLocation(), out _))
             return;
-        }
 
-        ReportInvalidTypeModifiers(delegateDecl, isNestedType: false, _declarationDiagnostics);
-
-        ReportExternalTypeRedeclaration(
-            parentNamespace,
-            delegateDecl.Identifier,
-            delegateDecl.TypeParameterList?.Parameters.Count ?? 0,
-            _declarationDiagnostics);
-
-        var baseType = Compilation.GetSpecialType(SpecialType.System_MulticastDelegate);
-
-        var delegateAccessibility = AccessibilityUtilities.DetermineAccessibility(
-            delegateDecl.Modifiers,
-            Accessibility.Internal);
-
-        var delegateSymbol = new SourceNamedTypeSymbol(
-            delegateDecl.Identifier.ValueText,
-            baseType!,
-            TypeKind.Delegate,
-            parentNamespace.AsSourceNamespace(),
-            null,
-            parentNamespace.AsSourceNamespace(),
-            new[] { delegateDecl.GetLocation() },
-            new[] { delegateDecl.GetReference() },
-            isSealed: true,
-            isAbstract: true,
-            isStatic: false,
-            declaredAccessibility: delegateAccessibility,
-            metadataName: GetFileScopedMetadataName(delegateDecl, delegateDecl.Identifier.ValueText));
-
-        if (HasFileScopeModifier(delegateDecl.Modifiers))
-            delegateSymbol.MarkFileScoped(delegateDecl.SyntaxTree.FilePath);
-
-        InitializeTypeParameters(delegateSymbol, delegateDecl.TypeParameterList, delegateDecl.ConstraintClauses);
-        RegisterDeclaredTypeSymbol(delegateDecl, delegateSymbol);
-    }
-
-    private void DeclareInterfaceSymbol(InterfaceDeclarationSyntax interfaceDecl, INamespaceSymbol parentNamespace, INamedTypeSymbol? objectType)
-    {
-        var isPartial = interfaceDecl.Modifiers.Any(m => m.Kind == SyntaxKind.PartialKeyword);
-        if (TryReuseDeclaredTypeSymbol(
-            interfaceDecl,
-            interfaceDecl.Identifier.ValueText,
-            supportsPartial: true,
-            isPartial,
-            interfaceDecl.Identifier.GetLocation(),
-            out var alreadyDeclaredInterface))
+        var parentType = container as NamedTypeSymbol;
+        ReportInvalidTypeModifiers(declaration, parentType is not null, _declarationDiagnostics);
+        NamespaceOrTypeSymbol owner = container;
+        if (container is NamespaceSymbol ns)
         {
-            DeclareClassMemberTypes(interfaceDecl, alreadyDeclaredInterface);
-            return;
-        }
-
-        ReportInvalidTypeModifiers(interfaceDecl, isNestedType: false, _declarationDiagnostics);
-
-        var hasSealedModifier = interfaceDecl.Modifiers.Any(m => m.Kind == SyntaxKind.SealedKeyword);
-        var hasPermitsClause = interfaceDecl.PermitsClause is not null;
-        if (hasPermitsClause && !hasSealedModifier)
-        {
-            _declarationDiagnostics.ReportPermitsClauseRequiresSealed(
-                interfaceDecl.Identifier.GetLocation());
-        }
-
-        ReportExternalTypeRedeclaration(
-            parentNamespace,
-            interfaceDecl.Identifier,
-            interfaceDecl.TypeParameterList?.Parameters.Count ?? 0,
-            _declarationDiagnostics);
-
-        var isFileScoped = HasFileScopeModifier(interfaceDecl.Modifiers);
-        var interfaceAccessibility = AccessibilityUtilities.DetermineAccessibility(
-            interfaceDecl.Modifiers,
-            Compilation.IsSubmission ? Accessibility.Public : Accessibility.Internal);
-
-        var parentSourceNamespace = parentNamespace.AsSourceNamespace();
-        var existingType = parentSourceNamespace is not null
-            ? FindExistingDeclaredType(parentSourceNamespace, interfaceDecl.Identifier.ValueText, TypeKind.Interface, GetDeclaredTypeParameterArity(interfaceDecl))
-            : null;
-
-        if (existingType is not null)
-        {
-            var hadPartial = existingType.HasPartialModifier;
-            var hadNonPartial = existingType.HasNonPartialDeclaration;
-            var previouslyMixed = hadPartial && hadNonPartial;
-            var willBeMixed = (hadPartial || isPartial) && (hadNonPartial || !isPartial);
-
-            if (willBeMixed && !previouslyMixed)
-            {
-                _declarationDiagnostics.ReportPartialTypeDeclarationMissingPartial(
-                    interfaceDecl.Identifier.ValueText,
-                    interfaceDecl.Identifier.GetLocation());
-            }
-            else if (hadNonPartial && !isPartial)
-            {
-                _declarationDiagnostics.ReportTypeAlreadyDefined(
-                    interfaceDecl.Identifier.ValueText,
-                    interfaceDecl.Identifier.GetLocation());
-            }
-
-            existingType.AddDeclaration(interfaceDecl.GetLocation(), interfaceDecl.GetReference());
-            existingType.RegisterPartialModifier(isPartial);
-            ReportPartialTypeCompatibility(existingType, interfaceDecl, interfaceAccessibility, isFileScoped, _declarationDiagnostics);
-
-            if (isFileScoped)
-                existingType.MarkFileScoped(interfaceDecl.SyntaxTree.FilePath);
-            if (hasSealedModifier)
-                existingType.MarkAsSealedHierarchy(interfaceDecl.SyntaxTree.FilePath, hasPermitsClause);
-            RegisterDeclaredTypeSymbol(interfaceDecl, existingType);
-            DeclareClassMemberTypes(interfaceDecl, existingType);
-            return;
-        }
-
-        var interfaceSymbol = new SourceNamedTypeSymbol(
-            interfaceDecl.Identifier.ValueText,
-            objectType!,
-            TypeKind.Interface,
-            parentNamespace.AsSourceNamespace(),
-            null,
-            parentNamespace.AsSourceNamespace(),
-            new[] { interfaceDecl.GetLocation() },
-            new[] { interfaceDecl.GetReference() },
-            true,
-            isAbstract: true,
-            declaredAccessibility: interfaceAccessibility,
-            metadataName: GetFileScopedMetadataName(interfaceDecl, interfaceDecl.Identifier.ValueText));
-
-        interfaceSymbol.RegisterPartialModifier(isPartial);
-
-        if (isFileScoped)
-            interfaceSymbol.MarkFileScoped(interfaceDecl.SyntaxTree.FilePath);
-        if (hasSealedModifier)
-            interfaceSymbol.MarkAsSealedHierarchy(interfaceDecl.SyntaxTree.FilePath, hasPermitsClause);
-        InitializeTypeParameters(interfaceSymbol, interfaceDecl.TypeParameterList, interfaceDecl.ConstraintClauses);
-        RegisterDeclaredTypeSymbol(interfaceDecl, interfaceSymbol);
-        DeclareClassMemberTypes(interfaceDecl, interfaceSymbol);
-    }
-
-    private void DeclareExtensionSymbol(ExtensionDeclarationSyntax extensionDecl, INamespaceSymbol parentNamespace, INamedTypeSymbol? objectType)
-    {
-        ReportInvalidTypeModifiers(extensionDecl, isNestedType: false, _declarationDiagnostics);
-
-        var extensionAccessibility = AccessibilityUtilities.DetermineAccessibility(
-            extensionDecl.Modifiers,
-            Accessibility.Internal);
-        var isFileScoped = HasFileScopeModifier(extensionDecl.Modifiers);
-
-        var hasExplicitPublicModifier = extensionDecl.Modifiers.Any(m => m.Kind == SyntaxKind.PublicKeyword);
-        if (hasExplicitPublicModifier &&
-            extensionDecl.Identifier.Kind == SyntaxKind.None)
-        {
-            _declarationDiagnostics.ReportPublicExtensionRequiresIdentifier(
-                extensionDecl.GetLocation());
-        }
-
-        var extensionName = extensionDecl.Identifier.Kind == SyntaxKind.None
-            ? MangleUnnamedExtensionName(extensionDecl)
-            : extensionDecl.Identifier.ValueText;
-
-        if (TryReuseDeclaredTypeSymbol(
-            extensionDecl,
-            extensionName,
-            supportsPartial: false,
-            isPartial: false,
-            extensionDecl.GetLocation(),
-            out _))
-        {
-            return;
-        }
-
-        ReportExternalTypeRedeclaration(
-            parentNamespace,
-            extensionName,
-            extensionDecl.GetLocation(),
-            extensionDecl.TypeParameterList?.Parameters.Count ?? 0,
-            _declarationDiagnostics);
-
-        var extensionSymbol = new SourceNamedTypeSymbol(
-            extensionName,
-            objectType!,
-            TypeKind.Class,
-            parentNamespace.AsSourceNamespace(),
-            null,
-            parentNamespace.AsSourceNamespace(),
-            new[] { extensionDecl.GetLocation() },
-            new[] { extensionDecl.GetReference() },
-            isSealed: true,
-            isAbstract: true,
-            declaredAccessibility: extensionAccessibility,
-            metadataName: extensionDecl.Identifier.Kind == SyntaxKind.None
-                ? extensionName
-                : GetFileScopedMetadataName(extensionDecl, extensionDecl.Identifier.ValueText));
-
-        extensionSymbol.MarkAsExtensionContainer();
-
-        if (isFileScoped)
-            extensionSymbol.MarkFileScoped(extensionDecl.SyntaxTree.FilePath);
-        InitializeTypeParameters(extensionSymbol, extensionDecl.TypeParameterList, extensionDecl.ConstraintClauses);
-        RegisterDeclaredTypeSymbol(extensionDecl, extensionSymbol);
-    }
-
-    private void DeclareEnumSymbol(EnumDeclarationSyntax enumDecl, INamespaceSymbol parentNamespace)
-    {
-        if (TryReuseDeclaredTypeSymbol(
-            enumDecl,
-            enumDecl.Identifier.ValueText,
-            supportsPartial: false,
-            isPartial: false,
-            enumDecl.Identifier.GetLocation(),
-            out _))
-        {
-            return;
-        }
-
-        ReportInvalidTypeModifiers(enumDecl, isNestedType: false, _declarationDiagnostics);
-
-        var enumAccessibility = AccessibilityUtilities.DetermineAccessibility(
-            enumDecl.Modifiers,
-            Compilation.IsSubmission ? Accessibility.Public : Accessibility.Internal);
-        ReportExternalTypeRedeclaration(
-            parentNamespace,
-            enumDecl.Identifier,
-            arity: 0,
-            _declarationDiagnostics);
-
-        var enumSymbol = new SourceNamedTypeSymbol(
-            enumDecl.Identifier.ValueText,
-            Compilation.GetSpecialType(SpecialType.System_Enum),
-            TypeKind.Enum,
-            parentNamespace.AsSourceNamespace(),
-            null,
-            parentNamespace.AsSourceNamespace(),
-            new[] { enumDecl.GetLocation() },
-            new[] { enumDecl.GetReference() },
-            true,
-            declaredAccessibility: enumAccessibility,
-            metadataName: GetFileScopedMetadataName(enumDecl, enumDecl.Identifier.ValueText)
-        );
-
-        if (HasFileScopeModifier(enumDecl.Modifiers))
-            enumSymbol.MarkFileScoped(enumDecl.SyntaxTree.FilePath);
-
-        RegisterDeclaredTypeSymbol(enumDecl, enumSymbol);
-    }
-
-    private void DeclareUnionSymbol(UnionDeclarationSyntax unionDecl, INamespaceSymbol parentNamespace)
-    {
-        var isPartial = unionDecl.Modifiers.Any(m => m.Kind == SyntaxKind.PartialKeyword);
-        if (TryReuseDeclaredTypeSymbol(
-            unionDecl,
-            unionDecl.Identifier.ValueText,
-            supportsPartial: true,
-            isPartial,
-            unionDecl.Identifier.GetLocation(),
-            out _))
-        {
-            return;
-        }
-
-        ReportInvalidTypeModifiers(unionDecl, isNestedType: false, _declarationDiagnostics);
-
-        var declaringSymbol = (ISymbol)(parentNamespace.AsSourceNamespace() ?? parentNamespace);
-        var namespaceSymbol = parentNamespace.AsSourceNamespace();
-        var unionTypeKind = GetUnionTypeKind(unionDecl);
-        var unionBaseType = GetUnionBaseType(unionTypeKind);
-        ReportExternalTypeRedeclaration(
-            parentNamespace,
-            unionDecl.Identifier,
-            unionDecl.TypeParameterList?.Parameters.Count ?? 0,
-            _declarationDiagnostics);
-        var isFileScoped = HasFileScopeModifier(unionDecl.Modifiers);
-        var unionAccessibility = AccessibilityUtilities.DetermineAccessibility(
-            unionDecl.Modifiers,
-            Compilation.IsSubmission ? Accessibility.Public : Accessibility.Internal);
-
-        var existingType = namespaceSymbol is not null
-            ? FindExistingDeclaredType(namespaceSymbol, unionDecl.Identifier.ValueText, unionTypeKind, unionDecl.TypeParameterList?.Parameters.Count ?? 0)
-            : null;
-
-        SourceUnionSymbol unionSymbol;
-        var isNewSymbol = true;
-
-        if (existingType is SourceUnionSymbol existingUnion)
-        {
-            var hadPartial = existingUnion.HasPartialModifier;
-            var hadNonPartial = existingUnion.HasNonPartialDeclaration;
-            var previouslyMixed = hadPartial && hadNonPartial;
-            var willBeMixed = (hadPartial || isPartial) && (hadNonPartial || !isPartial);
-
-            if (willBeMixed && !previouslyMixed)
-            {
-                _declarationDiagnostics.ReportPartialTypeDeclarationMissingPartial(
-                    unionDecl.Identifier.ValueText,
-                    unionDecl.Identifier.GetLocation());
-            }
-            else if (hadNonPartial && !isPartial)
-            {
-                _declarationDiagnostics.ReportTypeAlreadyDefined(
-                    unionDecl.Identifier.ValueText,
-                    unionDecl.Identifier.GetLocation());
-            }
-
-            existingUnion.AddDeclaration(unionDecl.GetLocation(), unionDecl.GetReference());
-            existingUnion.RegisterPartialModifier(isPartial);
-            ReportPartialTypeCompatibility(existingUnion, unionDecl, unionAccessibility, isFileScoped, _declarationDiagnostics);
-
-            if (isFileScoped)
-                existingUnion.MarkFileScoped(unionDecl.SyntaxTree.FilePath);
-
-            unionSymbol = existingUnion;
-            isNewSymbol = false;
+            owner = ns.AsSourceNamespace()
+                ?? throw new InvalidOperationException("Delegate declarations require a source namespace.");
         }
         else
         {
-            unionSymbol = new SourceUnionSymbol(
-                unionDecl.Identifier.ValueText,
-                unionBaseType,
-                unionTypeKind,
-                declaringSymbol,
-                null,
-                namespaceSymbol,
-                [unionDecl.GetLocation()],
-                [unionDecl.GetReference()],
-                unionAccessibility,
-                metadataName: GetFileScopedMetadataName(unionDecl, unionDecl.Identifier.ValueText));
-
-            unionSymbol.RegisterPartialModifier(isPartial);
-
-            if (isFileScoped)
-                unionSymbol.MarkFileScoped(unionDecl.SyntaxTree.FilePath);
+            ReportRedundantPublicTypeModifierIfNeeded(declaration, _declarationDiagnostics);
         }
 
-        if (isNewSymbol)
-            InitializeTypeParameters(unionSymbol, unionDecl.TypeParameterList, unionDecl.ConstraintClauses);
+        var accessibility = AccessibilityUtilities.DetermineAccessibility(declaration.Modifiers,
+            AccessibilityUtilities.GetDefaultTypeAccessibility(container));
+        var metadataName = GetFileScopedMetadataName(declaration, name);
+        var symbol = new SourceNamedTypeSymbol(name, Compilation.GetSpecialType(SpecialType.System_MulticastDelegate),
+            TypeKind.Delegate, owner, parentType, owner as NamespaceSymbol ?? owner.ContainingNamespace,
+            [declaration.GetLocation()], [declaration.GetReference()],
+            isSealed: true, isAbstract: true, isStatic: false,
+            declaredAccessibility: accessibility, metadataName: metadataName);
 
-        RegisterDeclaredTypeSymbol(unionDecl, unionSymbol);
+        if (metadataName is not null)
+            symbol.MarkFileScoped(declaration.SyntaxTree?.FilePath);
+
+        TypeParameterInitializer.InitializeTypeParameters(symbol, declaration.TypeParameterList, declaration.ConstraintClauses);
+        RegisterDeclaredTypeSymbol(declaration, symbol);
+    }
+
+    private void DeclareInterfaceSymbol(InterfaceDeclarationSyntax declaration, NamespaceOrTypeSymbol container, NamedTypeSymbol? objectType)
+    {
+        var identifier = declaration.Identifier;
+        var name = identifier.ValueText;
+        var modifiers = declaration.Modifiers;
+        var isPartial = modifiers.Any(static m => m.Kind == SyntaxKind.PartialKeyword);
+        if (TryReuseDeclaredTypeSymbol(declaration, name, true, isPartial, identifier.GetLocation(), out var declared))
+        {
+            DeclareClassMemberTypes(declaration, declared);
+            return;
+        }
+
+        var parentType = container as NamedTypeSymbol;
+        ReportInvalidTypeModifiers(declaration, parentType is not null, _declarationDiagnostics);
+        if (parentType is not null)
+            ReportRedundantPublicTypeModifierIfNeeded(declaration, _declarationDiagnostics);
+
+        var isSealed = modifiers.Any(static m => m.Kind == SyntaxKind.SealedKeyword);
+        var hasPermits = declaration.PermitsClause is not null;
+        if (hasPermits && !isSealed)
+            _declarationDiagnostics.ReportPermitsClauseRequiresSealed(identifier.GetLocation());
+
+        var arity = declaration.TypeParameterList?.Parameters.Count ?? 0;
+        NamespaceOrTypeSymbol owner = container;
+        if (container is NamespaceSymbol ns)
+        {
+            owner = ns.AsSourceNamespace() ?? throw new InvalidOperationException("Interface declarations require a source namespace.");
+        }
+
+        var accessibility = AccessibilityUtilities.DetermineAccessibility(modifiers,
+            Compilation.IsSubmission ? Accessibility.Public : AccessibilityUtilities.GetDefaultTypeAccessibility(container));
+        var isFileScoped = HasFileScopeModifier(modifiers);
+        var existing = FindExistingDeclaredType(owner, name, TypeKind.Interface, arity);
+        SourceNamedTypeSymbol symbol;
+        if (existing is not null)
+        {
+            var hadPartial = existing.HasPartialModifier;
+            var hadNonPartial = existing.HasNonPartialDeclaration;
+            if (hadPartial != hadNonPartial && isPartial != hadPartial)
+                _declarationDiagnostics.ReportPartialTypeDeclarationMissingPartial(name, identifier.GetLocation());
+            else if (hadNonPartial && !isPartial)
+                _declarationDiagnostics.ReportTypeAlreadyDefined(name, identifier.GetLocation());
+
+            existing.AddDeclaration(declaration.GetLocation(), declaration.GetReference());
+            existing.RegisterPartialModifier(isPartial);
+            ReportPartialTypeCompatibility(existing, declaration, accessibility, isFileScoped, _declarationDiagnostics);
+            symbol = existing;
+        }
+        else
+        {
+            symbol = new SourceNamedTypeSymbol(name, objectType!, TypeKind.Interface,
+                owner, parentType, owner as NamespaceSymbol ?? owner.ContainingNamespace,
+                [declaration.GetLocation()], [declaration.GetReference()],
+                isSealed: true, isAbstract: true, declaredAccessibility: accessibility,
+                metadataName: GetFileScopedMetadataName(declaration, name));
+            symbol.RegisterPartialModifier(isPartial);
+        }
+
+        if (isFileScoped)
+            symbol.MarkFileScoped(declaration.SyntaxTree.FilePath);
+        if (isSealed)
+            symbol.MarkAsSealedHierarchy(declaration.SyntaxTree.FilePath, hasPermits);
+        if (existing is null)
+            TypeParameterInitializer.InitializeTypeParameters(symbol, declaration.TypeParameterList, declaration.ConstraintClauses);
+
+        RegisterDeclaredTypeSymbol(declaration, symbol);
+        DeclareClassMemberTypes(declaration, symbol);
+    }
+
+    private void DeclareExtensionSymbol(ExtensionDeclarationSyntax declaration, NamespaceSymbol parentNamespace, NamedTypeSymbol? objectType)
+    {
+        ReportInvalidTypeModifiers(declaration, isNestedType: false, _declarationDiagnostics);
+
+        var modifiers = declaration.Modifiers;
+        var accessibility = AccessibilityUtilities.DetermineAccessibility(modifiers, Accessibility.Internal);
+        var isFileScoped = HasFileScopeModifier(modifiers);
+        var unnamed = declaration.Identifier.Kind == SyntaxKind.None;
+        var location = declaration.GetLocation();
+        if (unnamed && modifiers.Any(static modifier => modifier.Kind == SyntaxKind.PublicKeyword))
+            _declarationDiagnostics.ReportPublicExtensionRequiresIdentifier(location);
+
+        var name = unnamed
+            ? CreateMangledTypeName("__ext$", declaration, "extension")
+            : declaration.Identifier.ValueText;
+        if (TryReuseDeclaredTypeSymbol(declaration, name, false, false, location, out _))
+            return;
+
+        var metadataName = unnamed ? name : isFileScoped ? CreateMangledTypeName("__fs$", declaration, name) : null;
+
+        var owner = parentNamespace.AsSourceNamespace()
+            ?? throw new InvalidOperationException("Extension declarations require a source namespace.");
+        var symbol = new SourceNamedTypeSymbol(name, objectType, TypeKind.Class,
+            owner, null, owner, [location], [declaration.GetReference()],
+            isSealed: true, isAbstract: true, declaredAccessibility: accessibility, metadataName: metadataName);
+        symbol.MarkAsExtensionContainer();
+        if (isFileScoped)
+            symbol.MarkFileScoped(declaration.SyntaxTree?.FilePath);
+
+        TypeParameterInitializer.InitializeTypeParameters(symbol, declaration.TypeParameterList, declaration.ConstraintClauses);
+        RegisterDeclaredTypeSymbol(declaration, symbol);
+    }
+
+    private void DeclareEnumSymbol(EnumDeclarationSyntax declaration, NamespaceOrTypeSymbol container)
+    {
+        var identifier = declaration.Identifier;
+        var name = identifier.ValueText;
+        if (TryReuseDeclaredTypeSymbol(declaration, name, false, false, identifier.GetLocation(), out _))
+            return;
+
+        var parentType = container as NamedTypeSymbol;
+        ReportInvalidTypeModifiers(declaration, parentType is not null, _declarationDiagnostics);
+        NamespaceOrTypeSymbol owner = container;
+        if (container is NamespaceSymbol ns)
+        {
+            owner = ns.AsSourceNamespace()
+                ?? throw new InvalidOperationException("Enum declarations require a source namespace.");
+        }
+        else
+        {
+            ReportRedundantPublicTypeModifierIfNeeded(declaration, _declarationDiagnostics);
+        }
+
+        var accessibility = AccessibilityUtilities.DetermineAccessibility(declaration.Modifiers,
+            Compilation.IsSubmission ? Accessibility.Public : AccessibilityUtilities.GetDefaultTypeAccessibility(container));
+        var metadataName = GetFileScopedMetadataName(declaration, name);
+        var symbol = new SourceNamedTypeSymbol(name, Compilation.GetSpecialType(SpecialType.System_Enum),
+            TypeKind.Enum, owner, parentType, owner as NamespaceSymbol ?? owner.ContainingNamespace,
+            [declaration.GetLocation()], [declaration.GetReference()],
+            isSealed: true,
+            declaredAccessibility: accessibility, metadataName: metadataName);
+
+        if (metadataName is not null)
+            symbol.MarkFileScoped(declaration.SyntaxTree?.FilePath);
+
+        RegisterDeclaredTypeSymbol(declaration, symbol);
+    }
+
+    private void DeclareUnionSymbol(UnionDeclarationSyntax declaration, NamespaceOrTypeSymbol container)
+    {
+        var identifier = declaration.Identifier;
+        var name = identifier.ValueText;
+        var modifiers = declaration.Modifiers;
+        var isPartial = modifiers.Any(static m => m.Kind == SyntaxKind.PartialKeyword);
+        if (TryReuseDeclaredTypeSymbol(declaration, name, true, isPartial, identifier.GetLocation(), out _))
+            return;
+
+        var parentType = container as NamedTypeSymbol;
+        ReportInvalidTypeModifiers(declaration, parentType is not null, _declarationDiagnostics);
+        var arity = declaration.TypeParameterList?.Parameters.Count ?? 0;
+        NamespaceOrTypeSymbol owner = container;
+        if (container is NamespaceSymbol ns)
+        {
+            owner = ns.AsSourceNamespace() ?? ns;
+        }
+        else
+        {
+            ReportRedundantPublicTypeModifierIfNeeded(declaration, _declarationDiagnostics);
+        }
+
+        var kind = GetUnionTypeKind(declaration);
+        var accessibility = AccessibilityUtilities.DetermineAccessibility(modifiers,
+            Compilation.IsSubmission ? Accessibility.Public : AccessibilityUtilities.GetDefaultTypeAccessibility(container));
+        var isFileScoped = HasFileScopeModifier(modifiers);
+        var existing = FindExistingDeclaredType(owner, name, kind, arity) as SourceUnionSymbol;
+        SourceUnionSymbol symbol;
+        if (existing is not null)
+        {
+            var hadPartial = existing.HasPartialModifier;
+            var hadNonPartial = existing.HasNonPartialDeclaration;
+            if (hadPartial != hadNonPartial && isPartial != hadPartial)
+                _declarationDiagnostics.ReportPartialTypeDeclarationMissingPartial(name, identifier.GetLocation());
+            else if (hadNonPartial && !isPartial)
+                _declarationDiagnostics.ReportTypeAlreadyDefined(name, identifier.GetLocation());
+
+            existing.AddDeclaration(declaration.GetLocation(), declaration.GetReference());
+            existing.RegisterPartialModifier(isPartial);
+            ReportPartialTypeCompatibility(existing, declaration, accessibility, isFileScoped, _declarationDiagnostics);
+            symbol = existing;
+        }
+        else
+        {
+            symbol = new SourceUnionSymbol(name, GetUnionBaseType(kind), kind, owner, parentType,
+                owner as NamespaceSymbol ?? owner.ContainingNamespace,
+                [declaration.GetLocation()], [declaration.GetReference()], accessibility,
+                metadataName: GetFileScopedMetadataName(declaration, name));
+            symbol.RegisterPartialModifier(isPartial);
+        }
+
+        if (isFileScoped)
+            symbol.MarkFileScoped(declaration.SyntaxTree.FilePath);
+        if (existing is null)
+            TypeParameterInitializer.InitializeTypeParameters(symbol, declaration.TypeParameterList, declaration.ConstraintClauses);
+
+        RegisterDeclaredTypeSymbol(declaration, symbol);
     }
 
     private Binder BindCompilationUnit(
@@ -2162,36 +1250,28 @@ public partial class SemanticModel
 
         // Step 1: Resolve namespace
         var fileScopedNamespace = cu.Members.OfType<FileScopedNamespaceDeclarationSyntax>().FirstOrDefault();
-        INamespaceSymbol targetNamespace;
-        NamespaceBinder namespaceBinder;
-
-        if (fileScopedNamespace != null)
-        {
-            targetNamespace = Compilation.GetOrCreateNamespaceSymbol(fileScopedNamespace.Name.ToValueString())
-                             ?? throw new Exception("Namespace not found");
-
-            namespaceBinder = new NamespaceBinder(parentBinder, targetNamespace);
-            parentBinder = namespaceBinder;
-        }
-        else
-        {
-            targetNamespace = Compilation.GlobalNamespace;
-            namespaceBinder = new NamespaceBinder(parentBinder, targetNamespace);
-            parentBinder = namespaceBinder;
-        }
+        NamespaceSymbol targetNamespace = fileScopedNamespace is null
+            ? Compilation.GlobalNamespace
+            : Compilation.GetOrCreateNamespaceSymbol(fileScopedNamespace.Name.ToValueString());
+        var namespaceBinder = new NamespaceBinder(parentBinder, targetNamespace);
 
         // Step 2: Handle imports
-        var namespaceImports = new List<INamespaceOrTypeSymbol>();
-        var typeImports = new List<ITypeSymbol>();
-        var aliases = new Dictionary<string, IReadOnlyList<IAliasSymbol>>();
+        var namespaceImports = new List<NamespaceOrTypeSymbol>();
+        var typeImports = new List<TypeSymbol>();
+        var aliases = new Dictionary<string, IReadOnlyList<AliasSymbol>>();
         var unresolvedAliases = new List<AliasDirectiveSyntax>();
         var deferredWildcardImports = new List<NameSyntax>();
-        var deferredConstantImports = new List<NameSyntax>();
-        var globalImportKeys = CollectGlobalImportKeys();
+        var deferredMemberImports = new List<NameSyntax>();
+        var globalImportKeys = Compilation.GlobalImportKeys;
 
         var provisionalImportBinder = new ImportBinder(namespaceBinder, namespaceImports, typeImports, aliases);
 
-        foreach (var (import, isGlobalImport) in EnumerateEffectiveImportDirectives(cu))
+        var lookupScope = allowSourceDeclarationCompletion
+            ? ImportLookupScope.CompilationUnit
+            : ImportLookupScope.IncrementalCompilationUnit;
+        var resolver = new ImportTargetResolver(Compilation, provisionalImportBinder, aliases, lookupScope);
+
+        foreach (var (import, isGlobalImport) in EnumerateEffectiveImportDirectives(cu, fileScopedNamespace))
         {
             var name = import.Name.ToValueString();
             if (!isGlobalImport &&
@@ -2209,7 +1289,7 @@ public partial class SemanticModel
 
             if (IsWildcard(import.Name, out var nsName))
             {
-                var nsImport = ResolveWildcardImportTarget(targetNamespace, nsName);
+                var nsImport = resolver.ResolveWildcardImportTarget(targetNamespace, nsName);
                 if (nsImport != null)
                 {
                     namespaceImports.Add(nsImport);
@@ -2222,10 +1302,10 @@ public partial class SemanticModel
                 continue;
             }
 
-            if (IsIncompleteImportName(import.Name))
+            if (TypeNameSyntaxFacts.IsIncompleteImportName(import.Name))
                 continue;
 
-            var nsSymbol = ResolveNamespace(targetNamespace, name);
+            var nsSymbol = resolver.ResolveNamespace(targetNamespace, name);
             if (nsSymbol != null)
             {
                 var location = import.Name.GetLocation();
@@ -2234,42 +1314,39 @@ public partial class SemanticModel
                 continue;
             }
 
-            ITypeSymbol? typeSymbol = HasTypeArguments(import.Name)
-                ? ResolveOpenGenericType(targetNamespace, import.Name)
-                : ResolveType(targetNamespace, name);
+            TypeSymbol? typeSymbol = TypeNameSyntaxFacts.Terminal(import.Name) is GenericNameSyntax
+                ? MemberSignatureDeclarationPass.ResolveDeclaredGenericImport(Compilation, targetNamespace, import.Name)
+                    ?? resolver.ResolveGenericType(targetNamespace, import.Name, open: true)
+                : resolver.ResolveType(targetNamespace, name);
 
             if (typeSymbol != null)
             {
                 typeImports.Add(typeSymbol);
             }
-            else if (TryResolveImportedConstant(targetNamespace, import.Name) is { } constant)
+            else if (resolver.TryResolveImportedConstant(targetNamespace, import.Name) is { } constant)
             {
-                AddAliasImport(constant.Name, constant);
+                resolver.AddAliasImport(constant);
             }
-            else if (TryResolveImportedNamespaceMember(targetNamespace, import.Name) is { } namespaceMember)
+            else if (resolver.TryResolveImportedNamespaceMember(targetNamespace, import.Name) is { } namespaceMember)
             {
-                AddAliasImport(namespaceMember.Name, namespaceMember);
+                resolver.AddAliasImport(namespaceMember);
             }
             else
             {
-                deferredConstantImports.Add(import.Name);
+                deferredMemberImports.Add(import.Name);
             }
         }
 
         var importBinder = new ImportBinder(namespaceBinder, namespaceImports, typeImports, aliases);
 
-        parentBinder = importBinder;
-
-        var compilationUnitBinder = new CompilationUnitBinder(parentBinder, this);
+        var compilationUnitBinder = new CompilationUnitBinder(importBinder, this);
         if (!allowSourceDeclarationCompletion)
             EnsureDeclarations();
 
-        BindAliases(EnumerateGlobalAliasDirectives(), reportUnresolved: false);
-        BindAliases(cu.Aliases, reportUnresolved: false);
-
-        if (fileScopedNamespace is not null)
+        foreach (var alias in EnumerateEffectiveAliases(cu, fileScopedNamespace))
         {
-            BindAliases(fileScopedNamespace.Aliases, reportUnresolved: false);
+            if (!resolver.TryBindAlias(targetNamespace, alias))
+                unresolvedAliases.Add(alias);
         }
 
         // Member signatures can bind property expressions which inspect attributes
@@ -2283,7 +1360,7 @@ public partial class SemanticModel
         var canBindIncrementalMemberSignatures =
             unresolvedAliases.Count == 0 &&
             deferredWildcardImports.Count == 0 &&
-            deferredConstantImports.Count == 0;
+            deferredMemberImports.Count == 0;
         BindNamespaceMembers(
             cu,
             compilationUnitBinder,
@@ -2302,13 +1379,19 @@ public partial class SemanticModel
                     bindTopLevelFunctionSignatures: false);
             }
 
-            var aliasesToRetry = unresolvedAliases.ToArray();
-            unresolvedAliases.Clear();
-            BindAliases(aliasesToRetry, reportUnresolved: true);
+            foreach (var alias in unresolvedAliases)
+            {
+                if (resolver.TryBindAlias(targetNamespace, alias))
+                    continue;
+
+                var location = alias.Target.GetLocation();
+                namespaceBinder.Diagnostics.ReportInvalidAliasType(location);
+                _declarationDiagnostics.ReportInvalidAliasType(location);
+            }
         }
 
         if (!allowSourceDeclarationCompletion &&
-            (deferredWildcardImports.Count > 0 || deferredConstantImports.Count > 0))
+            (deferredWildcardImports.Count > 0 || deferredMemberImports.Count > 0))
         {
             // Resolve source import targets from declaration shells first. Completing
             // member signatures here re-enters this cached, unfinished import scope
@@ -2318,7 +1401,7 @@ public partial class SemanticModel
 
         foreach (var baseName in deferredWildcardImports)
         {
-            var resolved = ResolveWildcardImportTarget(targetNamespace, baseName);
+            var resolved = resolver.ResolveWildcardImportTarget(targetNamespace, baseName);
 
             if (resolved != null)
             {
@@ -2336,19 +1419,24 @@ public partial class SemanticModel
             }
         }
 
-        foreach (var constantImport in deferredConstantImports)
+        foreach (var memberImport in deferredMemberImports)
         {
-            if (TryResolveImportedConstant(targetNamespace, constantImport) is { } constant)
+            if (TypeNameSyntaxFacts.Terminal(memberImport) is GenericNameSyntax &&
+                MemberSignatureDeclarationPass.ResolveDeclaredGenericImport(Compilation, targetNamespace, memberImport) is { } definition)
             {
-                AddAliasImport(constant.Name, constant);
+                typeImports.Add(definition);
             }
-            else if (TryResolveImportedNamespaceMember(targetNamespace, constantImport) is { } namespaceMember)
+            else if (resolver.TryResolveImportedConstant(targetNamespace, memberImport) is { } constant)
             {
-                AddAliasImport(namespaceMember.Name, namespaceMember);
+                resolver.AddAliasImport(constant);
+            }
+            else if (resolver.TryResolveImportedNamespaceMember(targetNamespace, memberImport) is { } namespaceMember)
+            {
+                resolver.AddAliasImport(namespaceMember);
             }
             else
             {
-                var location = constantImport.GetLocation();
+                var location = memberImport.GetLocation();
                 namespaceBinder.Diagnostics.ReportInvalidImportTarget(location);
                 _declarationDiagnostics.ReportInvalidImportTarget(location);
             }
@@ -2360,7 +1448,7 @@ public partial class SemanticModel
         foreach (var diagnostic in compilationUnitBinder.Diagnostics.AsEnumerable())
             importBinder.Diagnostics.Report(diagnostic);
 
-        var topLevelBinder = CreateTopLevelBinder(cu, targetNamespace, compilationUnitBinder);
+        var topLevelBinder = CreateTopLevelBinder(cu, fileScopedNamespace, targetNamespace, compilationUnitBinder);
 
         foreach (var diagnostic in importBinder.Diagnostics.AsEnumerable())
             topLevelBinder.Diagnostics.Report(diagnostic);
@@ -2370,407 +1458,6 @@ public partial class SemanticModel
             CacheBinder(fileScopedNamespace, compilationUnitBinder);
 
         return topLevelBinder;
-
-        void BindAliases(IEnumerable<AliasDirectiveSyntax> aliasList, bool reportUnresolved)
-        {
-            foreach (var alias in aliasList)
-            {
-                IReadOnlyList<ISymbol> symbols;
-                if (alias.Target is NameSyntax name)
-                {
-                    symbols = ResolveAlias(targetNamespace, name);
-                }
-                else
-                {
-                    var typeSymbol = TryResolveTypeSyntaxSilently(alias.Target);
-                    symbols = typeSymbol is null
-                        ? Array.Empty<ISymbol>()
-                        : new ISymbol[] { typeSymbol };
-                }
-
-                if (symbols.Count > 0)
-                {
-                    var aliasName = alias.Identifier.ValueText;
-                    var aliasSymbols = symbols
-                        .Select(s => AliasSymbolFactory.Create(aliasName, s))
-                        .ToArray();
-                    aliases[aliasName] = aliasSymbols;
-                }
-                else
-                {
-                    if (!reportUnresolved)
-                    {
-                        unresolvedAliases.Add(alias);
-                        continue;
-                    }
-
-                    var location = alias.Target.GetLocation();
-                    namespaceBinder.Diagnostics.ReportInvalidAliasType(location);
-                    _declarationDiagnostics.ReportInvalidAliasType(location);
-                }
-            }
-        }
-
-        INamespaceSymbol? ResolveNamespace(INamespaceSymbol current, string name)
-        {
-            var full = Combine(current, name);
-            return Compilation.GetNamespaceSymbol(full) ?? Compilation.GetNamespaceSymbol(name);
-        }
-
-        ITypeSymbol? ResolveType(INamespaceSymbol current, string name)
-        {
-            return ResolveMetadataTypeByName(name)
-                ?? ResolveScopedMetadataType(current, name)
-                ?? ResolveTypeFromContainingNamespace(current, name)
-                ?? ResolveTypeFromNamespace(current, name)
-                ?? ResolveTypeFromGlobalRoots(name);
-        }
-
-        ITypeSymbol? ResolveTypeFromGlobalRoots(string name)
-        {
-            var sourceType = ResolveTypeFromNamespace(Compilation.SourceGlobalNamespace, name);
-            if (sourceType is not null)
-                return sourceType;
-
-            foreach (var assembly in Compilation.ReferencedAssemblySymbols)
-            {
-                var metadataType = ResolveTypeFromNamespace(assembly.GlobalNamespace, name);
-                if (metadataType is not null)
-                    return metadataType;
-            }
-
-            return null;
-        }
-
-        INamedTypeSymbol? ResolveMetadataTypeByName(string name)
-            => allowSourceDeclarationCompletion
-                ? Compilation.GetTypeByMetadataName(name)
-                : Compilation.TryGetMetadataReferenceTypeByMetadataName(name);
-
-        INamedTypeSymbol? ResolveScopedMetadataType(INamespaceSymbol current, string name)
-            => allowSourceDeclarationCompletion
-                ? Compilation.GetTypeByMetadataName(current, name)
-                : Compilation.TryGetMetadataReferenceTypeByMetadataName(current, name);
-
-        ITypeSymbol? ResolveTypeFromContainingNamespace(INamespaceSymbol current, string name)
-        {
-            var lastDot = name.LastIndexOf('.');
-            if (lastDot <= 0 || lastDot == name.Length - 1)
-                return null;
-
-            var namespaceName = name[..lastDot];
-            var typeName = name[(lastDot + 1)..];
-            var ns = ResolveNamespace(current, namespaceName);
-            return ns?.GetMembers(typeName).OfType<ITypeSymbol>().FirstOrDefault()
-                ?? (allowSourceDeclarationCompletion ? ns?.LookupType(typeName) : null);
-        }
-
-        ITypeSymbol? ResolveTypeFromNamespace(INamespaceSymbol scope, string name)
-        {
-            if (string.IsNullOrEmpty(name))
-                return null;
-
-            var parts = name.Split('.');
-            INamespaceOrTypeSymbol current = scope;
-
-            for (var i = 0; i < parts.Length; i++)
-            {
-                var part = parts[i];
-                if (current is INamespaceSymbol ns)
-                {
-                    var isLastPart = i == parts.Length - 1;
-                    var namespaceMember = !isLastPart
-                        ? ns.LookupNamespace(part)
-                            ?? ns.GetMembers(part).OfType<INamespaceSymbol>().FirstOrDefault()
-                        : null;
-                    if (namespaceMember is not null)
-                    {
-                        current = namespaceMember;
-                        continue;
-                    }
-
-                    var typeMember = ns.GetMembers(part).OfType<ITypeSymbol>().FirstOrDefault()
-                        ?? (allowSourceDeclarationCompletion ? ns.LookupType(part) : null);
-                    if (typeMember is not null)
-                    {
-                        current = typeMember;
-                        continue;
-                    }
-
-                    namespaceMember = ns.LookupNamespace(part)
-                        ?? ns.GetMembers(part).OfType<INamespaceSymbol>().FirstOrDefault();
-                    if (namespaceMember is null)
-                        return null;
-
-                    current = namespaceMember;
-                    continue;
-                }
-
-                if (current is INamedTypeSymbol type)
-                {
-                    var nestedType = type.GetMembers()
-                        .OfType<ITypeSymbol>()
-                        .FirstOrDefault(member => member.Name == part);
-                    if (nestedType is null)
-                        return null;
-
-                    current = nestedType;
-                    continue;
-                }
-
-                return null;
-            }
-
-            return current as ITypeSymbol;
-        }
-
-        IReadOnlyList<ISymbol> ResolveAlias(INamespaceSymbol current, NameSyntax name)
-        {
-            var nsSymbol = ResolveNamespace(current, name.ToValueString());
-            if (nsSymbol != null)
-                return [nsSymbol];
-
-            ITypeSymbol? typeSymbol = HasTypeArguments(name)
-                ? ResolveGenericType(current, name)
-                : ResolveType(current, name.ToValueString());
-            if (typeSymbol != null)
-                return [typeSymbol];
-
-            if (name is QualifiedNameSyntax qn)
-            {
-                var memberName = GetRightmostIdentifier(name);
-                var left = qn.Left;
-                var leftHasTypeArguments = HasTypeArguments(left);
-
-                ITypeSymbol? containingType = leftHasTypeArguments
-                    ? ResolveGenericType(current, left) ?? TryResolveTypeSyntaxSilently(left)
-                    : ResolveType(current, left.ToValueString());
-
-                if (containingType != null)
-                {
-                    if (!leftHasTypeArguments &&
-                        containingType is IUnionSymbol unionSymbol)
-                    {
-                        var variants = unionSymbol.Variants
-                            .Where(type => string.Equals(type.Name, memberName, StringComparison.Ordinal))
-                            .Cast<ISymbol>()
-                            .ToArray();
-
-                        if (variants.Length > 0)
-                            return variants;
-                    }
-
-                    var members = containingType.GetMembers(memberName)
-                        .Where(m => m.IsStatic)
-                        .ToArray();
-
-                    if (qn.Right is GenericNameSyntax genericRight &&
-                        TryResolveTypeArgumentsSilently(genericRight.TypeArgumentList, out var memberTypeArguments))
-                    {
-                        var closedTypeMembers = members
-                            .OfType<INamedTypeSymbol>()
-                            .Where(t => t.Arity == memberTypeArguments.Length)
-                            .Select(t => t.Construct(memberTypeArguments))
-                            .Cast<ISymbol>()
-                            .ToArray();
-
-                        if (closedTypeMembers.Length > 0)
-                            return closedTypeMembers;
-                    }
-
-                    if (members.Length > 0)
-                        return members;
-                }
-
-                if (TryResolveImportedNamespaceMember(current, name) is { } namespaceMember)
-                    return [namespaceMember];
-            }
-
-            return Array.Empty<ISymbol>();
-        }
-
-        static bool HasTypeArguments(NameSyntax nameSyntax)
-            => nameSyntax.DescendantNodes().OfType<GenericNameSyntax>().Any();
-
-        static bool IsIncompleteImportName(NameSyntax nameSyntax)
-            => nameSyntax.DescendantNodesAndSelf()
-                .OfType<SimpleNameSyntax>()
-                .Any(static name => name.Identifier.IsMissing);
-
-        ITypeSymbol? ResolveGenericType(INamespaceSymbol current, NameSyntax name)
-        {
-            if (name is GenericNameSyntax g)
-            {
-                var baseName = $"{g.Identifier.ValueText}`{g.TypeArgumentList.Arguments.Count}";
-                var unconstructed = ResolveScopedMetadataType(current, baseName);
-                if (unconstructed is null)
-                    return null;
-
-                if (!TryResolveTypeArgumentsSilently(g.TypeArgumentList, out var args))
-                    return null;
-
-                return Compilation.ConstructGenericType(unconstructed, args);
-            }
-
-            if (name is QualifiedNameSyntax { Right: GenericNameSyntax gen })
-            {
-                var leftName = ((QualifiedNameSyntax)name).Left.ToString();
-                var baseName = $"{leftName}.{gen.Identifier.ValueText}`{gen.TypeArgumentList.Arguments.Count}";
-                var unconstructed = ResolveMetadataTypeByName(baseName)
-                    ?? ResolveScopedMetadataType(current, baseName);
-                if (unconstructed is null)
-                    return null;
-
-                if (!TryResolveTypeArgumentsSilently(gen.TypeArgumentList, out var args))
-                    return null;
-
-                return Compilation.ConstructGenericType(unconstructed, args);
-            }
-
-            return null;
-        }
-
-        ITypeSymbol? ResolveOpenGenericType(INamespaceSymbol current, NameSyntax name)
-        {
-            if (name is GenericNameSyntax g)
-            {
-                var baseName = $"{g.Identifier.ValueText}`{g.TypeArgumentList.Arguments.SeparatorCount + 1}";
-                var unconstructed = ResolveScopedMetadataType(current, baseName);
-                if (unconstructed is null)
-                    return null;
-
-                if (!TryResolveTypeArgumentsSilently(g.TypeArgumentList, out var args))
-                    return null;
-
-                return Compilation.ConstructGenericType(unconstructed, args);
-            }
-
-            if (name is QualifiedNameSyntax { Right: GenericNameSyntax gen })
-            {
-                var leftName = ((QualifiedNameSyntax)name).Left.ToString();
-                var baseName = $"{leftName}.{gen.Identifier.ValueText}`{gen.TypeArgumentList.Arguments.SeparatorCount + 1}";
-                var unconstructed = ResolveMetadataTypeByName(baseName)
-                    ?? ResolveScopedMetadataType(current, baseName);
-                if (unconstructed is not null)
-                    return unconstructed;
-            }
-
-            return null;
-        }
-
-        ITypeSymbol? TryResolveTypeSyntaxSilently(TypeSyntax syntax)
-        {
-            using (provisionalImportBinder.Diagnostics.CreateNonReportingScope())
-            {
-                var result = provisionalImportBinder.BindTypeSyntax(syntax);
-                return result.Success ? result.ResolvedType : null;
-            }
-        }
-
-        INamespaceOrTypeSymbol? ResolveWildcardImportTarget(INamespaceSymbol current, NameSyntax name)
-        {
-            var targetName = GetRightmostIdentifier(name);
-            var nameText = name.ToValueString();
-
-            if (ResolveType(current, nameText) is { } resolvedType &&
-                string.Equals(resolvedType.Name, targetName, StringComparison.Ordinal))
-                return GetLogicalImportType(resolvedType);
-
-            var resolvedNamespace = ResolveNamespace(current, nameText);
-            if (resolvedNamespace is not null &&
-                provisionalImportBinder.TryResolveTypeFromNamespaceName(resolvedNamespace, out var namespaceType))
-            {
-                return namespaceType;
-            }
-
-            return resolvedNamespace;
-        }
-
-        static ITypeSymbol GetLogicalImportType(ITypeSymbol type)
-        {
-            if (type is IUnionCompanionSymbol companion &&
-                companion.TryGetAssociatedUnion(out var union))
-            {
-                return (ITypeSymbol)union;
-            }
-
-            return type;
-        }
-
-        IFieldSymbol? TryResolveImportedConstant(INamespaceSymbol current, NameSyntax name)
-        {
-            if (name is not QualifiedNameSyntax { Left: var left, Right: IdentifierNameSyntax right })
-                return null;
-
-            var ownerType = ResolveType(current, left.ToValueString())
-                ?? TryResolveTypeSyntaxSilently(left);
-            if (ownerType is null)
-                return null;
-
-            return ownerType.GetMembers(right.Identifier.ValueText)
-                .OfType<IFieldSymbol>()
-                .FirstOrDefault(IsImportableConstant);
-        }
-
-        ISymbol? TryResolveImportedNamespaceMember(INamespaceSymbol current, NameSyntax name)
-        {
-            if (name is not QualifiedNameSyntax { Left: var left, Right: IdentifierNameSyntax right })
-                return null;
-
-            var ns = ResolveNamespace(current, left.ToValueString());
-            if (ns is null)
-                return null;
-
-            return Compilation.GetNamespaceMembers(ns, right.Identifier.ValueText, Compilation.Options.AllowNamespaceMemberImports)
-                .FirstOrDefault(static member => member is IMethodSymbol or IFieldSymbol);
-        }
-
-        void AddAliasImport(string name, ISymbol symbol)
-        {
-            var alias = AliasSymbolFactory.Create(name, symbol);
-            if (aliases.TryGetValue(name, out var existing))
-            {
-                aliases[name] = existing.Concat([alias]).ToArray();
-                return;
-            }
-
-            aliases[name] = [alias];
-        }
-
-        bool TryResolveTypeArgumentsSilently(TypeArgumentListSyntax list, out ITypeSymbol[] args)
-        {
-            args = new ITypeSymbol[list.Arguments.Count];
-
-            for (var i = 0; i < list.Arguments.Count; i++)
-            {
-                var resolved = TryResolveTypeSyntaxSilently(list.Arguments[i].Type);
-                if (resolved is null)
-                    return false;
-
-                args[i] = resolved;
-            }
-
-            return true;
-        }
-
-        static string Combine(INamespaceSymbol current, string name)
-        {
-            var currentName = current.ToString();
-            return string.IsNullOrEmpty(currentName) ? name : currentName + "." + name;
-        }
-
-        static string GetRightmostIdentifier(NameSyntax nameSyntax)
-        {
-            return nameSyntax switch
-            {
-                IdentifierNameSyntax id => id.Identifier.ValueText,
-                QualifiedNameSyntax qn => GetRightmostIdentifier(qn.Right),
-                _ => nameSyntax.ToString()
-            };
-        }
-
-        static bool IsImportableConstant(IFieldSymbol field)
-            => field.IsConst || field.ContainingType?.TypeKind == TypeKind.Enum;
 
         static bool IsWildcard(NameSyntax nameSyntax, out NameSyntax baseName)
         {
@@ -2784,60 +1471,40 @@ public partial class SemanticModel
             return false;
         }
 
-        IEnumerable<(ImportDirectiveSyntax Import, bool IsGlobal)> EnumerateEffectiveImportDirectives(CompilationUnitSyntax compilationUnit)
+        IEnumerable<(ImportDirectiveSyntax Import, bool IsGlobal)> EnumerateEffectiveImportDirectives(
+            CompilationUnitSyntax compilationUnit, FileScopedNamespaceDeclarationSyntax? fileScope)
         {
-            foreach (var tree in Compilation.SyntaxTrees)
-            {
-                if (tree.GetRoot() is not CompilationUnitSyntax root)
-                    continue;
-
-                foreach (var globalImport in root.Members.OfType<GlobalImportBlockSyntax>())
-                {
-                    foreach (var import in globalImport.Imports)
-                        yield return (import, true);
-                }
-            }
+            foreach (var import in Compilation.GlobalImportDirectives)
+                yield return (import, true);
 
             foreach (var import in compilationUnit.Imports)
                 yield return (import, false);
 
-            if (compilationUnit.Members.OfType<FileScopedNamespaceDeclarationSyntax>().FirstOrDefault() is { } fileScopedNamespace)
+            if (fileScope is not null)
             {
-                foreach (var import in fileScopedNamespace.Imports)
+                foreach (var import in fileScope.Imports)
                     yield return (import, false);
             }
         }
 
-        HashSet<string> CollectGlobalImportKeys()
+        IEnumerable<AliasDirectiveSyntax> EnumerateEffectiveAliases(
+            CompilationUnitSyntax compilationUnit, FileScopedNamespaceDeclarationSyntax? fileScope)
         {
-            var keys = new HashSet<string>(StringComparer.Ordinal);
-
             foreach (var tree in Compilation.SyntaxTrees)
             {
-                if (tree.GetRoot() is not CompilationUnitSyntax root)
+                if (!IsGeneratedPreludeFile(tree.FilePath))
                     continue;
 
-                foreach (var globalImport in root.Members.OfType<GlobalImportBlockSyntax>())
-                {
-                    foreach (var import in globalImport.Imports)
-                        keys.Add(import.Name.ToValueString());
-                }
+                foreach (var alias in tree.GetRoot().Aliases)
+                    yield return alias;
             }
 
-            return keys;
-        }
+            foreach (var alias in compilationUnit.Aliases)
+                yield return alias;
 
-        IEnumerable<AliasDirectiveSyntax> EnumerateGlobalAliasDirectives()
-        {
-            foreach (var tree in Compilation.SyntaxTrees)
+            if (fileScope is not null)
             {
-                if (tree.GetRoot() is not CompilationUnitSyntax root)
-                    continue;
-
-                if (!IsGeneratedPreludeFile(root.SyntaxTree?.FilePath))
-                    continue;
-
-                foreach (var alias in root.Aliases)
+                foreach (var alias in fileScope.Aliases)
                     yield return alias;
             }
         }
@@ -2866,189 +1533,126 @@ public partial class SemanticModel
                 filePath.EndsWith(".Prelude.g.rvn", StringComparison.OrdinalIgnoreCase);
     }
 
-    private Binder CreateTopLevelBinder(CompilationUnitSyntax cu, INamespaceSymbol namespaceSymbol, Binder parentBinder)
+    private Binder CreateTopLevelBinder(CompilationUnitSyntax cu, FileScopedNamespaceDeclarationSyntax? fileScopedNamespace,
+        NamespaceSymbol namespaceSymbol, Binder parentBinder)
     {
-        var fileScopedNamespace = cu.Members.OfType<FileScopedNamespaceDeclarationSyntax>().FirstOrDefault();
-        var bindableGlobals = Compilation.GetBindableGlobalStatements(cu);
-        var hasNonGlobalMembers = Compilation.HasNonGlobalMembers(cu);
-        var hadDisabledGlobalStatements = false;
-
-        if (!Compilation.Options.AllowGlobalStatements && bindableGlobals.Count > 0)
+        var scope = Compilation.GetFileScopeInfo(cu);
+        var globals = Compilation.GetBindableGlobalStatements(scope);
+        var disabled = !Compilation.Options.AllowGlobalStatements && globals.Count > 0;
+        var diagnostics = parentBinder.Diagnostics;
+        if (disabled)
         {
-            foreach (var statement in bindableGlobals)
-                parentBinder.Diagnostics.Report(Diagnostic.Create(s_globalStatementsDisabled, statement.GetLocation()));
+            foreach (var statement in globals)
+                diagnostics.Report(Diagnostic.Create(s_globalStatementsDisabled, statement.GetLocation()));
 
-            bindableGlobals = [];
-            hadDisabledGlobalStatements = true;
+            globals = [];
         }
 
-        var topLevelFunctionMembers = GetTopLevelFunctionMembers(cu).ToArray();
-        var topLevelMainFunctions = topLevelFunctionMembers
-            .Where(static function => function.Identifier.ValueText == "Main")
-            .ToArray();
-
-        var hasTopLevelMainFunction = topLevelMainFunctions.Length > 0;
-        if (hasTopLevelMainFunction)
+        if (scope.HasMain)
         {
-            foreach (var statement in bindableGlobals)
-            {
-                parentBinder.Diagnostics.ReportTopLevelStatementsDisallowedWithMainFunction(statement.GetLocation());
-            }
+            foreach (var statement in globals)
+                diagnostics.ReportTopLevelStatementsDisallowedWithMainFunction(statement.GetLocation());
         }
 
-        var supportsTopLevelProgram = Compilation.Options.OutputKind == OutputKind.ConsoleApplication;
-
-        var shouldCreateTopLevelProgram = !hasTopLevelMainFunction && (bindableGlobals.Count > 0
-            || (supportsTopLevelProgram
-                && bindableGlobals.Count == 0
-                && !hasNonGlobalMembers
-                && !hadDisabledGlobalStatements
-                && ShouldCreateImplicitTopLevelProgramForCompilationUnit(cu)));
-        var hasExecutableFileScopedCode = bindableGlobals.Any(static g => g.Statement is not FunctionStatementSyntax);
-
-        if (fileScopedNamespace != null)
+        if (fileScopedNamespace is not null)
         {
             foreach (var member in cu.Members)
             {
                 if (member == fileScopedNamespace)
                     break;
 
-                parentBinder.Diagnostics.ReportFileScopedNamespaceOutOfOrder(member.GetLocation());
+                diagnostics.ReportFileScopedNamespaceOutOfOrder(member.GetLocation());
             }
         }
 
-        if (hasExecutableFileScopedCode)
+        // FileScopeInfo keeps function declarations separate from executable statements.
+        var console = Compilation.Options.OutputKind == OutputKind.ConsoleApplication;
+        if (globals.Count > 0)
         {
-            var firstExecutableGlobal = bindableGlobals.First(static g => g.Statement is not FunctionStatementSyntax);
-
-            if (Compilation.Options.OutputKind != OutputKind.ConsoleApplication)
-                parentBinder.Diagnostics.ReportFileScopedCodeRequiresConsole(firstExecutableGlobal.GetLocation());
+            if (!console)
+                diagnostics.ReportFileScopedCodeRequiresConsole(globals[0].GetLocation());
 
             Compilation.SyntaxTreeWithFileScopedCode ??= cu.SyntaxTree;
         }
 
-        if (!shouldCreateTopLevelProgram)
+        if (scope.HasMain || (globals.Count == 0 &&
+            (!console || scope.HasNonGlobalMembers || disabled || !ShouldCreateImplicitTopLevelProgram(cu))))
+        {
             return parentBinder;
+        }
 
-        var (programClass, mainMethod, asyncImplementation) = Compilation.GetOrCreateTopLevelProgram(
-            cu,
-            namespaceSymbol.AsSourceNamespace()!,
-            bindableGlobals);
-
-        var scriptMethod = asyncImplementation is { } asyncMain
-            ? (SourceMethodSymbol)asyncMain
-            : mainMethod;
-
-        var executableParentBinder = Compilation.IsSubmission
-            ? new SubmissionBinder(parentBinder, Compilation)
+        var target = namespaceSymbol.AsSourceNamespace() ??
+            throw new InvalidOperationException("Top-level programs require a source namespace.");
+        var program = Compilation.GetOrCreateTopLevelProgram(cu, target, globals);
+        var scriptMethod = (SourceMethodSymbol?)program.Async ?? program.Main;
+        var executableParent = Compilation.IsSubmission
+            ? new SubmissionBinder(parentBinder, Compilation.GetPreviousSubmissionDeclarations())
             : parentBinder;
-        var topLevelBinder = new TopLevelBinder(executableParentBinder, this, scriptMethod, mainMethod, cu);
+        var binder = new TopLevelBinder(executableParent, this, scriptMethod, program.Main, cu);
 
-        // Cache the compilation unit and its global statements before binding.
-        //
-        // Binding the statements will request declared symbols, which rely on
-        // binder lookup through SemanticModel.GetBinder. Without priming the
-        // cache, any attempt to resolve the compilation unit binder re-enters
-        // BindCompilationUnit, causing unbounded recursion (see stack trace in
-        // bug report). By caching eagerly we guarantee re-entrant lookups
-        // retrieve the partially constructed top-level binder instead of
-        // rebuilding it.
-        CacheBinder(cu, topLevelBinder);
+        // Declaring functions can reenter binder lookup for the unit or any global.
+        CacheBinder(cu, binder);
+        foreach (var statement in globals)
+            CacheBinder(statement, binder);
+        var programFunctions = GetProgramFunctions(scope);
+        foreach (var function in programFunctions)
+            CacheBinder(function, binder);
 
-        var topLevelFunctionGlobals = topLevelFunctionMembers
-            .Select(static function => (GlobalStatementSyntax)function.Parent!)
-            .ToArray();
-
-        foreach (var stmt in bindableGlobals.Concat(topLevelFunctionGlobals))
-            CacheBinder(stmt, topLevelBinder);
-
-        topLevelBinder.DeclareGlobalFunctions(topLevelFunctionGlobals);
-
-        return topLevelBinder;
-
-        bool ShouldCreateImplicitTopLevelProgramForCompilationUnit(CompilationUnitSyntax current)
-        {
-            if (Compilation.SyntaxTreeWithFileScopedCode is { } selected)
-                return selected == current.SyntaxTree;
-
-            var firstEligibleSyntaxTree = Compilation.SyntaxTrees
-                .Select(tree => tree.GetRoot() as CompilationUnitSyntax)
-                .FirstOrDefault(root =>
-                    root is not null
-                    && Compilation.GetBindableGlobalStatements(root).Count == 0
-                    && !Compilation.HasNonGlobalMembers(root))
-                ?.SyntaxTree;
-
-            return firstEligibleSyntaxTree == current.SyntaxTree;
-        }
+        binder.DeclareGlobalFunctions(programFunctions);
+        return binder;
     }
 
-    private static IEnumerable<FunctionStatementSyntax> GetTopLevelFunctionMembers(CompilationUnitSyntax compilationUnit)
+    private bool ShouldCreateImplicitTopLevelProgram(CompilationUnitSyntax current)
     {
-        foreach (var global in compilationUnit.DescendantNodes().OfType<GlobalStatementSyntax>())
-        {
-            if (Compilation.IsTopLevelFunctionMember(global) &&
-                global.Statement is FunctionStatementSyntax function)
-            {
-                yield return function;
-            }
-        }
-    }
+        if (Compilation.SyntaxTreeWithFileScopedCode is { } selected)
+            return selected == current.SyntaxTree;
 
-    private static string MangleUnnamedExtensionName(ExtensionDeclarationSyntax extensionDecl)
-    {
-        return CreateMangledTypeName("__ext$", extensionDecl, "extension");
+        foreach (var tree in Compilation.SyntaxTrees)
+        {
+            var scope = Compilation.GetFileScopeInfo(tree.GetRoot());
+            if (!scope.HasNonGlobalMembers && Compilation.GetBindableGlobalStatements(scope).Count == 0)
+                return tree == current.SyntaxTree;
+        }
+
+        return false;
     }
 
     private static string? GetFileScopedMetadataName(MemberDeclarationSyntax declaration, string logicalName)
-    {
-        if (!HasFileScopeModifier(GetModifiers(declaration)))
-            return null;
-
-        return CreateMangledTypeName("__fs$", declaration, logicalName);
-    }
+        => HasFileScopeModifier(declaration.Modifiers) ? CreateMangledTypeName("__fs$", declaration, logicalName) : null;
 
     private static bool HasFileScopeModifier(SyntaxTokenList modifiers)
         => AccessibilityUtilities.HasFileScopeModifier(modifiers);
 
-    private static SyntaxTokenList GetModifiers(MemberDeclarationSyntax declaration)
-        => declaration switch
-        {
-            TypeDeclarationSyntax typeDeclaration => typeDeclaration.Modifiers,
-            DelegateDeclarationSyntax delegateDeclaration => delegateDeclaration.Modifiers,
-            ExtensionDeclarationSyntax extensionDeclaration => extensionDeclaration.Modifiers,
-            EnumDeclarationSyntax enumDeclaration => enumDeclaration.Modifiers,
-            UnionDeclarationSyntax unionDeclaration => unionDeclaration.Modifiers,
-            _ => default
-        };
+    private static string SanitizeTypeName(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return "type";
 
-    private static string CreateMangledTypeName(string prefix, MemberDeclarationSyntax declaration, string logicalName)
-        => CreateMangledTypeName(prefix, (SyntaxNode)declaration, logicalName);
+        char[]? characters = null;
+        for (var i = 0; i < name.Length; i++)
+        {
+            if (name[i] == '_' || char.IsLetterOrDigit(name[i]))
+                continue;
+            characters ??= name.ToCharArray();
+            characters[i] = '_';
+        }
+        return characters is null ? name : new string(characters);
+    }
 
     private static string CreateMangledTypeName(string prefix, SyntaxNode declaration, string logicalName)
     {
-        var loc = declaration.GetLocation();
-        var span = loc.SourceSpan;
-        var filePath = declaration.SyntaxTree?.FilePath ?? string.Empty;
-        var sanitizedLogicalName = string.IsNullOrWhiteSpace(logicalName)
-            ? "type"
-            : new string(logicalName.Select(static ch => char.IsLetterOrDigit(ch) ? ch : '_').ToArray());
-
+        var tree = declaration.SyntaxTree;
+        var span = tree is null ? default : declaration.Span;
+        var filePath = tree?.FilePath ?? string.Empty;
         unchecked
         {
             uint hash = 2166136261;
             foreach (var ch in filePath)
-            {
-                hash ^= ch;
-                hash *= 16777619;
-            }
+                hash = (hash ^ ch) * 16777619;
 
-            hash ^= (uint)span.Start;
-            hash *= 16777619;
-            hash ^= (uint)span.Length;
-            hash *= 16777619;
-
-            return $"{prefix}{hash:x8}_{span.Start}_{span.Length}_{sanitizedLogicalName}";
+            hash = (hash ^ (uint)span.Start) * 16777619;
+            hash = (hash ^ (uint)span.Length) * 16777619;
+            return $"{prefix}{hash:x8}_{span.Start}_{span.Length}_{SanitizeTypeName(logicalName)}";
         }
     }
 
@@ -3060,8 +1664,8 @@ public partial class SemanticModel
         var declaringSymbol = parentBinder.ContainingSymbol;
         var containingType = declaringSymbol switch
         {
-            INamedTypeSymbol type => type,
-            IMethodSymbol method => method.ContainingType,
+            NamedTypeSymbol type => type,
+            MethodSymbol method => method.ContainingType,
             _ => declaringSymbol.ContainingType
         };
 
@@ -3113,7 +1717,7 @@ public partial class SemanticModel
 
                     typeSymbol.RegisterPartialModifier(typeDeclaration.Modifiers.Any(m => m.Kind == SyntaxKind.PartialKeyword));
                     typeSymbol.RegisterRecordModifier(typeDeclaration is RecordDeclarationSyntax || typeDeclaration.Modifiers.Any(m => m.Kind == SyntaxKind.RecordKeyword));
-                    InitializeTypeParameters(typeSymbol, GetTypeParameterList(typeDeclaration), GetConstraintClauses(typeDeclaration));
+                    TypeParameterInitializer.InitializeTypeParameters(typeSymbol, GetTypeParameterList(typeDeclaration), GetConstraintClauses(typeDeclaration));
                     RegisterDeclaredTypeSymbol(typeDeclaration, typeSymbol);
 
                     var classBinder = new ClassDeclarationBinder(parentBinder, typeSymbol, typeDeclaration);
@@ -3128,15 +1732,13 @@ public partial class SemanticModel
                     }
 
                     if (!shape.Interfaces.IsDefaultOrEmpty)
-                        typeSymbol.SetInterfaces(MergeInterfaceSets(typeSymbol.Interfaces, shape.Interfaces));
+                        typeSymbol.SetInterfaces(TypeDeclarationBinder.MergeInterfaceSets(typeSymbol.Interfaces, shape.Interfaces));
 
                     CacheBinder(typeDeclaration, classBinder);
                     RegisterClassSymbol(typeDeclaration, typeSymbol);
                     if (typeSymbol.IsSealedHierarchy)
-                        ResolveSealedHierarchyPermits(typeDeclaration, typeSymbol, classBinder);
+                        SealedHierarchyBinding.ResolvePermits(typeDeclaration, typeSymbol, classBinder, _declarationDiagnostics);
                     RegisterClassMembers(typeDeclaration, classBinder);
-                    classBinder.EnsureDefaultConstructor();
-                    BindClassConstructorInitializers(typeSymbol, classBinder);
                     return typeSymbol;
                 }
 
@@ -3194,46 +1796,28 @@ public partial class SemanticModel
         BaseTypeDeclarationSyntax declaration,
         DiagnosticBag diagnostics)
     {
-        var (typeKind, modifiers, allowed) = declaration switch
+        var typeKind = declaration switch
         {
-            ClassDeclarationSyntax classDecl => (
-                "local class",
-                classDecl.Modifiers,
-                new HashSet<SyntaxKind>
-                {
-                    SyntaxKind.StaticKeyword,
-                    SyntaxKind.AbstractKeyword,
-                    SyntaxKind.SealedKeyword,
-                    SyntaxKind.OpenKeyword,
-                }),
-            RecordDeclarationSyntax recordDecl => (
-                "local record",
-                recordDecl.Modifiers,
-                new HashSet<SyntaxKind>
-                {
-                    SyntaxKind.StaticKeyword,
-                    SyntaxKind.AbstractKeyword,
-                    SyntaxKind.SealedKeyword,
-                    SyntaxKind.OpenKeyword,
-                    SyntaxKind.RecordKeyword,
-                }),
-            StructDeclarationSyntax structDecl => (
-                "local struct",
-                structDecl.Modifiers,
-                new HashSet<SyntaxKind>()),
-            EnumDeclarationSyntax enumDecl => (
-                "local enum",
-                enumDecl.Modifiers,
-                new HashSet<SyntaxKind>()),
-            _ => (null, default, null),
+            ClassDeclarationSyntax => "local class",
+            RecordDeclarationSyntax => "local record",
+            StructDeclarationSyntax => "local struct",
+            EnumDeclarationSyntax => "local enum",
+            _ => null
         };
 
-        if (typeKind is null || allowed is null)
+        if (typeKind is null)
             return;
 
-        foreach (var modifier in modifiers)
+        foreach (var modifier in declaration.Modifiers)
         {
-            if (!allowed.Contains(modifier.Kind))
+            var allowed = modifier.Kind switch
+            {
+                SyntaxKind.StaticKeyword or SyntaxKind.AbstractKeyword or SyntaxKind.SealedKeyword or SyntaxKind.OpenKeyword =>
+                    declaration is ClassDeclarationSyntax or RecordDeclarationSyntax,
+                SyntaxKind.RecordKeyword => declaration is RecordDeclarationSyntax,
+                _ => false
+            };
+            if (!allowed)
                 diagnostics.ReportModifierNotValidOnMember(
                     modifier.Text,
                     typeKind,
@@ -3242,22 +1826,10 @@ public partial class SemanticModel
         }
     }
 
-    private void ReportExternalTypeRedeclaration(
-        INamespaceSymbol? namespaceSymbol,
-        string name,
-        Location location,
-        int arity,
-        DiagnosticBag diagnostics)
-    {
-        _ = (namespaceSymbol, name, location, arity, diagnostics);
-        // Source declarations take precedence over referenced metadata. Source-source
-        // duplicates are still diagnosed by the normal declaration lookup below.
-    }
-
     private void BindNamespaceMembers(
         SyntaxNode containerNode,
         Binder parentBinder,
-        INamespaceSymbol parentNamespace,
+        NamespaceSymbol parentNamespace,
         bool bindMemberSignatures = true,
         bool bindTopLevelFunctionSignatures = true)
     {
@@ -3268,7 +1840,7 @@ public partial class SemanticModel
             UnionDeclarationSyntax Syntax,
             UnionDeclarationBinder Binder,
             SourceUnionSymbol Symbol,
-            ImmutableArray<MemberDeclarationSyntax> IntroducedMembers)>();
+            EffectiveUnionDeclaration Expansion)>();
 
         var objectType = Compilation.GetSpecialType(SpecialType.System_Object);
 
@@ -3278,12 +1850,7 @@ public partial class SemanticModel
             {
                 case BaseNamespaceDeclarationSyntax nsDecl:
                     {
-                        var namespaceName = nsDecl is FileScopedNamespaceDeclarationSyntax
-                            ? nsDecl.Name.ToValueString()
-                            : parentNamespace.QualifyName(nsDecl.Name.ToValueString());
-
-                        var nsSymbol = Compilation.GetOrCreateNamespaceSymbol(namespaceName);
-
+                        var nsSymbol = GetNestedDeclarationNamespace(nsDecl, parentNamespace);
                         var nsBinder = Compilation.BinderFactory.GetBinder(nsDecl, parentBinder)!;
                         CacheBinder(nsDecl, nsBinder);
 
@@ -3298,10 +1865,10 @@ public partial class SemanticModel
 
                 case TypeDeclarationSyntax typeDecl when IsNominalTypeDeclaration(typeDecl):
                     {
-                        if (!Compilation.TryGetDeclaredTypeSymbol(typeDecl, out _))
+                        if (!Compilation.TryGetDeclaredTypeSymbol(typeDecl, out var typeSymbol))
                             break;
 
-                        BindNominalTypeDeclaration(typeDecl, parentBinder, objectType, classBinders);
+                        BindNominalTypeDeclaration(typeDecl, typeSymbol, parentBinder, objectType, classBinders);
                         break;
                     }
 
@@ -3311,18 +1878,9 @@ public partial class SemanticModel
                             break;
 
                         var expansion = GetEffectiveUnionDeclaration(unionDecl);
-                        var declaringSymbol = (ISymbol)(parentNamespace.AsSourceNamespace() ?? parentNamespace);
-                        var namespaceSymbol = parentNamespace.AsSourceNamespace();
                         var unionSymbol = (SourceUnionSymbol)declaredUnionSymbol;
-                        var (unionBinder, resolvedSymbol) = RegisterUnionDeclaration(
-                            unionDecl,
-                            parentBinder,
-                            declaringSymbol,
-                            namespaceSymbol,
-                            unionSymbol,
-                            expansion.Shape,
-                            expansion.IntroducedMembers);
-                        unionBinders.Add((unionDecl, unionBinder, resolvedSymbol, expansion.IntroducedMembers));
+                        var unionBinder = RegisterUnionDeclaration(unionDecl, parentBinder, unionSymbol, expansion.Shape);
+                        unionBinders.Add((unionDecl, unionBinder, unionSymbol, expansion));
                         break;
                     }
 
@@ -3332,16 +1890,16 @@ public partial class SemanticModel
                             break;
 
                         var interfaceBinder = new InterfaceDeclarationBinder(parentBinder, interfaceSymbol, interfaceDecl);
-                        var interfaceList = ResolveInterfaceBaseTypes(interfaceDecl, interfaceSymbol, interfaceBinder);
+                        var interfaceList = ResolveInterfaceBaseTypes(interfaceDecl, interfaceBinder);
 
                         if (!interfaceList.IsDefaultOrEmpty)
-                            interfaceSymbol.SetInterfaces(MergeInterfaceSets(interfaceSymbol.Interfaces, interfaceList));
+                            interfaceSymbol.SetInterfaces(TypeDeclarationBinder.MergeInterfaceSets(interfaceSymbol.Interfaces, interfaceList));
 
                         interfaceBinder.EnsureTypeParameterConstraintTypesResolved(interfaceSymbol.TypeParameters);
                         ValidateTypeDeclarationConstraintAccessibility(interfaceSymbol, "type", interfaceBinder.Diagnostics);
                         CacheBinder(interfaceDecl, interfaceBinder);
                         if (interfaceSymbol.IsSealedHierarchy)
-                            ResolveSealedHierarchyPermits(interfaceDecl, interfaceSymbol, interfaceBinder);
+                            SealedHierarchyBinding.ResolvePermits(interfaceDecl, interfaceSymbol, interfaceBinder, _declarationDiagnostics);
                         interfaceBinders.Add((interfaceDecl, interfaceBinder));
                         break;
                     }
@@ -3367,18 +1925,8 @@ public partial class SemanticModel
 
                         // Binder for attributes/type parameter constraints
                         var delegateBinder = new DelegateDeclarationBinder(parentBinder, delegateSymbol, delegateDecl);
-                        delegateBinder.EnsureTypeParameterConstraintTypesResolved(delegateSymbol.TypeParameters);
-                        TypeMemberBinder.ValidateTypeParameterConstraintAccessibility(
-                            delegateSymbol.TypeParameters,
-                            delegateSymbol.DeclaredAccessibility,
-                            delegateSymbol.ContainingType,
-                            "delegate",
-                            delegateSymbol.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                            delegateBinder.Diagnostics);
                         CacheBinder(delegateDecl, delegateBinder);
-
-                        EnsureDelegateMembers(delegateSymbol, delegateDecl, delegateBinder);
-
+                        TypeMemberBinder.CompleteDelegate(delegateSymbol, delegateDecl, delegateBinder);
                         break;
                     }
 
@@ -3430,19 +1978,20 @@ public partial class SemanticModel
         }
 
         DiscoverSameFileSealedHierarchySubtypes(classBinders, interfaceBinders);
-        ValidatePermitsListEntries(classBinders, interfaceBinders);
+        QueuePermitsListValidation(classBinders, interfaceBinders);
 
         if (!bindMemberSignatures)
             return;
 
-        foreach (var (unionDecl, unionBinder, unionSymbol, introducedMembers) in unionBinders)
-            RegisterUnionCases(unionDecl, unionBinder, unionSymbol, synthesizeUnionSurface: false, introducedMembers);
+        // All case types must be visible before binding user members and synthesizing the rest.
+        foreach (var (_, unionBinder, unionSymbol, expansion) in unionBinders)
+            RegisterUnionCases(expansion.Body, unionBinder, unionSymbol, expansion.IntroducedMembers);
 
-        foreach (var (unionDecl, unionBinder, unionSymbol, introducedMembers) in unionBinders)
-            RegisterUnionDeclaredMembers(unionDecl, unionBinder, unionSymbol, introducedMembers);
+        foreach (var (_, unionBinder, unionSymbol, expansion) in unionBinders)
+            RegisterUnionDeclaredMembers(expansion.Body, unionBinder, unionSymbol, expansion.IntroducedMembers);
 
-        foreach (var (unionDecl, unionBinder, unionSymbol, introducedMembers) in unionBinders)
-            RegisterUnionCases(unionDecl, unionBinder, unionSymbol, synthesizeUnionSurface: true, introducedMembers);
+        foreach (var (_, _, unionSymbol, expansion) in unionBinders)
+            SynthesizeUnionMembers(expansion.Body, unionSymbol, expansion.IntroducedMembers);
 
         foreach (var (interfaceDecl, interfaceBinder) in interfaceBinders)
             RegisterInterfaceMembers(interfaceDecl, interfaceBinder);
@@ -3456,55 +2005,98 @@ public partial class SemanticModel
             classBinder.EnsureDefaultConstructor();
         }
 
-        // Resolve explicit constructor calls only after every source class has its
-        // member signatures. A forward-declared base may have no constructors yet
-        // while a derived constructor declaration is being registered.
-        var initializedClasses = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-        foreach (var (_, classBinder) in classBinders)
-            if (initializedClasses.Add((INamedTypeSymbol)classBinder.ContainingSymbol))
-                BindClassConstructorInitializers((INamedTypeSymbol)classBinder.ContainingSymbol, classBinder);
-
         foreach (var (unionDecl, unionBinder, unionSymbol, _) in unionBinders)
             ReportMissingInterfaceMembers(unionSymbol, unionDecl, unionBinder.Diagnostics);
 
-        var checkedClasses = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-        foreach (var (classDecl, classBinder) in classBinders)
-        {
-            var classSymbol = (INamedTypeSymbol)classBinder.ContainingSymbol;
-            if (!checkedClasses.Add(classSymbol))
-                continue;
-
-            ReportMissingAbstractBaseMembers(classSymbol, classDecl, classBinder.Diagnostics);
-            ReportMissingInterfaceMembers(classSymbol, classDecl, classBinder.Diagnostics);
-            ReportIncompletePartialMembers(classSymbol, classBinder.Diagnostics);
-        }
-
+        ReportMissingClassMembers(classBinders);
     }
 
-    private void BindClassConstructorInitializers(INamedTypeSymbol type, Binder parent)
-    {
-        foreach (var constructor in type.GetMembers().OfType<SourceMethodSymbol>())
-        {
-            if (constructor.IsStatic || constructor.MethodKind != MethodKind.Constructor ||
-                constructor.DeclaringSyntaxReferences.FirstOrDefault()?.SyntaxTree != SyntaxTree ||
-                constructor.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is not ConstructorDeclarationSyntax { Initializer: { } syntax }) continue;
-            var binder = new ConstructorInitializerBinder(constructor, new MethodBinder(constructor, parent));
-            constructor.SetConstructorInitializer(binder.Bind(syntax));
-            foreach (var diagnostic in binder.Diagnostics.AsEnumerable())
-                parent.Diagnostics.Report(diagnostic);
-        }
-        foreach (var nested in type.GetTypeMembers())
-            BindClassConstructorInitializers(nested, new TypeMemberBinder(parent, nested));
-    }
+    private readonly HashSet<SourceNamedTypeSymbol> _partialTypeHeadersBeingBound = new(ReferenceEqualityComparer.Instance);
 
     private void BindNominalTypeDeclaration(
         TypeDeclarationSyntax declaration,
+        SourceNamedTypeSymbol typeSymbol,
         Binder parentBinder,
-        INamedTypeSymbol? objectType,
+        NamedTypeSymbol? objectType,
         List<(TypeDeclarationSyntax Syntax, ClassDeclarationBinder Binder)> classBinders)
     {
-        var typeSymbol = GetDeclaredTypeSymbol(declaration);
-        var declarationBinder = new ClassDeclarationBinder(parentBinder, typeSymbol, declaration);
+        var declarationBinder = BindNominalTypeHeader(declaration, typeSymbol, parentBinder, objectType);
+        if (typeSymbol.DeclaringSyntaxReferences.Length > 1 &&
+            SymbolEqualityComparer.Default.Equals(typeSymbol.BaseType, objectType) &&
+            _partialTypeHeadersBeingBound.Add(typeSymbol))
+        {
+            try
+            {
+                // A part containing methods need not repeat the base list. Resolve
+                // the still-default base in the other part's import scope before
+                // validating overrides, without revisiting completed headers.
+                foreach (var reference in typeSymbol.DeclaringSyntaxReferences)
+                {
+                    if (!SymbolEqualityComparer.Default.Equals(typeSymbol.BaseType, objectType))
+                        break;
+                    if (reference.GetSyntax() is not TypeDeclarationSyntax otherDeclaration ||
+                        ReferenceEquals(otherDeclaration, declaration) || GetBaseList(otherDeclaration) is null)
+                        continue;
+
+                    var otherModel = Compilation.GetSemanticModel(otherDeclaration.SyntaxTree);
+                    if (otherModel.GetBinderForIncrementalSemanticQuery(otherDeclaration) is ClassDeclarationBinder otherBinder)
+                        otherModel.BindNominalTypeHeader(otherDeclaration, typeSymbol, otherBinder.ParentBinder!, objectType, otherBinder);
+                }
+            }
+            finally
+            {
+                _partialTypeHeadersBeingBound.Remove(typeSymbol);
+            }
+        }
+
+        classBinders.Add((declaration, declarationBinder));
+    }
+
+    private void EnsureSourceBaseHeaderDeclared(NamedTypeSymbol receiverType)
+    {
+        var sourceType = receiverType as SourceNamedTypeSymbol ??
+            receiverType.ConstructedFrom as SourceNamedTypeSymbol;
+        if (sourceType is null || sourceType.BaseType is { SpecialType: not SpecialType.System_Object })
+            return;
+
+        foreach (var reference in sourceType.DeclaringSyntaxReferences)
+        {
+            if (reference.GetSyntax() is not TypeDeclarationSyntax declaration ||
+                !IsNominalTypeDeclaration(declaration) || GetBaseList(declaration) is null)
+                continue;
+
+            var model = Compilation.GetSemanticModel(declaration.SyntaxTree);
+            if (!model._partialTypeHeadersBeingBound.Add(sourceType))
+                continue;
+
+            try
+            {
+                // Override lookup can visit an intermediate source base before
+                // its model has reached that header. Resolve only its shape;
+                // completing member bodies here would re-enter override binding.
+                using var suppression = Compilation.SuppressSourceNamespaceLookupDeclarationCompletion();
+                if (model.GetBinderForIncrementalSemanticQuery(declaration) is ClassDeclarationBinder binder)
+                    model.BindNominalTypeHeader(declaration, sourceType, binder.ParentBinder!,
+                        Compilation.GetSpecialType(SpecialType.System_Object), binder);
+            }
+            finally
+            {
+                model._partialTypeHeadersBeingBound.Remove(sourceType);
+            }
+
+            if (sourceType.BaseType is { SpecialType: not SpecialType.System_Object })
+                break;
+        }
+    }
+
+    private ClassDeclarationBinder BindNominalTypeHeader(
+        TypeDeclarationSyntax declaration,
+        SourceNamedTypeSymbol typeSymbol,
+        Binder parentBinder,
+        NamedTypeSymbol? objectType,
+        ClassDeclarationBinder? existingBinder = null)
+    {
+        var declarationBinder = existingBinder ?? new ClassDeclarationBinder(parentBinder, typeSymbol, declaration);
         declarationBinder.EnsureTypeParameterConstraintTypesResolved(typeSymbol.TypeParameters);
         var effectiveDeclaration = GetEffectiveNominalTypeDeclaration(declaration);
 
@@ -3520,34 +2112,35 @@ public partial class SemanticModel
             !SymbolEqualityComparer.Default.Equals(typeSymbol.BaseType, baseTypeSymbol) &&
             (typeSymbol.BaseType is null || SymbolEqualityComparer.Default.Equals(typeSymbol.BaseType, defaultBaseType)))
         {
-            typeSymbol.SetBaseType(baseTypeSymbol);
+            Compilation.SetDeclaredBaseType(typeSymbol, baseTypeSymbol);
         }
 
         if (!interfaceList.IsDefaultOrEmpty)
-            typeSymbol.SetInterfaces(MergeInterfaceSets(typeSymbol.Interfaces, interfaceList));
+            typeSymbol.SetInterfaces(TypeDeclarationBinder.MergeInterfaceSets(typeSymbol.Interfaces, interfaceList));
 
         CacheBinder(declaration, declarationBinder);
         RegisterClassSymbol(declaration, typeSymbol);
 
         if (typeSymbol.IsSealedHierarchy)
-            ResolveSealedHierarchyPermits(declaration, typeSymbol, declarationBinder);
+            SealedHierarchyBinding.ResolvePermits(declaration, typeSymbol, declarationBinder, _declarationDiagnostics);
 
-        classBinders.Add((declaration, declarationBinder));
+        return declarationBinder;
     }
 
     private TypeDeclarationSyntax GetEffectiveNominalTypeDeclaration(TypeDeclarationSyntax declaration)
     {
         var effectiveDeclaration = declaration;
 
-        foreach (var attribute in declaration.AttributeLists.SelectMany(static list => list.Attributes))
+        foreach (var list in declaration.AttributeLists)
         {
-            if (!attribute.IsMacroAttribute())
-                continue;
-
-            if (GetMacroExpansion(attribute)?.ReplacementDeclaration is TypeDeclarationSyntax replacement &&
-                IsNominalTypeDeclaration(replacement))
+            foreach (var attribute in list.Attributes)
             {
-                effectiveDeclaration = replacement;
+                if (attribute.IsMacroAttribute() &&
+                    GetMacroExpansion(attribute)?.ReplacementDeclaration is TypeDeclarationSyntax replacement &&
+                    IsNominalTypeDeclaration(replacement))
+                {
+                    effectiveDeclaration = replacement;
+                }
             }
         }
 
@@ -3556,39 +2149,59 @@ public partial class SemanticModel
 
     private readonly record struct EffectiveUnionDeclaration(
         UnionDeclarationSyntax Shape,
+        UnionDeclarationSyntax Body,
         ImmutableArray<MemberDeclarationSyntax> IntroducedMembers);
 
-    private EffectiveUnionDeclaration GetEffectiveUnionDeclaration(UnionDeclarationSyntax declaration)
+    private IEnumerable<SyntaxNode> GetUnionDiagnosticChildren(UnionDeclarationSyntax declaration)
     {
-        var effectiveDeclaration = declaration;
-        var introducedMembers = ImmutableArray.CreateBuilder<MemberDeclarationSyntax>();
+        var expansion = GetEffectiveUnionDeclaration(declaration, register: false);
+        var children = declaration.ChildNodes();
+        if (!ReferenceEquals(expansion.Body, declaration))
+            children = children.Where(static child => child is not MemberDeclarationSyntax).Concat(expansion.Body.Members);
 
-        foreach (var attribute in declaration.AttributeLists.SelectMany(static list => list.Attributes))
+        return expansion.IntroducedMembers.IsEmpty ? children : children.Concat(expansion.IntroducedMembers);
+    }
+
+    private EffectiveUnionDeclaration GetEffectiveUnionDeclaration(UnionDeclarationSyntax declaration, bool register = true)
+    {
+        var shape = declaration;
+        ImmutableArray<MemberDeclarationSyntax>.Builder? introduced = null;
+        foreach (var list in declaration.AttributeLists)
         {
-            if (!attribute.IsMacroAttribute())
-                continue;
+            foreach (var attribute in list.Attributes)
+            {
+                if (!attribute.IsMacroAttribute() || GetMacroExpansion(attribute) is not { } expansion)
+                    continue;
 
-            var expansion = GetMacroExpansion(attribute);
-            if (expansion is null)
-                continue;
+                if (expansion.ReplacementDeclaration is UnionDeclarationSyntax replacement)
+                    shape = replacement;
 
-            if (expansion.ReplacementDeclaration is UnionDeclarationSyntax replacement)
-                effectiveDeclaration = replacement;
+                if (expansion.IntroducedMembers.IsDefaultOrEmpty)
+                    continue;
 
-            introducedMembers.AddRange(expansion.IntroducedMembers);
+                introduced ??= ImmutableArray.CreateBuilder<MemberDeclarationSyntax>(expansion.IntroducedMembers.Length);
+                foreach (var member in expansion.IntroducedMembers)
+                {
+                    if (register)
+                        RegisterMacroContainingTypeSyntax(member, declaration);
+                    introduced.Add(member);
+                }
+            }
         }
 
-        foreach (var introducedMember in introducedMembers)
-            RegisterMacroContainingTypeSyntax(introducedMember, declaration);
-
-        if (!ReferenceEquals(effectiveDeclaration, declaration))
+        var members = introduced?.DrainToImmutable() ?? ImmutableArray<MemberDeclarationSyntax>.Empty;
+        var body = declaration;
+        if (!ReferenceEquals(shape, declaration))
         {
-            RegisterMacroReplacementSyntaxTrees(
-                declaration,
-                [effectiveDeclaration, .. introducedMembers]);
+            if (register)
+                RegisterMacroReplacementSyntaxTrees(declaration, [shape, .. members]);
+            // A base-list-only replacement must preserve authored case and member identity.
+            if (!ReferenceEquals(shape.Members.Green, declaration.Members.Green) ||
+                !ReferenceEquals(shape.MemberTypes?.Green, declaration.MemberTypes?.Green))
+                body = shape;
         }
 
-        return new EffectiveUnionDeclaration(effectiveDeclaration, introducedMembers.ToImmutable());
+        return new EffectiveUnionDeclaration(shape, body, members);
     }
 
     internal bool TryEnsureTypeMemberSignaturesDeclared(SourceNamedTypeSymbol typeSymbol)
@@ -3661,145 +2274,60 @@ public partial class SemanticModel
     private static bool IsNominalTypeDeclaration(TypeDeclarationSyntax declaration)
         => declaration is ClassDeclarationSyntax or RecordDeclarationSyntax or StructDeclarationSyntax;
 
-    private void ValidatePermitsListEntries(
+    private Dictionary<TypeDeclarationSyntax, SourceNamedTypeSymbol>? _pendingPermitsValidation;
+
+    private void QueuePermitsListValidation(
         List<(TypeDeclarationSyntax Syntax, ClassDeclarationBinder Binder)> classBinders,
         List<(InterfaceDeclarationSyntax Syntax, InterfaceDeclarationBinder Binder)> interfaceBinders)
     {
-        foreach (var (declaration, binder) in GetSealedHierarchyBinders(classBinders, interfaceBinders))
+        foreach (var (declaration, typeSymbol) in GetSealedHierarchyCandidates(classBinders, interfaceBinders))
         {
-            var typeSymbol = (SourceNamedTypeSymbol)binder.ContainingSymbol;
-            if (!typeSymbol.IsSealedHierarchy || !typeSymbol.HasExplicitPermits)
-                continue;
+            if (typeSymbol.IsSealedHierarchy && SealedHierarchyBinding.GetPermitsClause(declaration) is not null)
+                (_pendingPermitsValidation ??= new())[declaration] = typeSymbol;
+        }
 
-            var permitsClause = GetPermitsClause(declaration);
+        if (Compilation.SourceDeclarationsComplete)
+            CompleteSealedHierarchyDeclarations();
+    }
 
-            if (permitsClause is null)
-                continue;
+    internal void CompleteSealedHierarchyDeclarations()
+    {
+        if (_pendingPermitsValidation is not { Count: > 0 } pending)
+            return;
 
-            var typeIndex = 0;
+        // Cross-file children acquire their base shapes in the declaration pass.
+        // Validate only after every semantic model has completed that pass.
+        foreach (var (declaration, typeSymbol) in pending)
+        {
+            var permitsClause = SealedHierarchyBinding.GetPermitsClause(declaration)!;
+            var binder = GetBinder(declaration);
             foreach (var typeSyntax in permitsClause.Types)
             {
-                if (typeIndex >= typeSymbol.PermittedDirectSubtypes.Length)
-                    break;
-
-                var permitted = typeSymbol.PermittedDirectSubtypes[typeIndex];
-                typeIndex++;
-
-                if (!IsDirectSealedHierarchySubtype(typeSymbol, permitted))
+                if (binder.TryBindNamedTypeFromTypeSyntax(typeSyntax, out var permitted, reportDiagnostics: false) &&
+                    permitted is not null && !SealedHierarchyBinding.IsDirectSubtype(typeSymbol, permitted))
                 {
                     _declarationDiagnostics.ReportPermitsTypeNotDirectSubtype(
-                        permitted.Name,
-                        typeSymbol.Name,
-                        typeSyntax.GetLocation());
+                        permitted.Name, typeSymbol.Name, typeSyntax.GetLocation());
                 }
             }
         }
+        pending.Clear();
     }
 
     private void DiscoverSameFileSealedHierarchySubtypes(
         List<(TypeDeclarationSyntax Syntax, ClassDeclarationBinder Binder)> classBinders,
         List<(InterfaceDeclarationSyntax Syntax, InterfaceDeclarationBinder Binder)> interfaceBinders)
     {
-        var candidates = GetSealedHierarchyCandidates(classBinders, interfaceBinders).ToArray();
+        (TypeDeclarationSyntax Syntax, SourceNamedTypeSymbol Symbol)[]? candidates = null;
 
-        foreach (var (declaration, binder) in GetSealedHierarchyBinders(classBinders, interfaceBinders))
+        foreach (var (_, typeSymbol) in GetSealedHierarchyCandidates(classBinders, interfaceBinders))
         {
-            var typeSymbol = (SourceNamedTypeSymbol)binder.ContainingSymbol;
             if (!typeSymbol.IsSealedHierarchy || typeSymbol.HasExplicitPermits)
                 continue;
 
-            var sealedFile = typeSymbol.SealedHierarchySourceFile;
-            var directSubtypes = ImmutableArray.CreateBuilder<INamedTypeSymbol>();
-
-            foreach (var (otherDecl, otherSymbol) in candidates)
-            {
-                if (ReferenceEquals(otherSymbol, typeSymbol))
-                    continue;
-
-                if (string.Equals(otherDecl.SyntaxTree?.FilePath, sealedFile, StringComparison.Ordinal) &&
-                    IsDirectSealedHierarchySubtype(typeSymbol, otherSymbol))
-                {
-                    directSubtypes.Add(otherSymbol);
-                }
-            }
-
-            typeSymbol.SetPermittedDirectSubtypes(directSubtypes.ToImmutable());
+            candidates ??= GetSealedHierarchyCandidates(classBinders, interfaceBinders).ToArray();
+            SealedHierarchyBinding.MergeSameFileSubtypes(typeSymbol, candidates);
         }
-    }
-
-    private void ResolveSealedHierarchyPermits(
-        TypeDeclarationSyntax declaration,
-        SourceNamedTypeSymbol typeSymbol,
-        Binder declarationBinder)
-    {
-        var permitsClause = GetPermitsClause(declaration);
-
-        if (permitsClause is null)
-            return;
-
-        var permitted = ImmutableArray.CreateBuilder<INamedTypeSymbol>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-
-        foreach (var typeSyntax in permitsClause.Types)
-        {
-            if (!declarationBinder.TryBindNamedTypeFromTypeSyntax(typeSyntax, out var resolved, reportDiagnostics: true) || resolved is null)
-            {
-                _declarationDiagnostics.ReportPermitsTypeNotFound(
-                    typeSyntax.ToString(),
-                    typeSyntax.GetLocation());
-                continue;
-            }
-
-            if (!seen.Add(resolved.Name))
-            {
-                _declarationDiagnostics.ReportPermitsTypeDuplicate(
-                    resolved.Name,
-                    typeSyntax.GetLocation());
-                continue;
-            }
-
-            permitted.Add(resolved);
-        }
-
-        typeSymbol.SetPermittedDirectSubtypes(permitted.ToImmutable());
-    }
-
-    private static PermitsClauseSyntax? GetPermitsClause(TypeDeclarationSyntax declaration)
-        => declaration switch
-        {
-            ClassDeclarationSyntax classDecl => classDecl.PermitsClause,
-            RecordDeclarationSyntax recordDecl => recordDecl.PermitsClause,
-            InterfaceDeclarationSyntax interfaceDecl => interfaceDecl.PermitsClause,
-            _ => null,
-        };
-
-    private static bool IsDirectSealedHierarchySubtype(INamedTypeSymbol root, INamedTypeSymbol candidate)
-    {
-        var rootDefinition = root.OriginalDefinition as INamedTypeSymbol ?? root;
-
-        if (candidate.BaseType is not null &&
-            SymbolEqualityComparer.Default.Equals(
-                candidate.BaseType.OriginalDefinition as INamedTypeSymbol ?? candidate.BaseType,
-                rootDefinition))
-        {
-            return true;
-        }
-
-        return candidate.Interfaces.Any(interfaceType =>
-            SymbolEqualityComparer.Default.Equals(
-                interfaceType.OriginalDefinition as INamedTypeSymbol ?? interfaceType,
-                rootDefinition));
-    }
-
-    private static IEnumerable<(TypeDeclarationSyntax Syntax, Binder Binder)> GetSealedHierarchyBinders(
-        List<(TypeDeclarationSyntax Syntax, ClassDeclarationBinder Binder)> classBinders,
-        List<(InterfaceDeclarationSyntax Syntax, InterfaceDeclarationBinder Binder)> interfaceBinders)
-    {
-        foreach (var (syntax, binder) in classBinders)
-            yield return (syntax, binder);
-
-        foreach (var (syntax, binder) in interfaceBinders)
-            yield return (syntax, binder);
     }
 
     private static IEnumerable<(TypeDeclarationSyntax Syntax, SourceNamedTypeSymbol Symbol)> GetSealedHierarchyCandidates(
@@ -3813,41 +2341,6 @@ public partial class SemanticModel
             yield return (syntax, (SourceNamedTypeSymbol)binder.ContainingSymbol);
     }
 
-    private void MergeSameFileSealedHierarchySubtypes(
-        SourceNamedTypeSymbol root,
-        IEnumerable<(TypeDeclarationSyntax Syntax, SourceNamedTypeSymbol Symbol)> candidates)
-    {
-        if (!root.IsSealedHierarchy || root.HasExplicitPermits)
-            return;
-
-        var sealedFile = root.SealedHierarchySourceFile;
-        var builder = ImmutableArray.CreateBuilder<INamedTypeSymbol>();
-        var seen = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-
-        foreach (var existing in root.PermittedDirectSubtypes)
-        {
-            if (seen.Add(existing))
-                builder.Add(existing);
-        }
-
-        foreach (var (syntax, symbol) in candidates)
-        {
-            if (ReferenceEquals(symbol, root))
-                continue;
-
-            if (!string.Equals(syntax.SyntaxTree?.FilePath, sealedFile, StringComparison.Ordinal))
-                continue;
-
-            if (!IsDirectSealedHierarchySubtype(root, symbol))
-                continue;
-
-            if (seen.Add(symbol))
-                builder.Add(symbol);
-        }
-
-        root.SetPermittedDirectSubtypes(builder.ToImmutable());
-    }
-
     private static void ReportRedundantTypeModifiers(
         TypeDeclarationSyntax declaration,
         DiagnosticBag diagnostics)
@@ -3855,56 +2348,24 @@ public partial class SemanticModel
         if (declaration is not (ClassDeclarationSyntax or RecordDeclarationSyntax))
             return;
 
-        var hasAbstractModifier = declaration.Modifiers.Any(static m => m.Kind == SyntaxKind.AbstractKeyword);
-        if (!hasAbstractModifier)
+        var modifiers = declaration.Modifiers;
+        var abstractModifier = modifiers.FirstOrDefault(static m => m.Kind == SyntaxKind.AbstractKeyword);
+        if (abstractModifier.Kind == SyntaxKind.None)
             return;
 
-        var hasOpenModifier = declaration.Modifiers.Any(static m => m.Kind == SyntaxKind.OpenKeyword);
-        if (hasOpenModifier)
-        {
-            var openModifier = declaration.Modifiers.First(static m => m.Kind == SyntaxKind.OpenKeyword);
-            diagnostics.ReportOpenModifierRedundantOnAbstractClass(
-                declaration.Identifier.ValueText,
-                openModifier.GetLocation());
-        }
+        var openModifier = modifiers.FirstOrDefault(static m => m.Kind == SyntaxKind.OpenKeyword);
+        if (openModifier.Kind != SyntaxKind.None)
+            diagnostics.ReportOpenModifierRedundantOnAbstractClass(declaration.Identifier.ValueText, openModifier.GetLocation());
 
-        var hasSealedModifier = declaration.Modifiers.Any(static m => m.Kind == SyntaxKind.SealedKeyword);
-        if (!hasSealedModifier)
-            return;
-
-        var abstractModifier = declaration.Modifiers.First(static m => m.Kind == SyntaxKind.AbstractKeyword);
-        diagnostics.ReportAbstractModifierRedundantOnSealedClass(
-            declaration.Identifier.ValueText,
-            abstractModifier.GetLocation());
+        if (modifiers.Any(static m => m.Kind == SyntaxKind.SealedKeyword))
+            diagnostics.ReportAbstractModifierRedundantOnSealedClass(declaration.Identifier.ValueText, abstractModifier.GetLocation());
     }
 
     private static void ReportRedundantPublicTypeModifierIfNeeded(
         MemberDeclarationSyntax declaration,
         DiagnosticBag diagnostics)
     {
-        SyntaxTokenList modifiers;
-        switch (declaration)
-        {
-            case TypeDeclarationSyntax typeDeclaration:
-                modifiers = typeDeclaration.Modifiers;
-                break;
-            case EnumDeclarationSyntax enumDeclaration:
-                modifiers = enumDeclaration.Modifiers;
-                break;
-            case DelegateDeclarationSyntax delegateDeclaration:
-                modifiers = delegateDeclaration.Modifiers;
-                break;
-            case ExtensionDeclarationSyntax extensionDeclaration:
-                modifiers = extensionDeclaration.Modifiers;
-                break;
-            case UnionDeclarationSyntax unionDeclaration:
-                modifiers = unionDeclaration.Modifiers;
-                break;
-            default:
-                return;
-        }
-
-        foreach (var modifier in modifiers)
+        foreach (var modifier in declaration.Modifiers)
         {
             if (modifier.Kind != SyntaxKind.PublicKeyword)
                 continue;
@@ -3919,124 +2380,23 @@ public partial class SemanticModel
         bool isNestedType,
         DiagnosticBag diagnostics)
     {
-        var (typeName, typeKind, modifiers, allowed) = declaration switch
-        {
-            ClassDeclarationSyntax classDecl => (
-                classDecl.Identifier.ValueText,
-                "class",
-                classDecl.Modifiers,
-                new HashSet<SyntaxKind>
-                {
-                    SyntaxKind.PublicKeyword,
-                    SyntaxKind.PrivateKeyword,
-                    SyntaxKind.InternalKeyword,
-                    SyntaxKind.ProtectedKeyword,
-                    SyntaxKind.FileprivateKeyword,
-                    SyntaxKind.StaticKeyword,
-                    SyntaxKind.AbstractKeyword,
-                    SyntaxKind.SealedKeyword,
-                    SyntaxKind.PartialKeyword,
-                    SyntaxKind.OpenKeyword,
-                }),
-            RecordDeclarationSyntax recordDecl => (
-                recordDecl.Identifier.ValueText,
-                "record",
-                recordDecl.Modifiers,
-                new HashSet<SyntaxKind>
-                {
-                    SyntaxKind.PublicKeyword,
-                    SyntaxKind.PrivateKeyword,
-                    SyntaxKind.InternalKeyword,
-                    SyntaxKind.ProtectedKeyword,
-                    SyntaxKind.FileprivateKeyword,
-                    SyntaxKind.StaticKeyword,
-                    SyntaxKind.AbstractKeyword,
-                    SyntaxKind.SealedKeyword,
-                    SyntaxKind.PartialKeyword,
-                    SyntaxKind.OpenKeyword,
-                    SyntaxKind.RecordKeyword,
-                }),
-            StructDeclarationSyntax structDecl => (
-                structDecl.Identifier.ValueText,
-                "struct",
-                structDecl.Modifiers,
-                new HashSet<SyntaxKind>
-                {
-                    SyntaxKind.PublicKeyword,
-                    SyntaxKind.PrivateKeyword,
-                    SyntaxKind.InternalKeyword,
-                    SyntaxKind.ProtectedKeyword,
-                    SyntaxKind.FileprivateKeyword,
-                    SyntaxKind.PartialKeyword,
-                    SyntaxKind.RefKeyword,
-                    SyntaxKind.ReadonlyKeyword,
-                }),
-            InterfaceDeclarationSyntax interfaceDecl => (
-                interfaceDecl.Identifier.ValueText,
-                "interface",
-                interfaceDecl.Modifiers,
-                new HashSet<SyntaxKind>
-                {
-                    SyntaxKind.PublicKeyword,
-                    SyntaxKind.PrivateKeyword,
-                    SyntaxKind.InternalKeyword,
-                    SyntaxKind.ProtectedKeyword,
-                    SyntaxKind.FileprivateKeyword,
-                    SyntaxKind.SealedKeyword,
-                    SyntaxKind.PartialKeyword,
-                }),
-            EnumDeclarationSyntax enumDecl => (
-                enumDecl.Identifier.ValueText,
-                "enum",
-                enumDecl.Modifiers,
-                new HashSet<SyntaxKind>
-                {
-                    SyntaxKind.PublicKeyword,
-                    SyntaxKind.PrivateKeyword,
-                    SyntaxKind.InternalKeyword,
-                    SyntaxKind.ProtectedKeyword,
-                    SyntaxKind.FileprivateKeyword,
-                }),
-            DelegateDeclarationSyntax delegateDecl => (
-                delegateDecl.Identifier.ValueText,
-                "delegate",
-                delegateDecl.Modifiers,
-                new HashSet<SyntaxKind>
-                {
-                    SyntaxKind.PublicKeyword,
-                    SyntaxKind.PrivateKeyword,
-                    SyntaxKind.InternalKeyword,
-                    SyntaxKind.ProtectedKeyword,
-                    SyntaxKind.FileprivateKeyword,
-                }),
-            ExtensionDeclarationSyntax extensionDecl => (
-                extensionDecl.Identifier.ValueText,
-                "extension",
-                extensionDecl.Modifiers,
-                new HashSet<SyntaxKind>
-                {
-                    SyntaxKind.PublicKeyword,
-                    SyntaxKind.PrivateKeyword,
-                    SyntaxKind.InternalKeyword,
-                    SyntaxKind.ProtectedKeyword,
-                    SyntaxKind.FileprivateKeyword,
-                }),
-            UnionDeclarationSyntax unionDecl => (
-                unionDecl.Identifier.ValueText,
-                "union",
-                unionDecl.Modifiers,
-                new HashSet<SyntaxKind>
-                {
-                    SyntaxKind.PublicKeyword,
-                    SyntaxKind.PrivateKeyword,
-                    SyntaxKind.InternalKeyword,
-                    SyntaxKind.ProtectedKeyword,
-                    SyntaxKind.FileprivateKeyword,
-                }),
-            _ => (null, null, default, null),
-        };
+        var modifiers = declaration.Modifiers;
+        if (modifiers.Count == 0)
+            return;
 
-        if (typeName is null || typeKind is null || allowed is null)
+        var (typeName, typeKind) = declaration switch
+        {
+            ClassDeclarationSyntax type => (type.Identifier.ValueText, "class"),
+            RecordDeclarationSyntax type => (type.Identifier.ValueText, "record"),
+            StructDeclarationSyntax type => (type.Identifier.ValueText, "struct"),
+            InterfaceDeclarationSyntax type => (type.Identifier.ValueText, "interface"),
+            EnumDeclarationSyntax type => (type.Identifier.ValueText, "enum"),
+            DelegateDeclarationSyntax type => (type.Identifier.ValueText, "delegate"),
+            ExtensionDeclarationSyntax type => (type.Identifier.ValueText, "extension"),
+            UnionDeclarationSyntax type => (type.Identifier.ValueText, "union"),
+            _ => (null, null)
+        };
+        if (typeName is null || typeKind is null)
             return;
 
         var refModifierSeen = false;
@@ -4059,61 +2419,52 @@ public partial class SemanticModel
                 readonlyModifierSeen = true;
             }
 
-            if (kind is SyntaxKind.PrivateKeyword or SyntaxKind.ProtectedKeyword && !isNestedType)
-            {
-                diagnostics.ReportModifierNotValidOnMember(text, typeKind, typeName, modifier.GetLocation());
-                continue;
-            }
-
-            if (!allowed.Contains(kind))
+            if (!IsValidTypeModifier(declaration, kind, isNestedType))
                 diagnostics.ReportModifierNotValidOnMember(text, typeKind, typeName, modifier.GetLocation());
         }
     }
 
-    private static INamedTypeSymbol? GetDefaultBaseTypeForNominalDeclaration(
+    private static bool IsValidTypeModifier(MemberDeclarationSyntax declaration, SyntaxKind kind, bool isNestedType)
+        => kind switch
+        {
+            SyntaxKind.PublicKeyword or SyntaxKind.InternalKeyword or SyntaxKind.FileprivateKeyword => true,
+            SyntaxKind.PrivateKeyword or SyntaxKind.ProtectedKeyword => isNestedType,
+            SyntaxKind.PartialKeyword => declaration is ClassDeclarationSyntax or RecordDeclarationSyntax or
+                StructDeclarationSyntax or InterfaceDeclarationSyntax or UnionDeclarationSyntax,
+            SyntaxKind.StaticKeyword or SyntaxKind.AbstractKeyword or SyntaxKind.OpenKeyword =>
+                declaration is ClassDeclarationSyntax or RecordDeclarationSyntax,
+            SyntaxKind.SealedKeyword => declaration is ClassDeclarationSyntax or RecordDeclarationSyntax or InterfaceDeclarationSyntax,
+            SyntaxKind.RecordKeyword => declaration is RecordDeclarationSyntax,
+            SyntaxKind.RefKeyword => declaration is StructDeclarationSyntax,
+            SyntaxKind.ReadonlyKeyword => declaration is StructDeclarationSyntax or
+                RecordDeclarationSyntax { ClassOrStructKeyword.Kind: SyntaxKind.StructKeyword },
+            _ => false
+        };
+
+    private static NamedTypeSymbol? GetDefaultBaseTypeForNominalDeclaration(
         TypeDeclarationSyntax declaration,
-        INamedTypeSymbol? objectType,
-        INamedTypeSymbol? valueType)
+        NamedTypeSymbol? objectType,
+        NamedTypeSymbol? valueType)
         => IsStructLikeNominalType(declaration) ? valueType : objectType;
 
     private static bool IsStructLikeNominalType(TypeDeclarationSyntax declaration)
         => declaration is StructDeclarationSyntax ||
            declaration is RecordDeclarationSyntax { ClassOrStructKeyword.Kind: SyntaxKind.StructKeyword };
 
-    private ImmutableArray<INamedTypeSymbol> GetDefaultNominalInterfaces(INamedTypeSymbol typeSymbol)
+    private ImmutableArray<NamedTypeSymbol> GetDefaultNominalInterfaces(NamedTypeSymbol typeSymbol)
     {
         if (typeSymbol is not SourceNamedTypeSymbol sourceType || !sourceType.IsRecord)
-            return ImmutableArray<INamedTypeSymbol>.Empty;
+            return ImmutableArray<NamedTypeSymbol>.Empty;
 
-        if (Compilation.GetTypeByMetadataName(Compilation.RuntimeRecordEquatableTypeName) is not INamedTypeSymbol equatableDefinition)
-            return ImmutableArray<INamedTypeSymbol>.Empty;
+        if (Compilation.GetTypeByMetadataName(Compilation.RuntimeRecordEquatableTypeName) is not NamedTypeSymbol equatableDefinition)
+            return ImmutableArray<NamedTypeSymbol>.Empty;
 
-        var equatableType = (INamedTypeSymbol)equatableDefinition.Construct(typeSymbol);
+        var equatableType = (NamedTypeSymbol)equatableDefinition.Construct(typeSymbol);
         return ImmutableArray.Create(equatableType);
     }
 
-    private static ImmutableArray<INamedTypeSymbol> MergeInterfaceSets(
-        ImmutableArray<INamedTypeSymbol> existing,
-        ImmutableArray<INamedTypeSymbol> additional)
-    {
-        if (existing.IsDefaultOrEmpty)
-            return additional;
-
-        var builder = ImmutableArray.CreateBuilder<INamedTypeSymbol>();
-        var seen = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-        foreach (var type in existing)
-            if (seen.Add(type))
-                builder.Add(type);
-
-        foreach (var type in additional)
-            if (seen.Add(type))
-                builder.Add(type);
-
-        return builder.ToImmutable();
-    }
-
     private static void ValidateTypeDeclarationConstraintAccessibility(
-        INamedTypeSymbol typeSymbol,
+        NamedTypeSymbol typeSymbol,
         string typeKind,
         DiagnosticBag diagnostics)
     {
@@ -4126,1419 +2477,259 @@ public partial class SemanticModel
             diagnostics);
     }
 
-    private void EnsureDelegateMembers(SourceNamedTypeSymbol delegateSymbol, DelegateDeclarationSyntax delegateDecl, Binder binder)
+    private void SynthesizeUnionMembers(UnionDeclarationSyntax declaration, SourceUnionSymbol symbol,
+        ImmutableArray<MemberDeclarationSyntax> introducedMembers)
     {
-        var unitType = Compilation.GetSpecialType(SpecialType.System_Unit);
-        var intPtrType = Compilation.GetSpecialType(SpecialType.System_IntPtr);
+        var location = declaration.GetLocation();
+        var reference = declaration.GetReference();
         var objectType = Compilation.GetSpecialType(SpecialType.System_Object);
+        EnsureUnionProperty(symbol, "Value", objectType.GetNullableType(), location, reference);
+        EnsureUnionProperty(symbol, "HasValue", Compilation.GetSpecialType(SpecialType.System_Boolean), location, reference);
 
-        void RegisterMember(SourceNamedTypeSymbol owner, ISymbol member)
-        {
-            if (!owner.GetMembers().Any(m => SymbolEqualityComparer.Default.Equals(m, member)))
-                owner.AddMember(member);
-        }
-
-        ITypeSymbol ResolveTypeSyntaxForSignature(TypeSyntax typeSyntax, RefKind refKindHint)
-        {
-            return binder.BindTypeSyntaxAndReport(typeSyntax, refKindHint: refKindHint);
-        }
-
-        ITypeSymbol ResolveParameterTypeSyntaxForSignature(TypeSyntax typeSyntax, RefKind refKind)
-        {
-            var boundTypeSyntax = refKind.IsByRef && typeSyntax is ByRefTypeSyntax byRefType
-                ? byRefType.ElementType
-                : typeSyntax;
-            return ResolveTypeSyntaxForSignature(boundTypeSyntax, RefKind.None);
-        }
-
-        // .ctor(object, IntPtr)
-        var ctor = new SourceMethodSymbol(
-            ".ctor",
-            unitType!,
-            ImmutableArray<SourceParameterSymbol>.Empty,
-            delegateSymbol,
-            delegateSymbol,
-            delegateSymbol.ContainingNamespace,
-            new[] { delegateDecl.GetLocation() },
-            Array.Empty<SyntaxReference>(),
-            isStatic: false,
-            methodKind: MethodKind.Constructor,
-            declaredAccessibility: Accessibility.Public);
-
-        var ctorParams = ImmutableArray.Create(
-            new SourceParameterSymbol(
-                "object",
-                objectType!,
-                ctor,
-                delegateSymbol,
-                delegateSymbol.ContainingNamespace,
-                new[] { delegateDecl.GetLocation() },
-                Array.Empty<SyntaxReference>(),
-                RefKind.None),
-            new SourceParameterSymbol(
-                "method",
-                intPtrType!,
-                ctor,
-                delegateSymbol,
-                delegateSymbol.ContainingNamespace,
-                new[] { delegateDecl.GetLocation() },
-                Array.Empty<SyntaxReference>(),
-                RefKind.None));
-
-        ctor.SetParameters(ctorParams);
-        RegisterMember(delegateSymbol, ctor);
-
-        // Invoke
-        var returnType = delegateDecl.ReturnType is null
-            ? unitType!
-            : ResolveTypeSyntaxForSignature(delegateDecl.ReturnType.Type, RefKind.None);
-
-        TypeMemberBinder.ValidateTypeAccessibility(
-            returnType,
-            delegateSymbol.DeclaredAccessibility,
-            delegateSymbol.ContainingType,
-            "delegate",
-            delegateSymbol.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-            "return",
-            binder.Diagnostics,
-            delegateDecl.ReturnType?.Type.GetLocation() ?? delegateDecl.Identifier.GetLocation());
-
-        var invoke = new SourceMethodSymbol(
-            "Invoke",
-            returnType,
-            ImmutableArray<SourceParameterSymbol>.Empty,
-            delegateSymbol,
-            delegateSymbol,
-            delegateSymbol.ContainingNamespace,
-            new[] { delegateDecl.GetLocation() },
-            Array.Empty<SyntaxReference>(),
-            isStatic: false,
-            methodKind: MethodKind.Ordinary,
-            declaredAccessibility: Accessibility.Public);
-
-        var invokeParams = ImmutableArray.CreateBuilder<SourceParameterSymbol>(delegateDecl.ParameterList.Parameters.Count);
-        foreach (var p in delegateDecl.ParameterList.Parameters)
-        {
-            var refKind = ParameterSyntaxUtilities.GetRefKind(p);
-            var typeSyntax = p.TypeAnnotation!.Type;
-            var pType = ResolveParameterTypeSyntaxForSignature(typeSyntax, refKind);
-
-            TypeMemberBinder.ValidateTypeAccessibility(
-                pType,
-                delegateSymbol.DeclaredAccessibility,
-                delegateSymbol.ContainingType,
-                "delegate",
-                delegateSymbol.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                $"parameter '{p.Identifier.ValueText}'",
-                binder.Diagnostics,
-                typeSyntax.GetLocation());
-
-            invokeParams.Add(new SourceParameterSymbol(
-                p.Identifier.ValueText,
-                pType,
-                invoke,
-                delegateSymbol,
-                delegateSymbol.ContainingNamespace,
-                new[] { p.GetLocation() },
-                new[] { p.GetReference() },
-                refKind,
-                scopedKind: ParameterSyntaxUtilities.GetScopedKind(p)));
-        }
-
-        invoke.SetParameters(invokeParams.ToImmutable());
-        RegisterMember(delegateSymbol, invoke);
-    }
-
-    private void RegisterUnionDeclaredMembers(
-        UnionDeclarationSyntax unionDecl,
-        UnionDeclarationBinder unionBinder,
-        SourceUnionSymbol unionSymbol,
-        ImmutableArray<MemberDeclarationSyntax> introducedMembers = default)
-    {
-        var additionalMembers = introducedMembers.IsDefault
-            ? ImmutableArray<MemberDeclarationSyntax>.Empty
-            : introducedMembers;
-        foreach (var member in unionDecl.Members.Concat(additionalMembers))
-        {
-            ReportInvalidUnionMemberKindIfNeeded(unionSymbol, unionBinder, member);
-
-            switch (member)
-            {
-                case CaseDeclarationSyntax:
-                    continue;
-
-                case FieldDeclarationSyntax fieldDecl:
-                    {
-                        var fieldBinder = new TypeMemberBinder(unionBinder, unionSymbol);
-                        fieldBinder.BindFieldDeclaration(fieldDecl);
-                        CacheBinder(fieldDecl, fieldBinder);
-                        foreach (var decl in fieldDecl.Declaration.Declarators)
-                        {
-                            CacheBinder(decl, fieldBinder);
-                            ValidateReservedUnionMemberName(unionSymbol, decl.Identifier.ValueText, decl.Identifier.GetLocation(), unionBinder.Diagnostics);
-                        }
-                        break;
-                    }
-
-                case ConstDeclarationSyntax constDecl:
-                    {
-                        var constBinder = new TypeMemberBinder(unionBinder, unionSymbol);
-                        constBinder.BindConstDeclaration(constDecl);
-                        CacheBinder(constDecl, constBinder);
-                        foreach (var decl in constDecl.Declaration.Declarators)
-                        {
-                            CacheBinder(decl, constBinder);
-                            ValidateReservedUnionMemberName(unionSymbol, decl.Identifier.ValueText, decl.Identifier.GetLocation(), unionBinder.Diagnostics);
-                        }
-                        break;
-                    }
-
-                case MethodDeclarationSyntax methodDecl:
-                    {
-                        var memberBinder = new TypeMemberBinder(unionBinder, unionSymbol);
-                        var methodBinder = memberBinder.BindMethodDeclaration(methodDecl);
-                        CacheBinder(methodDecl, methodBinder);
-                        if (methodBinder.ContainingSymbol is IMethodSymbol methodSymbol)
-                        {
-                            RegisterMethodSymbol(methodDecl, methodSymbol);
-                            ValidateUnionDeclaredMethod(unionSymbol, methodSymbol, methodDecl, unionBinder.Diagnostics);
-                        }
-                        break;
-                    }
-
-                case OperatorDeclarationSyntax operatorDecl:
-                    {
-                        var operatorBinder = new TypeMemberBinder(unionBinder, unionSymbol);
-                        var boundOperatorBinder = operatorBinder.BindOperatorDeclaration(operatorDecl);
-                        CacheBinder(operatorDecl, boundOperatorBinder);
-                        if (boundOperatorBinder.ContainingSymbol is IMethodSymbol operatorSymbol)
-                            ValidateUnionDeclaredOperator(unionSymbol, operatorSymbol, operatorDecl, unionBinder.Diagnostics);
-                        break;
-                    }
-
-                case ConversionOperatorDeclarationSyntax conversionDecl:
-                    {
-                        var conversionBinder = new TypeMemberBinder(unionBinder, unionSymbol);
-                        var boundConversionBinder = conversionBinder.BindConversionOperatorDeclaration(conversionDecl);
-                        CacheBinder(conversionDecl, boundConversionBinder);
-                        break;
-                    }
-
-                case PropertyDeclarationSyntax propDecl:
-                    {
-                        var propMemberBinder = new TypeMemberBinder(unionBinder, unionSymbol);
-                        var accessorBinders = propMemberBinder.BindPropertyDeclaration(propDecl);
-                        CacheBinder(propDecl, propMemberBinder);
-                        if (TryGetPropertySymbol(propDecl, out var propertySymbol))
-                        {
-                            RegisterUnionMember(propertySymbol);
-                            if (propertySymbol.GetMethod is { } getter)
-                                RegisterUnionMember(getter);
-                            if (propertySymbol.SetMethod is { } setter)
-                                RegisterUnionMember(setter);
-                        }
-                        ValidateReservedUnionMemberName(unionSymbol, propDecl.Identifier.ValueText, propDecl.Identifier.GetLocation(), unionBinder.Diagnostics);
-                        ReportInvalidUnionPropertyIfNeeded(unionSymbol, unionBinder, propDecl);
-                        foreach (var kv in accessorBinders)
-                            CacheBinder(kv.Key, kv.Value);
-                        break;
-                    }
-
-                case EventDeclarationSyntax eventDecl:
-                    {
-                        var eventMemberBinder = new TypeMemberBinder(unionBinder, unionSymbol);
-                        var eventAccessors = eventMemberBinder.BindEventDeclaration(eventDecl);
-                        CacheBinder(eventDecl, eventMemberBinder);
-                        ValidateReservedUnionMemberName(unionSymbol, eventDecl.Identifier.ValueText, eventDecl.Identifier.GetLocation(), unionBinder.Diagnostics);
-                        foreach (var kv in eventAccessors)
-                            CacheBinder(kv.Key, kv.Value);
-                        break;
-                    }
-
-                case IndexerDeclarationSyntax indexerDecl:
-                    {
-                        var indexerMemberBinder = new TypeMemberBinder(unionBinder, unionSymbol);
-                        var indexerAccessorBinders = indexerMemberBinder.BindIndexerDeclaration(indexerDecl);
-                        CacheBinder(indexerDecl, indexerMemberBinder);
-                        foreach (var kv in indexerAccessorBinders)
-                            CacheBinder(kv.Key, kv.Value);
-                        break;
-                    }
-
-                case ConstructorDeclarationSyntax ctorDecl:
-                    {
-                        var ctorMemberBinder = new TypeMemberBinder(unionBinder, unionSymbol);
-                        var ctorBinder = ctorMemberBinder.BindConstructorDeclaration(ctorDecl);
-                        CacheBinder(ctorDecl, ctorBinder);
-                        break;
-                    }
-
-                case ParameterlessConstructorDeclarationSyntax initDecl:
-                    {
-                        var initMemberBinder = new TypeMemberBinder(unionBinder, unionSymbol);
-                        var initBinder = initMemberBinder.BindInitDeclaration(initDecl);
-                        CacheBinder(initDecl, initBinder);
-                        break;
-                    }
-
-                case InitializerBlockDeclarationSyntax initBlockDecl:
-                    {
-                        var initBlockMemberBinder = new TypeMemberBinder(unionBinder, unionSymbol);
-                        var initBlockBinder = initBlockMemberBinder.BindInitBlockDeclaration(initBlockDecl);
-                        CacheBinder(initBlockDecl, initBlockBinder);
-                        break;
-                    }
-
-                case FinallyDeclarationSyntax finalDecl:
-                    {
-                        var finalMemberBinder = new TypeMemberBinder(unionBinder, unionSymbol);
-                        var finalBinder = finalMemberBinder.BindFinallyDeclaration(finalDecl);
-                        CacheBinder(finalDecl, finalBinder);
-                        break;
-                    }
-            }
-        }
-
-        void RegisterUnionMember(ISymbol member)
-        {
-            if (!unionSymbol.GetMembers().Any(existing =>
-                    SymbolEqualityComparer.Default.Equals(existing, member)))
-            {
-                unionSymbol.AddMember(member);
-            }
-        }
-    }
-
-    private static void ReportInvalidUnionMemberKindIfNeeded(
-        SourceUnionSymbol unionSymbol,
-        UnionDeclarationBinder unionBinder,
-        MemberDeclarationSyntax member)
-    {
-        if (member is CaseDeclarationSyntax or PropertyDeclarationSyntax or IndexerDeclarationSyntax or MethodDeclarationSyntax or AssociatedTypeMemberSyntax)
+        if (!Compilation.Options.SynthesizeStructuralToString)
             return;
 
-        var memberKind = member switch
-        {
-            FieldDeclarationSyntax => "field declarations",
-            ConstDeclarationSyntax => "constant declarations",
-            EventDeclarationSyntax => "event declarations",
-            ConstructorDeclarationSyntax or ParameterlessConstructorDeclarationSyntax => "constructors",
-            InitializerBlockDeclarationSyntax => "initializer blocks",
-            FinallyDeclarationSyntax => "finalizers",
-            OperatorDeclarationSyntax => "operator declarations",
-            ConversionOperatorDeclarationSyntax => "conversion operator declarations",
-            DelegateDeclarationSyntax => "nested delegate declarations",
-            TypeDeclarationSyntax => "nested type declarations",
-            _ => "this member kind",
-        };
+        if (!SynthesizedMemberSignatures.HasMethod(symbol, "ToString", MethodKind.Ordinary) &&
+            !HasDeclaredUnionToStringMethod(symbol, declaration, introducedMembers))
+            SynthesizeUnionToString(symbol, location);
 
-        unionBinder.Diagnostics.ReportUnionMemberKindNotAllowed(
-            unionSymbol.Name,
-            memberKind,
-            member.GetLocation());
+        if (!SynthesizedMemberSignatures.HasMethod(symbol, SynthesizedUnionMethodNames.FormatValueHelper, MethodKind.Ordinary, objectType))
+            SynthesizeUnionFormatHelper(symbol, location);
     }
 
-    private static void ReportInvalidUnionPropertyIfNeeded(
-        SourceUnionSymbol unionSymbol,
-        UnionDeclarationBinder unionBinder,
-        PropertyDeclarationSyntax property)
+    private static void EnsureUnionProperty(SourceUnionSymbol symbol, string name, TypeSymbol type,
+        Location location, SyntaxReference reference)
     {
-        if (!IsInstanceStorageProperty(property))
-            return;
+        foreach (var member in symbol.GetMembers(name))
+        {
+            if (member is PropertySymbol)
+                return;
+        }
 
-        unionBinder.Diagnostics.ReportUnionStoragePropertyNotAllowed(
-            unionSymbol.Name,
-            property.Identifier.ValueText,
-            property.Identifier.GetLocation());
+        var property = new SourcePropertySymbol(name, type, symbol, symbol, symbol.ContainingNamespace,
+            [location], [reference], declaredAccessibility: Accessibility.Public);
+        var getter = new SourceMethodSymbol("get_" + name, type, ImmutableArray<SourceParameterSymbol>.Empty,
+            property, symbol, symbol.ContainingNamespace, [location], [], isStatic: false,
+            methodKind: MethodKind.PropertyGet, declaredAccessibility: Accessibility.Public);
+        property.SetAccessors(getter, null);
     }
 
-    private void RegisterUnionCases(
-        UnionDeclarationSyntax unionDecl,
-        UnionDeclarationBinder unionBinder,
-        SourceUnionSymbol unionSymbol,
-        bool synthesizeUnionSurface,
-        ImmutableArray<MemberDeclarationSyntax> introducedMembers = default)
+    private void SynthesizeUnionToString(SourceNamedTypeSymbol owner, Location location)
     {
-        static IEnumerable<CaseDeclarationSyntax> GetCaseDeclarations(UnionDeclarationSyntax declaration)
-            => declaration.Members.OfType<CaseDeclarationSyntax>();
+        var method = new SourceMethodSymbol("ToString", Compilation.GetSpecialType(SpecialType.System_String),
+            ImmutableArray<SourceParameterSymbol>.Empty, owner, owner, owner.ContainingNamespace, [location], [],
+            isStatic: false, methodKind: MethodKind.Ordinary, isOverride: true, declaredAccessibility: Accessibility.Public);
+        method.SetOverriddenMethod(GetObjectToStringMethod());
+    }
 
-        var allCasesAlreadyRegistered = true;
-        foreach (var caseClause in GetCaseDeclarations(unionDecl))
+    private void SynthesizeUnionFormatHelper(SourceNamedTypeSymbol owner, Location location)
+    {
+        var helper = new SourceMethodSymbol(SynthesizedUnionMethodNames.FormatValueHelper,
+            Compilation.GetSpecialType(SpecialType.System_String), ImmutableArray<SourceParameterSymbol>.Empty,
+            owner, owner, owner.ContainingNamespace, [location], [], isStatic: true,
+            methodKind: MethodKind.Ordinary, declaredAccessibility: Accessibility.Private);
+        var parameter = new SourceParameterSymbol("value", Compilation.GetSpecialType(SpecialType.System_Object),
+            helper, owner, owner.ContainingNamespace, [location], []);
+        helper.SetParameters([parameter]);
+    }
+
+    private SourceFieldSymbol RegisterUnionPayload(SourceUnionSymbol symbol, TypeSymbol memberType, TypeSymbol storageType,
+        Location location, SyntaxReference reference)
+    {
+        var ns = symbol.ContainingNamespace;
+        var payload = new SourceFieldSymbol(UnionFieldUtilities.GetPayloadFieldName(memberType.Name), storageType,
+            isStatic: false, isMutable: false, isConst: false, constantValue: null, symbol, symbol, ns,
+            [location], [reference], declaredAccessibility: Accessibility.Private);
+        var constructor = new SourceMethodSymbol(".ctor", Compilation.GetSpecialType(SpecialType.System_Unit),
+            ImmutableArray<SourceParameterSymbol>.Empty, symbol, symbol, ns, [location], [],
+            isStatic: false, methodKind: MethodKind.Constructor, declaredAccessibility: Accessibility.Public);
+        constructor.SetParameters([new SourceParameterSymbol("value", storageType, constructor, symbol, ns, [location], [])]);
+
+        if (!UnionContentNullability.IsNullableContentType(storageType))
         {
-            if (!TryGetUnionCaseSymbol(caseClause, out _))
+            var tryGet = new SourceMethodSymbol("TryGetValue", Compilation.GetSpecialType(SpecialType.System_Boolean),
+                ImmutableArray<SourceParameterSymbol>.Empty, symbol, symbol, ns, [location], [],
+                isStatic: false, methodKind: MethodKind.Ordinary, declaredAccessibility: Accessibility.Public);
+            tryGet.SetParameters([new SourceParameterSymbol("value", storageType, tryGet, symbol, ns, [location], [], RefKind.Out)]);
+        }
+
+        return payload;
+    }
+
+    private void RegisterUnionMemberTypes(UnionMemberTypeListSyntax members, UnionDeclarationBinder binder, SourceUnionSymbol symbol)
+    {
+        // A later binding pass can revisit the same list. Other partial declarations
+        // may contribute more payloads, even in this syntax tree.
+        foreach (var payload in symbol.PayloadFields)
+        {
+            foreach (var reference in payload.DeclaringSyntaxReferences)
             {
-                allCasesAlreadyRegistered = false;
-                break;
+                if (reference.SyntaxTree == members.SyntaxTree && reference.Span.Start >= members.Span.Start &&
+                    reference.Span.End <= members.Span.End)
+                    return;
             }
         }
 
-        var shouldRegisterCaseDeclarations = !allCasesAlreadyRegistered;
-
-        var namespaceSymbol = unionBinder.CurrentNamespace?.AsSourceNamespace()
-            ?? unionSymbol.ContainingNamespace?.AsSourceNamespace();
-        var caseSymbols = unionSymbol.DeclaredCaseTypes.ToList();
-        var memberTypes = unionSymbol.MemberTypes.ToList();
-        var payloadFields = unionSymbol.PayloadFields.OfType<SourceFieldSymbol>().ToList();
-        var unitType = Compilation.GetSpecialType(SpecialType.System_Unit);
-        var valueType = Compilation.GetSpecialType(SpecialType.System_ValueType);
-        var boolType = Compilation.GetSpecialType(SpecialType.System_Boolean);
-        var stringType = Compilation.GetSpecialType(SpecialType.System_String);
-        var systemType = Compilation.GetSpecialType(SpecialType.System_Type);
-        var objectType = Compilation.GetSpecialType(SpecialType.System_Object);
-        var objectToString = GetObjectToStringMethod();
-        var ordinal = caseSymbols.Count;
-
-        void RegisterMember(SourceNamedTypeSymbol owner, ISymbol member)
+        var memberTypes = symbol.MemberTypes.ToList();
+        var payloads = symbol.PayloadFields.OfType<SourceFieldSymbol>().ToList();
+        var display = symbol.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
+        foreach (var syntax in members.Types)
         {
-            if (!owner.GetMembers().Any(m => SymbolEqualityComparer.Default.Equals(m, member)))
-                owner.AddMember(member);
-        }
-
-        void RegisterCaseMember(ISymbol member)
-            => RegisterMember((SourceNamedTypeSymbol)member.ContainingType!, member);
-
-        void EnsureUnionValueProperty(ITypeSymbol valuePropertyType, Location location, SyntaxReference reference)
-        {
-            if (unionSymbol.GetMembers("Value").OfType<IPropertySymbol>().Any())
-                return;
-
-            var valueProperty = new SourcePropertySymbol(
-                "Value",
-                valuePropertyType,
-                unionSymbol,
-                unionSymbol,
-                namespaceSymbol,
-                [location],
-                [reference],
-                declaredAccessibility: Accessibility.Public);
-
-            var getter = new SourceMethodSymbol(
-                "get_Value",
-                valuePropertyType,
-                ImmutableArray<SourceParameterSymbol>.Empty,
-                valueProperty,
-                unionSymbol,
-                namespaceSymbol,
-                [location],
-                Array.Empty<SyntaxReference>(),
-                isStatic: false,
-                methodKind: MethodKind.PropertyGet,
-                declaredAccessibility: Accessibility.Public);
-
-            valueProperty.SetAccessors(getter, null);
-            RegisterMember(unionSymbol, valueProperty);
-            RegisterMember(unionSymbol, getter);
-        }
-
-        void EnsureUnionHasValueProperty(Location location, SyntaxReference reference)
-        {
-            if (unionSymbol.GetMembers("HasValue").OfType<IPropertySymbol>().Any())
-                return;
-
-            var hasValueProperty = new SourcePropertySymbol(
-                "HasValue",
-                boolType!,
-                unionSymbol,
-                unionSymbol,
-                namespaceSymbol,
-                [location],
-                [reference],
-                declaredAccessibility: Accessibility.Public);
-
-            var getter = new SourceMethodSymbol(
-                "get_HasValue",
-                boolType!,
-                ImmutableArray<SourceParameterSymbol>.Empty,
-                hasValueProperty,
-                unionSymbol,
-                namespaceSymbol,
-                [location],
-                Array.Empty<SyntaxReference>(),
-                isStatic: false,
-                methodKind: MethodKind.PropertyGet,
-                declaredAccessibility: Accessibility.Public);
-
-            hasValueProperty.SetAccessors(getter, null);
-            RegisterMember(unionSymbol, hasValueProperty);
-            RegisterMember(unionSymbol, getter);
-        }
-
-        void EnsureUnionToStringMethod(Location location, SyntaxReference reference)
-        {
-            if (!Compilation.Options.SynthesizeStructuralToString)
-                return;
-
-            if (HasDeclaredUnionToStringMethod(unionDecl, introducedMembers))
-                return;
-
-            var unionToString = new SourceMethodSymbol(
-                "ToString",
-                stringType!,
-                ImmutableArray<SourceParameterSymbol>.Empty,
-                unionSymbol,
-                unionSymbol,
-                namespaceSymbol,
-                [location],
-                [reference],
-                isStatic: false,
-                methodKind: MethodKind.Ordinary,
-                isOverride: true,
-                declaredAccessibility: Accessibility.Public);
-
-            unionToString.SetOverriddenMethod(objectToString);
-            RegisterMember(unionSymbol, unionToString);
-        }
-
-        void EnsureUnionHelperMethods(Location location, SyntaxReference reference)
-        {
-            if (!Compilation.Options.SynthesizeStructuralToString)
-                return;
-
-            if (!HasMethod(unionSymbol, SynthesizedUnionMethodNames.FormatValueHelper, MethodKind.Ordinary, objectType!))
+            var location = syntax.GetLocation();
+            if (syntax is NullTypeSyntax)
             {
-                var formatValueHelper = new SourceMethodSymbol(
-                    SynthesizedUnionMethodNames.FormatValueHelper,
-                    stringType!,
-                    ImmutableArray<SourceParameterSymbol>.Empty,
-                    unionSymbol,
-                    unionSymbol,
-                    namespaceSymbol,
-                    [location],
-                    [reference],
-                    isStatic: true,
-                    methodKind: MethodKind.Ordinary,
-                    declaredAccessibility: Accessibility.Private);
-
-                var formatValueParameter = new SourceParameterSymbol(
-                    "value",
-                    objectType!,
-                    formatValueHelper,
-                    unionSymbol,
-                    namespaceSymbol,
-                    [location],
-                    [reference]);
-                formatValueHelper.SetParameters([formatValueParameter]);
-                RegisterMember(unionSymbol, formatValueHelper);
+                _declarationDiagnostics.ReportTypeExpectedWithoutWildcard(location);
+                continue;
             }
-        }
 
-        static ITypeSymbol GetUnionContentMemberType(ITypeSymbol memberType)
-            => UnionContentNullability.GetNonNullContentType(memberType, out _);
+            var storageType = binder.BindTypeSyntaxAndReport(syntax);
+            TypeMemberBinder.ValidateTypeAccessibility(storageType, symbol.DeclaredAccessibility, symbol.ContainingType,
+                "union", display, "member", _declarationDiagnostics, location);
+            var memberType = UnionContentNullability.GetNonNullContentType(storageType, out var nullable);
+            if (nullable)
+                symbol.SetContentMayBeNull(true);
 
-        void RegisterUnionMemberArtifacts(
-            ITypeSymbol memberType,
-            ITypeSymbol artifactType,
-            Location location,
-            SyntaxReference reference)
-        {
             memberTypes.Add(memberType);
-
-            var payloadField = new SourceFieldSymbol(
-                UnionFieldUtilities.GetPayloadFieldName(GetUnionMemberMetadataName(memberType)),
-                artifactType,
-                isStatic: false,
-                isMutable: true,
-                isConst: false,
-                constantValue: null,
-                unionSymbol,
-                unionSymbol,
-                namespaceSymbol,
-                [location],
-                [reference],
-                null,
-                declaredAccessibility: Accessibility.Private);
-
-            payloadFields.Add(payloadField);
-
-            var unionConstructor = new SourceMethodSymbol(
-                ".ctor",
-                unitType,
-                ImmutableArray<SourceParameterSymbol>.Empty,
-                unionSymbol,
-                unionSymbol,
-                namespaceSymbol,
-                [location],
-                Array.Empty<SyntaxReference>(),
-                isStatic: false,
-                methodKind: MethodKind.Constructor,
-                declaredAccessibility: Accessibility.Public);
-
-            var unionConstructorParameter = new SourceParameterSymbol(
-                "value",
-                artifactType,
-                unionConstructor,
-                unionSymbol,
-                namespaceSymbol,
-                [location],
-                Array.Empty<SyntaxReference>());
-
-            unionConstructor.SetParameters([unionConstructorParameter]);
-            RegisterMember(unionSymbol, unionConstructor);
-
-            if (UnionContentNullability.IsNullableContentType(artifactType))
-                return;
-
-            var tryGetMethod = new SourceMethodSymbol(
-                "TryGetValue",
-                boolType!,
-                ImmutableArray<SourceParameterSymbol>.Empty,
-                unionSymbol,
-                unionSymbol,
-                namespaceSymbol,
-                [location],
-                Array.Empty<SyntaxReference>(),
-                isStatic: false,
-                methodKind: MethodKind.Ordinary,
-                declaredAccessibility: Accessibility.Public);
-
-            var tryGetParameter = new SourceParameterSymbol(
-                "value",
-                artifactType is NullableTypeSymbol { UnderlyingType.IsValueType: true } nullableValueArtifact
-                    ? nullableValueArtifact.UnderlyingType
-                    : artifactType,
-                tryGetMethod,
-                unionSymbol,
-                namespaceSymbol,
-                [location],
-                Array.Empty<SyntaxReference>(),
-                RefKind.Out);
-
-            tryGetMethod.SetParameters([tryGetParameter]);
-            RegisterMember(unionSymbol, tryGetMethod);
+            payloads.Add(RegisterUnionPayload(symbol, memberType, storageType, location, syntax.GetReference()));
         }
 
-        static ITypeSymbol SubstituteTypeParameters(
-            ITypeSymbol type,
-            Dictionary<ITypeParameterSymbol, ITypeSymbol> substitutions)
-        {
-            if (type is ITypeParameterSymbol parameter &&
-                substitutions.TryGetValue(parameter, out var replacement))
-            {
-                return replacement;
-            }
-
-            if (type is NullableTypeSymbol nullableType)
-            {
-                var substituted = SubstituteTypeParameters(nullableType.UnderlyingType, substitutions);
-                return SymbolEqualityComparer.Default.Equals(substituted, nullableType.UnderlyingType)
-                    ? type
-                    : substituted.ApplySubstitutedNullability(nullableType);
-            }
-
-            if (type is RefTypeSymbol refType)
-            {
-                var substituted = SubstituteTypeParameters(refType.ElementType, substitutions);
-                return SymbolEqualityComparer.Default.Equals(substituted, refType.ElementType)
-                    ? type
-                    : new RefTypeSymbol(substituted);
-            }
-
-            if (type is IAddressTypeSymbol addressType)
-            {
-                var substituted = SubstituteTypeParameters(addressType.ReferencedType, substitutions);
-                return SymbolEqualityComparer.Default.Equals(substituted, addressType.ReferencedType)
-                    ? type
-                    : new AddressTypeSymbol(substituted);
-            }
-
-            if (type is IArrayTypeSymbol arrayType)
-            {
-                var substituted = SubstituteTypeParameters(arrayType.ElementType, substitutions);
-                return SymbolEqualityComparer.Default.Equals(substituted, arrayType.ElementType)
-                    ? type
-                    : new ArrayTypeSymbol(arrayType.BaseType, substituted, arrayType.ContainingSymbol, arrayType.ContainingType, arrayType.ContainingNamespace, [], arrayType.Rank, arrayType.FixedLength);
-            }
-
-            if (type is INamedTypeSymbol namedType)
-            {
-                var typeArguments = TypeSubstitution.GetShallowTypeArguments(namedType);
-                if (typeArguments.IsDefaultOrEmpty)
-                    return type;
-
-                var substituted = new ITypeSymbol[typeArguments.Length];
-                var changed = false;
-
-                for (var i = 0; i < typeArguments.Length; i++)
-                {
-                    substituted[i] = SubstituteTypeParameters(typeArguments[i], substitutions);
-                    changed |= !SymbolEqualityComparer.Default.Equals(substituted[i], typeArguments[i]);
-                }
-
-                if (changed)
-                {
-                    var definition = TypeSubstitution.GetDefinitionForSubstitution(namedType);
-                    return definition.Construct(substituted);
-                }
-            }
-
-            return type;
-        }
-
-        static void CollectReferencedTypeParameters(
-            ITypeSymbol type,
-            HashSet<ITypeParameterSymbol> knownUnionTypeParameters,
-            List<ITypeParameterSymbol> usedUnionTypeParameters,
-            HashSet<ITypeParameterSymbol> seen)
-        {
-            if (type is ITypeParameterSymbol parameter)
-            {
-                if (knownUnionTypeParameters.Contains(parameter) && seen.Add(parameter))
-                    usedUnionTypeParameters.Add(parameter);
-                return;
-            }
-
-            if (type is NullableTypeSymbol nullableType)
-            {
-                CollectReferencedTypeParameters(nullableType.UnderlyingType, knownUnionTypeParameters, usedUnionTypeParameters, seen);
-                return;
-            }
-
-            if (type is RefTypeSymbol refType)
-            {
-                CollectReferencedTypeParameters(refType.ElementType, knownUnionTypeParameters, usedUnionTypeParameters, seen);
-                return;
-            }
-
-            if (type is IAddressTypeSymbol addressType)
-            {
-                CollectReferencedTypeParameters(addressType.ReferencedType, knownUnionTypeParameters, usedUnionTypeParameters, seen);
-                return;
-            }
-
-            if (type is IArrayTypeSymbol arrayType)
-            {
-                CollectReferencedTypeParameters(arrayType.ElementType, knownUnionTypeParameters, usedUnionTypeParameters, seen);
-                return;
-            }
-
-            if (type is INamedTypeSymbol namedType && !namedType.TypeArguments.IsDefaultOrEmpty)
-            {
-                foreach (var typeArgument in namedType.TypeArguments)
-                    CollectReferencedTypeParameters(typeArgument, knownUnionTypeParameters, usedUnionTypeParameters, seen);
-            }
-        }
-
-        var unionAccessibility = unionSymbol.DeclaredAccessibility;
-        var knownUnionTypeParameters = new HashSet<ITypeParameterSymbol>(unionSymbol.TypeParameters, SymbolEqualityComparer.Default);
-        var unionValuePropertyType = objectType!.GetNullableType();
-
-        if (unionDecl.MemberTypes is { } memberTypeList)
-        {
-            var boundMemberTypes = new List<(ITypeSymbol MemberType, ITypeSymbol ArtifactType, Location Location, SyntaxReference Reference)>();
-
-            foreach (var memberTypeSyntax in memberTypeList.Types)
-            {
-                if (memberTypeSyntax is NullTypeSyntax)
-                {
-                    _declarationDiagnostics.ReportTypeExpectedWithoutWildcard(memberTypeSyntax.GetLocation());
-                    continue;
-                }
-
-                var memberType = unionBinder.BindTypeSyntaxAndReport(memberTypeSyntax);
-                TypeMemberBinder.ValidateTypeAccessibility(
-                    memberType,
-                    unionAccessibility,
-                    unionSymbol.ContainingType,
-                    "union",
-                    unionSymbol.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    "member",
-                    _declarationDiagnostics,
-                    memberTypeSyntax.GetLocation());
-                boundMemberTypes.Add((GetUnionContentMemberType(memberType), memberType, memberTypeSyntax.GetLocation(), memberTypeSyntax.GetReference()));
-            }
-
-            if (unionSymbol.PayloadFields.IsDefaultOrEmpty)
-            {
-                memberTypes.Clear();
-                payloadFields.Clear();
-
-                foreach (var (memberType, artifactType, location, reference) in boundMemberTypes)
-                    RegisterUnionMemberArtifacts(memberType, artifactType, location, reference);
-            }
-
-            unionSymbol.SetCases(caseSymbols);
-            unionSymbol.SetVariants(caseSymbols.Cast<ITypeSymbol>().Concat(memberTypes));
-            unionSymbol.SetMemberTypes(memberTypes);
-            unionSymbol.SetContentMayBeNull(boundMemberTypes.Any(static member => UnionContentNullability.IsNullableContentType(member.ArtifactType)));
-            unionSymbol.SetPayloadFields(payloadFields);
-
-            if (synthesizeUnionSurface)
-            {
-                EnsureUnionValueProperty(unionValuePropertyType, unionDecl.GetLocation(), unionDecl.GetReference());
-                EnsureUnionHasValueProperty(unionDecl.GetLocation(), unionDecl.GetReference());
-                EnsureUnionToStringMethod(unionDecl.GetLocation(), unionDecl.GetReference());
-                EnsureUnionHelperMethods(unionDecl.GetLocation(), unionDecl.GetReference());
-            }
-
-            return;
-        }
-
-        if (synthesizeUnionSurface)
-        {
-            EnsureUnionValueProperty(unionValuePropertyType, unionDecl.GetLocation(), unionDecl.GetReference());
-            EnsureUnionHasValueProperty(unionDecl.GetLocation(), unionDecl.GetReference());
-            EnsureUnionToStringMethod(unionDecl.GetLocation(), unionDecl.GetReference());
-            EnsureUnionHelperMethods(unionDecl.GetLocation(), unionDecl.GetReference());
-        }
-
-        if (shouldRegisterCaseDeclarations)
-        {
-            foreach (var caseClause in GetCaseDeclarations(unionDecl))
-            {
-                var caseBaseType = unionSymbol.TypeKind == TypeKind.Struct
-                    ? valueType!
-                    : Compilation.GetSpecialType(SpecialType.System_Object);
-                var caseTypeKind = unionSymbol.TypeKind == TypeKind.Struct
-                    ? TypeKind.Struct
-                    : TypeKind.Class;
-
-                var caseSymbol = new SourceUnionCaseTypeSymbol(
-                    caseClause.Identifier.ValueText,
-                    ordinal++,
-                    unionSymbol,
-                    unionSymbol.GetMetadataCaseContainer(),
-                    caseBaseType,
-                    caseTypeKind,
-                    unionSymbol,
-                    unionSymbol,
-                    namespaceSymbol,
-                    [caseClause.GetLocation()],
-                    [caseClause.GetReference()],
-                    unionAccessibility);
-
-                RegisterMember(unionSymbol, caseSymbol);
-
-                var rawParameters = new List<(SyntaxNode Syntax, string Name, Location Location, ITypeSymbol Type, RefKind RefKind, bool HasExplicitDefaultValue, object? ExplicitDefaultValue, bool IsMutable, bool IsVarParams, bool HasImplicitName)>();
-                var seenOptionalParameter = false;
-
-                if (caseClause.ParameterList is { } parameterList)
-                {
-                    var caseParameters = parameterList.Parameters.ToArray();
-                    var hasNamedPayloads = caseParameters.Any(static parameter => !parameter.Identifier.IsMissing);
-                    var hasUnnamedPayloads = caseParameters.Any(static parameter => parameter.Identifier.IsMissing);
-                    if (hasNamedPayloads && hasUnnamedPayloads)
-                    {
-                        _declarationDiagnostics.ReportUnionCasePayloadStyleMixed(
-                            caseClause.Identifier.ValueText,
-                            parameterList.GetLocation());
-                    }
-
-                    for (var parameterOrdinal = 0; parameterOrdinal < caseParameters.Length; parameterOrdinal++)
-                    {
-                        var parameterSyntax = caseParameters[parameterOrdinal];
-                        var typeSyntax = parameterSyntax.TypeAnnotation?.Type;
-                        var refKind = ParameterSyntaxUtilities.GetRefKind(parameterSyntax);
-                        var parameterName = UnionFacts.GetCaseParameterName(
-                            parameterSyntax.Identifier.ValueText,
-                            parameterOrdinal,
-                            caseParameters.Length);
-                        var parameterLocation = parameterSyntax.Identifier.IsMissing
-                            ? typeSyntax?.GetLocation() ?? parameterSyntax.GetLocation()
-                            : parameterSyntax.Identifier.GetLocation();
-
-                        ITypeSymbol parameterType;
-                        if (typeSyntax is null)
-                        {
-                            parameterType = Compilation.ErrorTypeSymbol;
-                        }
-                        else
-                        {
-                            var boundTypeSyntax = refKind.IsByRef && typeSyntax is ByRefTypeSyntax byRefType
-                                ? byRefType.ElementType
-                                : typeSyntax;
-                            parameterType = unionBinder.BindTypeSyntaxAndReport(
-                                boundTypeSyntax,
-                                additionalDiagnostics: _declarationDiagnostics);
-                        }
-
-                        parameterType = TypeMemberBinder.NormalizeVarParamsParameterType(
-                            Compilation,
-                            parameterSyntax,
-                            parameterType,
-                            parameterName,
-                            unionBinder.Diagnostics,
-                            out var isVarParams);
-
-                        TypeMemberBinder.ValidateTypeAccessibility(
-                            parameterType,
-                            unionAccessibility,
-                            unionSymbol.ContainingType,
-                            "union case",
-                            $"{unionSymbol.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)}.{caseClause.Identifier.ValueText}",
-                            $"parameter '{parameterName}'",
-                            _declarationDiagnostics,
-                            typeSyntax?.GetLocation() ?? parameterLocation);
-
-                        var defaultResult = TypeMemberBinder.ProcessParameterDefault(
-                            parameterSyntax,
-                            parameterType,
-                            parameterName,
-                            unionBinder.Diagnostics,
-                            ref seenOptionalParameter, context: unionBinder);
-
-                        var isMutable = refKind is RefKind.Ref or RefKind.Out;
-                        rawParameters.Add((
-                            Syntax: parameterSyntax,
-                            Name: parameterName,
-                            Location: parameterLocation,
-                            Type: parameterType,
-                            RefKind: refKind,
-                            HasExplicitDefaultValue: defaultResult.HasExplicitDefaultValue,
-                            ExplicitDefaultValue: defaultResult.ExplicitDefaultValue,
-                            IsMutable: isMutable,
-                            IsVarParams: isVarParams,
-                            HasImplicitName: parameterSyntax.Identifier.IsMissing));
-                    }
-                }
-                else if (caseClause.FieldClause is { } fieldClause)
-                {
-                    foreach (var fieldSyntax in fieldClause.Fields)
-                    {
-                        var parameterType = unionBinder.BindTypeSyntaxAndReport(
-                            fieldSyntax.TypeAnnotation.Type,
-                            additionalDiagnostics: _declarationDiagnostics);
-                        TypeMemberBinder.ValidateTypeAccessibility(
-                            parameterType,
-                            unionAccessibility,
-                            unionSymbol.ContainingType,
-                            "union case",
-                            $"{unionSymbol.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)}.{caseClause.Identifier.ValueText}",
-                            $"field '{fieldSyntax.Identifier.ValueText}'",
-                            _declarationDiagnostics,
-                            fieldSyntax.TypeAnnotation.Type.GetLocation());
-                        var defaultResult = TypeMemberBinder.ProcessParameterDefault(
-                            fieldSyntax.Initializer,
-                            parameterType,
-                            fieldSyntax.Identifier.ValueText,
-                            fieldSyntax.Identifier.GetLocation(),
-                            unionBinder.Diagnostics,
-                            ref seenOptionalParameter,
-                            requireTrailingOptional: false, context: unionBinder);
-
-                        rawParameters.Add((
-                            Syntax: fieldSyntax,
-                            Name: fieldSyntax.Identifier.ValueText,
-                            Location: fieldSyntax.Identifier.GetLocation(),
-                            Type: parameterType,
-                            RefKind: RefKind.None,
-                            HasExplicitDefaultValue: defaultResult.HasExplicitDefaultValue,
-                            ExplicitDefaultValue: defaultResult.ExplicitDefaultValue,
-                            IsMutable: false,
-                            IsVarParams: false,
-                            HasImplicitName: false));
-                    }
-                }
-
-                var usedUnionTypeParameters = new List<ITypeParameterSymbol>();
-                var seenUnionTypeParameters = new HashSet<ITypeParameterSymbol>(SymbolEqualityComparer.Default);
-                foreach (var rawParameter in rawParameters)
-                {
-                    CollectReferencedTypeParameters(
-                        rawParameter.Type,
-                        knownUnionTypeParameters,
-                        usedUnionTypeParameters,
-                        seenUnionTypeParameters);
-                }
-
-                var caseTypeParameterMap = new Dictionary<ITypeParameterSymbol, ITypeSymbol>(SymbolEqualityComparer.Default);
-                var projectedUnionTypeParameterMappings = new List<(ITypeParameterSymbol CaseTypeParameter, ITypeParameterSymbol UnionTypeParameter)>();
-                if (usedUnionTypeParameters.Count > 0)
-                {
-                    var caseTypeParameters = ImmutableArray.CreateBuilder<ITypeParameterSymbol>(usedUnionTypeParameters.Count);
-
-                    for (var i = 0; i < usedUnionTypeParameters.Count; i++)
-                    {
-                        var unionTypeParameter = usedUnionTypeParameters[i];
-                        var sourceUnionTypeParameter = unionTypeParameter as SourceTypeParameterSymbol;
-
-                        var caseTypeParameter = new SourceTypeParameterSymbol(
-                            unionTypeParameter.Name,
-                            caseSymbol,
-                            caseSymbol,
-                            namespaceSymbol,
-                            sourceUnionTypeParameter?.Locations.ToArray() ?? [caseClause.GetLocation()],
-                            sourceUnionTypeParameter?.DeclaringSyntaxReferences.ToArray() ?? [caseClause.GetReference()],
-                            i,
-                            sourceUnionTypeParameter?.ConstraintKind ?? TypeParameterConstraintKind.None,
-                            sourceUnionTypeParameter?.ConstraintTypeReferences ?? ImmutableArray<SyntaxReference>.Empty,
-                            sourceUnionTypeParameter?.Variance ?? VarianceKind.None);
-
-                        if (sourceUnionTypeParameter is { HasResolvedConstraintTypes: true })
-                            caseTypeParameter.SetConstraintTypes(sourceUnionTypeParameter.ConstraintTypes);
-
-                        caseTypeParameters.Add(caseTypeParameter);
-                        caseTypeParameterMap[unionTypeParameter] = caseTypeParameter;
-                        projectedUnionTypeParameterMappings.Add((caseTypeParameter, unionTypeParameter));
-                    }
-
-                    caseSymbol.SetTypeParameters(caseTypeParameters.MoveToImmutable());
-                    caseSymbol.SetProjectedUnionTypeParameters(projectedUnionTypeParameterMappings);
-                }
-
-                ITypeSymbol caseTypeForUnionMembers = caseSymbol;
-                if (usedUnionTypeParameters.Count > 0)
-                {
-                    caseTypeForUnionMembers = caseSymbol.Construct(
-                        usedUnionTypeParameters.Cast<ITypeSymbol>().ToArray());
-                }
-
-                var constructor = new SourceMethodSymbol(
-                    ".ctor",
-                    unitType,
-                    ImmutableArray<SourceParameterSymbol>.Empty,
-                    caseSymbol,
-                    caseSymbol,
-                    namespaceSymbol,
-                    [caseClause.GetLocation()],
-                    [caseClause.GetReference()],
-                    isStatic: false,
-                    methodKind: MethodKind.Constructor,
-                    declaredAccessibility: Accessibility.Public);
-
-                RegisterCaseMember(constructor);
-
-                var parameters = new List<SourceParameterSymbol>();
-                foreach (var rawParameter in rawParameters)
-                {
-                    var parameterSyntax = rawParameter.Syntax;
-                    var parameterName = rawParameter.Name;
-                    var refKind = rawParameter.RefKind;
-                    var parameterType = rawParameter.Type;
-                    if (caseTypeParameterMap.Count > 0)
-                        parameterType = SubstituteTypeParameters(parameterType, caseTypeParameterMap);
-
-                    var parameterSymbol = new SourceParameterSymbol(
-                        parameterName,
-                        parameterType,
-                        constructor,
-                        caseSymbol,
-                        namespaceSymbol,
-                        [rawParameter.Location],
-                        [parameterSyntax.GetReference()],
-                        refKind,
-                        rawParameter.HasExplicitDefaultValue,
-                        rawParameter.ExplicitDefaultValue,
-                        rawParameter.IsMutable,
-                        rawParameter.IsVarParams,
-                        hasImplicitName: rawParameter.HasImplicitName);
-
-                    parameters.Add(parameterSymbol);
-
-                    if (refKind == RefKind.None)
-                    {
-                        var propertyName = UnionFacts.GetCasePropertyName(parameterName);
-
-                        var backingField = new SourceFieldSymbol(
-                            $"<{parameterName}>k__BackingField",
-                            parameterType,
-                            isStatic: false,
-                            isMutable: parameterSymbol.IsMutable,
-                            isConst: false,
-                            constantValue: null,
-                            caseSymbol,
-                            caseSymbol,
-                            namespaceSymbol,
-                            [parameterSyntax.GetLocation()],
-                            [parameterSyntax.GetReference()],
-                            new BoundParameterAccess(parameterSymbol),
-                            declaredAccessibility: Accessibility.Private);
-
-                        RegisterCaseMember(backingField);
-
-                        var propertySymbol = new SourcePropertySymbol(
-                            propertyName,
-                            parameterType,
-                            caseSymbol,
-                            caseSymbol,
-                            namespaceSymbol,
-                            [parameterSyntax.GetLocation()],
-                            [parameterSyntax.GetReference()],
-                            declaredAccessibility: Accessibility.Public);
-
-                        RegisterCaseMember(propertySymbol);
-
-                        var getterSymbol = new SourceMethodSymbol(
-                            $"get_{propertyName}",
-                            parameterType,
-                            ImmutableArray<SourceParameterSymbol>.Empty,
-                            propertySymbol,
-                            caseSymbol,
-                            namespaceSymbol,
-                            [parameterSyntax.GetLocation()],
-                            [parameterSyntax.GetReference()],
-                            isStatic: false,
-                            methodKind: MethodKind.PropertyGet,
-                            declaredAccessibility: Accessibility.Public);
-
-                        RegisterCaseMember(getterSymbol);
-
-                        propertySymbol.SetBackingField(backingField);
-                        propertySymbol.MarkSynthesizedBackingFieldAccessors();
-                        propertySymbol.SetAccessors(getterSymbol, null);
-                    }
-                }
-
-                constructor.SetParameters(parameters);
-                caseSymbol.SetConstructorParameters(parameters);
-
-                if (parameters.Count > 0)
-                {
-                    var deconstructMethod = new SourceMethodSymbol(
-                        "Deconstruct",
-                        unitType,
-                        ImmutableArray<SourceParameterSymbol>.Empty,
-                        caseSymbol,
-                        caseSymbol,
-                        namespaceSymbol,
-                        [],
-                        [],
-                        isStatic: false,
-                        methodKind: MethodKind.Ordinary,
-                        declaredAccessibility: Accessibility.Public);
-
-                    var deconstructParameters = ImmutableArray.CreateBuilder<SourceParameterSymbol>();
-
-                    foreach (var parameter in parameters)
-                    {
-                        if (parameter.RefKind != RefKind.None)
-                            continue;
-
-                        var propertyName = UnionFacts.GetCasePropertyName(parameter.Name);
-                        if (caseSymbol.GetMembers(propertyName).OfType<IPropertySymbol>().FirstOrDefault() is not { } property)
-                            continue;
-
-                        var deconstructParameter = new SourceParameterSymbol(
-                            property.Name,
-                            property.Type,
-                            deconstructMethod,
-                            caseSymbol,
-                            namespaceSymbol,
-                            [caseClause.GetLocation()],
-                            [caseClause.GetReference()],
-                            refKind: RefKind.Out);
-
-                        deconstructParameters.Add(deconstructParameter);
-                    }
-
-                    if (deconstructParameters.Count > 0)
-                    {
-                        deconstructMethod.SetParameters(deconstructParameters.ToImmutable());
-                        RegisterCaseMember(deconstructMethod);
-                    }
-                }
-
-                if (Compilation.Options.SynthesizeStructuralToString)
-                {
-                    var caseToString = new SourceMethodSymbol(
-                    "ToString",
-                    stringType!,
-                    ImmutableArray<SourceParameterSymbol>.Empty,
-                    caseSymbol,
-                    caseSymbol,
-                    namespaceSymbol,
-                    new[] { caseClause.GetLocation() },
-                    Array.Empty<SyntaxReference>(),
-                    isStatic: false,
-                    methodKind: MethodKind.Ordinary,
-                    isOverride: true,
-                    declaredAccessibility: Accessibility.Public);
-
-                    RegisterCaseMember(caseToString);
-
-                    var caseFormatValueHelper = new SourceMethodSymbol(
-                    SynthesizedUnionMethodNames.FormatValueHelper,
-                    stringType!,
-                    ImmutableArray<SourceParameterSymbol>.Empty,
-                    caseSymbol,
-                    caseSymbol,
-                    namespaceSymbol,
-                    new[] { caseClause.GetLocation() },
-                    Array.Empty<SyntaxReference>(),
-                    isStatic: true,
-                    methodKind: MethodKind.Ordinary,
-                    declaredAccessibility: Accessibility.Private);
-
-                    var caseFormatValueParameter = new SourceParameterSymbol(
-                        "value",
-                        Compilation.GetSpecialType(SpecialType.System_Object)!,
-                        caseFormatValueHelper,
-                        caseSymbol,
-                        namespaceSymbol,
-                        [caseClause.GetLocation()],
-                        Array.Empty<SyntaxReference>());
-                    caseFormatValueHelper.SetParameters([caseFormatValueParameter]);
-
-                    RegisterCaseMember(caseFormatValueHelper);
-
-                    caseToString.SetOverriddenMethod(objectToString);
-                }
-
-                RegisterUnionCaseSymbol(caseClause, caseSymbol);
-                caseSymbols.Add(caseSymbol);
-                RegisterUnionMemberArtifacts(caseTypeForUnionMembers, caseTypeForUnionMembers, caseClause.GetLocation(), caseClause.GetReference());
-            }
-        }
-
-        unionSymbol.SetCases(caseSymbols);
-        unionSymbol.SetVariants(caseSymbols.Cast<ITypeSymbol>());
-        unionSymbol.SetMemberTypes(memberTypes);
-        unionSymbol.SetPayloadFields(payloadFields);
-
+        symbol.SetMemberTypes(memberTypes);
+        symbol.SetVariants(symbol.MemberTypes);
+        symbol.SetPayloadFields(payloads);
     }
 
-    private static void ValidateReservedUnionMemberName(
-        SourceUnionSymbol unionSymbol,
-        string memberName,
-        Location location,
-        DiagnosticBag diagnostics)
+    private static void CollectUnionCaseTypeParameters(TypeSymbol type, HashSet<TypeParameterSymbol> known,
+        List<TypeParameterSymbol> used, HashSet<TypeParameterSymbol> seen)
     {
-        if (memberName is "Value" or "HasValue")
-            diagnostics.ReportUnionMemberNameReserved(unionSymbol.Name, memberName, location);
-    }
-
-    private static void ValidateUnionDeclaredMethod(
-        SourceUnionSymbol unionSymbol,
-        IMethodSymbol methodSymbol,
-        MethodDeclarationSyntax methodDecl,
-        DiagnosticBag diagnostics)
-    {
-        ValidateReservedUnionMemberName(unionSymbol, methodDecl.Identifier.ValueText, methodDecl.Identifier.GetLocation(), diagnostics);
-
-        if (methodSymbol.MethodKind != MethodKind.Ordinary)
-            return;
-
-        if (IsUnionToStringDeclaration(methodDecl))
-            return;
-
-        if (methodSymbol.Name is "Equals" or "GetHashCode")
-            diagnostics.ReportUnionSpecialMemberNotSupported(unionSymbol.Name, methodSymbol.Name, methodDecl.Identifier.GetLocation());
-    }
-
-    private static void ValidateUnionDeclaredOperator(
-        SourceUnionSymbol unionSymbol,
-        IMethodSymbol operatorSymbol,
-        OperatorDeclarationSyntax operatorDecl,
-        DiagnosticBag diagnostics)
-    {
-        if (operatorSymbol.MethodKind != MethodKind.UserDefinedOperator)
-            return;
-
-        if (operatorDecl.OperatorToken.Kind is SyntaxKind.EqualsEqualsToken or SyntaxKind.NotEqualsToken)
+        switch (type)
         {
-            var displayName = $"operator {OperatorFacts.GetDisplayText(operatorDecl.OperatorToken.Kind)}";
-            diagnostics.ReportUnionSpecialMemberNotSupported(unionSymbol.Name, displayName, operatorDecl.OperatorToken.GetLocation());
+            case TypeParameterSymbol parameter:
+                if (known.Contains(parameter) && seen.Add(parameter))
+                    used.Add(parameter);
+                break;
+            case NullableTypeSymbol nullable:
+                CollectUnionCaseTypeParameters(nullable.UnderlyingType, known, used, seen);
+                break;
+            case RefTypeSymbol reference:
+                CollectUnionCaseTypeParameters(reference.ElementType, known, used, seen);
+                break;
+            case AddressTypeSymbol address:
+                CollectUnionCaseTypeParameters(address.ReferencedType, known, used, seen);
+                break;
+            case ArrayTypeSymbol array:
+                CollectUnionCaseTypeParameters(array.ElementType, known, used, seen);
+                break;
+            case FunctionReturnTypeSymbolImplementation projection:
+                CollectUnionCaseTypeParameters(projection.FunctionType, known, used, seen);
+                break;
+            case StructuralFunctionTypeSymbol function:
+                foreach (var input in function.ParameterTypes)
+                    CollectUnionCaseTypeParameters(input, known, used, seen);
+                CollectUnionCaseTypeParameters(function.ReturnType, known, used, seen);
+                break;
+            case TupleTypeSymbol tuple:
+                foreach (var element in tuple.TupleElements)
+                    CollectUnionCaseTypeParameters(element.Type, known, used, seen);
+                break;
+            case StructuralUnionTypeSymbol union:
+                foreach (var variant in union.ConstituentTypes)
+                    CollectUnionCaseTypeParameters(variant, known, used, seen);
+                break;
+            case IntersectionTypeSymbol intersection:
+                foreach (var part in intersection.ConstituentTypes)
+                    CollectUnionCaseTypeParameters(part, known, used, seen);
+                break;
+            case NamedTypeSymbol named when !named.TypeArguments.IsDefaultOrEmpty:
+                foreach (var argument in named.TypeArguments)
+                    CollectUnionCaseTypeParameters(argument, known, used, seen);
+                break;
         }
+    }
+
+    private static Dictionary<TypeParameterSymbol, TypeSymbol> ProjectUnionCaseTypeParameters(
+        SourceUnionCaseTypeSymbol owner, List<TypeParameterSymbol> used, Location location, SyntaxReference reference)
+    {
+        var parameters = ImmutableArray.CreateBuilder<TypeParameterSymbol>(used.Count);
+        var map = new Dictionary<TypeParameterSymbol, TypeSymbol>(used.Count, SymbolEqualityComparer.Default);
+        var mappings = new List<(TypeParameterSymbol CaseTypeParameter, TypeParameterSymbol UnionTypeParameter)>(used.Count);
+        foreach (var original in used)
+        {
+            var source = original as SourceTypeParameterSymbol;
+            var projected = new SourceTypeParameterSymbol(original.Name, owner, owner, owner.ContainingNamespace,
+                source?.Locations.ToArray() ?? [location], source?.DeclaringSyntaxReferences.ToArray() ?? [reference],
+                parameters.Count, source?.ConstraintKind ?? TypeParameterConstraintKind.None,
+                source?.ConstraintTypeReferences ?? ImmutableArray<SyntaxReference>.Empty, source?.Variance ?? VarianceKind.None);
+            if (source is { HasResolvedConstraintTypes: true })
+                projected.SetConstraintTypes(source.ConstraintTypes);
+            parameters.Add(projected);
+            map.Add(original, projected);
+            mappings.Add((projected, original));
+        }
+
+        owner.SetTypeParameters(parameters.MoveToImmutable());
+        owner.SetProjectedUnionTypeParameters(mappings);
+        return map;
     }
 
     private static bool HasDeclaredUnionToStringMethod(
-        UnionDeclarationSyntax unionDeclaration,
-        ImmutableArray<MemberDeclarationSyntax> introducedMembers = default)
-        => unionDeclaration.Members
-               .Concat(introducedMembers.IsDefault
-                   ? ImmutableArray<MemberDeclarationSyntax>.Empty
-                   : introducedMembers)
-               .OfType<MethodDeclarationSyntax>()
-               .Any(IsUnionToStringDeclaration);
+        SourceUnionSymbol symbol,
+        UnionDeclarationSyntax declaration,
+        ImmutableArray<MemberDeclarationSyntax> introducedMembers)
+    {
+        if (!introducedMembers.IsDefaultOrEmpty && introducedMembers.OfType<MethodDeclarationSyntax>().Any(IsUnionToStringDeclaration))
+            return true;
+
+        if (symbol.DeclaringSyntaxReferences.Length == 1)
+            return declaration.Members.OfType<MethodDeclarationSyntax>().Any(IsUnionToStringDeclaration);
+
+        foreach (var reference in symbol.DeclaringSyntaxReferences)
+        {
+            if (reference.GetSyntax() is UnionDeclarationSyntax part &&
+                part.Members.OfType<MethodDeclarationSyntax>().Any(IsUnionToStringDeclaration))
+                return true;
+        }
+
+        return false;
+    }
 
     private static bool IsUnionToStringDeclaration(MethodDeclarationSyntax methodDecl)
         => methodDecl.Identifier.ValueText == "ToString" &&
            methodDecl.ParameterList.Parameters.Count == 0 &&
            !methodDecl.Modifiers.Any(m => m.Kind == SyntaxKind.StaticKeyword);
 
-    private void ReportExternalTypeRedeclaration(
-        INamespaceSymbol? namespaceSymbol,
-        SyntaxToken identifier,
-        int arity,
-        DiagnosticBag diagnostics)
+    private UnionDeclarationBinder RegisterUnionDeclaration(UnionDeclarationSyntax declaration, Binder parentBinder,
+        SourceUnionSymbol symbol, UnionDeclarationSyntax shape)
     {
-        _ = (namespaceSymbol, identifier, arity, diagnostics);
-        // Source declarations take precedence over referenced metadata. Source-source
-        // duplicates are still diagnosed by the normal declaration lookup below.
-    }
+        var binder = new UnionDeclarationBinder(parentBinder, symbol, declaration);
+        binder.EnsureTypeParameterConstraintTypesResolved(symbol.TypeParameters);
+        ValidateTypeDeclarationConstraintAccessibility(symbol, "union", binder.Diagnostics);
+        CacheBinder(declaration, binder);
 
-    private (UnionDeclarationBinder Binder, SourceUnionSymbol Symbol) RegisterUnionDeclaration(
-        UnionDeclarationSyntax unionDecl,
-        Binder parentBinder,
-        ISymbol declaringSymbol,
-        SourceNamespaceSymbol? namespaceSymbol,
-        SourceUnionSymbol? existingSymbol = null,
-        UnionDeclarationSyntax? shapeDeclaration = null,
-        ImmutableArray<MemberDeclarationSyntax> introducedMembers = default)
-    {
-        var unionShape = shapeDeclaration ?? unionDecl;
-        var containingType = declaringSymbol as INamedTypeSymbol;
-        var containingNamespace = declaringSymbol switch
-        {
-            INamespaceSymbol ns => ns,
-            INamedTypeSymbol type => type.ContainingNamespace,
-            _ => namespaceSymbol
-        };
-
-        var unionTypeKind = GetUnionTypeKind(unionShape);
-        var baseTypeSymbol = GetUnionBaseType(unionTypeKind);
-        var unionAccessibility = AccessibilityUtilities.DetermineAccessibility(
-            unionDecl.Modifiers,
-            AccessibilityUtilities.GetDefaultTypeAccessibility(declaringSymbol));
-
-        var unionSymbol = existingSymbol ?? new SourceUnionSymbol(
-            unionDecl.Identifier.ValueText,
-            baseTypeSymbol!,
-            unionTypeKind,
-            declaringSymbol,
-            containingType,
-            containingNamespace,
-            [unionDecl.GetLocation()],
-            [unionDecl.GetReference()],
-            unionAccessibility,
-            metadataName: GetFileScopedMetadataName(unionDecl, unionDecl.Identifier.ValueText));
-
-        if (HasFileScopeModifier(unionDecl.Modifiers))
-            unionSymbol.MarkFileScoped(unionDecl.SyntaxTree.FilePath);
-
-        if (unionSymbol.TypeParameters.IsDefaultOrEmpty)
-            InitializeTypeParameters(unionSymbol, unionDecl.TypeParameterList, unionDecl.ConstraintClauses);
-
-        var unionBinder = new UnionDeclarationBinder(parentBinder, unionSymbol, unionDecl);
-        unionBinder.EnsureTypeParameterConstraintTypesResolved(unionSymbol.TypeParameters);
-        ValidateTypeDeclarationConstraintAccessibility(unionSymbol, "union", unionBinder.Diagnostics);
-        CacheBinder(unionDecl, unionBinder);
-
-        var interfaces = ResolveUnionInterfaceTypes(unionShape, unionBinder);
+        var interfaces = UnionInterfaceBinding.Resolve(shape, binder);
         if (!interfaces.IsDefaultOrEmpty)
-            unionSymbol.SetInterfaces(MergeInterfaceSets(unionSymbol.Interfaces, interfaces));
+            symbol.SetInterfaces(TypeDeclarationBinder.MergeInterfaceSets(symbol.Interfaces, interfaces));
 
-        namespaceSymbol ??= unionSymbol.ContainingNamespace?.AsSourceNamespace();
-
-        var discriminatorField = new SourceFieldSymbol(
-            UnionFieldUtilities.TagFieldName,
-            Compilation.GetSpecialType(SpecialType.System_Byte),
-            isStatic: false,
-            isMutable: true,
-            isConst: false,
-            constantValue: 0,
-            unionSymbol,
-            unionSymbol,
-            namespaceSymbol,
-            [unionDecl.GetLocation()],
-            [unionDecl.GetReference()],
-            null,
-            declaredAccessibility: Accessibility.Private);
-
-        if (Compilation.Options.SynthesizeStructuralToString)
+        // Each part has its own binder, but all cases share the same tag field.
+        if (symbol.DiscriminatorField is null)
         {
-            var stringType = Compilation.GetSpecialType(SpecialType.System_String);
-            var objectToString = GetObjectToStringMethod();
-
-            SourceMethodSymbol? unionToString = null;
-            if (!HasDeclaredUnionToStringMethod(unionDecl, introducedMembers))
-            {
-                unionToString = new SourceMethodSymbol(
-                    "ToString",
-                    stringType!,
-                    ImmutableArray<SourceParameterSymbol>.Empty,
-                    unionSymbol,
-                    unionSymbol,
-                    namespaceSymbol,
-                    new[] { unionDecl.GetLocation() },
-                    Array.Empty<SyntaxReference>(),
-                    isStatic: false,
-                    methodKind: MethodKind.Ordinary,
-                    isOverride: true,
-                    declaredAccessibility: Accessibility.Public);
-            }
-
-            var formatValueHelper = new SourceMethodSymbol(
-                SynthesizedUnionMethodNames.FormatValueHelper,
-                stringType!,
-                ImmutableArray<SourceParameterSymbol>.Empty,
-                unionSymbol,
-                unionSymbol,
-                namespaceSymbol,
-                new[] { unionDecl.GetLocation() },
-                Array.Empty<SyntaxReference>(),
-                isStatic: true,
-                methodKind: MethodKind.Ordinary,
-                declaredAccessibility: Accessibility.Private);
-
-            var formatValueParameter = new SourceParameterSymbol(
-                "value",
-                Compilation.GetSpecialType(SpecialType.System_Object)!,
-                formatValueHelper,
-                unionSymbol,
-                namespaceSymbol,
-                [unionDecl.GetLocation()],
-                Array.Empty<SyntaxReference>());
-            formatValueHelper.SetParameters([formatValueParameter]);
-
-            unionToString?.SetOverriddenMethod(objectToString);
-        }
-        unionSymbol.SetDiscriminatorField(discriminatorField);
-
-        RegisterUnionSymbol(unionDecl, unionSymbol);
-
-        return (unionBinder, unionSymbol);
-    }
-
-    private ImmutableArray<INamedTypeSymbol> ResolveUnionInterfaceTypes(
-        UnionDeclarationSyntax unionDecl,
-        UnionDeclarationBinder unionBinder)
-    {
-        var bindings = unionDecl.Members.OfType<AssociatedTypeMemberSyntax>().ToArray();
-        AssociatedTypeBinding.ValidateMembers(bindings, Compilation.Options.TargetPlatform, unionBinder.Diagnostics);
-        var used = new HashSet<AssociatedTypeMemberSyntax>();
-        var builder = ImmutableArray.CreateBuilder<INamedTypeSymbol>();
-        foreach (var baseTypeSyntax in unionDecl.BaseList?.Types ?? default)
-        {
-            var resolved = unionBinder.BindBaseTypeWithAssociations(baseTypeSyntax.Type, bindings, used);
-            if (resolved is null)
-                continue;
-
-            if (resolved.TypeKind != TypeKind.Interface)
-            {
-                unionBinder.Diagnostics.ReportUnionBaseTypeMustBeInterface(
-                    unionDecl.Identifier.ValueText,
-                    resolved.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    baseTypeSyntax.GetLocation());
-                continue;
-            }
-
-            unionBinder.ReportInvalidInheritedInterfaceType(unionDecl, baseTypeSyntax, resolved);
-            builder.Add(resolved);
+            var discriminator = new SourceFieldSymbol(UnionFieldUtilities.TagFieldName,
+                Compilation.GetSpecialType(SpecialType.System_Byte), isStatic: false, isMutable: false,
+                isConst: false, constantValue: 0, symbol, symbol, symbol.ContainingNamespace,
+                [declaration.GetLocation()], [declaration.GetReference()], declaredAccessibility: Accessibility.Private);
+            symbol.SetDiscriminatorField(discriminator);
         }
 
-        unionBinder.ReportUnusedAssociatedBindings(bindings, used);
-        return builder.Count == 0
-            ? ImmutableArray<INamedTypeSymbol>.Empty
-            : builder.ToImmutable();
+        RegisterUnionSymbol(declaration, symbol);
+        return binder;
     }
 
-    private TypeKind GetUnionTypeKind(UnionDeclarationSyntax unionDecl)
-    {
-        return unionDecl.ClassOrStructKeyword.Kind switch
-        {
-            SyntaxKind.StructKeyword => TypeKind.Struct,
-            SyntaxKind.ClassKeyword => TypeKind.Class,
-            _ => TypeKind.Struct
-        };
-    }
+    private static TypeKind GetUnionTypeKind(UnionDeclarationSyntax declaration)
+        => declaration.ClassOrStructKeyword.Kind == SyntaxKind.ClassKeyword ? TypeKind.Class : TypeKind.Struct;
 
-    private INamedTypeSymbol GetUnionBaseType(TypeKind unionTypeKind)
-    {
-        return unionTypeKind == TypeKind.Struct
-            ? Compilation.GetSpecialType(SpecialType.System_ValueType)!
-            : Compilation.GetSpecialType(SpecialType.System_Object)!;
-    }
+    private NamedTypeSymbol GetUnionBaseType(TypeKind kind)
+        => Compilation.GetSpecialType(kind == TypeKind.Struct ? SpecialType.System_ValueType : SpecialType.System_Object);
 
-    private static string GetUnionMemberMetadataName(ITypeSymbol memberType)
-    {
-        return memberType switch
-        {
-            INamedTypeSymbol named => named.Name,
-            _ => memberType.Name
-        };
-    }
-
-    private IMethodSymbol GetObjectToStringMethod()
+    private MethodSymbol GetObjectToStringMethod()
     {
         var objectType = Compilation.GetSpecialType(SpecialType.System_Object);
         // A source-owned core has declaration shells before it has member signatures.
@@ -5546,23 +2737,16 @@ public partial class SemanticModel
         TryEnsureSourceTypeMethodSignaturesDeclared(objectType, "ToString", out _, out _);
         return objectType!
             .GetMembers("ToString")
-            .OfType<IMethodSymbol>()
+            .OfType<MethodSymbol>()
             .First(m => m.Parameters.Length == 0);
     }
 
     private void RegisterClassMembers(TypeDeclarationSyntax classDecl, ClassDeclarationBinder classBinder)
     {
-        if (classDecl is ClassDeclarationSyntax { ParameterList: not null }
-            or RecordDeclarationSyntax { ParameterList: not null }
-            or StructDeclarationSyntax { ParameterList: not null })
-            RegisterPrimaryConstructor(classDecl, classBinder);
-
+        EnsurePrimaryConstructorScope(classDecl, classBinder);
         var nestedClassBinders = new List<(TypeDeclarationSyntax Syntax, ClassDeclarationBinder Binder)>();
         var nestedInterfaceBinders = new List<(InterfaceDeclarationSyntax Syntax, InterfaceDeclarationBinder Binder)>();
-        var objectType = Compilation.GetSpecialType(SpecialType.System_Object);
-        var valueType = Compilation.GetSpecialType(SpecialType.System_ValueType);
-        var parentType = (INamedTypeSymbol)classBinder.ContainingSymbol;
-        var effectiveMembers = GetEffectiveTypeMembers(classDecl).ToArray();
+        var effectiveMembers = GetEffectiveTypeMembers(classDecl);
 
         foreach (var effectiveMember in effectiveMembers)
         {
@@ -5571,20 +2755,7 @@ public partial class SemanticModel
             if (member is not InterfaceDeclarationSyntax nestedInterface)
                 continue;
 
-            var nestedInterfaceSymbol = GetDeclaredTypeSymbol(nestedInterface);
-            var nestedInterfaceBinder = new InterfaceDeclarationBinder(classBinder, nestedInterfaceSymbol, nestedInterface);
-            var parentInterfaces = ResolveInterfaceBaseTypes(nestedInterface, nestedInterfaceSymbol, nestedInterfaceBinder);
-            if (!parentInterfaces.IsDefaultOrEmpty)
-                nestedInterfaceSymbol.SetInterfaces(MergeInterfaceSets(nestedInterfaceSymbol.Interfaces, parentInterfaces));
-
-            nestedInterfaceBinder.EnsureTypeParameterConstraintTypesResolved(nestedInterfaceSymbol.TypeParameters);
-            ValidateTypeDeclarationConstraintAccessibility(nestedInterfaceSymbol, "type", nestedInterfaceBinder.Diagnostics);
-            CacheBinder(nestedInterface, nestedInterfaceBinder);
-            if (originalSyntax is not null)
-                CacheBinder(originalSyntax, nestedInterfaceBinder);
-            if (nestedInterfaceSymbol.IsSealedHierarchy)
-                ResolveSealedHierarchyPermits(nestedInterface, nestedInterfaceSymbol, nestedInterfaceBinder);
-            RegisterInterfaceMembers(nestedInterface, nestedInterfaceBinder);
+            var nestedInterfaceBinder = RegisterNestedInterface(nestedInterface, classBinder, originalSyntax);
             nestedInterfaceBinders.Add((nestedInterface, nestedInterfaceBinder));
         }
 
@@ -5592,174 +2763,23 @@ public partial class SemanticModel
         {
             var member = effectiveMember.EffectiveSyntax;
             var originalSyntax = effectiveMember.OriginalSyntax;
-            ReportInvalidRecordBodyMemberIfNeeded(classDecl, classBinder, member);
 
             switch (member)
             {
-                case FieldDeclarationSyntax fieldDecl:
-                    var fieldBinder = new TypeMemberBinder(classBinder, (INamedTypeSymbol)classBinder.ContainingSymbol);
-                    fieldBinder.BindFieldDeclaration(fieldDecl);
-                    CacheBinder(fieldDecl, fieldBinder);
-                    if (originalSyntax is not null)
-                        CacheBinder(originalSyntax, fieldBinder);
-                    foreach (var decl in fieldDecl.Declaration.Declarators)
-                        CacheBinder(decl, fieldBinder);
-                    break;
-
-                case ConstDeclarationSyntax constDecl:
-                    var constBinder = new TypeMemberBinder(classBinder, (INamedTypeSymbol)classBinder.ContainingSymbol);
-                    constBinder.BindConstDeclaration(constDecl);
-                    CacheBinder(constDecl, constBinder);
-                    if (originalSyntax is not null)
-                        CacheBinder(originalSyntax, constBinder);
-                    foreach (var decl in constDecl.Declaration.Declarators)
-                        CacheBinder(decl, constBinder);
-                    break;
-
-                case MethodDeclarationSyntax methodDecl:
-                    var memberBinder = new TypeMemberBinder(classBinder, (INamedTypeSymbol)classBinder.ContainingSymbol);
-                    var methodBinder = memberBinder.BindMethodDeclaration(methodDecl);
-                    CacheBinder(methodDecl, methodBinder);
-                    if (originalSyntax is not null)
-                        CacheBinder(originalSyntax, methodBinder);
-                    if (methodBinder.ContainingSymbol is IMethodSymbol methodSymbol)
-                        RegisterMethodSymbol(methodDecl, methodSymbol);
-                    break;
-
-                case OperatorDeclarationSyntax operatorDecl:
-                    var operatorBinder = new TypeMemberBinder(classBinder, (INamedTypeSymbol)classBinder.ContainingSymbol);
-                    var boundOperatorBinder = operatorBinder.BindOperatorDeclaration(operatorDecl);
-                    CacheBinder(operatorDecl, boundOperatorBinder);
-                    if (originalSyntax is not null)
-                        CacheBinder(originalSyntax, boundOperatorBinder);
-                    break;
-
-                case ConversionOperatorDeclarationSyntax conversionDecl:
-                    var conversionBinder = new TypeMemberBinder(classBinder, (INamedTypeSymbol)classBinder.ContainingSymbol);
-                    var boundConversionBinder = conversionBinder.BindConversionOperatorDeclaration(conversionDecl);
-                    CacheBinder(conversionDecl, boundConversionBinder);
-                    if (originalSyntax is not null)
-                        CacheBinder(originalSyntax, boundConversionBinder);
-                    break;
-
-                case PropertyDeclarationSyntax propDecl:
-                    var propMemberBinder = new TypeMemberBinder(classBinder, (INamedTypeSymbol)classBinder.ContainingSymbol);
-                    var accessorBinders = propMemberBinder.BindPropertyDeclaration(propDecl);
-                    CacheBinder(propDecl, propMemberBinder);
-                    if (originalSyntax is not null)
-                        CacheBinder(originalSyntax, propMemberBinder);
-                    foreach (var kv in accessorBinders)
-                        CacheBinder(kv.Key, kv.Value);
-                    break;
-
-                case EventDeclarationSyntax eventDecl:
-                    var eventMemberBinder = new TypeMemberBinder(classBinder, (INamedTypeSymbol)classBinder.ContainingSymbol);
-                    var eventAccessors = eventMemberBinder.BindEventDeclaration(eventDecl);
-                    CacheBinder(eventDecl, eventMemberBinder);
-                    if (originalSyntax is not null)
-                        CacheBinder(originalSyntax, eventMemberBinder);
-                    foreach (var kv in eventAccessors)
-                        CacheBinder(kv.Key, kv.Value);
-                    break;
-
-                case IndexerDeclarationSyntax indexerDecl:
-                    var indexerMemberBinder = new TypeMemberBinder(classBinder, (INamedTypeSymbol)classBinder.ContainingSymbol);
-                    var indexerAccessorBinders = indexerMemberBinder.BindIndexerDeclaration(indexerDecl);
-                    CacheBinder(indexerDecl, indexerMemberBinder);
-                    if (originalSyntax is not null)
-                        CacheBinder(originalSyntax, indexerMemberBinder);
-                    foreach (var kv in indexerAccessorBinders)
-                        CacheBinder(kv.Key, kv.Value);
-                    break;
-
-                case ConstructorDeclarationSyntax ctorDecl:
-                    var ctorMemberBinder = new TypeMemberBinder(classBinder, (INamedTypeSymbol)classBinder.ContainingSymbol);
-                    var ctorBinder = ctorMemberBinder.BindConstructorDeclaration(ctorDecl);
-                    CacheBinder(ctorDecl, ctorBinder);
-                    if (originalSyntax is not null)
-                        CacheBinder(originalSyntax, ctorBinder);
-                    break;
-
-                case ParameterlessConstructorDeclarationSyntax initDecl:
-                    var initMemberBinder = new TypeMemberBinder(classBinder, (INamedTypeSymbol)classBinder.ContainingSymbol);
-                    var initBinder = initMemberBinder.BindInitDeclaration(initDecl);
-                    CacheBinder(initDecl, initBinder);
-                    if (originalSyntax is not null)
-                        CacheBinder(originalSyntax, initBinder);
-                    break;
-
-                case InitializerBlockDeclarationSyntax initBlockDecl:
-                    var initBlockMemberBinder = new TypeMemberBinder(classBinder, (INamedTypeSymbol)classBinder.ContainingSymbol);
-                    var initBlockBinder = initBlockMemberBinder.BindInitBlockDeclaration(initBlockDecl);
-                    CacheBinder(initBlockDecl, initBlockBinder);
-                    if (originalSyntax is not null)
-                        CacheBinder(originalSyntax, initBlockBinder);
-                    break;
-
-                case FinallyDeclarationSyntax finalDecl:
-                    var finalMemberBinder = new TypeMemberBinder(classBinder, (INamedTypeSymbol)classBinder.ContainingSymbol);
-                    var finalBinder = finalMemberBinder.BindFinallyDeclaration(finalDecl);
-                    CacheBinder(finalDecl, finalBinder);
-                    if (originalSyntax is not null)
-                        CacheBinder(originalSyntax, finalBinder);
-                    break;
-
-                case DelegateDeclarationSyntax del:
-                    var delMemberBinder = new TypeMemberBinder(classBinder, (INamedTypeSymbol)classBinder.ContainingSymbol);
-                    var delBinder = delMemberBinder.BindDelegateDeclaration(del);
-                    CacheBinder(del, delBinder);
-                    if (originalSyntax is not null)
-                        CacheBinder(originalSyntax, delBinder);
-                    break;
-
-                case TypeDeclarationSyntax nestedClass when nestedClass is ClassDeclarationSyntax or StructDeclarationSyntax or RecordDeclarationSyntax:
-                    var nestedSymbol = GetDeclaredTypeSymbol(nestedClass);
-                    var nestedBinder = new ClassDeclarationBinder(classBinder, nestedSymbol, nestedClass);
-                    nestedBinder.EnsureTypeParameterConstraintTypesResolved(nestedSymbol.TypeParameters);
-                    var defaultNestedBaseType = GetDefaultBaseTypeForNominalDeclaration(nestedClass, objectType, valueType);
-                    var nestedDefaultInterfaces = GetDefaultNominalInterfaces(nestedSymbol);
-                    var shape = nestedBinder.BindNominalTypeShape(nestedClass, defaultNestedBaseType, nestedDefaultInterfaces);
-                    var nestedBaseType = shape.BaseType;
-                    var nestedInterfaces = shape.Interfaces;
-
-                    if (nestedBaseType is not null &&
-                        !SymbolEqualityComparer.Default.Equals(nestedSymbol.BaseType, nestedBaseType) &&
-                        SymbolEqualityComparer.Default.Equals(nestedSymbol.BaseType, defaultNestedBaseType))
-                    {
-                        nestedSymbol.SetBaseType(nestedBaseType);
-                    }
-
-                    if (!nestedInterfaces.IsDefaultOrEmpty)
-                        nestedSymbol.SetInterfaces(MergeInterfaceSets(nestedSymbol.Interfaces, nestedInterfaces));
-                    CacheBinder(nestedClass, nestedBinder);
-                    if (originalSyntax is not null)
-                        CacheBinder(originalSyntax, nestedBinder);
-                    RegisterClassSymbol(nestedClass, nestedSymbol);
-                    if (nestedSymbol.IsSealedHierarchy)
-                        ResolveSealedHierarchyPermits(nestedClass, nestedSymbol, nestedBinder);
-                    RegisterClassMembers(nestedClass, nestedBinder);
-                    nestedBinder.EnsureDefaultConstructor();
+                case TypeDeclarationSyntax nestedClass when IsNominalTypeDeclaration(nestedClass):
+                    var nestedBinder = RegisterNestedNominalType(nestedClass, classBinder, originalSyntax);
                     nestedClassBinders.Add((nestedClass, nestedBinder));
                     break;
 
                 case UnionDeclarationSyntax nestedUnion:
                     {
                         var expansion = GetEffectiveUnionDeclaration(nestedUnion);
-                        var declaringSymbol = (ISymbol)classBinder.ContainingSymbol;
-                        var namespaceSymbol = classBinder.CurrentNamespace?.AsSourceNamespace();
                         var unionSymbol = (SourceUnionSymbol)GetDeclaredTypeSymbol(nestedUnion);
-                        var (unionBinder, resolvedSymbol) = RegisterUnionDeclaration(
-                            nestedUnion,
-                            classBinder,
-                            declaringSymbol,
-                            namespaceSymbol,
-                            unionSymbol,
-                            expansion.Shape,
-                            expansion.IntroducedMembers);
-                        RegisterUnionCases(nestedUnion, unionBinder, resolvedSymbol, synthesizeUnionSurface: false, expansion.IntroducedMembers);
-                        RegisterUnionDeclaredMembers(nestedUnion, unionBinder, resolvedSymbol, expansion.IntroducedMembers);
-                        RegisterUnionCases(nestedUnion, unionBinder, resolvedSymbol, synthesizeUnionSurface: true, expansion.IntroducedMembers);
-                        ReportMissingInterfaceMembers(resolvedSymbol, nestedUnion, unionBinder.Diagnostics);
+                        var unionBinder = RegisterUnionDeclaration(nestedUnion, classBinder, unionSymbol, expansion.Shape);
+                        RegisterUnionCases(expansion.Body, unionBinder, unionSymbol, expansion.IntroducedMembers);
+                        RegisterUnionDeclaredMembers(expansion.Body, unionBinder, unionSymbol, expansion.IntroducedMembers);
+                        SynthesizeUnionMembers(expansion.Body, unionSymbol, expansion.IntroducedMembers);
+                        ReportMissingInterfaceMembers(unionSymbol, nestedUnion, unionBinder.Diagnostics);
                         break;
                     }
 
@@ -5771,9 +2791,7 @@ public partial class SemanticModel
                         var enumSymbol = GetDeclaredTypeSymbol(enumDecl);
 
                         var enumBinder = new EnumDeclarationBinder(classBinder, enumSymbol, enumDecl);
-                        CacheBinder(enumDecl, enumBinder);
-                        if (originalSyntax is not null)
-                            CacheBinder(originalSyntax, enumBinder);
+                        CacheMemberBinder(enumDecl, originalSyntax, enumBinder);
 
                         var enumUnderlyingType = ResolveEnumUnderlyingType(enumDecl, classBinder);
                         enumSymbol.SetEnumUnderlyingType(enumUnderlyingType);
@@ -5781,225 +2799,55 @@ public partial class SemanticModel
                         RegisterEnumMembers(enumDecl, enumBinder, enumSymbol, classBinder.CurrentNamespace!.AsSourceNamespace());
                         break;
                     }
+                default:
+                    RegisterTypeMember(member, classBinder, null, originalSyntax);
+                    break;
             }
         }
 
-        MergeSameFileSealedHierarchySubtypes(
-            (SourceNamedTypeSymbol)classBinder.ContainingSymbol,
-            GetSealedHierarchyCandidates(nestedClassBinders, nestedInterfaceBinders));
-        DiscoverSameFileSealedHierarchySubtypes(nestedClassBinders, nestedInterfaceBinders);
-        ValidatePermitsListEntries(nestedClassBinders, nestedInterfaceBinders);
+        // A declared Deconstruct can replace the positional method only after its signature is bound.
+        if (classDecl.ParameterList is not null && classBinder.ContainingSymbol is SourceNamedTypeSymbol owner &&
+            !owner.DeconstructProperties.IsDefaultOrEmpty && !HasDeconstruct(owner, owner.DeconstructProperties))
+            SynthesizeDeconstructMethod(classDecl, classBinder, owner, owner.DeconstructProperties);
 
-        var checkedNestedClasses = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-        foreach (var (nestedSyntax, nestedBinder) in nestedClassBinders)
-        {
-            var nestedSymbol = (INamedTypeSymbol)nestedBinder.ContainingSymbol;
-            if (!checkedNestedClasses.Add(nestedSymbol))
-                continue;
-
-            ReportMissingAbstractBaseMembers(nestedSymbol, nestedSyntax, nestedBinder.Diagnostics);
-            ReportMissingInterfaceMembers(nestedSymbol, nestedSyntax, nestedBinder.Diagnostics);
-        }
+        CompleteNestedTypes(classBinder, nestedClassBinders, nestedInterfaceBinders);
 
         if (classBinder.ContainingSymbol is SourceNamedTypeSymbol { IsRecord: true })
             RegisterRecordValueMembers(classDecl, classBinder);
 
         classBinder.EnsureDefaultConstructor();
-
     }
 
-    private static void ReportInvalidRecordBodyMemberIfNeeded(
-        TypeDeclarationSyntax typeDeclaration,
-        ClassDeclarationBinder classBinder,
-        MemberDeclarationSyntax member)
+    private void EnsurePrimaryConstructorScope(TypeDeclarationSyntax classDecl, ClassDeclarationBinder classBinder)
     {
-        if (typeDeclaration is not RecordDeclarationSyntax ||
-            classBinder.ContainingSymbol is not SourceNamedTypeSymbol recordSymbol ||
-            !recordSymbol.IsRecord)
+        // A partial type's parameter scope can be declared in another tree.
+        // Populate type shells before deciding whether a constructor exists.
+        if (classBinder.ContainingSymbol is SourceNamedTypeSymbol { HasPartialModifier: true })
+            Compilation.EnsureSourceTypeDeclarationsDeclared();
+
+        if (classDecl.ParameterList is not null)
+            RegisterPrimaryConstructor(classDecl, classBinder);
+        else if (classBinder.ContainingSymbol is SourceNamedTypeSymbol partialType &&
+            partialType.HasPrimaryConstructorSyntax &&
+            !partialType.GetDeclaredMembersWithoutEnsuring(".ctor")
+                .OfType<SourceMethodSymbol>().Any(static method => method.IsPrimaryConstructorSymbol))
         {
-            return;
-        }
-
-        switch (member)
-        {
-            case FieldDeclarationSyntax fieldDecl when !HasStaticModifier(fieldDecl.Modifiers):
-                foreach (var declarator in fieldDecl.Declaration.Declarators)
-                {
-                    classBinder.Diagnostics.ReportRecordInstanceStorageMemberNotAllowed(
-                        recordSymbol.Name,
-                        "field",
-                        declarator.Identifier.ValueText,
-                        declarator.Identifier.GetLocation());
-                }
-                break;
-
-            case PropertyDeclarationSyntax propertyDecl
-                when !HasStaticModifier(propertyDecl.Modifiers) &&
-                     IsInstanceStorageProperty(propertyDecl):
-                classBinder.Diagnostics.ReportRecordInstanceStorageMemberNotAllowed(
-                    recordSymbol.Name,
-                    "property",
-                    propertyDecl.Identifier.ValueText,
-                    propertyDecl.Identifier.GetLocation());
-                break;
-
-            case EventDeclarationSyntax eventDecl when !HasStaticModifier(eventDecl.Modifiers):
-                classBinder.Diagnostics.ReportRecordInstanceStorageMemberNotAllowed(
-                    recordSymbol.Name,
-                    "event",
-                    eventDecl.Identifier.ValueText,
-                    eventDecl.Identifier.GetLocation());
-                break;
-
-            case ConstructorDeclarationSyntax ctorDecl when !HasStaticModifier(ctorDecl.Modifiers):
-                classBinder.Diagnostics.ReportRecordSecondaryConstructorNotAllowed(
-                    recordSymbol.Name,
-                    ctorDecl.InitKeyword.GetLocation());
-                break;
-
-            case ParameterlessConstructorDeclarationSyntax initDecl when !HasStaticModifier(initDecl.Modifiers):
-                classBinder.Diagnostics.ReportRecordSecondaryConstructorNotAllowed(
-                    recordSymbol.Name,
-                    initDecl.InitKeyword.GetLocation());
-                break;
-
-            case InitializerBlockDeclarationSyntax initBlockDecl when !HasStaticModifier(initBlockDecl.Modifiers):
-                classBinder.Diagnostics.ReportRecordSecondaryConstructorNotAllowed(
-                    recordSymbol.Name,
-                    initBlockDecl.GetLocation());
-                break;
-        }
-    }
-
-    private static bool IsInstanceStorageProperty(PropertyDeclarationSyntax propertyDecl)
-    {
-        if (propertyDecl.Initializer is not null)
-            return true;
-
-        if (propertyDecl.ExpressionBody is not null)
-            return false;
-
-        if (propertyDecl.AccessorList is null || propertyDecl.AccessorList.IsMissing)
-            return true;
-
-        if (propertyDecl.AccessorList.Accessors.All(static accessor =>
-                accessor.Body is null &&
-                accessor.ExpressionBody is null))
-        {
-            return true;
-        }
-
-        return UsesAutoPropertyFieldKeyword(propertyDecl);
-    }
-
-    private static bool UsesAutoPropertyFieldKeyword(PropertyDeclarationSyntax propertyDecl)
-    {
-        if (propertyDecl.AccessorList is not { } accessorList)
-            return false;
-
-        foreach (var accessor in accessorList.Accessors)
-        {
-            if (accessor.Body is { } body &&
-                body.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>().Any(static id => id.Identifier.ValueText == "field"))
+            // A cold query may complete the part containing initializers first.
+            // Declare parameter scope from its owning part before binding them.
+            foreach (var reference in partialType.DeclaringSyntaxReferences)
             {
-                return true;
-            }
-
-            if (accessor.ExpressionBody is { } expressionBody &&
-                expressionBody.Expression.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>().Any(static id => id.Identifier.ValueText == "field"))
-            {
-                return true;
+                if (reference.GetSyntax() is not TypeDeclarationSyntax { ParameterList: not null } primaryDeclaration)
+                    continue;
+                var primaryModel = Compilation.GetSemanticModel(reference.SyntaxTree);
+                if (primaryModel.GetBinderForIncrementalSemanticQuery(primaryDeclaration) is ClassDeclarationBinder primaryBinder)
+                    primaryModel.RegisterPrimaryConstructor(primaryDeclaration, primaryBinder);
+                break;
             }
         }
-
-        return false;
     }
 
     private static bool HasStaticModifier(SyntaxTokenList modifiers)
         => modifiers.Any(static modifier => modifier.Kind == SyntaxKind.StaticKeyword);
-
-    private static void ReportIncompletePartialMembers(INamedTypeSymbol containingType, DiagnosticBag diagnostics)
-    {
-        ReportIncompletePartialMethods(containingType, diagnostics);
-        ReportIncompletePartialProperties(containingType, diagnostics);
-        ReportIncompletePartialEvents(containingType, diagnostics);
-    }
-
-    private static void ReportIncompletePartialMethods(INamedTypeSymbol containingType, DiagnosticBag diagnostics)
-    {
-        foreach (var method in containingType.GetMembers().OfType<SourceMethodSymbol>())
-        {
-            if (!method.IsPartialMember)
-                continue;
-
-            var primaryLocation = method.Locations.FirstOrDefault();
-
-            if (!method.HasPartialDefinition)
-            {
-                diagnostics.ReportPartialMethodMissingDefinition(
-                    method.Name,
-                    primaryLocation);
-            }
-
-            if (!method.HasPartialImplementation)
-            {
-                diagnostics.ReportPartialMethodMissingImplementation(
-                    method.Name,
-                    primaryLocation);
-            }
-        }
-    }
-
-    private static void ReportIncompletePartialProperties(INamedTypeSymbol containingType, DiagnosticBag diagnostics)
-    {
-        foreach (var property in containingType.GetMembers().OfType<SourcePropertySymbol>())
-        {
-            if (!property.IsPartialMember)
-                continue;
-
-            var primaryLocation = property.Locations.FirstOrDefault();
-
-            if (!property.HasPartialDefinition)
-            {
-                diagnostics.ReportPartialPropertyMissingDefinition(
-                    property.Name,
-                    primaryLocation);
-            }
-
-            if (!property.HasPartialImplementation)
-            {
-                diagnostics.ReportPartialPropertyMissingImplementation(
-                    property.Name,
-                    primaryLocation);
-            }
-        }
-    }
-
-    private static void ReportIncompletePartialEvents(INamedTypeSymbol containingType, DiagnosticBag diagnostics)
-    {
-        foreach (var @event in containingType.GetMembers().OfType<SourceEventSymbol>())
-        {
-            if (!@event.IsPartialMember)
-                continue;
-
-            var primaryLocation = @event.Locations.FirstOrDefault();
-
-            if (!@event.HasPartialDefinition)
-            {
-                diagnostics.ReportPartialEventMissingDefinition(
-                    @event.Name,
-                    primaryLocation);
-            }
-
-            if (!@event.HasPartialImplementation)
-            {
-                diagnostics.ReportPartialEventMissingImplementation(
-                    @event.Name,
-                    primaryLocation);
-            }
-        }
-    }
-
 
     private void RegisterEnumMembers(
         EnumDeclarationSyntax enumDecl,
@@ -6007,95 +2855,60 @@ public partial class SemanticModel
         SourceNamedTypeSymbol enumSymbol,
         SourceNamespaceSymbol? containingNamespace)
     {
-        // C#-like enum member semantics:
-        // - If no initializer is present, the value is previous + 1 (first defaults to 0).
-        // - If an initializer is present, it must be a constant expression.
-        // - Previous enum members must be in scope while binding later initializers.
-        var underlyingType = enumSymbol.EnumUnderlyingType
-            ?? Compilation.GetSpecialType(SpecialType.System_Int32);
-        var nextValue = (object?)null;
-
-        foreach (var enumMember in enumDecl.Members)
+        var underlyingType = enumSymbol.EnumUnderlyingType ?? Compilation.GetSpecialType(SpecialType.System_Int32);
+        var initializerScope = new TypeMemberBinder(enumBinder, enumSymbol);
+        object? previous = null;
+        foreach (var member in enumDecl.Members)
         {
-            var memberValue = nextValue ?? GetDefaultEnumMemberValue(underlyingType);
-            var equalsValue = enumMember.EqualsValue;
-            if (equalsValue is not null)
+            var name = member.Identifier.ValueText;
+            var expression = member.EqualsValue?.Value;
+            object? value = null;
+            if (expression is not null)
             {
-                var exprBinder = new BlockBinder(enumSymbol, enumBinder);
-                var bound = exprBinder.BindExpression(equalsValue.Value);
-                foreach (var diagnostic in exprBinder.Diagnostics.AsEnumerable())
+                var binder = new BlockBinder(enumSymbol, initializerScope);
+                var bound = binder.BindExpression(expression);
+                foreach (var diagnostic in binder.Diagnostics.AsEnumerable())
                     enumBinder.Diagnostics.Report(diagnostic);
 
-                CacheBoundNode(equalsValue.Value, bound, exprBinder);
-
-                if (TryGetEnumMemberConstantValue(bound, out var constant) &&
-                    TryConvertEnumMemberValue(underlyingType, constant, out memberValue))
+                CacheBoundNode(expression, bound, binder);
+                if (!binder.TryEvaluateConstant(bound, expression, out var constant))
                 {
-                    if (!TryIncrementEnumValue(memberValue, underlyingType, out nextValue))
-                    {
-                        enumBinder.Diagnostics.ReportEnumMemberValueCannotConvert(
-                            enumMember.Identifier.ValueText,
-                            underlyingType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                            equalsValue.Value.GetLocation());
-                        nextValue = null;
-                    }
+                    enumBinder.Diagnostics.ReportEnumMemberValueMustBeConstant(name, expression.GetLocation());
                 }
-                else
+                else if (constant is null || !ConstantValueEvaluator.TryConvert(underlyingType, constant, out value))
                 {
-                    var typeDisplay = underlyingType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
-                    if (!TryGetEnumMemberConstantValue(bound, out _))
-                    {
-                        enumBinder.Diagnostics.ReportEnumMemberValueMustBeConstant(
-                            enumMember.Identifier.ValueText,
-                            equalsValue.Value.GetLocation());
-                    }
-                    else
-                    {
-                        enumBinder.Diagnostics.ReportEnumMemberValueCannotConvert(
-                            enumMember.Identifier.ValueText,
-                            typeDisplay,
-                            equalsValue.Value.GetLocation());
-                    }
-
-                    memberValue = nextValue ?? GetDefaultEnumMemberValue(underlyingType);
-                    if (!TryIncrementEnumValue(memberValue, underlyingType, out nextValue))
-                        nextValue = null;
-                }
-            }
-            else
-            {
-                if (!TryIncrementEnumValue(memberValue, underlyingType, out nextValue))
-                {
-                    enumBinder.Diagnostics.ReportEnumMemberValueCannotConvert(
-                        enumMember.Identifier.ValueText,
+                    enumBinder.Diagnostics.ReportEnumMemberValueCannotConvert(name,
                         underlyingType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                        enumMember.Identifier.GetLocation());
-                    nextValue = null;
+                        expression.GetLocation());
                 }
             }
 
-            var fieldSymbol = new SourceFieldSymbol(
-                enumMember.Identifier.ValueText,
-                enumSymbol,
-                isStatic: true,
-                isMutable: false,
-                isConst: true,
-                constantValue: memberValue,
-                enumSymbol,
-                enumSymbol,
-                containingNamespace,
-                new[] { enumMember.GetLocation() },
-                new[] { enumMember.GetReference() },
-                null,
-                declaredAccessibility: Accessibility.Public);
+            // Only implicit values and error recovery need a successor. An explicit reset may follow the maximum.
+            if (value is null)
+            {
+                if (previous is not null)
+                {
+                    value = IncrementEnumValue(previous);
+                    if (value is null && expression is null)
+                    {
+                        enumBinder.Diagnostics.ReportEnumMemberValueCannotConvert(name,
+                            underlyingType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                            member.Identifier.GetLocation());
+                    }
+                }
 
-            // Ensure later member initializers can resolve earlier members.
-            if (!enumSymbol.GetMembers().Any(m => SymbolEqualityComparer.Default.Equals(m, fieldSymbol)))
-                enumSymbol.AddMember(fieldSymbol);
+                value ??= GetDefaultEnumMemberValue(underlyingType);
+            }
+
+            // Construction registers the field before the next initializer binds.
+            _ = new SourceFieldSymbol(name, enumSymbol, isStatic: true, isMutable: false, isConst: true,
+                constantValue: value, enumSymbol, enumSymbol, containingNamespace,
+                [member.GetLocation()], [member.GetReference()], declaredAccessibility: Accessibility.Public);
+            previous = value;
         }
     }
 
-    private ITypeSymbol ResolveEnumUnderlyingType(EnumDeclarationSyntax enumDecl, Binder binder)
+    private TypeSymbol ResolveEnumUnderlyingType(EnumDeclarationSyntax enumDecl, Binder binder)
     {
         var defaultType = Compilation.GetSpecialType(SpecialType.System_Int32);
 
@@ -6135,7 +2948,7 @@ public partial class SemanticModel
         return normalizedType;
     }
 
-    private static bool IsValidEnumUnderlyingType(ITypeSymbol type)
+    private static bool IsValidEnumUnderlyingType(TypeSymbol type)
     {
         return type.SpecialType is
             SpecialType.System_SByte or
@@ -6149,15 +2962,15 @@ public partial class SemanticModel
             SpecialType.System_Char;
     }
 
-    private static ITypeSymbol UnwrapAliasType(ITypeSymbol type)
+    private static TypeSymbol UnwrapAliasType(TypeSymbol type)
     {
-        while (type is IAliasSymbol alias && alias.UnderlyingSymbol is ITypeSymbol underlying)
+        while (type is AliasSymbol alias && alias.UnderlyingSymbol is TypeSymbol underlying)
             type = underlying;
 
         return type;
     }
 
-    private static object GetDefaultEnumMemberValue(ITypeSymbol underlyingType)
+    private static object GetDefaultEnumMemberValue(TypeSymbol underlyingType)
     {
         return underlyingType.SpecialType switch
         {
@@ -6174,420 +2987,230 @@ public partial class SemanticModel
         };
     }
 
-    private static bool TryGetEnumMemberConstantValue(BoundExpression expression, out object? value)
+    private static object? IncrementEnumValue(object value) => value switch
     {
-        switch (expression)
-        {
-            case BoundLiteralExpression literal when literal.Value is not null:
-                value = literal.Value;
-                return true;
-            case BoundFieldAccess fieldAccess:
-                {
-                    var field = fieldAccess.Field;
-                    if (field is not null && field.IsConst)
-                    {
-                        value = field.GetConstantValue();
-                        return value is not null;
-                    }
+        sbyte n when n < sbyte.MaxValue => (sbyte)(n + 1),
+        byte n when n < byte.MaxValue => (byte)(n + 1),
+        short n when n < short.MaxValue => (short)(n + 1),
+        ushort n when n < ushort.MaxValue => (ushort)(n + 1),
+        int n when n < int.MaxValue => n + 1,
+        uint n when n < uint.MaxValue => n + 1,
+        long n when n < long.MaxValue => n + 1,
+        ulong n when n < ulong.MaxValue => n + 1,
+        char n when n < char.MaxValue => (char)(n + 1),
+        _ => null
+    };
 
-                    break;
-                }
-        }
+    private InterfaceDeclarationBinder RegisterNestedInterface(InterfaceDeclarationSyntax declaration,
+        TypeDeclarationBinder parent, MemberDeclarationSyntax? original)
+    {
+        var symbol = GetDeclaredTypeSymbol(declaration);
+        var binder = new InterfaceDeclarationBinder(parent, symbol, declaration);
+        var interfaces = ResolveInterfaceBaseTypes(declaration, binder);
+        if (!interfaces.IsDefaultOrEmpty)
+            symbol.SetInterfaces(TypeDeclarationBinder.MergeInterfaceSets(symbol.Interfaces, interfaces));
 
-        value = null;
-        return false;
+        binder.EnsureTypeParameterConstraintTypesResolved(symbol.TypeParameters);
+        ValidateTypeDeclarationConstraintAccessibility(symbol, "type", binder.Diagnostics);
+        CacheBinder(declaration, binder);
+        if (original is not null)
+            CacheBinder(original, binder);
+        if (symbol.IsSealedHierarchy)
+            SealedHierarchyBinding.ResolvePermits(declaration, symbol, binder, _declarationDiagnostics);
+        RegisterInterfaceMembers(declaration, binder);
+        return binder;
     }
 
-    private bool TryConvertEnumMemberValue(ITypeSymbol underlyingType, object? value, out object? converted)
+    private ClassDeclarationBinder RegisterNestedNominalType(TypeDeclarationSyntax declaration,
+        TypeDeclarationBinder parent, MemberDeclarationSyntax? original)
     {
-        if (value is null)
-        {
-            converted = null;
-            return false;
-        }
+        var symbol = GetDeclaredTypeSymbol(declaration);
+        var binder = new ClassDeclarationBinder(parent, symbol, declaration);
+        binder.EnsureTypeParameterConstraintTypesResolved(symbol.TypeParameters);
+        var defaultBase = Compilation.GetSpecialType(IsStructLikeNominalType(declaration)
+            ? SpecialType.System_ValueType : SpecialType.System_Object);
+        var shape = binder.BindNominalTypeShape(declaration, defaultBase, GetDefaultNominalInterfaces(symbol));
+        if (shape.BaseType is { } baseType &&
+            !SymbolEqualityComparer.Default.Equals(symbol.BaseType, baseType) &&
+            SymbolEqualityComparer.Default.Equals(symbol.BaseType, defaultBase))
+            symbol.SetBaseType(baseType);
 
-        underlyingType = UnwrapAliasType(underlyingType);
+        if (!shape.Interfaces.IsDefaultOrEmpty)
+            symbol.SetInterfaces(TypeDeclarationBinder.MergeInterfaceSets(symbol.Interfaces, shape.Interfaces));
 
-        if (underlyingType.SpecialType == SpecialType.System_Char)
-        {
-            if (value is char ch)
-            {
-                converted = ch;
-                return true;
-            }
-
-            if (ConstantValueEvaluator.TryConvert(
-                    Compilation.GetSpecialType(SpecialType.System_UInt16),
-                    value,
-                    out var ushortValue) &&
-                ushortValue is ushort u16)
-            {
-                converted = (char)u16;
-                return true;
-            }
-
-            converted = null;
-            return false;
-        }
-
-        return ConstantValueEvaluator.TryConvert(underlyingType, value, out converted);
+        CacheBinder(declaration, binder);
+        if (original is not null)
+            CacheBinder(original, binder);
+        RegisterClassSymbol(declaration, symbol);
+        if (symbol.IsSealedHierarchy)
+            SealedHierarchyBinding.ResolvePermits(declaration, symbol, binder, _declarationDiagnostics);
+        RegisterClassMembers(declaration, binder);
+        return binder;
     }
 
-    private static bool TryIncrementEnumValue(object? value, ITypeSymbol underlyingType, out object? incremented)
+    private void RegisterInterfaceMembers(InterfaceDeclarationSyntax declaration, InterfaceDeclarationBinder binder)
     {
-        switch (underlyingType.SpecialType)
-        {
-            case SpecialType.System_SByte when value is sbyte sb && sb < sbyte.MaxValue:
-                incremented = (sbyte)(sb + 1);
-                return true;
-            case SpecialType.System_Byte when value is byte b && b < byte.MaxValue:
-                incremented = (byte)(b + 1);
-                return true;
-            case SpecialType.System_Int16 when value is short s && s < short.MaxValue:
-                incremented = (short)(s + 1);
-                return true;
-            case SpecialType.System_UInt16 when value is ushort us && us < ushort.MaxValue:
-                incremented = (ushort)(us + 1);
-                return true;
-            case SpecialType.System_Int32 when value is int i && i < int.MaxValue:
-                incremented = i + 1;
-                return true;
-            case SpecialType.System_UInt32 when value is uint ui && ui < uint.MaxValue:
-                incremented = ui + 1;
-                return true;
-            case SpecialType.System_Int64 when value is long l && l < long.MaxValue:
-                incremented = l + 1;
-                return true;
-            case SpecialType.System_UInt64 when value is ulong ul && ul < ulong.MaxValue:
-                incremented = ul + 1;
-                return true;
-            case SpecialType.System_Char when value is char ch && ch < char.MaxValue:
-                incremented = (char)(ch + 1);
-                return true;
-        }
-
-        incremented = null;
-        return false;
-    }
-
-    private void RegisterInterfaceMembers(InterfaceDeclarationSyntax interfaceDecl, InterfaceDeclarationBinder interfaceBinder)
-    {
-        var nestedClassBinders = new List<(TypeDeclarationSyntax Syntax, ClassDeclarationBinder Binder)>();
-        var nestedInterfaceBinders = new List<(InterfaceDeclarationSyntax Syntax, InterfaceDeclarationBinder Binder)>();
-        var objectType = Compilation.GetSpecialType(SpecialType.System_Object);
-        var valueType = Compilation.GetSpecialType(SpecialType.System_ValueType);
-        var members = interfaceDecl.Members.ToArray();
-
+        var classes = new List<(TypeDeclarationSyntax Syntax, ClassDeclarationBinder Binder)>();
+        var interfaces = new List<(InterfaceDeclarationSyntax Syntax, InterfaceDeclarationBinder Binder)>();
+        // SyntaxList creates red nodes on access. Reuse them across both binding passes.
+        var members = declaration.Members.ToArray();
         foreach (var member in members)
         {
-            if (member is not InterfaceDeclarationSyntax nestedInterface)
-                continue;
-
-            var nestedInterfaceSymbol = GetDeclaredTypeSymbol(nestedInterface);
-            var nestedInterfaceBinder = new InterfaceDeclarationBinder(interfaceBinder, nestedInterfaceSymbol, nestedInterface);
-            var parentInterfaces = ResolveInterfaceBaseTypes(nestedInterface, nestedInterfaceSymbol, nestedInterfaceBinder);
-
-            if (!parentInterfaces.IsDefaultOrEmpty)
-                nestedInterfaceSymbol.SetInterfaces(MergeInterfaceSets(nestedInterfaceSymbol.Interfaces, parentInterfaces));
-
-            nestedInterfaceBinder.EnsureTypeParameterConstraintTypesResolved(nestedInterfaceSymbol.TypeParameters);
-            ValidateTypeDeclarationConstraintAccessibility(nestedInterfaceSymbol, "type", nestedInterfaceBinder.Diagnostics);
-            CacheBinder(nestedInterface, nestedInterfaceBinder);
-            if (nestedInterfaceSymbol.IsSealedHierarchy)
-                ResolveSealedHierarchyPermits(nestedInterface, nestedInterfaceSymbol, nestedInterfaceBinder);
-            RegisterInterfaceMembers(nestedInterface, nestedInterfaceBinder);
-            nestedInterfaceBinders.Add((nestedInterface, nestedInterfaceBinder));
+            if (member is InterfaceDeclarationSyntax nested)
+                interfaces.Add((nested, RegisterNestedInterface(nested, binder, null)));
         }
 
         foreach (var member in members)
         {
             switch (member)
             {
-                case MethodDeclarationSyntax methodDecl:
-                    {
-                        var memberBinder = new TypeMemberBinder(interfaceBinder, (INamedTypeSymbol)interfaceBinder.ContainingSymbol);
-                        var methodBinder = memberBinder.BindMethodDeclaration(methodDecl);
-                        CacheBinder(methodDecl, methodBinder);
-                        break;
-                    }
-                case OperatorDeclarationSyntax operatorDecl:
-                    {
-                        var memberBinder = new TypeMemberBinder(interfaceBinder, (INamedTypeSymbol)interfaceBinder.ContainingSymbol);
-                        var operatorBinder = memberBinder.BindOperatorDeclaration(operatorDecl);
-                        CacheBinder(operatorDecl, operatorBinder);
-                        break;
-                    }
-                case ConversionOperatorDeclarationSyntax conversionDecl:
-                    {
-                        var memberBinder = new TypeMemberBinder(interfaceBinder, (INamedTypeSymbol)interfaceBinder.ContainingSymbol);
-                        var conversionBinder = memberBinder.BindConversionOperatorDeclaration(conversionDecl);
-                        CacheBinder(conversionDecl, conversionBinder);
-                        break;
-                    }
-                case PropertyDeclarationSyntax propertyDecl:
-                    {
-                        var propertyBinder = new TypeMemberBinder(interfaceBinder, (INamedTypeSymbol)interfaceBinder.ContainingSymbol);
-                        var accessorBinders = propertyBinder.BindPropertyDeclaration(propertyDecl);
-                        CacheBinder(propertyDecl, propertyBinder);
-                        foreach (var kv in accessorBinders)
-                            CacheBinder(kv.Key, kv.Value);
-                        break;
-                    }
-                case EventDeclarationSyntax eventDecl:
-                    {
-                        var eventBinder = new TypeMemberBinder(interfaceBinder, (INamedTypeSymbol)interfaceBinder.ContainingSymbol);
-                        var accessorBinders = eventBinder.BindEventDeclaration(eventDecl);
-                        CacheBinder(eventDecl, eventBinder);
-                        foreach (var kv in accessorBinders)
-                            CacheBinder(kv.Key, kv.Value);
-                        break;
-                    }
-                case IndexerDeclarationSyntax indexerDecl:
-                    {
-                        var indexerBinder = new TypeMemberBinder(interfaceBinder, (INamedTypeSymbol)interfaceBinder.ContainingSymbol);
-                        var accessorBinders = indexerBinder.BindIndexerDeclaration(indexerDecl);
-                        CacheBinder(indexerDecl, indexerBinder);
-                        foreach (var kv in accessorBinders)
-                            CacheBinder(kv.Key, kv.Value);
-                        break;
-                    }
-                case TypeDeclarationSyntax nestedType when nestedType is ClassDeclarationSyntax or StructDeclarationSyntax or RecordDeclarationSyntax:
-                    {
-                        var nestedSymbol = GetDeclaredTypeSymbol(nestedType);
-                        var nestedBinder = new ClassDeclarationBinder(interfaceBinder, nestedSymbol, nestedType);
-                        nestedBinder.EnsureTypeParameterConstraintTypesResolved(nestedSymbol.TypeParameters);
-                        var defaultNestedBaseType = GetDefaultBaseTypeForNominalDeclaration(nestedType, objectType, valueType);
-                        var nestedDefaultInterfaces = GetDefaultNominalInterfaces(nestedSymbol);
-                        var shape = nestedBinder.BindNominalTypeShape(nestedType, defaultNestedBaseType, nestedDefaultInterfaces);
-                        var nestedBaseType = shape.BaseType;
-                        var nestedInterfaces = shape.Interfaces;
-
-                        if (nestedBaseType is not null &&
-                            !SymbolEqualityComparer.Default.Equals(nestedSymbol.BaseType, nestedBaseType) &&
-                            SymbolEqualityComparer.Default.Equals(nestedSymbol.BaseType, defaultNestedBaseType))
-                        {
-                            nestedSymbol.SetBaseType(nestedBaseType);
-                        }
-
-                        if (!nestedInterfaces.IsDefaultOrEmpty)
-                            nestedSymbol.SetInterfaces(MergeInterfaceSets(nestedSymbol.Interfaces, nestedInterfaces));
-
-                        CacheBinder(nestedType, nestedBinder);
-                        RegisterClassSymbol(nestedType, nestedSymbol);
-                        if (nestedSymbol.IsSealedHierarchy)
-                            ResolveSealedHierarchyPermits(nestedType, nestedSymbol, nestedBinder);
-                        RegisterClassMembers(nestedType, nestedBinder);
-                        nestedBinder.EnsureDefaultConstructor();
-                        nestedClassBinders.Add((nestedType, nestedBinder));
-                        break;
-                    }
+                case TypeDeclarationSyntax type when IsNominalTypeDeclaration(type):
+                    classes.Add((type, RegisterNestedNominalType(type, binder, null)));
+                    break;
                 case InterfaceDeclarationSyntax:
+                    break;
+                default:
+                    RegisterTypeMember(member, binder, null, null);
                     break;
             }
         }
 
-        MergeSameFileSealedHierarchySubtypes(
-            (SourceNamedTypeSymbol)interfaceBinder.ContainingSymbol,
-            GetSealedHierarchyCandidates(nestedClassBinders, nestedInterfaceBinders));
-        DiscoverSameFileSealedHierarchySubtypes(nestedClassBinders, nestedInterfaceBinders);
-        ValidatePermitsListEntries(nestedClassBinders, nestedInterfaceBinders);
+        CompleteNestedTypes(binder, classes, interfaces);
     }
 
-    private ImmutableArray<INamedTypeSymbol> ResolveInterfaceBaseTypes(
-        InterfaceDeclarationSyntax interfaceDecl,
-        INamedTypeSymbol interfaceSymbol,
-        Binder binder)
+    private void CompleteNestedTypes(TypeDeclarationBinder parent,
+        List<(TypeDeclarationSyntax Syntax, ClassDeclarationBinder Binder)> classes,
+        List<(InterfaceDeclarationSyntax Syntax, InterfaceDeclarationBinder Binder)> interfaces)
     {
-        if (interfaceDecl.BaseList is null)
-            return ImmutableArray<INamedTypeSymbol>.Empty;
+        SealedHierarchyBinding.MergeSameFileSubtypes((SourceNamedTypeSymbol)parent.ContainingSymbol,
+            GetSealedHierarchyCandidates(classes, interfaces));
+        DiscoverSameFileSealedHierarchySubtypes(classes, interfaces);
+        QueuePermitsListValidation(classes, interfaces);
 
-        var builder = ImmutableArray.CreateBuilder<INamedTypeSymbol>();
-        foreach (var t in interfaceDecl.BaseList.Types)
+        ReportMissingClassMembers(classes);
+    }
+
+    private void ReportMissingClassMembers(List<(TypeDeclarationSyntax Syntax, ClassDeclarationBinder Binder)> classes)
+    {
+        var seen = classes.Count > 1 ? new HashSet<NamedTypeSymbol>(SymbolEqualityComparer.Default) : null;
+        foreach (var (syntax, binder) in classes)
         {
-            if (binder.TryBindNamedTypeFromTypeSyntax(t.Type, out var resolved, reportDiagnostics: true) &&
-                resolved is not null &&
-                resolved.TypeKind == TypeKind.Interface)
-            {
-                TypeMemberBinder.ValidateTypeAccessibility(
-                    resolved,
-                    interfaceSymbol.DeclaredAccessibility,
-                    interfaceSymbol.ContainingType,
-                    "type",
-                    interfaceSymbol.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    "base interface",
-                    binder.Diagnostics,
-                    t.Type.GetLocation());
+            var symbol = binder.ContainingSymbol;
+            if (seen is not null && !seen.Add(symbol))
+                continue;
 
-                if (binder is TypeDeclarationBinder typeDeclarationBinder)
-                    typeDeclarationBinder.ReportInvalidInheritedInterfaceType(interfaceDecl, t, resolved);
-                builder.Add(resolved);
-            }
+            ReportMissingAbstractBaseMembers(symbol, syntax, binder.Diagnostics);
+            ReportMissingInterfaceMembers(symbol, syntax, binder.Diagnostics);
+        }
+    }
+
+    private ImmutableArray<NamedTypeSymbol> ResolveInterfaceBaseTypes(
+        InterfaceDeclarationSyntax declaration, InterfaceDeclarationBinder binder)
+    {
+        if (declaration.BaseList is not { } bases)
+            return ImmutableArray<NamedTypeSymbol>.Empty;
+
+        var symbol = binder.ContainingSymbol;
+        var builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>(bases.Types.Count);
+        foreach (var item in bases.Types)
+        {
+            if (!binder.TryBindNamedTypeFromTypeSyntax(item.Type, out var resolved, reportDiagnostics: true) ||
+                resolved is not { TypeKind: TypeKind.Interface })
+                continue;
+
+            TypeMemberBinder.ValidateTypeAccessibility(resolved, symbol.DeclaredAccessibility, symbol.ContainingType,
+                "type", symbol.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                "base interface", binder.Diagnostics, item.Type.GetLocation());
+            binder.ReportInvalidInheritedInterfaceType(declaration, item, resolved);
+            builder.Add(resolved);
         }
 
         if (Compilation.Options.TargetPlatform == TargetPlatform.NeoCLR)
-            AssociatedTypeBinding.ValidateConformances(builder.SelectMany(view => view.AllInterfaces.Prepend(view)),
-                interfaceDecl, binder.Diagnostics);
-
-        return builder.Count > 0
-            ? builder.ToImmutable()
-            : ImmutableArray<INamedTypeSymbol>.Empty;
+            AssociatedTypeBinding.ValidateConformances(builder.SelectMany(view => view.AllInterfaces.Prepend(view)), declaration, binder.Diagnostics);
+        return builder.DrainToImmutable();
     }
 
-    private void RegisterExtensionMembers(ExtensionDeclarationSyntax extensionDecl, ExtensionDeclarationBinder extensionBinder)
+    private void RegisterExtensionMembers(ExtensionDeclarationSyntax declaration, ExtensionDeclarationBinder binder)
     {
-        if (extensionBinder.ContainingSymbol is SourceNamedTypeSymbol extensionSymbol)
+        var receiver = declaration.ReceiverType;
+        if (binder.ContainingSymbol is SourceNamedTypeSymbol symbol)
+            symbol.SetExtensionReceiverType(binder.BindTypeSyntaxAndReport(receiver));
+
+        foreach (var member in declaration.Members)
+            RegisterTypeMember(member, binder, receiver, null);
+    }
+
+    private void RegisterTypeMember(MemberDeclarationSyntax member, TypeDeclarationBinder parent,
+        TypeSyntax? receiver, MemberDeclarationSyntax? original)
+    {
+        var scope = new TypeMemberBinder(parent, parent.ContainingSymbol, receiver);
+        switch (member)
         {
-            var receiverType = extensionBinder.BindTypeSyntaxAndReport(extensionDecl.ReceiverType);
-            extensionSymbol.SetExtensionReceiverType(receiverType);
-        }
-
-        foreach (var member in extensionDecl.Members)
-        {
-            switch (member)
-            {
-                case MethodDeclarationSyntax methodDecl:
-                    {
-                        var memberBinder = new TypeMemberBinder(extensionBinder, (INamedTypeSymbol)extensionBinder.ContainingSymbol, extensionDecl.ReceiverType);
-                        var methodBinder = memberBinder.BindMethodDeclaration(methodDecl);
-                        CacheBinder(methodDecl, methodBinder);
-                        break;
-                    }
-
-                case OperatorDeclarationSyntax operatorDecl:
-                    {
-                        var memberBinder = new TypeMemberBinder(extensionBinder, (INamedTypeSymbol)extensionBinder.ContainingSymbol, extensionDecl.ReceiverType);
-                        var operatorBinder = memberBinder.BindOperatorDeclaration(operatorDecl);
-                        CacheBinder(operatorDecl, operatorBinder);
-                        break;
-                    }
-                case ConversionOperatorDeclarationSyntax conversionDecl:
-                    {
-                        var memberBinder = new TypeMemberBinder(extensionBinder, (INamedTypeSymbol)extensionBinder.ContainingSymbol, extensionDecl.ReceiverType);
-                        var conversionBinder = memberBinder.BindConversionOperatorDeclaration(conversionDecl);
-                        CacheBinder(conversionDecl, conversionBinder);
-                        break;
-                    }
-
-                case PropertyDeclarationSyntax propertyDecl:
-                    {
-                        var memberBinder = new TypeMemberBinder(extensionBinder, (INamedTypeSymbol)extensionBinder.ContainingSymbol, extensionDecl.ReceiverType);
-                        var accessorBinders = memberBinder.BindPropertyDeclaration(propertyDecl);
-                        CacheBinder(propertyDecl, memberBinder);
-                        foreach (var kv in accessorBinders)
-                            CacheBinder(kv.Key, kv.Value);
-                        break;
-                    }
-                case IndexerDeclarationSyntax indexerDecl:
-                    {
-                        var memberBinder = new TypeMemberBinder(extensionBinder, (INamedTypeSymbol)extensionBinder.ContainingSymbol, extensionDecl.ReceiverType);
-                        var accessorBinders = memberBinder.BindIndexerDeclaration(indexerDecl);
-                        CacheBinder(indexerDecl, memberBinder);
-                        foreach (var kv in accessorBinders)
-                            CacheBinder(kv.Key, kv.Value);
-                        break;
-                    }
-                case EventDeclarationSyntax eventDecl:
-                    {
-                        var memberBinder = new TypeMemberBinder(extensionBinder, (INamedTypeSymbol)extensionBinder.ContainingSymbol, extensionDecl.ReceiverType);
-                        var accessorBinders = memberBinder.BindEventDeclaration(eventDecl);
-                        CacheBinder(eventDecl, memberBinder);
-                        foreach (var kv in accessorBinders)
-                            CacheBinder(kv.Key, kv.Value);
-                        break;
-                    }
-            }
+            case MethodDeclarationSyntax method:
+                var methodBinder = scope.BindMethodDeclaration(method);
+                CacheMemberBinder(method, original, methodBinder);
+                if (parent is ClassDeclarationBinder && methodBinder.ContainingSymbol is MethodSymbol methodSymbol)
+                    RegisterMethodSymbol(method, methodSymbol);
+                break;
+            case OperatorDeclarationSyntax op:
+                CacheMemberBinder(op, original, scope.BindOperatorDeclaration(op));
+                break;
+            case ConversionOperatorDeclarationSyntax conversion:
+                CacheMemberBinder(conversion, original, scope.BindConversionOperatorDeclaration(conversion));
+                break;
+            case PropertyDeclarationSyntax property:
+                var propertyBinders = scope.BindPropertyDeclaration(property);
+                CacheMemberBinder(property, original, scope);
+                foreach (var pair in propertyBinders)
+                    CacheBinder(pair.Key, pair.Value);
+                break;
+            case IndexerDeclarationSyntax indexer:
+                var indexerBinders = scope.BindIndexerDeclaration(indexer);
+                CacheMemberBinder(indexer, original, scope);
+                foreach (var pair in indexerBinders)
+                    CacheBinder(pair.Key, pair.Value);
+                break;
+            case EventDeclarationSyntax evt:
+                var eventBinders = scope.BindEventDeclaration(evt);
+                CacheMemberBinder(evt, original, scope);
+                foreach (var pair in eventBinders)
+                    CacheBinder(pair.Key, pair.Value);
+                break;
+            case FieldDeclarationSyntax field when parent is ClassDeclarationBinder:
+                scope.BindFieldDeclaration(field);
+                CacheMemberBinder(field, original, scope);
+                foreach (var variable in field.Declaration.Declarators)
+                    CacheBinder(variable, scope);
+                break;
+            case ConstDeclarationSyntax constant when parent is ClassDeclarationBinder:
+                scope.BindConstDeclaration(constant);
+                CacheMemberBinder(constant, original, scope);
+                foreach (var variable in constant.Declaration.Declarators)
+                    CacheBinder(variable, scope);
+                break;
+            case ConstructorDeclarationSyntax constructor when parent is ClassDeclarationBinder:
+                CacheMemberBinder(constructor, original, scope.BindConstructorDeclaration(constructor));
+                break;
+            case ParameterlessConstructorDeclarationSyntax initializer when parent is ClassDeclarationBinder:
+                CacheMemberBinder(initializer, original, scope.BindInitDeclaration(initializer));
+                break;
+            case InitializerBlockDeclarationSyntax block when parent is ClassDeclarationBinder:
+                CacheMemberBinder(block, original, scope.BindInitBlockDeclaration(block));
+                break;
+            case FinallyDeclarationSyntax finalizer when parent is ClassDeclarationBinder:
+                CacheMemberBinder(finalizer, original, scope.BindFinallyDeclaration(finalizer));
+                break;
+            case DelegateDeclarationSyntax callback when parent is ClassDeclarationBinder:
+                CacheMemberBinder(callback, original, scope.BindDelegateDeclaration(callback));
+                break;
         }
     }
 
-    private static void InitializeTypeParameters(
-        SourceNamedTypeSymbol typeSymbol,
-        TypeParameterListSyntax? typeParameterList,
-        SyntaxList<TypeParameterConstraintClauseSyntax> constraintClauses)
+    private void CacheMemberBinder(MemberDeclarationSyntax member, MemberDeclarationSyntax? original, Binder binder)
     {
-        if (typeParameterList is null && typeSymbol.TypeKind == TypeKind.Interface &&
-            AssociatedTypeBinding.DirectRequirements(typeSymbol) is { IsEmpty: false } requirements &&
-            typeSymbol.ContainingAssembly is SourceAssemblySymbol { Compilation.Options.TargetPlatform: TargetPlatform.NeoCLR })
-        {
-            typeSymbol.SetTypeParameters([.. requirements.Select((requirement, index) => new SourceTypeParameterSymbol("__Associated_" + requirement.Identifier.ValueText,
-                typeSymbol, typeSymbol, typeSymbol.ContainingNamespace, [requirement.GetLocation()], [requirement.GetReference()],
-                index, TypeParameterConstraintKind.None, [], VarianceKind.None))]);
-            return;
-        }
-
-        if (typeParameterList is null || typeParameterList.Parameters.Count == 0)
-            return;
-
-        var builder = ImmutableArray.CreateBuilder<ITypeParameterSymbol>(typeParameterList.Parameters.Count);
-        var ordinal = 0;
-
-        // Optional: pre-index clauses by name for fast lookup and duplicate detection
-        var clausesByName = new Dictionary<string, List<TypeParameterConstraintClauseSyntax>>(StringComparer.Ordinal);
-        foreach (var clause in constraintClauses)
-        {
-            var name = clause.TypeParameter.Identifier.ValueText;
-            if (!clausesByName.TryGetValue(name, out var list))
-                clausesByName[name] = list = new List<TypeParameterConstraintClauseSyntax>();
-            list.Add(clause);
-        }
-
-        foreach (var parameter in typeParameterList.Parameters)
-        {
-            var name = parameter.Identifier.ValueText;
-
-            // 1) inline
-            var (inlineKind, inlineRefs) = TypeParameterConstraintAnalyzer.AnalyzeInline(parameter);
-
-            // 2) where clauses for this parameter
-            TypeParameterConstraintKind clauseKind = TypeParameterConstraintKind.None;
-            var clauseRefsBuilder = ImmutableArray.CreateBuilder<SyntaxReference>();
-
-            if (clausesByName.TryGetValue(name, out var matchingClauses))
-            {
-                // If you want “at most one where per type parameter”, enforce here.
-                // Otherwise, allow multiple and merge.
-                foreach (var clause in matchingClauses)
-                {
-                    var (k, refs) = TypeParameterConstraintAnalyzer.AnalyzeClause(clause);
-                    clauseKind |= k;
-                    clauseRefsBuilder.AddRange(refs);
-                }
-            }
-
-            var mergedKind = inlineKind | clauseKind;
-            var mergedRefs = inlineRefs.AddRange(clauseRefsBuilder.ToImmutable());
-
-            var variance = GetDeclaredVariance(parameter);
-
-            var typeParameter = new SourceTypeParameterSymbol(
-                name,
-                typeSymbol,
-                typeSymbol,
-                typeSymbol.ContainingNamespace,
-                [parameter.GetLocation()],
-                [parameter.GetReference()],
-                ordinal++,
-                mergedKind,
-                mergedRefs,
-                variance);
-
-            builder.Add(typeParameter);
-        }
-
-        // Optional: report where-clauses that reference unknown type parameters
-        // (you likely want diagnostics for this — but that needs a DiagnosticBag)
-        // You can do it in the binder or in the place where you call this helper.
-
-        typeSymbol.SetTypeParameters(builder.MoveToImmutable());
-    }
-
-    private static VarianceKind GetDeclaredVariance(TypeParameterSyntax parameter)
-    {
-        return parameter.VarianceKeyword.Kind switch
-        {
-            SyntaxKind.OutKeyword => VarianceKind.Out,
-            SyntaxKind.InKeyword => VarianceKind.In,
-            _ => VarianceKind.None,
-        };
+        CacheBinder(member, binder);
+        if (original is not null)
+            CacheBinder(original, binder);
     }
 
     private void RegisterPrimaryConstructor(TypeDeclarationSyntax classDecl, ClassDeclarationBinder classBinder)
@@ -6607,14 +3230,7 @@ public partial class SemanticModel
             return;
         }
 
-        var constructorAccessibility = classDecl.PrimaryConstructorAccessibilityKeyword.Kind switch
-        {
-            SyntaxKind.PrivateKeyword => Accessibility.Private,
-            SyntaxKind.InternalKeyword => Accessibility.Internal,
-            SyntaxKind.ProtectedKeyword => Accessibility.ProtectedAndProtected,
-            _ => Accessibility.Public,
-        };
-
+        var constructorAccessibility = GetPrimaryConstructorAccessibility(classDecl.PrimaryConstructorAccessibilityKeyword.Kind);
         if (constructorAccessibility == Accessibility.ProtectedAndProtected &&
             classSymbol.TypeKind == TypeKind.Struct)
         {
@@ -6625,7 +3241,10 @@ public partial class SemanticModel
                 classDecl.PrimaryConstructorAccessibilityKeyword.GetLocation());
         }
 
-        var constructorSymbol = new SourceMethodSymbol(
+        // Repeated declaration passes must complete the constructor already
+        // published on the type, rather than populate an ignored duplicate.
+        var constructorSymbol = FindPrimaryConstructor(classSymbol, classDecl)
+            ?? new SourceMethodSymbol(
             ".ctor",
             unitType,
             ImmutableArray<SourceParameterSymbol>.Empty,
@@ -6638,29 +3257,58 @@ public partial class SemanticModel
             methodKind: MethodKind.Constructor,
             declaredAccessibility: constructorAccessibility);
 
-        if (isRecord)
+        // A source base can still be a declaration shell when the derived file binds first.
+        if (isRecord && classSymbol.BaseType?.OriginalDefinition is SourceNamedTypeSymbol { IsRecord: true } parent)
         {
-            constructorSymbol.MarkSetsRequiredMembers();
+            foreach (var reference in parent.DeclaringSyntaxReferences)
+            {
+                if (reference.GetSyntax() is not TypeDeclarationSyntax { ParameterList: not null } declaration ||
+                    FindPrimaryConstructor(parent, declaration) is not null)
+                    continue;
+
+                var model = GetDeclaringSemanticModel(parent, reference.SyntaxTree);
+                model.EnsureSourceBaseHeaderDeclared(parent);
+                if (model.GetBinderForIncrementalSemanticQuery(declaration) is ClassDeclarationBinder parentBinder)
+                    model.RegisterPrimaryConstructor(declaration, parentBinder);
+                break;
+            }
         }
 
-        var parameters = new List<SourceParameterSymbol>();
-        var recordProperties = isRecord
-            ? ImmutableArray.CreateBuilder<SourcePropertySymbol>()
-            : null;
+        // A base call or a member initializer can read the parameter directly.
+        // Inspect effective members across all parts before publishing storage.
+        HashSet<string>? constructorOnly = null;
+        if (!isRecord)
+        {
+            foreach (var parameter in classDecl.ParameterList!.Parameters)
+            {
+                if (parameter.BindingKeyword.Kind is not (SyntaxKind.ValKeyword or SyntaxKind.VarKeyword) &&
+                    ParameterSyntaxUtilities.GetRefKind(parameter) == RefKind.None)
+                    (constructorOnly ??= new(StringComparer.Ordinal)).Add(parameter.Identifier.ValueText);
+            }
+        }
+
+        // An explicitly declared member hides a primary parameter in ordinary
+        // member bodies. Do not synthesize competing capture storage under its name.
+        var declaredMemberNames = constructorOnly is null ? null : InspectPrimaryConstructorMembers(classSymbol, constructorOnly);
+        var parameterList = classDecl.ParameterList!;
+        var parameters = ImmutableArray.CreateBuilder<SourceParameterSymbol>(parameterList.Parameters.Count);
         var deconstructProperties = ImmutableArray.CreateBuilder<SourcePropertySymbol>();
+        var display = classSymbol.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
 
         var seenOptionalParameter = false;
-        foreach (var parameterSyntax in classDecl.ParameterList!.Parameters)
+        foreach (var parameterSyntax in parameterList.Parameters)
         {
+            var identifier = parameterSyntax.Identifier;
+            var name = identifier.ValueText;
             var typeSyntax = parameterSyntax.TypeAnnotation?.Type;
             var refKind = ParameterSyntaxUtilities.GetRefKind(parameterSyntax);
 
-            ITypeSymbol parameterType;
+            TypeSymbol parameterType;
             if (typeSyntax is null)
             {
                 classBinder.Diagnostics.ReportParameterTypeAnnotationRequired(
-                    parameterSyntax.Identifier.ValueText,
-                    parameterSyntax.Identifier.GetLocation());
+                    name,
+                    identifier.GetLocation());
                 parameterType = Compilation.ErrorTypeSymbol;
             }
             else
@@ -6672,41 +3320,41 @@ public partial class SemanticModel
                 parameterType = classBinder.EnsureTypeValidForStorageLocation(parameterType, boundTypeSyntax.GetLocation());
             }
 
-            parameterType = TypeMemberBinder.NormalizeVarParamsParameterType(
+            parameterType = VariadicParameters.Normalize(
                 Compilation,
                 parameterSyntax,
                 parameterType,
-                parameterSyntax.Identifier.ValueText,
+                name,
                 classBinder.Diagnostics,
                 out var isVarParams);
 
-            var parameterTypeLocation = typeSyntax?.GetLocation() ?? parameterSyntax.Identifier.GetLocation();
+            var parameterTypeLocation = typeSyntax?.GetLocation() ?? identifier.GetLocation();
             TypeMemberBinder.ValidateTypeAccessibility(
                 parameterType,
                 constructorAccessibility,
                 classSymbol,
                 "constructor",
-                $"{classSymbol.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)}..ctor",
-                $"parameter '{parameterSyntax.Identifier.ValueText}'",
+                $"{display}..ctor",
+                $"parameter '{name}'",
                 classBinder.Diagnostics,
                 parameterTypeLocation);
 
-            var defaultResult = TypeMemberBinder.ProcessParameterDefault(
+            var defaultResult = ParameterDefaults.Process(
                 parameterSyntax,
                 parameterType,
-                parameterSyntax.Identifier.ValueText,
+                name,
                 classBinder.Diagnostics,
                 ref seenOptionalParameter, context: classBinder);
             var bindingKeywordKind = parameterSyntax.BindingKeyword.Kind;
             var isMutable = bindingKeywordKind == SyntaxKind.VarKeyword;
             var accessibilityKeywordKind = parameterSyntax.AccessibilityKeyword.Kind;
             var parameterSymbol = new SourceParameterSymbol(
-                parameterSyntax.Identifier.ValueText,
+                name,
                 parameterType,
                 constructorSymbol,
                 classSymbol,
                 namespaceSymbol,
-                [parameterSyntax.Identifier.GetLocation()],
+                [identifier.GetLocation()],
                 [parameterSyntax.GetReference()],
                 refKind,
                 defaultResult.HasExplicitDefaultValue,
@@ -6728,7 +3376,7 @@ public partial class SemanticModel
                 classBinder.Diagnostics.ReportModifierNotValidOnMember(
                     keywordText,
                     "parameter",
-                    parameterSyntax.Identifier.ValueText,
+                    name,
                     parameterSyntax.AccessibilityKeyword.GetLocation());
             }
 
@@ -6736,25 +3384,24 @@ public partial class SemanticModel
             {
                 // Record positional parameters always synthesize properties. For class/struct primary
                 // constructors, only `val`/`var` parameters are promoted.
-                var shouldPromoteToPropertyWithoutRef = isRecord || bindingKeywordKind is SyntaxKind.ValKeyword or SyntaxKind.VarKeyword;
-                if (shouldPromoteToPropertyWithoutRef)
+                if (shouldPromoteToProperty)
                 {
                     if (string.Equals(parameterSymbol.Name, classSymbol.Name, StringComparison.Ordinal))
                     {
                         classBinder.Diagnostics.ReportMemberNameCannotMatchContainingType(
                             parameterSymbol.Name,
                             classSymbol.Name,
-                            parameterSyntax.Identifier.GetLocation());
+                            identifier.GetLocation());
                         continue;
                     }
 
-                    var promotedPropertyAccessibility = GetPrimaryConstructorPropertyAccessibility(accessibilityKeywordKind);
+                    var promotedPropertyAccessibility = GetPrimaryConstructorAccessibility(accessibilityKeywordKind);
                     TypeMemberBinder.ValidateTypeAccessibility(
                         parameterType,
                         promotedPropertyAccessibility,
                         classSymbol,
                         "property",
-                        $"{classSymbol.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)}.{parameterSymbol.Name}",
+                        $"{display}.{parameterSymbol.Name}",
                         "property",
                         classBinder.Diagnostics,
                         parameterTypeLocation);
@@ -6765,14 +3412,7 @@ public partial class SemanticModel
                         parameterType,
                         namespaceSymbol,
                         classBinder,
-                        promotedPropertyAccessibility,
-                        applyRecordInheritanceSemantics: isRecord,
-                        markRequired: isRecord);
-
-                    if (isRecord && propertySymbol is not null)
-                    {
-                        recordProperties?.Add(propertySymbol);
-                    }
+                        promotedPropertyAccessibility);
 
                     if (propertySymbol is not null &&
                         (isRecord || promotedPropertyAccessibility == Accessibility.Public))
@@ -6780,12 +3420,11 @@ public partial class SemanticModel
                         deconstructProperties.Add(propertySymbol);
                     }
                 }
-                else
+                else if (declaredMemberNames is not null && !declaredMemberNames.Contains(name) && !constructorOnly!.Contains(name))
                 {
-                    // For class/struct primary constructors, non-promoted parameters are still
-                    // captured in private instance storage so members can reference them.
+                    // Only parameter references that can outlive initialization need storage.
                     _ = new SourceFieldSymbol(
-                        parameterSyntax.Identifier.ValueText,
+                        name,
                         parameterType,
                         isStatic: false,
                         isMutable: parameterSymbol.IsMutable,
@@ -6802,27 +3441,22 @@ public partial class SemanticModel
             }
         }
 
-        constructorSymbol.SetParameters(parameters);
+        var signature = parameters.MoveToImmutable();
+        constructorSymbol.SetParameters(signature);
 
         // Nullable reference annotations do not distinguish constructor signatures.
         // A positional self parameter would replace the record copy operation.
-        if (isRecord && classSymbol.IsReferenceType && parameters.Count == 1 &&
-            SymbolEqualityComparer.Default.Equals(parameters[0].Type.GetNonNullableType(), classSymbol))
+        if (isRecord && classSymbol.IsReferenceType &&
+            SynthesizedMemberSignatures.HasRecordSelfSignature(constructorSymbol, classSymbol))
         {
             classBinder.Diagnostics.ReportTypeAlreadyDefinesMember(
                 classSymbol.Name, ".ctor", classDecl.ParameterList!.GetLocation());
         }
 
-        if (recordProperties is not null)
-            classSymbol.SetRecordProperties(recordProperties.ToImmutable());
-
-        classSymbol.SetDeconstructProperties(deconstructProperties.ToImmutable());
-
-        if (deconstructProperties.Count > 0 &&
-            !HasDeconstruct(classSymbol, deconstructProperties.ToImmutable()))
-        {
-            SynthesizeDeconstructMethod(classDecl, classBinder, classSymbol, deconstructProperties.ToImmutable());
-        }
+        var properties = deconstructProperties.DrainToImmutable();
+        if (isRecord)
+            classSymbol.SetRecordProperties(properties);
+        classSymbol.SetDeconstructProperties(properties);
 
         // For records with a primary constructor that inherit from another record,
         // bind the base constructor call from the PrimaryConstructorBaseTypeSyntax in the base list.
@@ -6862,48 +3496,90 @@ public partial class SemanticModel
         classSymbol.MarkPrimaryConstructorMembersDeclared();
     }
 
-    private string ToCamelCase(string valueText)
+    private static SourceMethodSymbol? FindPrimaryConstructor(SourceNamedTypeSymbol owner, TypeDeclarationSyntax declaration)
     {
-        return char.ToLowerInvariant(valueText[0]) + valueText[1..];
+        foreach (var member in owner.GetDeclaredMembersWithoutEnsuring(".ctor"))
+        {
+            if (member is SourceMethodSymbol { IsPrimaryConstructorSymbol: true } method &&
+                SymbolDeclarationUtilities.HasDeclaringSpan(method, declaration))
+                return method;
+        }
+
+        return null;
+    }
+
+    private HashSet<string> InspectPrimaryConstructorMembers(SourceNamedTypeSymbol classSymbol, HashSet<string> constructorOnly)
+    {
+        var declaredMemberNames = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var reference in classSymbol.DeclaringSyntaxReferences)
+        {
+            if (reference.GetSyntax() is not TypeDeclarationSyntax declaration)
+                continue;
+
+            var declaringModel = Compilation.GetSemanticModel(reference.SyntaxTree);
+            foreach (var effectiveMember in declaringModel.GetEffectiveTypeMembers(declaration))
+            {
+                var member = effectiveMember.EffectiveSyntax;
+                if (constructorOnly.Count > 0)
+                    PrimaryConstructorCaptureAnalysis.InspectMember(member.Green, constructorOnly);
+
+                var storageDeclaration = member switch
+                {
+                    FieldDeclarationSyntax field => field.Declaration,
+                    ConstDeclarationSyntax constant => constant.Declaration,
+                    _ => null
+                };
+                if (storageDeclaration is not null)
+                {
+                    foreach (var variable in storageDeclaration.Declarators)
+                        declaredMemberNames.Add(variable.Identifier.ValueText);
+                    continue;
+                }
+
+                var name = member switch
+                {
+                    PropertyDeclarationSyntax property => property.Identifier.ValueText,
+                    EventDeclarationSyntax @event => @event.Identifier.ValueText,
+                    MethodDeclarationSyntax method => method.Identifier.ValueText,
+                    BaseTypeDeclarationSyntax type => type.Identifier.ValueText,
+                    DelegateDeclarationSyntax @delegate => @delegate.Identifier.ValueText,
+                    _ => null
+                };
+                if (name is not null)
+                    declaredMemberNames.Add(name);
+            }
+        }
+
+        return declaredMemberNames;
     }
 
     private SourcePropertySymbol? CreatePrimaryConstructorProperty(
         SourceNamedTypeSymbol classSymbol,
         SourceParameterSymbol parameterSymbol,
         ParameterSyntax parameterSyntax,
-        ITypeSymbol parameterType,
+        TypeSymbol parameterType,
         SourceNamespaceSymbol? namespaceSymbol,
         ClassDeclarationBinder classBinder,
-        Accessibility declaredAccessibility,
-        bool applyRecordInheritanceSemantics,
-        bool markRequired)
+        Accessibility declaredAccessibility)
     {
         var propertyName = parameterSyntax.Identifier.ValueText;
-        // C#-compatible record inheritance semantics for primary-constructor properties:
-        // if a derived record redeclares a parameter matching an inherited instance member,
-        // reuse the inherited property to avoid shadowing.
-        if (applyRecordInheritanceSemantics && classSymbol.BaseType is INamedTypeSymbol baseType)
+        if (classSymbol.IsReadOnly && parameterSymbol.IsMutable)
+            _declarationDiagnostics.ReportReadonlyStructMemberMustBeReadonly(propertyName, parameterSyntax.Identifier.GetLocation());
+
+        // A matching inherited instance member suppresses synthesis. Only source
+        // properties can participate directly in the positional property list.
+        if (classSymbol.IsRecord)
         {
-            for (var current = baseType; current is not null; current = current.BaseType)
+            for (var current = classSymbol.BaseType; current is not null; current = current.BaseType)
             {
-                // Only consider inherited instance members.
-                var inherited = current.GetMembers(propertyName).FirstOrDefault(static m => !m.IsStatic);
-                if (inherited is null)
-                    continue;
-
-                // Reuse the inherited property if it is a source property symbol.
-                // This avoids creating a new property on the derived record while preserving the
-                // record’s positional parameter/property list used by downstream logic.
-                if (inherited is SourcePropertySymbol sourceProperty)
-                    return sourceProperty;
-
-                if (inherited is IPropertySymbol)
-                    return null;
-
-                // Inherited non-property instance member with the same name: do not synthesize.
-                return null;
+                foreach (var inherited in current.GetMembers(propertyName))
+                {
+                    if (!inherited.IsStatic)
+                        return inherited as SourcePropertySymbol;
+                }
             }
         }
+
         var existingMember = classSymbol.GetDeclaredMembersWithoutEnsuring(propertyName).FirstOrDefault();
         if (existingMember is not null)
         {
@@ -6933,9 +3609,6 @@ public partial class SemanticModel
             references,
             isStatic: false,
             declaredAccessibility: declaredAccessibility);
-
-        if (markRequired)
-            propertySymbol.MarkAsRequired();
 
         var lowerAsFieldOnly = declaredAccessibility is Accessibility.Private or Accessibility.ProtectedAndProtected;
         var backingField = new SourceFieldSymbol(
@@ -7004,14 +3677,13 @@ public partial class SemanticModel
         return propertySymbol;
     }
 
-    private static Accessibility GetPrimaryConstructorPropertyAccessibility(SyntaxKind accessibilityKeywordKind)
+    private static Accessibility GetPrimaryConstructorAccessibility(SyntaxKind accessibilityKeywordKind)
     {
         return accessibilityKeywordKind switch
         {
             SyntaxKind.PrivateKeyword => Accessibility.Private,
             SyntaxKind.InternalKeyword => Accessibility.Internal,
             SyntaxKind.ProtectedKeyword => Accessibility.ProtectedAndProtected,
-            SyntaxKind.PublicKeyword => Accessibility.Public,
             _ => Accessibility.Public,
         };
     }
@@ -7035,23 +3707,41 @@ public partial class SemanticModel
             return;
 
         var equalsObject = objectType.GetMembers(nameof(object.Equals))
-            .OfType<IMethodSymbol>()
+            .OfType<MethodSymbol>()
             .FirstOrDefault(m => m.Parameters.Length == 1 &&
                 m.Parameters[0].Type.GetNonNullableType().SpecialType == SpecialType.System_Object);
 
         var getHashCode = objectType.GetMembers(nameof(object.GetHashCode))
-            .OfType<IMethodSymbol>()
+            .OfType<MethodSymbol>()
             .FirstOrDefault(m => m.Parameters.Length == 0);
 
         if (equalsObject is null || getHashCode is null)
             return;
 
-        var objectToString = GetObjectToStringMethod();
+        if (!recordSymbol.IsValueType && !recordSymbol.GetMembers("EqualityContract").OfType<PropertySymbol>().Any())
+        {
+            var baseGetter = recordSymbol.BaseType?.GetMembers("EqualityContract")
+                .OfType<PropertySymbol>().FirstOrDefault()?.GetMethod;
+            var accessibility = recordSymbol.IsClosed && baseGetter is null
+                ? Accessibility.Private : Accessibility.ProtectedAndProtected;
+            var contract = new SourcePropertySymbol("EqualityContract", systemType,
+                recordSymbol, recordSymbol, namespaceSymbol, [location], references,
+                declaredAccessibility: accessibility);
+            var getter = new SourceMethodSymbol("get_EqualityContract", systemType,
+                ImmutableArray<SourceParameterSymbol>.Empty, contract, recordSymbol,
+                namespaceSymbol, [location], references, isStatic: false,
+                methodKind: MethodKind.PropertyGet, declaredAccessibility: accessibility,
+                isVirtual: !recordSymbol.IsClosed || baseGetter is not null,
+                isOverride: baseGetter is not null);
+            if (baseGetter is not null)
+                getter.SetOverriddenMethod(baseGetter);
+            contract.SetAccessors(getter, null);
+        }
 
         var recordComparisonParameterType = recordSymbol.IsValueType
-            ? (ITypeSymbol)recordSymbol : recordSymbol.GetNullableType();
-        if (!HasMethod(recordSymbol, "Equals", MethodKind.Ordinary, recordSymbol) &&
-            !HasMethod(recordSymbol, "Equals", MethodKind.Ordinary, recordComparisonParameterType))
+            ? (TypeSymbol)recordSymbol : recordSymbol.GetNullableType();
+        if (!SynthesizedMemberSignatures.HasMethod(recordSymbol, "Equals", MethodKind.Ordinary, recordSymbol) &&
+            !SynthesizedMemberSignatures.HasMethod(recordSymbol, "Equals", MethodKind.Ordinary, recordComparisonParameterType))
         {
             var equalsTyped = new SourceMethodSymbol(
                 "Equals",
@@ -7063,6 +3753,7 @@ public partial class SemanticModel
                 [location],
                 references,
                 isStatic: false,
+                isVirtual: !recordSymbol.IsValueType && !recordSymbol.IsClosed,
                 methodKind: MethodKind.Ordinary,
                 declaredAccessibility: Accessibility.Public);
 
@@ -7077,8 +3768,24 @@ public partial class SemanticModel
             equalsTyped.SetParameters(ImmutableArray.Create(otherParameter));
         }
 
-        if (!HasMethod(recordSymbol, "Equals", MethodKind.Ordinary, objectType) &&
-            !HasMethod(recordSymbol, "Equals", MethodKind.Ordinary, equalsObject.Parameters[0].Type))
+        if (!recordSymbol.IsValueType && recordSymbol.BaseType is { SpecialType: not SpecialType.System_Object } recordBase &&
+            recordBase.GetMembers("Equals").OfType<MethodSymbol>().FirstOrDefault(candidate =>
+                SynthesizedMemberSignatures.HasRecordSelfSignature(candidate, recordBase)) is { } baseTypedEquals &&
+            !SynthesizedMemberSignatures.HasMethod(recordSymbol, "Equals", MethodKind.Ordinary, baseTypedEquals.Parameters[0].Type))
+        {
+            var baseEqualsOverride = new SourceMethodSymbol("Equals", boolType,
+                ImmutableArray<SourceParameterSymbol>.Empty, recordSymbol, recordSymbol,
+                namespaceSymbol, [location], references, isStatic: false,
+                methodKind: MethodKind.Ordinary, declaredAccessibility: Accessibility.Public,
+                isOverride: true, isSealed: true);
+            baseEqualsOverride.SetParameters([new SourceParameterSymbol("other",
+                baseTypedEquals.Parameters[0].Type, baseEqualsOverride, recordSymbol,
+                namespaceSymbol, [location], references)]);
+            baseEqualsOverride.SetOverriddenMethod(baseTypedEquals);
+        }
+
+        if (!SynthesizedMemberSignatures.HasMethod(recordSymbol, "Equals", MethodKind.Ordinary, objectType) &&
+            !SynthesizedMemberSignatures.HasMethod(recordSymbol, "Equals", MethodKind.Ordinary, equalsObject.Parameters[0].Type))
         {
             var equalsObj = new SourceMethodSymbol(
                 "Equals",
@@ -7107,7 +3814,7 @@ public partial class SemanticModel
             equalsObj.SetParameters(ImmutableArray.Create(otherParameter));
         }
 
-        if (!HasMethod(recordSymbol, "GetHashCode", MethodKind.Ordinary))
+        if (!SynthesizedMemberSignatures.HasMethod(recordSymbol, "GetHashCode", MethodKind.Ordinary))
         {
             var hashMethod = new SourceMethodSymbol(
                 "GetHashCode",
@@ -7127,7 +3834,7 @@ public partial class SemanticModel
         }
 
         if (Compilation.Options.SynthesizeStructuralToString &&
-            !HasMethod(recordSymbol, "ToString", MethodKind.Ordinary))
+            !SynthesizedMemberSignatures.HasMethod(recordSymbol, "ToString", MethodKind.Ordinary))
         {
             var toStringMethod = new SourceMethodSymbol(
                 "ToString",
@@ -7143,183 +3850,33 @@ public partial class SemanticModel
                 isOverride: true,
                 declaredAccessibility: Accessibility.Public);
 
-            toStringMethod.SetOverriddenMethod(objectToString);
+            toStringMethod.SetOverriddenMethod(GetObjectToStringMethod());
         }
 
         if (Compilation.Options.SynthesizeStructuralToString &&
-            !HasMethod(recordSymbol, SynthesizedUnionMethodNames.FriendlyTypeNameHelper, MethodKind.Ordinary, systemType))
+            Compilation.GetTypeByMetadataName("System.Text.StringBuilder") is { } builderType &&
+            !SynthesizedMemberSignatures.HasMethod(recordSymbol, "PrintMembers", MethodKind.Ordinary, builderType))
         {
-            var friendlyTypeNameHelper = new SourceMethodSymbol(
-                SynthesizedUnionMethodNames.FriendlyTypeNameHelper,
-                stringType,
-                ImmutableArray<SourceParameterSymbol>.Empty,
-                recordSymbol,
-                recordSymbol,
-                namespaceSymbol,
-                [location],
-                references,
-                isStatic: true,
-                methodKind: MethodKind.Ordinary,
-                declaredAccessibility: Accessibility.Private);
-
-            var typeParameter = new SourceParameterSymbol(
-                "type",
-                systemType,
-                friendlyTypeNameHelper,
-                recordSymbol,
-                namespaceSymbol,
-                [location],
-                references);
-            friendlyTypeNameHelper.SetParameters(ImmutableArray.Create(typeParameter));
+            var basePrint = recordSymbol.IsValueType ? null
+                : SynthesizedMemberSignatures.FindPrintMembers(recordSymbol.BaseType, builderType);
+            var printMembers = new SourceMethodSymbol(
+                "PrintMembers", boolType, ImmutableArray<SourceParameterSymbol>.Empty,
+                recordSymbol, recordSymbol, namespaceSymbol, [location], references,
+                isStatic: false, methodKind: MethodKind.Ordinary,
+                isVirtual: !recordSymbol.IsValueType && (!recordSymbol.IsClosed || basePrint is not null),
+                isOverride: basePrint is not null,
+                declaredAccessibility: recordSymbol.IsValueType || recordSymbol.IsClosed && basePrint is null
+                    ? Accessibility.Private : Accessibility.ProtectedAndProtected);
+            printMembers.SetParameters([new SourceParameterSymbol("builder", builderType, printMembers,
+                recordSymbol, namespaceSymbol, [location], references)]);
+            if (basePrint is not null)
+                printMembers.SetOverriddenMethod(basePrint);
         }
 
-        if (Compilation.Options.SynthesizeStructuralToString &&
-            !HasMethod(recordSymbol, SynthesizedUnionMethodNames.FormatValueHelper, MethodKind.Ordinary, objectType, systemType, boolType))
-        {
-            var formatValueHelper = new SourceMethodSymbol(
-                SynthesizedUnionMethodNames.FormatValueHelper,
-                stringType,
-                ImmutableArray<SourceParameterSymbol>.Empty,
-                recordSymbol,
-                recordSymbol,
-                namespaceSymbol,
-                [location],
-                references,
-                isStatic: true,
-                methodKind: MethodKind.Ordinary,
-                declaredAccessibility: Accessibility.Private);
+        SynthesizeRecordOperator("op_Equality", recordSymbol, recordComparisonParameterType, boolType, namespaceSymbol, location);
+        SynthesizeRecordOperator("op_Inequality", recordSymbol, recordComparisonParameterType, boolType, namespaceSymbol, location);
 
-            var formatValueParameter = new SourceParameterSymbol(
-                "value",
-                objectType,
-                formatValueHelper,
-                recordSymbol,
-                namespaceSymbol,
-                [location],
-                references);
-            var formatValueTypeParameter = new SourceParameterSymbol(
-                "valueType",
-                systemType,
-                formatValueHelper,
-                recordSymbol,
-                namespaceSymbol,
-                [location],
-                references);
-            var formatStructuredParameter = new SourceParameterSymbol(
-                "renderStructured",
-                boolType,
-                formatValueHelper,
-                recordSymbol,
-                namespaceSymbol,
-                [location],
-                references);
-            formatValueHelper.SetParameters(ImmutableArray.Create(formatValueParameter, formatValueTypeParameter, formatStructuredParameter));
-        }
-
-        if (!HasMethod(recordSymbol, "op_Equality", MethodKind.UserDefinedOperator, recordSymbol, recordSymbol))
-        {
-            var equalsOperator = new SourceMethodSymbol(
-                "op_Equality",
-                boolType,
-                ImmutableArray<SourceParameterSymbol>.Empty,
-                recordSymbol,
-                recordSymbol,
-                namespaceSymbol,
-                [location],
-                references,
-                isStatic: true,
-                methodKind: MethodKind.UserDefinedOperator,
-                declaredAccessibility: Accessibility.Public);
-
-            var leftParameter = new SourceParameterSymbol(
-                "left",
-                recordComparisonParameterType,
-                equalsOperator,
-                recordSymbol,
-                namespaceSymbol,
-                [location],
-                references);
-            var rightParameter = new SourceParameterSymbol(
-                "right",
-                recordComparisonParameterType,
-                equalsOperator,
-                recordSymbol,
-                namespaceSymbol,
-                [location],
-                references);
-            equalsOperator.SetParameters(ImmutableArray.Create(leftParameter, rightParameter));
-        }
-
-        if (!HasMethod(recordSymbol, "op_Inequality", MethodKind.UserDefinedOperator, recordSymbol, recordSymbol))
-        {
-            var notEqualsOperator = new SourceMethodSymbol(
-                "op_Inequality",
-                boolType,
-                ImmutableArray<SourceParameterSymbol>.Empty,
-                recordSymbol,
-                recordSymbol,
-                namespaceSymbol,
-                [location],
-                references,
-                isStatic: true,
-                methodKind: MethodKind.UserDefinedOperator,
-                declaredAccessibility: Accessibility.Public);
-
-            var leftParameter = new SourceParameterSymbol(
-                "left",
-                recordComparisonParameterType,
-                notEqualsOperator,
-                recordSymbol,
-                namespaceSymbol,
-                [location],
-                references);
-            var rightParameter = new SourceParameterSymbol(
-                "right",
-                recordComparisonParameterType,
-                notEqualsOperator,
-                recordSymbol,
-                namespaceSymbol,
-                [location],
-                references);
-            notEqualsOperator.SetParameters(ImmutableArray.Create(leftParameter, rightParameter));
-        }
-
-        if (!HasDeconstruct(recordSymbol))
-        {
-            var deconstructMethod = new SourceMethodSymbol(
-                "Deconstruct",
-                unitType,
-                ImmutableArray<SourceParameterSymbol>.Empty,
-                recordSymbol,
-                recordSymbol,
-                namespaceSymbol,
-                [location],
-                references,
-                isStatic: false,
-                methodKind: MethodKind.Ordinary,
-                declaredAccessibility: Accessibility.Public);
-
-            var deconstructProperties = GetRecordValueProperties(recordSymbol);
-            var parameters = ImmutableArray.CreateBuilder<SourceParameterSymbol>(deconstructProperties.Length);
-            foreach (var property in deconstructProperties)
-            {
-                var parameter = new SourceParameterSymbol(
-                    property.Name,
-                    property.Type,
-                    deconstructMethod,
-                    recordSymbol,
-                    namespaceSymbol,
-                    [location],
-                    references,
-                    refKind: RefKind.Out);
-
-                parameters.Add(parameter);
-            }
-
-            deconstructMethod.SetParameters(parameters.ToImmutable());
-        }
-
-        if (!recordSymbol.InstanceConstructors.Any(c => c.IsRecordCopyConstructor(recordSymbol)))
+        if (!HasCopyConstructor(recordSymbol))
         {
             var copyConstructor = new SourceMethodSymbol(
                 ".ctor",
@@ -7335,34 +3892,40 @@ public partial class SemanticModel
                 declaredAccessibility: recordSymbol.IsValueType ? Accessibility.Internal :
                     recordSymbol.IsClosed ? Accessibility.Private : Accessibility.ProtectedAndProtected);
 
-            var otherParameter = new SourceParameterSymbol(
-                "other",
+            var copyParameter = new SourceParameterSymbol(
+                recordSymbol.IsValueType ? "other" : "original",
                 recordSymbol,
                 copyConstructor,
                 recordSymbol,
                 namespaceSymbol,
                 [location],
                 references);
-            copyConstructor.SetParameters(ImmutableArray.Create(otherParameter));
-            copyConstructor.MarkSetsRequiredMembers();
+            copyConstructor.SetParameters(ImmutableArray.Create(copyParameter));
+            copyConstructor.MarkRecordCopyConstructor();
         }
 
-        if (!recordSymbol.IsValueType &&
-            !HasMethod(recordSymbol, Compilation.RuntimeRecordCloneMethodName, MethodKind.Ordinary))
+        if (recordSymbol.IsValueType)
+            return;
+
+        var cloneName = Compilation.RuntimeRecordCloneMethodName;
+        if (!SynthesizedMemberSignatures.HasMethod(recordSymbol, cloneName, MethodKind.Ordinary))
         {
-            var baseClone = SymbolExtensions.FindRecordClone(recordSymbol.BaseType, Compilation.RuntimeRecordCloneMethodName);
+            var baseClone = SynthesizedMemberSignatures.FindRecordClone(recordSymbol.BaseType, cloneName);
             // Keep one virtual slot across the hierarchy without requiring runtime
             // support for covariant return metadata. Callers cast back to their
             // static receiver type after virtual cloning.
-            INamedTypeSymbol cloneReturnType = recordSymbol;
+            NamedTypeSymbol cloneReturnType = recordSymbol;
             while (cloneReturnType.BaseType is { } baseRecord &&
                 baseRecord.OriginalDefinition is SourceNamedTypeSymbol { IsRecord: true })
                 cloneReturnType = baseRecord;
-            if (SymbolExtensions.FindRecordClone(cloneReturnType.BaseType, Compilation.RuntimeRecordCloneMethodName)?.ReturnType is INamedTypeSymbol importedSlotType)
+            var importedClone = ReferenceEquals(cloneReturnType, recordSymbol)
+                ? baseClone
+                : SynthesizedMemberSignatures.FindRecordClone(cloneReturnType.BaseType, cloneName);
+            if (importedClone?.ReturnType is NamedTypeSymbol importedSlotType)
                 cloneReturnType = importedSlotType;
             var hasRecordBase = !ReferenceEquals(cloneReturnType, recordSymbol);
             var clone = new SourceMethodSymbol(
-                Compilation.RuntimeRecordCloneMethodName,
+                cloneName,
                 cloneReturnType,
                 ImmutableArray<SourceParameterSymbol>.Empty,
                 recordSymbol,
@@ -7381,80 +3944,43 @@ public partial class SemanticModel
         }
     }
 
-    private static bool HasMethod(
-        SourceNamedTypeSymbol typeSymbol,
-        string name,
-        MethodKind methodKind,
-        params ITypeSymbol[] parameters)
+    private static void SynthesizeRecordOperator(string name, SourceNamedTypeSymbol owner, TypeSymbol parameterType,
+        TypeSymbol boolType, SourceNamespaceSymbol? ns, Location location)
     {
-        foreach (var method in typeSymbol.GetMembers(name).OfType<IMethodSymbol>())
+        if (SynthesizedMemberSignatures.HasMethod(owner, name, MethodKind.UserDefinedOperator, owner, owner))
+            return;
+
+        var method = new SourceMethodSymbol(name, boolType, ImmutableArray<SourceParameterSymbol>.Empty,
+            owner, owner, ns, [location], [], isStatic: true, methodKind: MethodKind.UserDefinedOperator,
+            declaredAccessibility: Accessibility.Public);
+        method.SetParameters(ImmutableArray.Create(
+            new SourceParameterSymbol("left", parameterType, method, owner, ns, [location], []),
+            new SourceParameterSymbol("right", parameterType, method, owner, ns, [location], [])));
+    }
+
+    private static bool HasDeconstruct(SourceNamedTypeSymbol owner, ImmutableArray<SourcePropertySymbol> properties)
+    {
+        foreach (var member in owner.GetDeclaredMembersWithoutEnsuring("Deconstruct"))
         {
-            if (method.MethodKind != methodKind)
+            if (member is not MethodSymbol { MethodKind: MethodKind.Ordinary, IsStatic: false, Arity: 0 } method ||
+                method.ReturnType.SpecialType != SpecialType.System_Unit)
                 continue;
 
-            if (method.Parameters.Length != parameters.Length)
+            var parameters = method.Parameters;
+            if (parameters.Length != properties.Length)
                 continue;
 
-            var matches = true;
-            for (var i = 0; i < parameters.Length; i++)
-            {
-                var actualType = method.Parameters[i].Type;
-                var expectedType = parameters[i];
-                if (methodKind == MethodKind.UserDefinedOperator)
-                {
-                    actualType = StripNullableReference(actualType);
-                    expectedType = StripNullableReference(expectedType);
-                }
-                if (!SymbolEqualityComparer.Default.Equals(actualType, expectedType))
-                {
-                    matches = false;
-                    break;
-                }
-            }
+            var index = 0;
+            while (index < parameters.Length && parameters[index].RefKind == RefKind.Out &&
+                   SymbolEqualityComparer.Default.Equals(parameters[index].Type, properties[index].Type))
+                index++;
 
-            if (matches)
+            if (index == parameters.Length)
                 return true;
         }
 
         return false;
     }
-
-    private static bool HasDeconstruct(SourceNamedTypeSymbol typeSymbol, ImmutableArray<SourcePropertySymbol>? deconstructProperties = null)
-    {
-        var properties = deconstructProperties ?? GetPublicDeconstructProperties(typeSymbol);
-
-        foreach (var method in typeSymbol.GetDeclaredMembersWithoutEnsuring("Deconstruct").OfType<IMethodSymbol>())
-        {
-            if (method.MethodKind != MethodKind.Ordinary || method.IsStatic)
-                continue;
-
-            if (method.ReturnType.SpecialType != SpecialType.System_Unit)
-                continue;
-
-            if (method.Parameters.Any(parameter => parameter.RefKind != RefKind.Out))
-                continue;
-
-            if (method.Parameters.Length != properties.Length)
-                continue;
-
-            return true;
-        }
-
-        return false;
-    }
-
-    private static ImmutableArray<SourcePropertySymbol> GetPublicDeconstructProperties(SourceNamedTypeSymbol typeSymbol)
-    {
-        if (!typeSymbol.DeconstructProperties.IsDefaultOrEmpty)
-            return typeSymbol.DeconstructProperties;
-
-        return GetRecordValueProperties(typeSymbol);
-    }
-
-    private static ImmutableArray<SourcePropertySymbol> GetRecordValueProperties(SourceNamedTypeSymbol typeSymbol)
-        => typeSymbol.RecordProperties.IsDefaultOrEmpty
-            ? ImmutableArray<SourcePropertySymbol>.Empty
-            : typeSymbol.RecordProperties;
 
     private void SynthesizeDeconstructMethod(
         TypeDeclarationSyntax classDecl,
@@ -7502,12 +4028,25 @@ public partial class SemanticModel
         deconstructMethod.SetParameters(parameters.ToImmutable());
     }
 
-    private static TypeParameterListSyntax? GetTypeParameterList(TypeDeclarationSyntax declaration)
+    private static bool HasCopyConstructor(SourceNamedTypeSymbol typeSymbol)
+    {
+        foreach (var constructor in typeSymbol.InstanceConstructors)
+        {
+            if (SynthesizedMemberSignatures.HasRecordSelfSignature(constructor, typeSymbol))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static TypeParameterListSyntax? GetTypeParameterList(BaseTypeDeclarationSyntax declaration)
         => declaration switch
         {
             ClassDeclarationSyntax classDeclaration => classDeclaration.TypeParameterList,
             RecordDeclarationSyntax recordDeclaration => recordDeclaration.TypeParameterList,
             StructDeclarationSyntax structDeclaration => structDeclaration.TypeParameterList,
+            InterfaceDeclarationSyntax contract => contract.TypeParameterList,
+            UnionDeclarationSyntax union => union.TypeParameterList,
             _ => null
         };
 
@@ -7530,20 +4069,20 @@ public partial class SemanticModel
         };
 
     private void ReportMissingAbstractBaseMembers(
-        INamedTypeSymbol typeSymbol,
+        NamedTypeSymbol typeSymbol,
         TypeDeclarationSyntax declaration,
         DiagnosticBag diagnostics)
     {
         if (typeSymbol.IsAbstract)
             return;
 
-        if (typeSymbol.BaseType is not INamedTypeSymbol baseType ||
+        if (typeSymbol.BaseType is not NamedTypeSymbol baseType ||
             baseType.TypeKind != TypeKind.Class)
         {
             return;
         }
 
-        foreach (var abstractMember in baseType.GetMembers().OfType<IMethodSymbol>())
+        foreach (var abstractMember in baseType.GetMembers().OfType<MethodSymbol>())
         {
             if (!abstractMember.IsAbstract || abstractMember.IsStatic)
                 continue;
@@ -7554,7 +4093,7 @@ public partial class SemanticModel
             if (ImplementsAbstractMember(typeSymbol, abstractMember))
                 continue;
 
-            if (HasDeclaredOverrideCandidate(declaration, abstractMember))
+            if (HasDeclaredOverrideCandidate(typeSymbol, declaration, abstractMember))
                 continue;
 
             var memberDisplay = GetAbstractMemberDisplay(abstractMember);
@@ -7568,12 +4107,34 @@ public partial class SemanticModel
         }
     }
 
-    private bool HasDeclaredOverrideCandidate(TypeDeclarationSyntax declaration, IMethodSymbol abstractMember)
+    private bool HasDeclaredOverrideCandidate(
+        NamedTypeSymbol typeSymbol, TypeDeclarationSyntax declaration, MethodSymbol abstractMember)
+    {
+        if (HasDeclaredOverrideCandidate(declaration, abstractMember))
+            return true;
+
+        // Generated and handwritten parts are one type. A signature may still
+        // be completing when the other part is checked for abstract members.
+        foreach (var reference in typeSymbol.DeclaringSyntaxReferences)
+        {
+            if (reference.GetSyntax() is not TypeDeclarationSyntax part || ReferenceEquals(part, declaration))
+                continue;
+
+            var model = Compilation.GetSemanticModel(part.SyntaxTree);
+            if (model.HasDeclaredOverrideCandidate(part, abstractMember))
+                return true;
+        }
+
+        return false;
+    }
+
+    private bool HasDeclaredOverrideCandidate(TypeDeclarationSyntax declaration, MethodSymbol abstractMember)
     {
         // The method binder owns final override validation. This guard prevents an
         // early missing-abstract diagnostic while source member state is still being completed.
-        foreach (var member in GetEffectiveTypeMembers(declaration).Select(static member => member.EffectiveSyntax))
+        foreach (var item in GetEffectiveTypeMembers(declaration))
         {
+            var member = item.EffectiveSyntax;
             if (member is MethodDeclarationSyntax method &&
                 method.Identifier.ValueText == abstractMember.Name &&
                 method.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.OverrideKeyword) &&
@@ -7582,7 +4143,7 @@ public partial class SemanticModel
                 return true;
             }
 
-            if (abstractMember.AssociatedSymbol is IPropertySymbol property &&
+            if (abstractMember.AssociatedSymbol is PropertySymbol property &&
                 member is PropertyDeclarationSyntax propertyDeclaration &&
                 propertyDeclaration.Identifier.ValueText == property.Name &&
                 propertyDeclaration.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.OverrideKeyword))
@@ -7594,7 +4155,7 @@ public partial class SemanticModel
         return false;
     }
 
-    private static bool HasCompatibleParameterSurface(MethodDeclarationSyntax method, IMethodSymbol abstractMember)
+    private static bool HasCompatibleParameterSurface(MethodDeclarationSyntax method, MethodSymbol abstractMember)
     {
         if (method.ParameterList.Parameters.Count != abstractMember.Parameters.Length)
             return false;
@@ -7609,7 +4170,7 @@ public partial class SemanticModel
     }
 
     private void ReportMissingInterfaceMembers(
-        INamedTypeSymbol typeSymbol,
+        NamedTypeSymbol typeSymbol,
         BaseTypeDeclarationSyntax declaration,
         DiagnosticBag diagnostics)
     {
@@ -7626,9 +4187,10 @@ public partial class SemanticModel
         if (typeSymbol.IsAbstract)
             return;
 
-        foreach (var interfaceType in typeSymbol.AllInterfaces)
+        var interfaces = typeSymbol.AllInterfaces;
+        foreach (var interfaceType in interfaces)
         {
-            if (typeSymbol.BaseType is INamedTypeSymbol baseType &&
+            if (typeSymbol.BaseType is NamedTypeSymbol baseType &&
                 baseType.AllInterfaces.Any(inheritedInterface =>
                     SymbolEqualityComparer.Default.Equals(inheritedInterface, interfaceType))
                 && (!RuntimeSelfTypes.HasSelfContract(Compilation, interfaceType)
@@ -7637,12 +4199,12 @@ public partial class SemanticModel
                 continue;
             }
 
-            foreach (var interfaceMethod in interfaceType.GetMembers().OfType<IMethodSymbol>())
+            foreach (var interfaceMethod in interfaceType.GetMembers().OfType<MethodSymbol>())
             {
                 if (!RequiresInterfaceImplementation(interfaceMethod))
                     continue;
 
-                if (HasInheritedDefaultInterfaceImplementation(typeSymbol, interfaceMethod))
+                if (HasInheritedDefaultInterfaceImplementation(interfaces, interfaceMethod))
                     continue;
 
                 if (ImplementsInterfaceMethod(typeSymbol, interfaceMethod))
@@ -7658,7 +4220,7 @@ public partial class SemanticModel
                     declaration.Identifier.GetLocation());
             }
 
-            foreach (var interfaceProperty in interfaceType.GetMembers().OfType<IPropertySymbol>())
+            foreach (var interfaceProperty in interfaceType.GetMembers().OfType<PropertySymbol>())
             {
                 if (!RequiresInterfacePropertyImplementation(interfaceProperty))
                     continue;
@@ -7679,20 +4241,20 @@ public partial class SemanticModel
     }
 
     private static bool HasInheritedDefaultInterfaceImplementation(
-        INamedTypeSymbol typeSymbol,
-        IMethodSymbol interfaceMethod)
+        ImmutableArray<NamedTypeSymbol> interfaces,
+        MethodSymbol interfaceMethod)
     {
-        foreach (var candidateInterface in typeSymbol.AllInterfaces)
+        foreach (var candidateInterface in interfaces)
         {
-            foreach (var candidateMethod in candidateInterface.GetMembers().OfType<IMethodSymbol>())
+            foreach (var member in candidateInterface.GetMembers())
             {
-                if (candidateMethod.IsAbstract)
+                if (member is not MethodSymbol { IsAbstract: false } candidate)
                     continue;
 
-                if (candidateMethod.ExplicitInterfaceImplementations.Any(implementation =>
-                        SymbolEqualityComparer.Default.Equals(implementation, interfaceMethod)))
+                foreach (var implementation in candidate.ExplicitInterfaceImplementations)
                 {
-                    return true;
+                    if (SymbolEqualityComparer.Default.Equals(implementation, interfaceMethod))
+                        return true;
                 }
             }
         }
@@ -7700,9 +4262,9 @@ public partial class SemanticModel
         return false;
     }
 
-    private static bool RequiresInterfaceImplementation(IMethodSymbol interfaceMethod)
+    private static bool RequiresInterfaceImplementation(MethodSymbol interfaceMethod)
     {
-        if (interfaceMethod.AssociatedSymbol is IPropertySymbol)
+        if (interfaceMethod.AssociatedSymbol is PropertySymbol)
             return false;
 
         if (interfaceMethod.MethodKind is MethodKind.Constructor or MethodKind.StaticConstructor)
@@ -7714,7 +4276,7 @@ public partial class SemanticModel
         return IsSourceInterfaceMethodWithoutBody(interfaceMethod);
     }
 
-    private static bool IsSourceInterfaceMethodWithoutBody(IMethodSymbol interfaceMethod)
+    private static bool IsSourceInterfaceMethodWithoutBody(MethodSymbol interfaceMethod)
     {
         if (interfaceMethod.ContainingType?.TypeKind != TypeKind.Interface)
             return false;
@@ -7735,14 +4297,14 @@ public partial class SemanticModel
         return false;
     }
 
-    private static bool RequiresInterfacePropertyImplementation(IPropertySymbol interfaceProperty)
+    private static bool RequiresInterfacePropertyImplementation(PropertySymbol interfaceProperty)
     {
         return interfaceProperty.GetMethod is { IsAbstract: true } ||
                interfaceProperty.SetMethod is { IsAbstract: true } ||
                IsSourceInterfacePropertyWithoutImplementation(interfaceProperty);
     }
 
-    private static bool IsSourceInterfacePropertyWithoutImplementation(IPropertySymbol interfaceProperty)
+    private static bool IsSourceInterfacePropertyWithoutImplementation(PropertySymbol interfaceProperty)
     {
         if (interfaceProperty.ContainingType?.TypeKind != TypeKind.Interface)
             return false;
@@ -7777,84 +4339,90 @@ public partial class SemanticModel
         return false;
     }
 
-    private bool ImplementsInterfaceMethod(INamedTypeSymbol typeSymbol, IMethodSymbol interfaceMethod)
+    private bool ImplementsInterfaceMethod(NamedTypeSymbol typeSymbol, MethodSymbol interfaceMethod)
     {
-        foreach (var candidate in EnumerateTypeAndBaseMethods(typeSymbol))
+        for (NamedTypeSymbol? current = typeSymbol; current is not null; current = current.BaseType)
         {
-            if (candidate.IsStatic != interfaceMethod.IsStatic)
-                continue;
-
-            if (candidate.ExplicitInterfaceImplementations.Any(implementation =>
-                    SymbolEqualityComparer.Default.Equals(implementation, interfaceMethod))
-                && (!RuntimeSelfTypes.Contains(Compilation, interfaceMethod)
-                    || MethodSignaturesMatch(candidate, interfaceMethod, RuntimeSelfTypes.ConformanceOwner(typeSymbol, interfaceMethod.ContainingType!))))
+            foreach (var candidate in current.GetMembers().OfType<MethodSymbol>())
             {
-                return true;
-            }
+                if (candidate.IsStatic != interfaceMethod.IsStatic)
+                    continue;
 
-            if (interfaceMethod.DeclaredAccessibility != Accessibility.Public ||
-                candidate.DeclaredAccessibility != Accessibility.Public)
-                continue;
+                if (candidate.ExplicitInterfaceImplementations.Any(implementation =>
+                        SymbolEqualityComparer.Default.Equals(implementation, interfaceMethod))
+                    && (!RuntimeSelfTypes.Contains(Compilation, interfaceMethod)
+                        || MethodSignaturesMatch(candidate, interfaceMethod, RuntimeSelfTypes.SignatureOwner(Compilation, typeSymbol, interfaceMethod))))
+                {
+                    return true;
+                }
 
-            if (candidate.Name != interfaceMethod.Name)
-                continue;
+                if (interfaceMethod.DeclaredAccessibility != Accessibility.Public ||
+                    candidate.DeclaredAccessibility != Accessibility.Public)
+                    continue;
 
-            if (candidate is SourceMethodSymbol { IsSignatureSkeleton: true })
-                return true;
+                if (candidate.Name != interfaceMethod.Name)
+                    continue;
 
-            if (MethodSignaturesMatch(candidate, interfaceMethod, RuntimeSelfTypes.ConformanceOwner(typeSymbol, interfaceMethod.ContainingType!)))
-            {
-                return true;
+                if (candidate is SourceMethodSymbol { IsSignatureSkeleton: true })
+                    return true;
+
+                if (MethodSignaturesMatch(candidate, interfaceMethod, RuntimeSelfTypes.SignatureOwner(Compilation, typeSymbol, interfaceMethod)))
+                {
+                    return true;
+                }
             }
         }
 
         return false;
     }
 
-    private bool ImplementsInterfaceProperty(INamedTypeSymbol typeSymbol, IPropertySymbol interfaceProperty)
+    private bool ImplementsInterfaceProperty(NamedTypeSymbol typeSymbol, PropertySymbol interfaceProperty)
     {
-        foreach (var candidate in EnumerateTypeAndBaseProperties(typeSymbol))
+        for (NamedTypeSymbol? current = typeSymbol; current is not null; current = current.BaseType)
         {
-            if (candidate.IsStatic != interfaceProperty.IsStatic)
-                continue;
-
-            if (candidate.ExplicitInterfaceImplementations.Any(implementation =>
-                    SymbolEqualityComparer.Default.Equals(implementation, interfaceProperty)))
+            foreach (var candidate in current.GetMembers().OfType<PropertySymbol>())
             {
-                return true;
-            }
+                if (candidate.IsStatic != interfaceProperty.IsStatic)
+                    continue;
 
-            if (interfaceProperty.DeclaredAccessibility != Accessibility.Public ||
-                candidate.DeclaredAccessibility != Accessibility.Public ||
-                interfaceProperty.GetMethod is { } requiredGetter &&
-                    (requiredGetter.DeclaredAccessibility != Accessibility.Public || candidate.GetMethod?.DeclaredAccessibility != Accessibility.Public) ||
-                interfaceProperty.SetMethod is { } requiredSetter &&
-                    (requiredSetter.DeclaredAccessibility != Accessibility.Public || candidate.SetMethod?.DeclaredAccessibility != Accessibility.Public))
-                continue;
+                if (candidate.ExplicitInterfaceImplementations.Any(implementation =>
+                        SymbolEqualityComparer.Default.Equals(implementation, interfaceProperty)))
+                {
+                    return true;
+                }
 
-            if (candidate.Name != interfaceProperty.Name &&
-                !(candidate.IsIndexer && interfaceProperty.IsIndexer))
-            {
-                continue;
-            }
+                if (interfaceProperty.DeclaredAccessibility != Accessibility.Public ||
+                    candidate.DeclaredAccessibility != Accessibility.Public ||
+                    interfaceProperty.GetMethod is { } requiredGetter &&
+                        (requiredGetter.DeclaredAccessibility != Accessibility.Public || candidate.GetMethod?.DeclaredAccessibility != Accessibility.Public) ||
+                    interfaceProperty.SetMethod is { } requiredSetter &&
+                        (requiredSetter.DeclaredAccessibility != Accessibility.Public || candidate.SetMethod?.DeclaredAccessibility != Accessibility.Public))
+                    continue;
 
-            if (PropertySignaturesMatch(candidate, interfaceProperty, RuntimeSelfTypes.ConformanceOwner(typeSymbol, interfaceProperty.ContainingType!)))
-            {
-                return true;
+                if (candidate.Name != interfaceProperty.Name &&
+                    !(candidate.IsIndexer && interfaceProperty.IsIndexer))
+                {
+                    continue;
+                }
+
+                if (PropertySignaturesMatch(candidate, interfaceProperty, RuntimeSelfTypes.SignatureOwner(Compilation, typeSymbol, interfaceProperty)))
+                {
+                    return true;
+                }
             }
         }
 
         return false;
     }
 
-    private bool PropertySignaturesMatch(IPropertySymbol candidate, IPropertySymbol interfaceProperty, INamedTypeSymbol implementingType)
+    private bool PropertySignaturesMatch(PropertySymbol candidate, PropertySymbol interfaceProperty, NamedTypeSymbol implementingType)
     {
         if (candidate.IsIndexer != interfaceProperty.IsIndexer)
             return false;
 
         if (!SymbolEqualityComparer.Default.Equals(
-                StripNullableReference(candidate.Type),
-                StripNullableReference(RuntimeSelfTypes.Substitute(Compilation, interfaceProperty.Type, implementingType))))
+                StripNullableAnnotation(candidate.Type),
+                StripNullableAnnotation(RuntimeSelfTypes.Substitute(Compilation, interfaceProperty.Type, implementingType))))
         {
             return false;
         }
@@ -7877,8 +4445,8 @@ public partial class SemanticModel
                 return false;
 
             if (!SymbolEqualityComparer.Default.Equals(
-                    StripNullableReference(candidateParameter.Type),
-                    StripNullableReference(RuntimeSelfTypes.Substitute(Compilation, interfaceParameter.Type, implementingType))))
+                    StripNullableAnnotation(candidateParameter.Type),
+                    StripNullableAnnotation(RuntimeSelfTypes.Substitute(Compilation, interfaceParameter.Type, implementingType))))
             {
                 return false;
             }
@@ -7887,45 +4455,9 @@ public partial class SemanticModel
         return true;
     }
 
-    private static IEnumerable<IMethodSymbol> EnumerateTypeAndBaseMethods(INamedTypeSymbol typeSymbol, string name)
+    private bool ImplementsAbstractMember(NamedTypeSymbol typeSymbol, MethodSymbol abstractMember)
     {
-        for (INamedTypeSymbol? current = typeSymbol; current is not null; current = current.BaseType)
-        {
-            foreach (var candidate in current.GetMembers(name).OfType<IMethodSymbol>())
-                yield return candidate;
-        }
-    }
-
-    private static IEnumerable<IMethodSymbol> EnumerateTypeAndBaseMethods(INamedTypeSymbol typeSymbol)
-    {
-        for (INamedTypeSymbol? current = typeSymbol; current is not null; current = current.BaseType)
-        {
-            foreach (var candidate in current.GetMembers().OfType<IMethodSymbol>())
-                yield return candidate;
-        }
-    }
-
-    private static IEnumerable<IPropertySymbol> EnumerateTypeAndBaseProperties(INamedTypeSymbol typeSymbol, string name)
-    {
-        for (INamedTypeSymbol? current = typeSymbol; current is not null; current = current.BaseType)
-        {
-            foreach (var candidate in current.GetMembers(name).OfType<IPropertySymbol>())
-                yield return candidate;
-        }
-    }
-
-    private static IEnumerable<IPropertySymbol> EnumerateTypeAndBaseProperties(INamedTypeSymbol typeSymbol)
-    {
-        for (INamedTypeSymbol? current = typeSymbol; current is not null; current = current.BaseType)
-        {
-            foreach (var candidate in current.GetMembers().OfType<IPropertySymbol>())
-                yield return candidate;
-        }
-    }
-
-    private bool ImplementsAbstractMember(INamedTypeSymbol typeSymbol, IMethodSymbol abstractMember)
-    {
-        foreach (var candidate in typeSymbol.GetMembers(abstractMember.Name).OfType<IMethodSymbol>())
+        foreach (var candidate in typeSymbol.GetMembers(abstractMember.Name).OfType<MethodSymbol>())
         {
             var sourceMethod = candidate as SourceMethodSymbol;
             if (!candidate.IsOverride && !HasOverrideModifier(sourceMethod))
@@ -7965,7 +4497,7 @@ public partial class SemanticModel
         return false;
     }
 
-    private bool MethodSignaturesMatch(IMethodSymbol candidate, IMethodSymbol abstractMember, INamedTypeSymbol? implementingType = null)
+    private bool MethodSignaturesMatch(MethodSymbol candidate, MethodSymbol abstractMember, NamedTypeSymbol? implementingType = null)
     {
         if (candidate.TypeParameters.Length != abstractMember.TypeParameters.Length)
             return false;
@@ -7995,21 +4527,21 @@ public partial class SemanticModel
         return true;
     }
 
-    private static bool SignatureTypesMatch(ITypeSymbol candidate, ITypeSymbol contract)
+    private static bool SignatureTypesMatch(TypeSymbol candidate, TypeSymbol contract)
     {
-        candidate = StripNullableReference(candidate);
-        contract = StripNullableReference(contract);
+        candidate = StripNullableAnnotation(candidate);
+        contract = StripNullableAnnotation(contract);
 
         if (SymbolEqualityComparer.Default.Equals(candidate, contract))
             return true;
 
-        if (candidate is ITypeParameterSymbol { OwnerKind: TypeParameterOwnerKind.Method } candidateParameter &&
-            contract is ITypeParameterSymbol { OwnerKind: TypeParameterOwnerKind.Method } contractParameter)
+        if (candidate is TypeParameterSymbol { OwnerKind: TypeParameterOwnerKind.Method } candidateParameter &&
+            contract is TypeParameterSymbol { OwnerKind: TypeParameterOwnerKind.Method } contractParameter)
         {
             return candidateParameter.Ordinal == contractParameter.Ordinal;
         }
 
-        if (candidate is INamedTypeSymbol candidateNamed && contract is INamedTypeSymbol contractNamed)
+        if (candidate is NamedTypeSymbol candidateNamed && contract is NamedTypeSymbol contractNamed)
         {
             if (!SymbolEqualityComparer.Default.Equals(candidateNamed.ConstructedFrom, contractNamed.ConstructedFrom) ||
                 candidateNamed.TypeArguments.Length != contractNamed.TypeArguments.Length)
@@ -8026,32 +4558,32 @@ public partial class SemanticModel
             return true;
         }
 
-        if (candidate is IArrayTypeSymbol candidateArray && contract is IArrayTypeSymbol contractArray)
+        if (candidate is ArrayTypeSymbol candidateArray && contract is ArrayTypeSymbol contractArray)
         {
             return candidateArray.Rank == contractArray.Rank &&
                    SignatureTypesMatch(candidateArray.ElementType, contractArray.ElementType);
         }
 
-        if (candidate is IPointerTypeSymbol candidatePointer && contract is IPointerTypeSymbol contractPointer)
+        if (candidate is PointerTypeSymbol candidatePointer && contract is PointerTypeSymbol contractPointer)
             return SignatureTypesMatch(candidatePointer.PointedAtType, contractPointer.PointedAtType);
 
-        if (candidate is IAddressTypeSymbol candidateAddress && contract is IAddressTypeSymbol contractAddress)
+        if (candidate is AddressTypeSymbol candidateAddress && contract is AddressTypeSymbol contractAddress)
             return SignatureTypesMatch(candidateAddress.ReferencedType, contractAddress.ReferencedType);
 
         return false;
     }
 
-    private static ITypeSymbol StripNullableReference(ITypeSymbol type)
+    private static TypeSymbol StripNullableAnnotation(TypeSymbol type)
     {
-        if (type is NullableTypeSymbol nullableType && !nullableType.UnderlyingType.IsValueType)
-            return StripNullableReference(nullableType.UnderlyingType);
+        if (type is NullableTypeSymbol { AbiProjection: NullableAbiProjection.AnnotatedUnderlyingType } nullableType)
+            return StripNullableAnnotation(nullableType.UnderlyingType);
 
         return type;
     }
 
-    private static string GetAbstractMemberDisplay(IMethodSymbol abstractMember)
+    private static string GetAbstractMemberDisplay(MethodSymbol abstractMember)
     {
-        if (abstractMember.AssociatedSymbol is IPropertySymbol property)
+        if (abstractMember.AssociatedSymbol is PropertySymbol property)
         {
             var propertyFormat = SymbolDisplayFormat.MinimallyQualifiedFormat.WithMemberOptions(SymbolDisplayMemberOptions.None);
             return property.ToDisplayString(propertyFormat);
@@ -8061,64 +4593,34 @@ public partial class SemanticModel
         return abstractMember.ToDisplayString(methodFormat);
     }
 
-    private static string GetInterfacePropertyDisplay(IPropertySymbol interfaceProperty)
+    private static string GetInterfacePropertyDisplay(PropertySymbol interfaceProperty)
     {
         var propertyFormat = SymbolDisplayFormat.MinimallyQualifiedFormat.WithMemberOptions(SymbolDisplayMemberOptions.None);
         return interfaceProperty.ToDisplayString(propertyFormat);
     }
 
     internal BoundNode? TryGetCachedBoundNode(SyntaxNode node)
-    {
-        if (_isCollectingDiagnostics && _nonReportingBoundNodeCache.ContainsKey(node))
-            return null;
+        => _boundNodes.Get(node, null, _isCollectingDiagnostics);
 
-        return _boundNodeCache.TryGetValue(node, out var bound) ? bound : null;
-    }
-
-    internal BoundNode? TryGetCachedBoundNode(SyntaxNode node, ITypeSymbol? targetType)
-    {
-        if (targetType is null)
-            return TryGetCachedBoundNode(node);
-
-        var key = new ContextualBoundNodeCacheKey(node, targetType);
-        if (_isCollectingDiagnostics && _nonReportingContextualBoundNodeCache.ContainsKey(key))
-            return null;
-
-        return _contextualBoundNodeCache.TryGetValue(key, out var bound)
-            ? bound
-            : null;
-    }
+    internal BoundNode? TryGetCachedBoundNode(SyntaxNode node, TypeSymbol? targetType)
+        => _boundNodes.Get(node, targetType, _isCollectingDiagnostics);
 
     internal BoundNode? TryGetCachedLoweredBoundNode(SyntaxNode node)
-        => _loweredBoundNodeCache.TryGetValue(node, out var bound) ? bound : null;
+        => _boundNodes.GetLowered(node);
 
     internal void CacheBoundNode(SyntaxNode node, BoundNode bound, Binder? binder = null)
+        => CacheBoundNode(node, bound, binder, null);
+
+    internal void CacheBoundNode(SyntaxNode node, BoundNode bound, Binder? binder, TypeSymbol? targetType)
     {
-        var selectedBound = _boundNodeCache.AddOrUpdate(
-            node,
-            _ => bound,
-            (_, existing) => ShouldReplaceCachedBoundNode(existing, bound)
-                ? bound
-                : existing);
-        var selectedBoundIsNonReporting = ReferenceEquals(selectedBound, bound)
-            ? IsNonReportingBinder(binder)
-            : _nonReportingBoundNodeCache.ContainsKey(node);
-
-        _syntaxCache[selectedBound] = node;
-        UpdateNonReportingBoundNodeCache(node, selectedBound, bound, binder);
-        CacheSymbolInfo(node, selectedBound, selectedBoundIsNonReporting);
-        if (IsDebuggingEnabled && binder is not null)
+        var selectedBound = CacheBoundNodeCore(node, bound, targetType, binder?.Diagnostics.IsReportingDisabled == true);
+        if (IsDebuggingEnabled && binder is not null && ReferenceEquals(selectedBound, bound))
         {
-            _boundNodeCache2.AddOrUpdate(
-                node,
-                _ => (binder, selectedBound),
-                (_, existing) =>
-                {
-                    if (ShouldReplaceCachedBoundNode(existing.Item2, bound))
-                        return (binder, bound);
-
-                    return existing;
-                });
+            if (targetType is null)
+                _boundNodeCache2[node] = (binder, bound);
+            else
+                _contextualBoundNodeCache2.GetOrAdd(node, static _ =>
+                    new ConcurrentDictionary<TypeSymbol, (Binder, BoundNode)>(1, 1, SymbolEqualityComparer.Default))[targetType] = (binder, bound);
         }
 
         if (node is FunctionExpressionSyntax functionExpression &&
@@ -8127,117 +4629,11 @@ public partial class SemanticModel
             RemoveCachedSymbolMapping(functionExpression);
             _ = TryUpgradeFunctionExpressionSymbolFromBoundFunction(functionExpression, boundFunction, out _);
         }
-    }
-
-    internal void CacheBoundNode(SyntaxNode node, BoundNode bound, Binder? binder, ITypeSymbol? targetType)
-    {
-        if (targetType is null)
-        {
-            CacheBoundNode(node, bound, binder);
-            return;
-        }
-
-        var key = new ContextualBoundNodeCacheKey(node, targetType);
-        var selectedBound = _contextualBoundNodeCache.AddOrUpdate(
-            key,
-            _ => bound,
-            (_, existing) => ShouldReplaceCachedBoundNode(existing, bound)
-                ? bound
-                : existing);
-        var selectedBoundIsNonReporting = ReferenceEquals(selectedBound, bound)
-            ? IsNonReportingBinder(binder)
-            : _nonReportingContextualBoundNodeCache.ContainsKey(key);
-
-        _syntaxCache[selectedBound] = node;
-        UpdateNonReportingBoundNodeCache(key, selectedBound, bound, binder);
-        CacheSymbolInfo(node, selectedBound, selectedBoundIsNonReporting);
-        if (IsDebuggingEnabled && binder is not null)
-        {
-            _contextualBoundNodeCache2.AddOrUpdate(
-                key,
-                _ => (binder, selectedBound),
-                (_, existing) =>
-                {
-                    if (ShouldReplaceCachedBoundNode(existing.Item2, bound))
-                        return (binder, bound);
-
-                    return existing;
-                });
-        }
-
-        if (node is FunctionExpressionSyntax functionExpression &&
-            selectedBound is BoundFunctionExpression boundFunction)
-        {
-            RemoveCachedSymbolMapping(functionExpression);
-            _ = TryUpgradeFunctionExpressionSymbolFromBoundFunction(functionExpression, boundFunction, out _);
-        }
-    }
-
-    private void UpdateNonReportingBoundNodeCache(SyntaxNode node, BoundNode selectedBound, BoundNode incomingBound, Binder? binder)
-    {
-        if (!ReferenceEquals(selectedBound, incomingBound))
-            return;
-
-        if (binder?.Diagnostics.IsReportingDisabled == true)
-            _nonReportingBoundNodeCache[node] = 0;
-        else
-            _nonReportingBoundNodeCache.TryRemove(node, out _);
-    }
-
-    private void UpdateNonReportingBoundNodeCache(ContextualBoundNodeCacheKey key, BoundNode selectedBound, BoundNode incomingBound, Binder? binder)
-    {
-        if (!ReferenceEquals(selectedBound, incomingBound))
-            return;
-
-        if (binder?.Diagnostics.IsReportingDisabled == true)
-            _nonReportingContextualBoundNodeCache[key] = 0;
-        else
-            _nonReportingContextualBoundNodeCache.TryRemove(key, out _);
-    }
-
-    private static bool IsNonReportingBinder(Binder? binder)
-        => binder?.Diagnostics.IsReportingDisabled == true;
-
-    private void CacheSymbolInfo(SyntaxNode node, BoundNode bound, bool nonReporting)
-    {
-        var info = bound switch
-        {
-            BoundExpression expression => expression.GetSymbolInfo(),
-            BoundStatement statement => statement.GetSymbolInfo(),
-            _ => default
-        };
-
-        if (info.Symbol is not null || !info.CandidateSymbols.IsDefaultOrEmpty)
-            StoreSymbolMappingExact(node, info, nonReporting);
-    }
-
-    private static bool ShouldReplaceCachedBoundNode(BoundNode existing, BoundNode incoming)
-    {
-        var existingIsError = IsErrorBoundNode(existing);
-        var incomingIsError = IsErrorBoundNode(incoming);
-
-        if (existingIsError != incomingIsError)
-            return existingIsError;
-
-        return true;
-    }
-
-    private static bool IsErrorBoundNode(BoundNode node)
-    {
-        if (node is BoundErrorExpression)
-            return true;
-
-        if (node is BoundExpression expression)
-            return expression.Type?.TypeKind == TypeKind.Error;
-
-        return false;
     }
 
     internal void CacheLoweredBoundNode(SyntaxNode node, BoundNode bound, Binder? binder = null)
     {
-        _loweredBoundNodeCache[node] = bound;
-        _loweredSyntaxCache[bound] = node;
-        PropagateLoweredSyntaxMappings(bound, node);
+        _boundNodes.StoreLowered(node, bound);
         if (IsDebuggingEnabled && binder is not null)
         {
             _loweredBoundNodeCache2[node] = (binder, bound);
@@ -8245,192 +4641,14 @@ public partial class SemanticModel
     }
 
     internal void RegisterLoweredSyntaxMappings(BoundNode loweredRoot, SyntaxNode fallbackSyntax)
-        => PropagateLoweredSyntaxMappings(loweredRoot, fallbackSyntax);
-
-    private void PropagateLoweredSyntaxMappings(BoundNode loweredRoot, SyntaxNode fallbackSyntax)
-    {
-        var resolving = new HashSet<BoundNode>(ReferenceEqualityComparer.Instance);
-        if (!_loweredSyntaxCache.ContainsKey(loweredRoot))
-            _loweredSyntaxCache[loweredRoot] = fallbackSyntax;
-
-        foreach (var child in EnumerateBoundChildren(loweredRoot))
-            _ = ResolveLoweredSyntax(child, fallbackSyntax, resolving);
-    }
-
-    private SyntaxNode ResolveLoweredSyntax(
-        BoundNode node,
-        SyntaxNode fallbackSyntax,
-        HashSet<BoundNode> resolving)
-    {
-        if (_loweredSyntaxCache.TryGetValue(node, out var loweredSyntax))
-            return loweredSyntax;
-
-        if (_syntaxCache.TryGetValue(node, out var originalSyntax))
-        {
-            _loweredSyntaxCache[node] = originalSyntax;
-            return originalSyntax;
-        }
-
-        if (!resolving.Add(node))
-            return fallbackSyntax;
-
-        SyntaxNode? resolvedSyntax = null;
-        foreach (var child in EnumerateBoundChildren(node))
-        {
-            var childSyntax = ResolveLoweredSyntax(child, fallbackSyntax, resolving);
-            if (childSyntax is null)
-                continue;
-
-            resolvedSyntax = ChoosePreferredLoweredSyntax(fallbackSyntax, resolvedSyntax, childSyntax);
-        }
-
-        resolving.Remove(node);
-
-        resolvedSyntax ??= fallbackSyntax;
-        _loweredSyntaxCache[node] = resolvedSyntax;
-        return resolvedSyntax;
-    }
-
-    private static SyntaxNode ChoosePreferredLoweredSyntax(
-        SyntaxNode fallbackSyntax,
-        SyntaxNode? currentBest,
-        SyntaxNode candidate)
-    {
-        if (currentBest is null)
-            return candidate;
-
-        var candidateScore = ScoreLoweredSyntaxCandidate(candidate, fallbackSyntax);
-        var currentScore = ScoreLoweredSyntaxCandidate(currentBest, fallbackSyntax);
-
-        if (candidateScore.CompareTo(currentScore) > 0)
-            return candidate;
-
-        return currentBest;
-    }
-
-    private static (int DiffersFromFallback, int IsContainedByFallback, int SpanLength, int EarlierStart) ScoreLoweredSyntaxCandidate(
-        SyntaxNode candidate,
-        SyntaxNode fallbackSyntax)
-    {
-        var differsFromFallback = candidate.Span != fallbackSyntax.Span ? 1 : 0;
-        var isContainedByFallback = ContainsSpan(fallbackSyntax.Span, candidate.Span) ? 1 : 0;
-        var spanLength = candidate.Span.Length;
-        var earlierStart = -candidate.Span.Start;
-        return (differsFromFallback, isContainedByFallback, spanLength, earlierStart);
-    }
-
-    private static bool ContainsSpan(TextSpan outer, TextSpan inner)
-        => outer.Start <= inner.Start && outer.End >= inner.End;
-
-    private static IEnumerable<BoundNode> EnumerateBoundChildren(BoundNode node)
-    {
-        foreach (var property in GetBoundChildProperties(node.GetType()))
-        {
-            var value = property.GetValue(node);
-            switch (value)
-            {
-                case null:
-                    continue;
-                case BoundNode child:
-                    yield return child;
-                    break;
-                case IEnumerable enumerable:
-                    foreach (var item in enumerable)
-                    {
-                        if (item is BoundNode boundChild)
-                            yield return boundChild;
-                    }
-
-                    break;
-            }
-        }
-    }
-
-    private static PropertyInfo[] GetBoundChildProperties(Type type)
-    {
-        lock (s_boundChildPropertyCacheGate)
-        {
-            if (s_boundChildPropertyCache.TryGetValue(type, out var cached))
-                return cached;
-
-            var properties = type.GetProperties(BindingFlags.Instance | BindingFlags.Public)
-                .Where(static p => p.GetIndexParameters().Length == 0)
-                .Where(static p => IsCandidateBoundChildProperty(p.PropertyType))
-                .ToArray();
-
-            s_boundChildPropertyCache[type] = properties;
-            return properties;
-        }
-    }
-
-    private static bool IsCandidateBoundChildProperty(Type propertyType)
-    {
-        if (typeof(BoundNode).IsAssignableFrom(propertyType))
-            return true;
-
-        return TryGetEnumerableElementType(propertyType, out var elementType) &&
-               typeof(BoundNode).IsAssignableFrom(elementType);
-    }
-
-    private static bool TryGetEnumerableElementType(Type type, [NotNullWhen(true)] out Type? elementType)
-    {
-        elementType = null;
-
-        if (type == typeof(string) || !typeof(IEnumerable).IsAssignableFrom(type))
-            return false;
-
-        if (type.IsArray)
-        {
-            elementType = type.GetElementType();
-            return elementType is not null;
-        }
-
-        if (type.IsGenericType &&
-            type.GetGenericTypeDefinition() == typeof(IEnumerable<>))
-        {
-            elementType = type.GetGenericArguments()[0];
-            return true;
-        }
-
-        foreach (var @interface in type.GetInterfaces())
-        {
-            if (!@interface.IsGenericType ||
-                @interface.GetGenericTypeDefinition() != typeof(IEnumerable<>))
-            {
-                continue;
-            }
-
-            elementType = @interface.GetGenericArguments()[0];
-            return true;
-        }
-
-        return false;
-    }
+        => _boundNodes.Syntax.RegisterLowered(loweredRoot, fallbackSyntax);
 
     internal void RemoveCachedBoundNode(SyntaxNode node)
     {
         RemoveBoundDiagnostics(node);
 
-        if (_boundNodeCache.TryGetValue(node, out var bound))
-            _syntaxCache.TryRemove(bound, out _);
-
-        _boundNodeCache.TryRemove(node, out _);
-        _nonReportingBoundNodeCache.TryRemove(node, out _);
-        foreach (var key in _contextualBoundNodeCache.Keys.Where(key => ReferenceEquals(key.Node, node)))
-        {
-            if (_contextualBoundNodeCache.TryRemove(key, out var contextualBound))
-                _syntaxCache.TryRemove(contextualBound, out _);
-
-            _nonReportingContextualBoundNodeCache.TryRemove(key, out _);
-
-            if (IsDebuggingEnabled)
-                _contextualBoundNodeCache2.TryRemove(key, out _);
-        }
-
-        _symbolMappings.TryRemove(node, out _);
-        _nonReportingSymbolMappings.TryRemove(node, out _);
-        _typeMappings.TryRemove(node, out _);
-        _nonReportingTypeMappings.TryRemove(node, out _);
+        _boundNodes.Remove(node);
+        RemoveCachedSymbolMapping(node);
         _operationCache.TryRemove(node, out _);
         if (node is FunctionExpressionSyntax functionExpression)
         {
@@ -8438,14 +4656,10 @@ public partial class SemanticModel
             _functionExpressionSymbolCreationInProgress.TryRemove(functionExpression, out _);
         }
 
-        if (_loweredBoundNodeCache.TryGetValue(node, out var loweredBound))
-            _loweredSyntaxCache.TryRemove(loweredBound, out _);
-
-        _loweredBoundNodeCache.TryRemove(node, out _);
-
         if (IsDebuggingEnabled)
         {
             _boundNodeCache2.TryRemove(node, out _);
+            _contextualBoundNodeCache2.TryRemove(node, out _);
             _loweredBoundNodeCache2.TryRemove(node, out _);
         }
     }
@@ -8462,19 +4676,9 @@ public partial class SemanticModel
         }
     }
 
-    internal SyntaxNode? GetSyntax(BoundNode? node)
-        => node is null
-            ? null
-            : _syntaxCache.TryGetValue(node, out var syntax)
-                ? syntax
-                : _loweredSyntaxCache.TryGetValue(node, out var loweredSyntax)
-                    ? loweredSyntax
-                    : null;
+    internal SyntaxNode? GetSyntax(BoundNode? node) => _boundNodes.Syntax.GetSyntax(node);
 
-    internal SyntaxNode? GetOriginalSyntax(BoundNode? node)
-        => node is not null && _syntaxCache.TryGetValue(node, out var syntax)
-            ? syntax
-            : null;
+    internal SyntaxNode? GetOriginalSyntax(BoundNode? node) => _boundNodes.Syntax.GetOriginalSyntax(node);
 
     private void RegisterDeclaredTypeSymbol(SyntaxNode node, SourceNamedTypeSymbol symbol)
     {
@@ -8514,7 +4718,7 @@ public partial class SemanticModel
 
         if (node is BaseTypeDeclarationSyntax localTypeDeclaration &&
             localTypeDeclaration.Parent is TypeDeclarationStatementSyntax &&
-            localTypeDeclaration.Ancestors().OfType<BlockStatementSyntax>().FirstOrDefault() is { } enclosingBlock &&
+            localTypeDeclaration.FirstAncestorOrSelf<BlockStatementSyntax>() is { } enclosingBlock &&
             GetBinder(enclosingBlock) is BlockBinder blockBinder)
         {
             return EnsureLocalTypeDeclarationBound(localTypeDeclaration, blockBinder);
@@ -8535,65 +4739,43 @@ public partial class SemanticModel
         if (Compilation.TryGetDeclaredTypeSymbol(node, out symbol))
             return true;
 
-        if (!TryGetDeclarationNamespace(node, out var parentNamespace))
-            return false;
-
+        var parentNamespace = GetDeclarationNamespace(node);
         var objectType = Compilation.TryGetMetadataReferenceTypeByMetadataName("System.Object");
         switch (node)
         {
-            case TypeDeclarationSyntax typeDeclaration when IsNominalTypeDeclaration(typeDeclaration):
-                symbol = DeclareClassSymbol(typeDeclaration, parentNamespace, objectType);
-                DeclareClassMemberTypes(typeDeclaration, symbol);
+            case TypeDeclarationSyntax type when IsNominalTypeDeclaration(type):
+                symbol = DeclareClassSymbol(type, parentNamespace, objectType);
+                DeclareClassMemberTypes(type, symbol);
                 return true;
-
-            case InterfaceDeclarationSyntax interfaceDeclaration:
-                DeclareInterfaceSymbol(interfaceDeclaration, parentNamespace, objectType);
-                return Compilation.TryGetDeclaredTypeSymbol(interfaceDeclaration, out symbol);
-
-            case ExtensionDeclarationSyntax extensionDeclaration:
-                DeclareExtensionSymbol(extensionDeclaration, parentNamespace, objectType);
-                return Compilation.TryGetDeclaredTypeSymbol(extensionDeclaration, out symbol);
-
-            case EnumDeclarationSyntax enumDeclaration:
-                DeclareEnumSymbol(enumDeclaration, parentNamespace);
-                return Compilation.TryGetDeclaredTypeSymbol(enumDeclaration, out symbol);
-
-            case UnionDeclarationSyntax unionDeclaration:
-                DeclareUnionSymbol(unionDeclaration, parentNamespace);
-                return Compilation.TryGetDeclaredTypeSymbol(unionDeclaration, out symbol);
-
-            case DelegateDeclarationSyntax delegateDeclaration:
-                DeclareDelegateSymbol(delegateDeclaration, parentNamespace);
-                return Compilation.TryGetDeclaredTypeSymbol(delegateDeclaration, out symbol);
-
+            case InterfaceDeclarationSyntax contract:
+                DeclareInterfaceSymbol(contract, parentNamespace, objectType);
+                break;
+            case ExtensionDeclarationSyntax extension:
+                DeclareExtensionSymbol(extension, parentNamespace, objectType);
+                break;
+            case EnumDeclarationSyntax enumeration:
+                DeclareEnumSymbol(enumeration, parentNamespace);
+                break;
+            case UnionDeclarationSyntax union:
+                DeclareUnionSymbol(union, parentNamespace);
+                break;
+            case DelegateDeclarationSyntax callback:
+                DeclareDelegateSymbol(callback, parentNamespace);
+                break;
             default:
-                symbol = null;
                 return false;
         }
+
+        return Compilation.TryGetDeclaredTypeSymbol(node, out symbol);
     }
 
-    private bool TryGetDeclarationNamespace(SyntaxNode declaration, out INamespaceSymbol parentNamespace)
+    private SourceNamespaceSymbol GetDeclarationNamespace(SyntaxNode declaration)
     {
-        parentNamespace = Compilation.SourceGlobalNamespace;
+        var name = string.Empty;
+        foreach (var ns in declaration.Ancestors().OfType<BaseNamespaceDeclarationSyntax>().Reverse())
+            name = SourceDeclarationIndex.GetNamespaceDeclarationMetadataName(name, ns);
 
-        var namespaceName = string.Empty;
-        foreach (var namespaceDeclaration in declaration
-            .Ancestors()
-            .OfType<BaseNamespaceDeclarationSyntax>()
-            .Reverse())
-        {
-            namespaceName = namespaceDeclaration is FileScopedNamespaceDeclarationSyntax ||
-                string.IsNullOrEmpty(namespaceName)
-                    ? namespaceDeclaration.Name.ToValueString()
-                    : namespaceName + "." + namespaceDeclaration.Name;
-        }
-
-        if (string.IsNullOrEmpty(namespaceName))
-            return true;
-
-        parentNamespace = Compilation.GetOrCreateNamespaceSymbol(namespaceName)
-            ?? Compilation.SourceGlobalNamespace;
-        return true;
+        return Compilation.GetOrCreateNamespaceSymbol(name);
     }
 
     internal void RegisterClassSymbol(TypeDeclarationSyntax node, SourceNamedTypeSymbol symbol)
@@ -8602,8 +4784,8 @@ public partial class SemanticModel
     internal SourceNamedTypeSymbol GetClassSymbol(TypeDeclarationSyntax node)
         => Compilation.GetClassSymbol(node);
 
-    internal bool TryGetClassSymbol(TypeDeclarationSyntax node, out SourceNamedTypeSymbol symbol)
-        => Compilation.TryGetClassSymbol(node, out symbol!);
+    internal bool TryGetClassSymbol(TypeDeclarationSyntax node, [NotNullWhen(true)] out SourceNamedTypeSymbol? symbol)
+        => Compilation.TryGetClassSymbol(node, out symbol);
 
     internal void RegisterUnionSymbol(UnionDeclarationSyntax node, SourceUnionSymbol symbol)
         => Compilation.RegisterUnionSymbol(node, symbol);
@@ -8611,8 +4793,8 @@ public partial class SemanticModel
     internal SourceUnionSymbol GetUnionSymbol(UnionDeclarationSyntax node)
         => Compilation.GetUnionSymbol(node);
 
-    internal bool TryGetUnionSymbol(UnionDeclarationSyntax node, out SourceUnionSymbol symbol)
-        => Compilation.TryGetUnionSymbol(node, out symbol!);
+    internal bool TryGetUnionSymbol(UnionDeclarationSyntax node, [NotNullWhen(true)] out SourceUnionSymbol? symbol)
+        => Compilation.TryGetUnionSymbol(node, out symbol);
 
     internal void RegisterUnionCaseSymbol(CaseDeclarationSyntax node, SourceUnionCaseTypeSymbol symbol)
         => Compilation.RegisterUnionCaseSymbol(node, symbol);
@@ -8620,11 +4802,6 @@ public partial class SemanticModel
     internal SourceUnionCaseTypeSymbol GetUnionCaseSymbol(CaseDeclarationSyntax node)
         => Compilation.GetUnionCaseSymbol(node);
 
-    internal bool TryGetUnionCaseSymbol(CaseDeclarationSyntax node, out SourceUnionCaseTypeSymbol symbol)
-        => Compilation.TryGetUnionCaseSymbol(node, out symbol!);
-
-    private static SyntaxNodeMapKey GetSyntaxNodeMapKey(SyntaxNode node)
-        => new(node.SyntaxTree, node.Span, node.Kind);
-
-    private readonly record struct SyntaxNodeMapKey(SyntaxTree SyntaxTree, TextSpan Span, SyntaxKind Kind);
+    internal bool TryGetUnionCaseSymbol(CaseDeclarationSyntax node, [NotNullWhen(true)] out SourceUnionCaseTypeSymbol? symbol)
+        => Compilation.TryGetUnionCaseSymbol(node, out symbol);
 }

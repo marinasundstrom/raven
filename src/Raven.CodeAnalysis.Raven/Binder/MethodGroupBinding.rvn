@@ -1,0 +1,228 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal interface InvocationResolutionServices : InvocationArgumentServices {
+    func Compatible(parameter: ParameterSymbol, lambda: BoundFunctionExpression) -> bool
+
+    func ReportUse(method: MethodSymbol, location: Location) -> ()
+
+    func ConstraintFailure(result: OverloadResolutionResult, location: Location) -> bool
+
+}
+
+internal interface MethodGroupServices : InvocationResolutionServices {
+    func Target(syntax: InvocationExpressionSyntax) -> TypeSymbol?
+
+    func TypeArgument(syntax: TypeSyntax) -> TypeSymbol
+
+    func Construct(type: NamedTypeSymbol, syntax: InvocationExpressionSyntax) -> BoundExpression
+
+    func Invoke(method: MethodSymbol, arguments: BoundArgument[], receiver: BoundExpression?,
+        extension: BoundExpression?, receiverSyntax: SyntaxNode, syntax: InvocationExpressionSyntax) -> BoundInvocationExpression
+}
+
+internal class MethodGroupBinding(host: MethodGroupServices) {
+    private readonly record struct Site(Tree: SyntaxTree, Span: TextSpan, Count: int, Receiver: string, Candidates: string)
+
+    private readonly record struct Call(Site: Site, Target: string, Selected: string)
+
+    private readonly record struct Preparation(Methods: ImmutableArray<MethodSymbol>, Types: ImmutableArray<TypeSymbol>)
+
+    private readonly field _prepared = Dictionary<Site, Preparation>()
+
+    private readonly field _successful = Dictionary<Call, BoundInvocationExpression>()
+
+    internal func Bind(diagnostics: DiagnosticBag, group: BoundMethodGroupExpression, syntax: InvocationExpressionSyntax) -> BoundExpression {
+        // Speculative binding cannot replay suppressed diagnostics on a later cache hit.
+        var key: Call? = null
+        if !diagnostics.IsReportingDisabled {
+            if let tree: SyntaxTree = syntax.SyntaxTree {
+                let methods = group.Methods
+                let candidates = if methods.Length == 1 {
+                    Identity(methods[0])
+                } else {
+                    string.Join("|", methods.Select(func(method) => Identity(method)))
+                }
+                let site = Site(tree, syntax.Span, syntax.ArgumentList.Arguments.Count, Identity(group.Receiver?.Type), candidates)
+                let call = Call(site, Identity(host.Target(syntax)), Identity(group.SelectedMethod))
+                if _successful.TryGetValue(call, out let cached) {
+                    return cached
+                }
+                key = call
+            }
+        }
+
+        let preparation = Prepare(group, syntax, key)
+        let arguments = InvocationArgumentBinding.Bind(host, preparation.Methods, syntax.ArgumentList.Arguments,
+            out let failed, group.Receiver, null, preparation.Types)
+        let scope = host.Scope
+        let name = group.Methods[0].Name
+        let selected = group.SelectedMethod
+        if failed || group.Receiver is BoundErrorExpression {
+            ReportFailure(diagnostics, syntax, arguments, name)
+            let symbol = selected ?? group.Methods[0]
+            return BoundErrorExpression(symbol.ReturnType, symbol, BoundExpressionReason.ArgumentBindingFailed,
+                ImmutableArray<Symbol>.CastUp<MethodSymbol>(group.Methods))
+        }
+
+        let extension: BoundExpression? = if OverloadArgumentMapper.IsExtensionReceiver(group.Receiver) then group.Receiver else null
+        // Generic selections still need full resolution. Infer them only there.
+        if let choice: MethodSymbol = selected {
+            if (!choice.IsGenericMethod || choice.TypeParameters.IsEmpty) &&
+                OverloadResolver.ApplyTypeArgumentInference(choice, extension, arguments, scope.Compilation, scope, preparation.Types) is not null &&
+                OverloadArgumentMapper.Accepts(choice, extension, arguments) {
+                return Complete(key, choice, arguments, group.Receiver, extension, syntax)
+            }
+        }
+
+        let result = OverloadResolver.ResolveOverload(group.Methods, arguments, scope.Compilation, binder: scope,
+            receiver: extension, canBindLambda: host.Compatible, callSyntax: syntax, explicitTypeArguments: preparation.Types)
+        if let method: MethodSymbol = result.Method {
+            return Complete(key, method, arguments, group.Receiver, extension, syntax)
+        }
+        if result.IsAmbiguous {
+            DiagnosticBagExtensions.ReportCallIsAmbiguous(diagnostics, name, result.AmbiguousCandidates, syntax.GetLocation())
+            return BoundErrorExpression(scope.Compilation.ErrorTypeSymbol, null, BoundExpressionReason.Ambiguous,
+                ImmutableArray<Symbol>.CastUp<MethodSymbol>(result.AmbiguousCandidates))
+        }
+
+        // Rebind against constructor parameters so target-typed members have a context.
+        if let type: NamedTypeSymbol = scope.LookupType(name) {
+            return host.Construct(type, syntax)
+        }
+
+        var rejected = group.Methods
+        if host.ConstraintFailure(result, syntax.GetLocation()) {
+            if let candidate: MethodSymbol = result.ConstraintFailureCandidate {
+                rejected = ImmutableArray.Create<MethodSymbol>(candidate)
+            }
+        } else {
+            ReportFailure(diagnostics, syntax, arguments, name)
+        }
+        return BoundErrorExpression(scope.Compilation.ErrorTypeSymbol, null, BoundExpressionReason.OverloadResolutionFailed,
+            ImmutableArray<Symbol>.CastUp<MethodSymbol>(rejected))
+    }
+
+    private func ReportFailure(diagnostics: DiagnosticBag, syntax: InvocationExpressionSyntax, arguments: BoundArgument[], name: string) -> () {
+        ArgumentDiagnostics.ReportSuppressed(diagnostics, arguments)
+        if !ArgumentDiagnostics.HasErrors(diagnostics, arguments, syntax.ArgumentList.Arguments) {
+            DiagnosticBagExtensions.ReportNoOverloadForMethod(diagnostics, "method", name, arguments.Length, syntax.GetLocation())
+        }
+    }
+
+    private func Complete(key: Call?, method: MethodSymbol, arguments: BoundArgument[], receiver: BoundExpression?,
+        extension: BoundExpression?, syntax: InvocationExpressionSyntax) -> BoundInvocationExpression {
+        let source: ExpressionSyntax = match syntax.Expression {
+            MemberAccessExpressionSyntax member => member.Expression
+            MemberBindingExpressionSyntax when syntax.Parent is ConditionalAccessExpressionSyntax conditional &&
+                conditional.WhenNotNull == syntax => conditional.Expression
+            _ => syntax.Expression
+        }
+        let invocation = host.Invoke(method, arguments, receiver, extension, source, syntax)
+        if let call: Call = key {
+            _successful[call] = invocation
+        }
+        return invocation
+    }
+
+    private func Prepare(group: BoundMethodGroupExpression, syntax: InvocationExpressionSyntax, key: Call?) -> Preparation {
+        if let call: Call = key {
+            if _prepared.TryGetValue(call.Site, out let cached) {
+                return cached
+            }
+        }
+        let types = ExplicitTypes(syntax.Expression)
+        let methods = Filter(host.Scope.Compilation, group.Methods, syntax.ArgumentList.Arguments.Count, group.Receiver)
+        let preparation = Preparation(methods, types)
+        if let store: Call = key {
+            _prepared[store.Site] = preparation
+        }
+        return preparation
+    }
+
+    private func ExplicitTypes(expression: ExpressionSyntax) -> ImmutableArray<TypeSymbol> {
+        let name: GenericNameSyntax? = match expression {
+            MemberBindingExpressionSyntax { Name: GenericNameSyntax binding } => binding
+            MemberAccessExpressionSyntax { Name: GenericNameSyntax member } => member
+            GenericNameSyntax generic => generic
+            _ => null
+        }
+        let generic: GenericNameSyntax = name else {
+            return ImmutableArray<TypeSymbol>.Empty
+        }
+        let arguments = generic.TypeArgumentList.Arguments
+        let types = ImmutableArray.CreateBuilder<TypeSymbol>(arguments.Count)
+        for argument in arguments {
+            types.Add(host.TypeArgument(argument.Type))
+        }
+        return types.MoveToImmutable()
+    }
+
+    private static func Identity(symbol: Symbol?) -> string => symbol?.GetShallowLookupIdentityKey() ?? string.Empty
+
+    // Filtering supplies argument hints only. Keep the original group if no method matches.
+    internal static func Filter(compilation: Compilation, methods: ImmutableArray<MethodSymbol>,
+        count: int, receiver: BoundExpression?) -> ImmutableArray<MethodSymbol> {
+        if methods.IsDefaultOrEmpty || methods.Length == 1 {
+            return methods
+        }
+        var filtered: ImmutableArray<MethodSymbol>.Builder? = null
+        for i in 0..methods.Length {
+            let method = methods[i]
+            if method is not null && Accepts(compilation, method, count, receiver) {
+                filtered?.Add(method)
+            } else if filtered is null {
+                let builder = ImmutableArray.CreateBuilder<MethodSymbol>(methods.Length - 1)
+                builder.AddRange(methods, i)
+                filtered = builder
+            }
+        }
+        if let builder: ImmutableArray<MethodSymbol>.Builder = filtered {
+            if builder.Count > 0 {
+                return builder.DrainToImmutable()
+            }
+        }
+        return methods
+    }
+
+    private static func Accepts(compilation: Compilation, method: MethodSymbol, count: int, receiver: BoundExpression?) -> bool {
+        let parameters = method.Parameters
+        var start = 0
+        if method.IsExtensionMethod && receiver is not null and not BoundTypeExpression {
+            if parameters.IsEmpty {
+                return false
+            }
+            let target = parameters[0].Type
+            if !InvocationArgumentInference.ContainsAnyTypeParameter(target, method.TypeParameters) {
+                let source: TypeSymbol = receiver?.Type else {
+                    return false
+                }
+                let conversion = compilation.ClassifyConversion(source, target)
+                if !conversion.Exists || !conversion.IsImplicit {
+                    return false
+                }
+            }
+            start = 1
+        }
+
+        var required = 0
+        for i in start..parameters.Length {
+            if !parameters[i].IsOptional {
+                required += 1
+            }
+        }
+        let available = parameters.Length - start
+        return if available > 0 && parameters[parameters.Length - 1].IsVarParams {
+            count >= required - 1
+        } else {
+            count >= required && count <= available
+        }
+    }
+}

@@ -88,6 +88,8 @@ class Program {
         Assert.Equal(1, values.Acquisitions);
         Assert.Equal(1, values.Reads);
         Assert.Equal(0, values.Disposals);
+        var completionAtDisposal = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        values.OnDispose = () => completionAtDisposal.TrySetResult(task.IsCompleted);
         if (exit == "cancel") gate.SetCanceled();
         else if (exit == "fault") gate.SetException(new InvalidOperationException("gate fault"));
         else gate.SetResult(40);
@@ -97,6 +99,8 @@ class Program {
             await Assert.ThrowsAsync<InvalidOperationException>(() => task.WaitAsync(TimeSpan.FromSeconds(10)));
         else
             Assert.Equal(exit is "break" or "return" ? 41 : 83, await task.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.False(await completionAtDisposal.Task.WaitAsync(TimeSpan.FromSeconds(10)),
+            "The async method published completion before disposing its enumerator.");
         Assert.Equal(1, values.Acquisitions);
         Assert.Equal(1, values.Disposals);
         Assert.Equal(exit is "finish" or "continue" ? 2 : 1, values.Reads);
@@ -244,16 +248,54 @@ class Program {
         Assert.Equal(1, values.Disposals);
     }
 
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public async Task DotNet_NonGenericEnumeratorDisposesRuntimeResourceAfterAwait()
+    {
+        const string source = """
+            import System.Threading.Tasks.*
+            class Program {
+                static async func Run(values: System.Collections.IEnumerable, gate: Task<int>) -> Task<int> {
+                    for item in values {
+                        return await gate
+                    }
+                    return 0
+                }
+            }
+            """;
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("async-runtime-disposal", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(SyntaxTree.ParseText(source)).AddReferences(references);
+        using var stream = new MemoryStream();
+        var emitted = compilation.Emit(stream);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(stream, references);
+        var gate = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var values = new Probe();
+        var task = Assert.IsAssignableFrom<Task<int>>(loaded.Assembly.GetType("Program")!.GetMethod("Run")!
+            .Invoke(null, [values, gate.Task]));
+        Assert.False(task.IsCompleted);
+        Assert.Equal(0, values.Disposals);
+        gate.SetResult(42);
+        Assert.Equal(42, await task.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Equal(1, values.Disposals);
+    }
+
     private sealed class Probe : IEnumerable<int>, IEnumerator<int>
     {
         public int Acquisitions, Disposals, Reads;
+        public Action? OnDispose { get; set; }
         private int index;
         public IEnumerator<int> GetEnumerator() { ++Acquisitions; index = 0; return this; }
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
         public int Current { get { ++Reads; return index; } }
         object IEnumerator.Current => Current;
         public bool MoveNext() => ++index <= 2;
-        public void Dispose() => ++Disposals;
+        public void Dispose()
+        {
+            ++Disposals;
+            OnDispose?.Invoke();
+        }
         public void Reset() => throw new NotSupportedException();
     }
 }

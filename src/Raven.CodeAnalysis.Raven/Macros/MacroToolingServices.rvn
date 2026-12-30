@@ -1,0 +1,12 @@
+namespace Raven.CodeAnalysis.Macros
+
+import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface MacroToolingServices {
+    func TryResolveFreestandingMacro(context: SyntaxNode, name: string, out macro: LoadedFreestandingMacro, out isAmbiguous: bool) -> bool
+
+    func CreateTokenTreeContext(invocation: FreestandingMacroInvocation, macro: IMacroDefinition, cancellationToken: CancellationToken) -> TokenTreeMacroContext
+
+    func GetFreestandingMacroExpansion(syntax: SyntaxNode, cancellationToken: CancellationToken) -> FreestandingMacroExpansionResult?
+}

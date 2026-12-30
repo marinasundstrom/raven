@@ -1,0 +1,88 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+
+internal interface ExtensionScopeLookupServices : ExtensionScopeServices, ExtensionConstraintServices {
+    func IsSymbolAccessible(symbol: Symbol) -> bool
+}
+
+internal static class ExtensionScopeLookup {
+    internal static func MethodsByName(services: ExtensionScopeLookupServices,
+        scope: NamespaceOrTypeSymbol, name: string?) -> IEnumerable<MethodSymbol> {
+        if string.IsNullOrEmpty(name) {
+            return
+        }
+
+        for member in ExtensionScopeDiscovery.Enumerate(services, scope, name, false, ExtensionMemberKinds.InstanceMethods) {
+            let method: MethodSymbol = member else {
+                continue
+            }
+            if services.IsSymbolAccessible(method) {
+                yield method
+            }
+        }
+    }
+
+    internal static func Methods(services: ExtensionScopeLookupServices,
+        scope: NamespaceOrTypeSymbol, name: string?, receiver: TypeSymbol?, partialMatch: bool, isStatic: bool) -> IEnumerable<MethodSymbol> {
+        let actual: TypeSymbol = receiver else {
+            return
+        }
+        if actual.TypeKind == TypeKind.Error {
+            return
+        }
+
+        let kind = if isStatic then ExtensionMemberKinds.StaticMethods else ExtensionMemberKinds.InstanceMethods
+        let applicability = ExtensionReceiverApplicability(services)
+        for member in ExtensionScopeDiscovery.Enumerate(services, scope, name, partialMatch, kind) {
+            let method: MethodSymbol = member else {
+                continue
+            }
+            if isStatic && FrameworkProjectionCatalog.IsProjectionAdapter(method) {
+                continue
+            }
+
+            let result = if isStatic {
+                applicability.MatchStatic(method, actual, partialMatch)
+            } else {
+                applicability.MatchMethod(method, actual, partialMatch)
+            }
+            let construction: ExtensionReceiverConstruction = result else {
+                continue
+            }
+            if services.IsSymbolAccessible(method) {
+                yield construction.ConstructMethod(method)
+            }
+        }
+    }
+
+    internal static func Properties(services: ExtensionScopeLookupServices,
+        scope: NamespaceOrTypeSymbol, name: string?, receiver: TypeSymbol?, partialMatch: bool, isStatic: bool) -> IEnumerable<PropertySymbol> {
+        let actual: TypeSymbol = receiver else {
+            return
+        }
+        if actual.TypeKind == TypeKind.Error {
+            return
+        }
+
+        let kind = if isStatic then ExtensionMemberKinds.StaticProperties else ExtensionMemberKinds.InstanceProperties
+        let applicability = ExtensionReceiverApplicability(services)
+        for member in ExtensionScopeDiscovery.Enumerate(services, scope, name, partialMatch, kind) {
+            let property: PropertySymbol = member else {
+                continue
+            }
+
+            let result = if isStatic {
+                applicability.MatchStatic(property, actual, partialMatch)
+            } else {
+                applicability.MatchProperty(property, actual, partialMatch)
+            }
+            let construction: ExtensionReceiverConstruction = result else {
+                continue
+            }
+            if services.IsSymbolAccessible(property) {
+                yield construction.ConstructProperty(property)
+            }
+        }
+    }
+}

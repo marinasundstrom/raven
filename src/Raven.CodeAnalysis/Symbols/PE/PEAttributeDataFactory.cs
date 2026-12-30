@@ -4,27 +4,32 @@ using System.Collections.Immutable;
 using System.Linq;
 using System.Reflection;
 
+using Raven.CodeAnalysis.Metadata;
+
 namespace Raven.CodeAnalysis.Symbols;
 
 internal static class PEAttributeDataFactory
 {
     public static AttributeData? Create(
-        ReflectionTypeLoader reflectionTypeLoader,
+        ReflectionAttributeTypeProvider reflectionTypeLoader,
         CustomAttributeData attribute)
     {
         var attributeClass = attribute.AttributeType.FullName is { } metadataName
-            ? reflectionTypeLoader.Compilation.GetTypeByMetadataName(metadataName)
+            ? reflectionTypeLoader.GetTypeByMetadataName(metadataName)
             : null;
         if (attributeClass is null or { TypeKind: TypeKind.Error })
-            attributeClass = reflectionTypeLoader.ResolveType(attribute.AttributeType) as INamedTypeSymbol;
+            attributeClass = reflectionTypeLoader.ResolveType(attribute.AttributeType) as NamedTypeSymbol;
 
         if (attributeClass is null or { TypeKind: TypeKind.Error })
             return null;
 
+        // The metadata signature identifies the overload. Boxed argument values
+        // can have a more specific runtime type than the declared parameter.
+        var parameterTypes = attribute.Constructor.GetParameters()
+            .Select(parameter => reflectionTypeLoader.ResolveType(parameter.ParameterType)).ToArray();
         var attributeConstructor = attributeClass.GetMembers(".ctor")
-            .OfType<IMethodSymbol>()
-            .FirstOrDefault(ctor => ctor.Parameters.Length == attribute.ConstructorArguments.Count)
-            ?? attributeClass.GetMembers(".ctor").OfType<IMethodSymbol>().FirstOrDefault();
+            .OfType<MethodSymbol>()
+            .FirstOrDefault(ctor => MatchesSignature(ctor, parameterTypes));
 
         if (attributeConstructor is null)
             return null;
@@ -45,8 +50,23 @@ internal static class PEAttributeDataFactory
             applicationSyntaxReference: null);
     }
 
+    private static bool MatchesSignature(MethodSymbol constructor, TypeSymbol?[] parameterTypes)
+    {
+        var parameters = constructor.Parameters;
+        if (parameters.Length != parameterTypes.Length)
+            return false;
+
+        for (var i = 0; i < parameters.Length; i++)
+        {
+            if (parameterTypes[i] is not { } parameterType ||
+                !SymbolEqualityComparer.Default.Equals(parameters[i].Type, parameterType))
+                return false;
+        }
+        return true;
+    }
+
     private static TypedConstant CreateTypedConstant(
-        ReflectionTypeLoader reflectionTypeLoader,
+        ReflectionAttributeTypeProvider reflectionTypeLoader,
         CustomAttributeTypedArgument argument)
     {
         var type = reflectionTypeLoader.ResolveType(argument.ArgumentType);
@@ -63,11 +83,13 @@ internal static class PEAttributeDataFactory
         }
 
         if (argument.Value is Type typeValue &&
-            reflectionTypeLoader.ResolveType(typeValue) is ITypeSymbol resolvedType)
+            reflectionTypeLoader.ResolveType(typeValue) is TypeSymbol resolvedType)
         {
             return TypedConstant.CreateType(type, resolvedType);
         }
 
-        return TypedConstant.CreatePrimitive(type, argument.Value);
+        return argument.ArgumentType.IsEnum
+            ? TypedConstant.CreateEnum(type, argument.Value)
+            : TypedConstant.CreatePrimitive(type, argument.Value);
     }
 }

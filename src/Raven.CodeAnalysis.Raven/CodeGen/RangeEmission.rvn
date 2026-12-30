@@ -1,0 +1,101 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+
+// Each output resolves System.Index and System.Range in its own metadata context.
+internal class RangeEmission {
+    private field _indexConstructor: ConstructorInfo?
+
+    private field _value: MethodInfo?
+
+    private field _rangeConstructor: ConstructorInfo?
+
+    private field _all: MethodInfo?
+
+    private field _startAt: MethodInfo?
+
+    private field _endAt: MethodInfo?
+
+    internal func EmitIndex(host: ExpressionGenerator, index: BoundIndexExpression, inclusive: bool = false) {
+        if index.Type.TypeKind == TypeKind.Error {
+            host.EmitDefaultValue(index.Type)
+            return
+        }
+
+        host.EmitExpression(index.Value)
+        let il = host.ILGenerator
+        _indexConstructor ??= FindIndexConstructor(host, (NamedTypeSymbol)index.Type)
+        let constructor = _indexConstructor!
+        let direction = if index.IsFromEnd then OpCodes.Ldc_I4_1 else OpCodes.Ldc_I4_0
+        il.Emit(direction)
+        il.Emit(OpCodes.Newobj, constructor)
+        if !inclusive {
+            return
+        }
+
+        // Validate the original distance before adjusting the inclusive end.
+        let type = host.ResolveClrType(index.Type)
+        let local = il.DeclareLocal(type)
+        il.Emit(OpCodes.Stloc, local)
+        il.Emit(OpCodes.Ldloca, local)
+        _value ??= type.GetProperty(nameof(Index.Value))?.GetMethod
+            ?? throw InvalidOperationException("Missing System.Index.Value getter.")
+        il.Emit(OpCodes.Call, _value!)
+        il.Emit(OpCodes.Ldc_I4_1)
+        il.Emit(if index.IsFromEnd then OpCodes.Sub_Ovf else OpCodes.Add_Ovf)
+        il.Emit(direction)
+        il.Emit(OpCodes.Newobj, constructor)
+    }
+
+    private static func FindIndexConstructor(host: Generator, type: NamedTypeSymbol) -> ConstructorInfo {
+        for method in type.Constructors {
+            let parameters = method.Parameters
+            if !method.IsStatic && parameters.Length == 2 &&
+                parameters[0].Type.SpecialType == SpecialType.System_Int32 &&
+                parameters[1].Type.SpecialType == SpecialType.System_Boolean {
+                return host.GetConstructorInfo(method)
+            }
+        }
+
+        throw InvalidOperationException("Missing System.Index constructor.")
+    }
+
+    internal func EmitRange(host: ExpressionGenerator, range: BoundRangeExpression) {
+        if range.Type.TypeKind == TypeKind.Error {
+            host.EmitDefaultValue(range.Type)
+            return
+        }
+
+        let il = host.ILGenerator
+        if let start: BoundIndexExpression = range.Left {
+            EmitIndex(host, start)
+            if let end: BoundIndexExpression = range.Right {
+                EmitIndex(host, end, !range.IsUpperExclusive)
+                _rangeConstructor ??= host.ResolveClrType(range.Type)
+                    .GetConstructor([host.ResolveClrType(start.Type), host.ResolveClrType(end.Type)])
+                    ?? throw InvalidOperationException("Missing System.Range constructor.")
+                il.Emit(OpCodes.Newobj, _rangeConstructor!)
+            } else {
+                _startAt ??= FindFactory(host, range, start, nameof(Range.StartAt))
+                il.Emit(OpCodes.Call, _startAt!)
+            }
+        } else if let upper: BoundIndexExpression = range.Right {
+            EmitIndex(host, upper, !range.IsUpperExclusive)
+            _endAt ??= FindFactory(host, range, upper, nameof(Range.EndAt))
+            il.Emit(OpCodes.Call, _endAt!)
+        } else {
+            _all ??= host.ResolveClrType(range.Type)
+                .GetProperty(nameof(Range.All), BindingFlags.Public | BindingFlags.Static)?.GetMethod
+                ?? throw InvalidOperationException("Missing System.Range.All getter.")
+            il.Emit(OpCodes.Call, _all!)
+        }
+    }
+
+    private static func FindFactory(host: Generator, range: BoundRangeExpression, endpoint: BoundIndexExpression, name: string) -> MethodInfo =>
+        host.ResolveClrType(range.Type).GetMethod(name, BindingFlags.Public | BindingFlags.Static,
+            null, [host.ResolveClrType(endpoint.Type)], null)
+            ?? throw InvalidOperationException("Missing System.Range.${name} method.")
+}

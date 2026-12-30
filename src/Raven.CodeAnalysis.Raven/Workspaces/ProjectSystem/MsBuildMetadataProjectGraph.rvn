@@ -1,0 +1,222 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.IO.*
+import System.Linq.*
+
+internal class MsBuildMetadataProjectGraph(
+    cache: MsBuildProjectEvaluationCache,
+    provider: IProjectMetadataProvider?,
+    targetFramework: string?,
+    configuration: string?) {
+    internal func GetBuildOrder(projectFilePath: string) -> IReadOnlyList<string> {
+        let root = EvaluateRoot(projectFilePath)
+        return Traverse(projectFilePath, root).Select(static func(node) => node.Path).ToArray()
+    }
+
+    internal func GetReferences(projectFilePath: string, root: MsBuildProjectEvaluationResult) -> string[] =>
+        CollectReferences(Traverse(projectFilePath, root), validateArtifacts: true)
+
+    internal func GetInputPaths(projectFilePath: string) -> IReadOnlyList<string> {
+        let root = EvaluateRoot(projectFilePath)
+        let inputs = List<string>()
+        let explicitProvider = if let adapter: IProjectMetadataProvider = provider {
+            if MatchesFormat(root, adapter) { adapter } else { null }
+        } else {
+            null
+        }
+        let references = if let adapter: IProjectMetadataProvider = explicitProvider {
+            let nodes = Traverse(projectFilePath, root)
+            let paths = CollectReferences(nodes, validateArtifacts: false)
+            inputs.AddRange(paths)
+            for node in nodes {
+                inputs.AddRange(adapter.GetInputPaths(node.Path, node.Evaluation.TargetProperties))
+                inputs.Add(node.Path)
+                for plugin in node.Plugins {
+                    inputs.AddRange(plugin.EvaluationInputPaths)
+                    inputs.AddRange(GetCompilerPluginRebuildInputs(plugin))
+                }
+
+                for input in node.Evaluation.EvaluationInputPaths {
+                    if input.EndsWith(".props", StringComparison.OrdinalIgnoreCase) ||
+                        input.EndsWith(".targets", StringComparison.OrdinalIgnoreCase) {
+                        inputs.Add(input)
+                    }
+                }
+            }
+
+            paths
+        } else {
+            let paths = root.MetadataReferencePaths.ToArray()
+            inputs.AddRange(paths)
+            paths
+        }
+
+        for path in references {
+            if let xml: string = Path.ChangeExtension(path, ".xml") {
+                inputs.Add(xml)
+            }
+
+            if let docs: string = Path.ChangeExtension(path, ".docs") {
+                inputs.Add(docs)
+            }
+        }
+
+        if explicitProvider is null {
+            if let adapter: IProjectMetadataProvider = provider {
+                inputs.AddRange(adapter.GetInputPaths(projectFilePath, root.TargetProperties))
+            }
+        }
+
+        return inputs.Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
+    }
+
+    private func EvaluateRoot(path: string) -> MsBuildProjectEvaluationResult {
+        MsBuildLocatorRegistration.EnsureRegistered()
+        if !File.Exists(path) {
+            throw FileNotFoundException("Project file not found.", path)
+        }
+
+        return cache.Evaluate(path, targetFramework, configuration)
+    }
+
+    private static func MatchesFormat(evaluation: MsBuildProjectEvaluationResult, adapter: IProjectMetadataProvider) -> bool =>
+        string.Equals(evaluation.TargetProperties.GetValueOrDefault("RavenMetadataFormat"),
+            adapter.MetadataFormat, StringComparison.OrdinalIgnoreCase)
+
+    private func Traverse(projectFilePath: string, root: MsBuildProjectEvaluationResult) -> List<Node> {
+        let traversal = Traversal(cache, provider, targetFramework, configuration, root.CompilationOptions.TargetPlatform)
+        traversal.Visit(Path.GetFullPath(projectFilePath), root, isRoot: true)
+        return traversal.Ordered
+    }
+
+    private func CollectReferences(nodes: List<Node>, validateArtifacts: bool) -> string[] {
+        let paths = List<string>()
+        for node in nodes {
+            let evaluation = node.Evaluation
+            let references = evaluation.MetadataReferencePaths
+            if references.Length > 1 && references.Distinct(StringComparer.OrdinalIgnoreCase).Count() != references.Length {
+                throw InvalidDataException("Duplicate explicit metadata reference in project: " + node.Path)
+            }
+
+            paths.AddRange(references)
+            if object.ReferenceEquals(node, nodes[nodes.Count - 1]) {
+                continue
+            }
+
+            let adapter: IProjectMetadataProvider = provider else {
+                throw NotSupportedException("Project reference requires the same explicit metadata target: " + node.Path)
+            }
+
+            let output = adapter.GetOutputPath(node.Path, evaluation.AssemblyName)
+            if validateArtifacts {
+                adapter.ValidateProjectArtifact(output, evaluation.AssemblyName)
+            }
+
+            paths.Add(output)
+        }
+
+        return paths.Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
+    }
+
+    private class Node(val Path: string, val Evaluation: MsBuildProjectEvaluationResult) {
+        val Plugins: List<MsBuildProjectEvaluationResult> { get; } = List<MsBuildProjectEvaluationResult>()
+    }
+
+    // One traversal owns its snapshots. A later request rechecks the service cache.
+    private class Traversal(
+        cache: MsBuildProjectEvaluationCache,
+        provider: IProjectMetadataProvider?,
+        targetFramework: string?,
+        configuration: string?,
+        platform: TargetPlatform) {
+        private readonly field _active = HashSet<string>(StringComparer.OrdinalIgnoreCase)
+
+        private readonly field _visited = HashSet<string>(StringComparer.OrdinalIgnoreCase)
+
+        private readonly field _evaluations = Dictionary<(string, string?, string?), MsBuildProjectEvaluationResult>()
+
+        val Ordered: List<Node> { get; } = List<Node>()
+
+        private func Evaluate(path: string, framework: string?, config: string?) -> MsBuildProjectEvaluationResult {
+            let key = (path, framework, config)
+            if _evaluations.TryGetValue(key, out var cached) {
+                return cached
+            }
+
+            let result = cache.Evaluate(path, framework, config)
+            _evaluations.Add(key, result)
+            return result
+        }
+
+        func Visit(path: string, evaluation: MsBuildProjectEvaluationResult, isRoot: bool) {
+            let adapter: IProjectMetadataProvider = provider else {
+                throw NotSupportedException("Project reference requires the same explicit metadata target: " + path)
+            }
+
+            if !MatchesFormat(evaluation, adapter) || evaluation.CompilationOptions.TargetPlatform != platform {
+                throw NotSupportedException("Project reference requires the same explicit metadata target: " + path)
+            }
+
+            if !evaluation.PackageReferences.IsEmpty || !evaluation.FrameworkReferences.IsEmpty {
+                throw NotSupportedException("Explicit metadata projects do not support PackageReference or FrameworkReference: " + path)
+            }
+
+            if !isRoot && evaluation.CompilationOptions.OutputKind != OutputKind.DynamicallyLinkedLibrary {
+                throw NotSupportedException("Project reference must produce a library: " + path)
+            }
+
+            let node = Node(path, evaluation)
+            _active.Add(path)
+            for dependency in evaluation.ProjectReferencePaths {
+                if !File.Exists(dependency) {
+                    throw FileNotFoundException("Referenced project file not found.", dependency)
+                }
+
+                // Plugin classification uses the consuming project's effective settings.
+                let candidate = Evaluate(dependency, evaluation.TargetFramework, evaluation.Configuration)
+                if candidate.IsCompilerPlugin {
+                    node.Plugins.Add(candidate)
+                    continue
+                }
+
+                if _active.Contains(dependency) {
+                    throw InvalidOperationException("Cyclic project reference: " + dependency)
+                }
+
+                if !_visited.Contains(dependency) {
+                    Visit(dependency, Evaluate(dependency, targetFramework, configuration), isRoot: false)
+                }
+            }
+
+            _active.Remove(path)
+            _visited.Add(path)
+            Ordered.Add(node)
+        }
+    }
+
+    internal static func GetCompilerPluginRebuildInputs(evaluation: MsBuildProjectEvaluationResult) -> IEnumerable<string> {
+        for document in evaluation.Documents {
+            if let path: string = document.FilePath {
+                if !string.IsNullOrWhiteSpace(path) {
+                    yield path
+                }
+            }
+        }
+
+        for path in evaluation.MetadataReferencePaths {
+            yield path
+        }
+
+        for path in evaluation.ProjectReferencePaths {
+            yield path
+            if let output: string = MsBuildProjectEvaluator.TryResolveReferencedProjectOutputPath(
+                path, evaluation.Configuration, evaluation.TargetFramework) {
+                if !string.IsNullOrWhiteSpace(output) {
+                    yield output
+                }
+            }
+        }
+    }
+}

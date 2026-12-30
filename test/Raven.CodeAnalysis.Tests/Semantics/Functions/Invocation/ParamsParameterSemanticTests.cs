@@ -11,6 +11,106 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class ParamsParameterSemanticTests : CompilationTestBase
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("Measure(x => x.Length)")]
+    [InlineData("Measure(x => x.Length, y => y.Length, z => z.Length)")]
+    public void ExpandedCallbacksInferEveryParameter(string call)
+    {
+        var (compilation, tree) = CreateCompilation($$"""
+            import System.*
+            func Measure(params callbacks: Func<string, int>[]) -> int => 0
+            let count = {{call}}
+            """);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var model = compilation.GetSemanticModel(tree);
+        var callbacks = tree.GetRoot().DescendantNodes().OfType<SimpleFunctionExpressionSyntax>().ToArray();
+        Assert.NotEmpty(callbacks);
+        foreach (var callback in callbacks)
+        {
+            var parameter = Assert.IsAssignableFrom<ParameterSymbol>(model.GetDeclaredSymbol(callback.Parameter));
+            Assert.Equal(SpecialType.System_String, parameter.Type.SpecialType);
+        }
+    }
+
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNet_UnrelatedEnumerableIsNotACollector()
+        => VerifyUnrelatedEnumerable(TargetPlatform.DotNet);
+
+    [Fact, Trait("Target", "NeoCLR")]
+    public void NeoClrWithHostReferences_UnrelatedEnumerableIsNotACollector()
+        => VerifyUnrelatedEnumerable(TargetPlatform.NeoCLR);
+
+    private static void VerifyUnrelatedEnumerable(TargetPlatform target)
+    {
+        const string source = """
+            interface IEnumerable<T> {}
+
+            class Container {
+                static func Reject(params items: IEnumerable<int>) -> unit {}
+                static func Collect(items: IEnumerable<int> ...) -> unit {}
+            }
+            """;
+        var tree = SyntaxTree.ParseText(source);
+        var compilation = Compilation.Create("unrelated-enumerable", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithTargetPlatform(target));
+        var model = compilation.GetSemanticModel(tree);
+        var diagnostic = Assert.Single(model.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Equal(CompilerDiagnostics.ParamsKeywordRequiresCollectionType.Id, diagnostic.Id);
+
+        var methods = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>()
+            .Select(node => Assert.IsAssignableFrom<MethodSymbol>(model.GetDeclaredSymbol(node))).ToArray();
+        Assert.False(Assert.Single(methods[0].Parameters).IsVarParams);
+        var collector = Assert.Single(methods[1].Parameters);
+        Assert.True(collector.IsVarParams);
+        Assert.True(ParameterCollectionTypes.TryGetElementType(collector.Type, out var element));
+        Assert.Equal("IEnumerable", element!.Name);
+        Assert.True(element.ContainingNamespace!.IsGlobalNamespace);
+    }
+
+    [Theory]
+    [InlineData("int[]?")]
+    [InlineData("System.Collections.Generic.IEnumerable<int>?")]
+    [InlineData("System.Collections.Generic.IList<int>?")]
+    [Trait("Target", "Shared")]
+    public void NullableCollection_PreservesCollectorAndNormalForm(string collectionType)
+    {
+        var source = $$"""
+            func Collect(params items: {{collectionType}}) -> int => 0
+            let empty = Collect()
+            let packed = Collect(1, 2)
+            let absent = Collect(null)
+            """;
+        var (compilation, tree) = CreateCompilation(source);
+        var diagnostics = compilation.GetDiagnostics();
+        Assert.DoesNotContain(diagnostics, d => d.Severity == DiagnosticSeverity.Error);
+        var model = compilation.GetSemanticModel(tree);
+        var function = tree.GetRoot().DescendantNodes().OfType<FunctionStatementSyntax>().Single();
+        var method = Assert.IsAssignableFrom<MethodSymbol>(model.GetDeclaredSymbol(function));
+        Assert.True(Assert.Single(method.Parameters).IsVarParams);
+        Assert.IsType<NullableTypeSymbol>(method.Parameters[0].Type);
+        var invocations = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().ToArray();
+        var normal = Assert.IsType<BoundInvocationExpression>(model.GetBoundNode(invocations[2]));
+        Assert.IsNotType<BoundCollectionExpression>(Assert.Single(normal.Arguments));
+    }
+
+    [Fact]
+    [Trait("Target", "Shared")]
+    public void NullableValueCollection_DotCollectorCollectsNullableValues()
+    {
+        const string source = """
+            func Collect(items: System.Collections.Immutable.ImmutableArray<int>? ...) -> int => 0
+            """;
+        var (compilation, tree) = CreateCompilation(source);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var function = tree.GetRoot().DescendantNodes().OfType<FunctionStatementSyntax>().Single();
+        var method = Assert.IsAssignableFrom<MethodSymbol>(compilation.GetSemanticModel(tree).GetDeclaredSymbol(function));
+        var parameter = Assert.Single(method.Parameters);
+        Assert.True(parameter.IsVarParams);
+        var collection = Assert.IsAssignableFrom<NamedTypeSymbol>(parameter.Type);
+        Assert.Equal("IList`1", collection.MetadataName);
+        Assert.IsType<NullableTypeSymbol>(Assert.Single(collection.TypeArguments));
+    }
+
     [Fact]
     public void Parser_RecognizesDotDotDotInParameterAndArgument()
     {
@@ -91,7 +191,7 @@ let count = Collect(1, 2, 3)
         Assert.Equal(3, elements.Length);
         Assert.All(elements, element => Assert.IsType<BoundLiteralExpression>(element));
         Assert.True(boundInvocation.Method.Parameters[0].IsVarParams);
-        Assert.Equal("IList`1", ((INamedTypeSymbol)boundInvocation.Method.Parameters[0].Type).MetadataName);
+        Assert.Equal("IList`1", ((NamedTypeSymbol)boundInvocation.Method.Parameters[0].Type).MetadataName);
     }
 
     [Fact]
@@ -219,10 +319,10 @@ func Main() -> int {
             .DescendantNodes()
             .OfType<FunctionStatementSyntax>()
             .Single(f => f.Identifier.ValueText == "Collect");
-        var symbol = Assert.IsAssignableFrom<IMethodSymbol>(compilation.GetSemanticModel(tree).GetDeclaredSymbol(function));
+        var symbol = Assert.IsAssignableFrom<MethodSymbol>(compilation.GetSemanticModel(tree).GetDeclaredSymbol(function));
         var parameter = Assert.Single(symbol.Parameters);
         Assert.True(parameter.IsVarParams);
-        Assert.IsAssignableFrom<IArrayTypeSymbol>(parameter.Type);
+        Assert.IsAssignableFrom<ArrayTypeSymbol>(parameter.Type);
     }
 
     [Fact]
@@ -247,7 +347,7 @@ func Main() -> int {
             .OfType<FunctionStatementSyntax>()
             .Single(f => f.Identifier.ValueText == "Collect");
 
-        var symbol = Assert.IsAssignableFrom<IMethodSymbol>(compilation.GetSemanticModel(tree).GetDeclaredSymbol(function));
+        var symbol = Assert.IsAssignableFrom<MethodSymbol>(compilation.GetSemanticModel(tree).GetDeclaredSymbol(function));
         var display = symbol.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
 
         Assert.Contains("params items: IList<int>", display);

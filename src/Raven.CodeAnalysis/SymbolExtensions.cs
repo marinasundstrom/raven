@@ -15,163 +15,24 @@ public enum ExtensionMemberKind
 
 public static partial class SymbolExtensions
 {
-    internal static string GetLookupIdentityKey(this ISymbol symbol)
-    {
-        var underlying = symbol.UnderlyingSymbol;
-
-        return underlying switch
-        {
-            IMethodSymbol method => GetMethodLookupIdentityKey(method),
-            IPropertySymbol property => GetPropertyLookupIdentityKey(property),
-            ITypeSymbol type => GetTypeLookupIdentityKey(type),
-            _ => $"{underlying.Kind}:{underlying.MetadataName}"
-        };
-    }
-
-    internal static string GetShallowLookupIdentityKey(this ISymbol symbol)
-    {
-        var underlying = symbol.UnderlyingSymbol;
-
-        return underlying switch
-        {
-            IMethodSymbol method => GetMethodShallowLookupIdentityKey(method),
-            IPropertySymbol property => GetPropertyShallowLookupIdentityKey(property),
-            ITypeSymbol type => GetTypeLookupIdentityKey(type),
-            _ => $"{underlying.Kind}:{underlying.MetadataName}"
-        };
-    }
-
-    private static string GetMethodShallowLookupIdentityKey(IMethodSymbol method)
-    {
-        var definition = UnwrapMethodDefinition(method);
-        var typeArguments = method.TypeArguments.IsDefaultOrEmpty
-            ? string.Empty
-            : string.Join(",", method.TypeArguments.Select(static type => GetTypeLookupIdentityKey(type)));
-
-        if (definition is IMethodLookupIdentity identity)
-            return $"MP:{identity.ShallowDeclarationLookupKey}|{method.Arity}|{typeArguments}";
-
-        var containingType = GetTypeLookupIdentityKey(definition.ContainingType);
-        var parameters = string.Join(",", definition.Parameters.Select(static p => $"{p.RefKind}:{GetTypeLookupIdentityKey(p.Type)}"));
-        return $"M:{containingType}|{definition.MetadataName}|{method.Arity}|{typeArguments}|{parameters}";
-    }
-
-    private static IMethodSymbol UnwrapMethodDefinition(IMethodSymbol method)
-    {
-        if (method is ConstructedMethodSymbol constructedMethod)
-            return UnwrapMethodDefinition(constructedMethod.Definition);
-
-        return method.OriginalDefinition ?? method;
-    }
-
-    private static string GetPropertyShallowLookupIdentityKey(IPropertySymbol property)
-    {
-        var definition = property.OriginalDefinition ?? property;
-        var containingType = GetTypeLookupIdentityKey(definition.ContainingType);
-        var parameters = string.Join(",", definition.Parameters.Select(static p => $"{p.RefKind}:{GetTypeLookupIdentityKey(p.Type)}"));
-        return $"P:{containingType}|{definition.MetadataName}|{parameters}";
-    }
-
-    private static string GetMethodLookupIdentityKey(IMethodSymbol method)
-    {
-        var definition = method.OriginalDefinition ?? method;
-        var containingType = GetTypeLookupIdentityKey(definition.ContainingType);
-        var parameters = string.Join(",", method.Parameters.Select(static p => $"{p.RefKind}:{GetTypeLookupIdentityKey(p.Type)}"));
-        var typeArguments = method.TypeArguments.IsDefaultOrEmpty
-            ? string.Empty
-            : string.Join(",", method.TypeArguments.Select(static type => GetTypeLookupIdentityKey(type)));
-        var returnType = GetTypeLookupIdentityKey(method.ReturnType);
-        return $"M:{containingType}|{definition.MetadataName}|{method.Arity}|{typeArguments}|{parameters}|{returnType}";
-    }
-
-    private static string GetPropertyLookupIdentityKey(IPropertySymbol property)
-    {
-        var definition = property.OriginalDefinition ?? property;
-        var containingType = GetTypeLookupIdentityKey(definition.ContainingType);
-        var parameters = string.Join(",", property.Parameters.Select(static p => $"{p.RefKind}:{GetTypeLookupIdentityKey(p.Type)}"));
-        var propertyType = GetTypeLookupIdentityKey(property.Type);
-        return $"P:{containingType}|{definition.MetadataName}|{parameters}|{propertyType}";
-    }
-
-    private static string GetTypeLookupIdentityKey(ITypeSymbol? type)
-    {
-        if (type is null)
-            return string.Empty;
-
-        if (type is IFunctionReturnTypeSymbol projection)
-            return $"FR:{GetTypeLookupIdentityKey(projection.FunctionType)}";
-
-        if (type is StructuralFunctionTypeSymbol function)
-            return $"SF:[{string.Join(";", function.ParameterTypes.Select((parameter, index) => $"{function.ParameterRefKinds[index]}:{GetTypeLookupIdentityKey(parameter)}"))}]->{GetTypeLookupIdentityKey(function.ReturnType)}";
-
-        if (type is IStructuralUnionTypeSymbol union)
-            return $"SU:[{string.Join(";", union.ConstituentTypes.Select(GetTypeLookupIdentityKey).Order(StringComparer.Ordinal))}]";
-
-        if (type is IIntersectionTypeSymbol intersection)
-            return $"SI:[{string.Join(";", intersection.ConstituentTypes.Select(GetTypeLookupIdentityKey).Order(StringComparer.Ordinal))}]";
-
-        if (type is StructuralTupleTypeSymbol tuple)
-            return $"ST:[{string.Join(";", tuple.TupleElements.Select(element => GetTypeLookupIdentityKey(element.Type)))}]";
-
-        if (type is IArrayTypeSymbol array)
-            return $"A:{array.Rank}:{GetTypeLookupIdentityKey(array.ElementType)}";
-
-        if (type is NullableTypeSymbol nullable)
-            return $"N:{GetTypeLookupIdentityKey(nullable.UnderlyingType)}";
-
-        if (type is ITypeParameterSymbol typeParameter)
-            return $"TP:{typeParameter.ContainingSymbol?.MetadataName}:{typeParameter.MetadataName}";
-
-        var definition = type.OriginalDefinition ?? type;
-        var container = GetTypeLookupIdentityKey(definition.ContainingType);
-        if (string.IsNullOrEmpty(container))
-            container = GetNamespaceLookupIdentityKey(definition.ContainingNamespace);
-
-        var typeArguments = type is INamedTypeSymbol namedType && !namedType.TypeArguments.IsDefaultOrEmpty
-            ? $"<{string.Join(",", namedType.TypeArguments.Select(static typeArgument => GetTypeLookupIdentityKey(typeArgument)))}>"
-            : string.Empty;
-
-        return $"T:{container}|{definition.MetadataName}{typeArguments}";
-    }
-
-    private static string GetNamespaceLookupIdentityKey(INamespaceSymbol? namespaceSymbol)
-    {
-        if (namespaceSymbol is null)
-            return string.Empty;
-
-        var containing = GetNamespaceLookupIdentityKey(namespaceSymbol.ContainingNamespace);
-        return string.IsNullOrEmpty(containing)
-            ? namespaceSymbol.MetadataName
-            : $"{containing}.{namespaceSymbol.MetadataName}";
-    }
-
-    public static ITypeSymbol GetByRefElementType(this IParameterSymbol parameter)
+    public static TypeSymbol GetByRefElementType(this ParameterSymbol parameter)
         => parameter.Type is RefTypeSymbol refType ? refType.ElementType : parameter.Type;
 
-    /// <summary>
-    /// Unwraps the actual type of a property symbol or local symbol. 
-    /// If the symbol is a type symbol, then return it, otherwise null.
-    /// </summary>
-    /// <param name="symbol"></param>
-    /// <returns></returns>
-    public static ITypeSymbol? UnwrapType(this ISymbol symbol)
+    /// <summary>Returns a value symbol's type, a type symbol itself, or null for other symbols.</summary>
+    public static TypeSymbol? UnwrapType(this Symbol symbol) => symbol switch
     {
-        if (symbol is IPropertySymbol propertySymbol) return propertySymbol.Type;
+        PropertySymbol property => property.Type,
+        FieldSymbol field => field.Type,
+        ParameterSymbol parameter => parameter.Type,
+        LocalSymbol local => local.Type,
+        _ => symbol as TypeSymbol
+    };
 
-        if (symbol is IFieldSymbol fieldSymbol) return fieldSymbol.Type;
-
-        if (symbol is IParameterSymbol parameterSymbol) return parameterSymbol.Type;
-
-        if (symbol is ILocalSymbol localSymbol) return localSymbol.Type;
-
-        return symbol as ITypeSymbol;
-    }
-
-    public static INamedTypeSymbol? GetAbsoluteBaseType(this ITypeSymbol symbol)
+    public static NamedTypeSymbol? GetAbsoluteBaseType(this TypeSymbol symbol)
     {
-        INamedTypeSymbol? baseType = symbol.BaseType;
+        NamedTypeSymbol? baseType = symbol.BaseType;
 
-        if (baseType is null) return symbol as INamedTypeSymbol;
+        if (baseType is null) return symbol as NamedTypeSymbol;
 
         while (baseType?.BaseType is not null)
         {
@@ -181,11 +42,11 @@ public static partial class SymbolExtensions
         return baseType;
     }
 
-    public static IEnumerable<ISymbol> ResolveMembers(this ITypeSymbol symbol, string name)
+    public static IEnumerable<Symbol> ResolveMembers(this TypeSymbol symbol, string name)
     {
         var seenSignatures = new HashSet<string>();
 
-        for (ITypeSymbol? current = symbol; current is not null; current = current.BaseType)
+        for (TypeSymbol? current = symbol; current is not null; current = current.BaseType)
         {
             foreach (var member in current.GetMembers())
             {
@@ -202,9 +63,9 @@ public static partial class SymbolExtensions
         }
     }
 
-    private static string GetSignatureKey(ISymbol symbol)
+    private static string GetSignatureKey(Symbol symbol)
     {
-        if (symbol is IMethodSymbol method)
+        if (symbol is MethodSymbol method)
         {
             var paramTypes = string.Join(",", method.Parameters.Select(p => p.Type.ToDisplayString()));
             return $"{method.Name}({paramTypes})";
@@ -213,232 +74,29 @@ public static partial class SymbolExtensions
         return symbol.Name; // fallback för andra symboltyper
     }
 
-    public static ITypeSymbol? UnwrapLiteralType(this ITypeSymbol? type)
+    public static TypeSymbol? UnwrapLiteralType(this TypeSymbol? type)
         => type is LiteralTypeSymbol literal ? literal.UnderlyingType : type;
 
-    public static ITypeSymbol? GetExtensionReceiverType(this IPropertySymbol property)
-    {
-        if (property.GetMethod?.GetExtensionReceiverType() is { } getterReceiver)
-            return getterReceiver;
-
-        if (property.SetMethod?.GetExtensionReceiverType() is { } setterReceiver)
-            return setterReceiver;
-
-        if (property is SourcePropertySymbol sourceProperty && sourceProperty.IsDeclaredInExtension)
-            return sourceProperty.ExtensionReceiverType;
-
-        if (property.ContainingType?.GetExtensionReceiverType() is { } containerReceiver)
-            return containerReceiver;
-
-        return property.ContainingType is IExtensionReceiverResolver resolver
-            ? resolver.GetExtensionReceiverType(property)
-            : null;
-    }
-
-    public static ITypeSymbol? GetExtensionReceiverType(this IMethodSymbol method)
-    {
-        if (method is ProjectedMethodSymbol)
-            return null;
-
-        if (method.MethodKind is MethodKind.Conversion or MethodKind.UserDefinedOperator &&
-            !method.Parameters.IsDefaultOrEmpty)
-        {
-            return method.Parameters[0].Type;
-        }
-
-        if (method.IsExtensionMethod && !method.Parameters.IsDefaultOrEmpty)
-            return method.Parameters[0].Type;
-
-        var resolver = method.OriginalDefinition?.ContainingType as IExtensionReceiverResolver
-            ?? method.ContainingType as IExtensionReceiverResolver;
-        if (resolver?.GetExtensionReceiverType(method) is { } providerReceiver)
-            return providerReceiver;
-
-        if (method.ContainingType is SourceNamedTypeSymbol sourceType &&
-            sourceType.IsExtensionDeclaration &&
-            sourceType.ExtensionReceiverType is { } extensionReceiverType)
-        {
-            var containerParameters = sourceType.TypeParameters;
-            var methodParameters = method.TypeParameters;
-
-            if (!containerParameters.IsDefaultOrEmpty &&
-                methodParameters.Length >= containerParameters.Length)
-            {
-                var map = new Dictionary<ITypeParameterSymbol, ITypeSymbol>(SymbolEqualityComparer.Default);
-                for (int i = 0; i < containerParameters.Length; i++)
-                    map[containerParameters[i]] = methodParameters[i];
-
-                return SubstituteTypeParameters(extensionReceiverType, map);
-            }
-
-            return extensionReceiverType;
-        }
-
-        return method.ContainingType?.GetExtensionReceiverType();
-    }
-
-    public static ITypeSymbol? GetExtensionReceiverType(this INamedTypeSymbol type)
-    {
-        return type switch
-        {
-            IExtensionTypeInfo info => info.ExtensionReceiverType,
-            SourceNamedTypeSymbol sourceType when sourceType.IsExtensionDeclaration => sourceType.ExtensionReceiverType,
-            _ => null
-        };
-    }
-
-    internal static ITypeSymbol SubstituteTypeParameters(
-        ITypeSymbol type,
-        Dictionary<ITypeParameterSymbol, ITypeSymbol> map)
-    {
-        if (type is ITypeParameterSymbol parameter &&
-            map.TryGetValue(parameter, out var replacement))
-        {
-            return replacement;
-        }
-
-        if (type is NullableTypeSymbol nullableTypeSymbol)
-        {
-            var underlyingType = SubstituteTypeParameters(nullableTypeSymbol.UnderlyingType, map);
-
-            if (!SymbolEqualityComparer.Default.Equals(underlyingType, nullableTypeSymbol.UnderlyingType))
-                return underlyingType.GetNullableType();
-
-            return type;
-        }
-
-        if (type is RefTypeSymbol refType)
-        {
-            var substitutedElement = SubstituteTypeParameters(refType.ElementType, map);
-
-            if (!SymbolEqualityComparer.Default.Equals(substitutedElement, refType.ElementType))
-                return new RefTypeSymbol(substitutedElement);
-
-            return type;
-        }
-
-        if (type is IAddressTypeSymbol address)
-        {
-            var substitutedElement = SubstituteTypeParameters(address.ReferencedType, map);
-
-            if (!SymbolEqualityComparer.Default.Equals(substitutedElement, address.ReferencedType))
-                return new AddressTypeSymbol(substitutedElement);
-
-            return type;
-        }
-
-        if (type is IArrayTypeSymbol arrayType)
-        {
-            var substitutedElement = SubstituteTypeParameters(arrayType.ElementType, map);
-
-            if (!SymbolEqualityComparer.Default.Equals(substitutedElement, arrayType.ElementType))
-                return new ArrayTypeSymbol(arrayType.BaseType, substitutedElement, arrayType.ContainingSymbol, arrayType.ContainingType, arrayType.ContainingNamespace, [], arrayType.Rank, arrayType.FixedLength);
-
-            return type;
-        }
-
-        if (type is IPointerTypeSymbol pointerType)
-        {
-            var substitutedElement = SubstituteTypeParameters(pointerType.PointedAtType, map);
-
-            if (!SymbolEqualityComparer.Default.Equals(substitutedElement, pointerType.PointedAtType))
-                return new PointerTypeSymbol(substitutedElement);
-
-            return type;
-        }
-
-        if (type is INamedTypeSymbol namedType)
-        {
-            var typeArguments = TypeSubstitution.GetShallowTypeArguments(namedType);
-            if (typeArguments.IsDefaultOrEmpty)
-                return type;
-
-            var substitutedArguments = new ITypeSymbol[typeArguments.Length];
-            var changed = false;
-
-            for (int i = 0; i < substitutedArguments.Length; i++)
-            {
-                var original = typeArguments[i];
-                var substituted = SubstituteTypeParameters(original, map);
-                substitutedArguments[i] = substituted;
-                changed |= !SymbolEqualityComparer.Default.Equals(original, substituted);
-            }
-
-            if (!changed)
-                return type;
-
-            return TypeSubstitution.GetDefinitionForSubstitution(namedType).Construct(substitutedArguments);
-        }
-
-        return type;
-    }
-
-    public static ITypeSymbol? GetExtensionReceiverType(this ISymbol symbol)
-    {
-        return symbol switch
-        {
-            IMethodSymbol method => method.GetExtensionReceiverType(),
-            IPropertySymbol property => property.GetExtensionReceiverType(),
-            INamedTypeSymbol type => type.GetExtensionReceiverType(),
-            _ => null
-        };
-    }
-
-    private static bool IsInstanceExtensionMemberCore(IMethodSymbol method)
-    {
-        if (method.IsExtensionMethod)
-            return true;
-
-        var receiverType = method.GetExtensionReceiverType();
-        if (receiverType is null)
-            return false;
-
-        if (method.Parameters.IsDefaultOrEmpty || method.Parameters.Length == 0)
-            return false;
-
-        return SymbolEqualityComparer.Default.Equals(receiverType, method.Parameters[0].Type);
-    }
-
-    extension(IMethodSymbol method)
+    extension(MethodSymbol method)
     {
         public ExtensionMemberKind ExtensionMemberKind
         {
             get
             {
-                if (IsInstanceExtensionMemberCore(method))
-                    return Raven.CodeAnalysis.ExtensionMemberKind.Instance;
-
-                return method.GetExtensionReceiverType() is not null
-                    ? Raven.CodeAnalysis.ExtensionMemberKind.Static
-                    : Raven.CodeAnalysis.ExtensionMemberKind.None;
+                return GetExtensionMemberKind(method);
             }
         }
 
         public bool IsInstanceExtensionMember
-            => IsInstanceExtensionMemberCore(method);
+            => method.ExtensionMemberKind == Raven.CodeAnalysis.ExtensionMemberKind.Instance;
 
         public bool IsStaticExtensionMember
             => method.ExtensionMemberKind == Raven.CodeAnalysis.ExtensionMemberKind.Static;
     }
 
-    extension(IPropertySymbol property)
+    extension(PropertySymbol property)
     {
-        public ExtensionMemberKind ExtensionMemberKind
-        {
-            get
-            {
-                if (property is SourcePropertySymbol sourceProperty && sourceProperty.IsDeclaredInExtension)
-                    return Raven.CodeAnalysis.ExtensionMemberKind.Instance;
-
-                var accessor = property.GetMethod ?? property.SetMethod;
-                if (accessor?.IsInstanceExtensionMember == true)
-                    return Raven.CodeAnalysis.ExtensionMemberKind.Instance;
-
-                return property.GetExtensionReceiverType() is not null
-                    ? Raven.CodeAnalysis.ExtensionMemberKind.Static
-                    : Raven.CodeAnalysis.ExtensionMemberKind.None;
-            }
-        }
+        public ExtensionMemberKind ExtensionMemberKind => GetExtensionMemberKind(property);
 
         public bool IsExtensionProperty
             => property.ExtensionMemberKind == Raven.CodeAnalysis.ExtensionMemberKind.Instance;
@@ -450,27 +108,19 @@ public static partial class SymbolExtensions
             => property.ExtensionMemberKind == Raven.CodeAnalysis.ExtensionMemberKind.Static;
     }
 
-    extension(INamedTypeSymbol type)
+    extension(NamedTypeSymbol type)
     {
         public bool HasStaticExtensionMembers
-        {
-            get
-            {
-                if (type.GetExtensionReceiverType() is not null)
-                    return true;
-
-                return type is IExtensionTypeInfo { HasMemberLevelExtensions: true };
-            }
-        }
+            => ExtensionMemberFacts.HasStaticExtensionMembers(type);
     }
 
     extension(RefKind refKind)
     {
         public bool IsByRef
-            => refKind is RefKind.Ref or RefKind.Out or RefKind.In or RefKind.RefReadOnly or RefKind.RefReadOnlyParameter;
+            => RefKindFacts.IsByRef(refKind);
     }
 
-    extension(IParameterSymbol parameter)
+    extension(ParameterSymbol parameter)
     {
         public bool IsByRefParameter
             => parameter.RefKind.IsByRef;

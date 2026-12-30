@@ -12,12 +12,8 @@ public sealed class MacroCapabilityDeclarationTests
     [Fact]
     public void CheckedInSample_ForwardsCapabilitiesToAdjacentNamespaceFunctions()
     {
-        var repositoryRoot = Path.GetFullPath(
-            Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
         var sourcePath = Path.Combine(
-            repositoryRoot,
-            "samples",
-            "projects",
+            MacroTestSources.ProjectDirectory,
             "macro-capabilities",
             "src",
             "Main.rvn");

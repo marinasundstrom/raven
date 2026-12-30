@@ -1,0 +1,116 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class SequenceConversionEmission {
+    internal static func InputType(pattern: BoundPattern, fallback: TypeSymbol) -> TypeSymbol {
+        if pattern is BoundDeclarationPattern { Designator: BoundSingleVariableDesignator single } &&
+            PatternAssignmentEmission.ValueTypeOf(single.Local.Type) is TypeSymbol { TypeKind: not TypeKind.Error } local {
+            return local
+        }
+
+        return if PatternAssignmentEmission.ValueTypeOf(pattern.Type) is TypeSymbol { TypeKind: not TypeKind.Error } type {
+            type
+        } else {
+            fallback
+        }
+    }
+
+    internal static func Materialize(host: ExpressionGenerator, array: IILocal, arrayType: TypeSymbol,
+        targetType: TypeSymbol) -> IILocal {
+        let source = PatternAssignmentEmission.ValueTypeOf(arrayType) ?? arrayType
+        let target = PatternAssignmentEmission.ValueTypeOf(targetType) ?? targetType
+        if SymbolEqualityComparer.Default.Equals(source, target) {
+            return array
+        }
+
+        host.ILGenerator.Emit(OpCodes.Ldloc, array)
+        if !TryConvert(host, source, target) {
+            host.ILGenerator.Emit(OpCodes.Pop)
+            return array
+        }
+
+        let result = host.ILGenerator.DeclareLocal(host.ResolveClrType(targetType))
+        host.ILGenerator.Emit(OpCodes.Stloc, result)
+        return result
+    }
+
+    internal static func Load(host: ExpressionGenerator, value: IILocal, sourceType: TypeSymbol?, targetType: TypeSymbol?) -> TypeSymbol? {
+        host.ILGenerator.Emit(OpCodes.Ldloc, value)
+        let source = PatternAssignmentEmission.ValueTypeOf(sourceType)
+        let target = PatternAssignmentEmission.ValueTypeOf(targetType)
+        if source is TypeSymbol fromType && target is TypeSymbol toType &&
+            !SymbolEqualityComparer.Default.Equals(fromType, toType) && TryConvert(host, fromType, toType) {
+            return toType
+        }
+
+        return source ?? target
+    }
+
+    private static func TryConvert(host: ExpressionGenerator, source: TypeSymbol, target: TypeSymbol) -> bool {
+        if source is ArrayTypeSymbol array && target is NamedTypeSymbol named &&
+            named.TypeArguments.Length == 1 &&
+            SymbolEqualityComparer.Default.Equals(array.ElementType, named.TypeArguments[0]) &&
+            TryMaterialize(host, named, named.TypeArguments[0]) {
+            return true
+        }
+
+        let conversion = host.Compilation.ClassifyConversion(source, target)
+        if !conversion.Exists {
+            return false
+        }
+
+        host.EmitConversion(source, target, conversion)
+        return true
+    }
+
+    private static func TryMaterialize(host: ExpressionGenerator, target: NamedTypeSymbol, element: TypeSymbol) -> bool {
+        let name = target.OriginalDefinition?.ToFullyQualifiedMetadataName()
+        if name == "System.Collections.Generic.List`1" {
+            for constructor in target.Constructors {
+                if !constructor.IsStatic && TakesEnumerable(constructor, element) {
+                    host.ILGenerator.Emit(OpCodes.Newobj, host.GetConstructorInfo(constructor))
+                    return true
+                }
+            }
+
+            return false
+        }
+
+        let helper: string = match name {
+            "System.Collections.Immutable.ImmutableList`1" => "System.Collections.Immutable.ImmutableList"
+            "System.Collections.Immutable.ImmutableArray`1" => "System.Collections.Immutable.ImmutableArray"
+            _ => return false
+        }
+        let factory: MethodSymbol = FindCreateRange(host.Compilation, helper) else {
+            return false
+        }
+
+        host.ILGenerator.Emit(OpCodes.Call, host.GetMethodInfo(factory.Construct(element)))
+        return true
+    }
+
+    internal static func FindCreateRange(compilation: Compilation, helper: string) -> MethodSymbol? {
+        let type: NamedTypeSymbol = compilation.GetTypeByMetadataName(helper) else {
+            return null
+        }
+
+        for member in type.GetMembers("CreateRange") {
+            if member is MethodSymbol { IsStatic: true, TypeParameters.Length: 1 } method &&
+                TakesEnumerable(method, method.TypeParameters[0]) {
+                return method
+            }
+        }
+
+        return null
+    }
+
+    private static func TakesEnumerable(method: MethodSymbol, element: TypeSymbol) -> bool =>
+        method.Parameters.Length == 1 &&
+        method.Parameters[0].Type is NamedTypeSymbol parameter &&
+        parameter.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T &&
+        parameter.TypeArguments.Length == 1 &&
+        SymbolEqualityComparer.Default.Equals(parameter.TypeArguments[0], element)
+}

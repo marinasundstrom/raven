@@ -1,0 +1,489 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import System.Text.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+/// Generates browser WebAssembly bindings for methods with a JavaScript import or export.
+public class JavaScriptInteropGenerator : ISourceGenerator {
+    private static readonly field s_unsupportedDeclaration = DiagnosticDescriptor.Create(
+        "RVNJS001",
+        "Unsupported JavaScript import",
+        "JavaScript imports currently support static partial methods returning unit with string and Action<string> parameters.",
+        string.Empty,
+        "JavaScript import '{0}' is not supported by the current Raven interop generator: {1}",
+        "Interop",
+        DiagnosticSeverity.Error)
+
+    private static readonly field s_unsupportedExport = DiagnosticDescriptor.Create(
+        "RVNJS002",
+        "Unsupported JavaScript export",
+        "JavaScript exports currently support static methods with bodies, string return values, and string parameters.",
+        string.Empty,
+        "JavaScript export '{0}' is not supported by the current Raven interop generator: {1}",
+        "Interop",
+        DiagnosticSeverity.Error)
+
+    func Initialize(context: GeneratorInitializationContext) {
+    }
+
+    func Execute(context: GeneratorExecutionContext) {
+        let exports = List<ExportMethod>()
+
+        for tree in context.Compilation.SyntaxTrees {
+            context.CancellationToken.ThrowIfCancellationRequested()
+            let semanticModel = context.Compilation.GetSemanticModel(tree)
+
+            let root = tree.GetRoot(context.CancellationToken)
+            for declaration in root.DescendantNodes().OfType<MethodDeclarationSyntax>() {
+                let importAttribute = FindInteropAttributes(declaration, out let hasExport)
+                if importAttribute is null && !hasExport {
+                    continue
+                }
+
+                let method: MethodSymbol = semanticModel.GetDeclaredSymbol(declaration) else {
+                    continue
+                }
+
+                if importAttribute is AttributeSyntax importSyntax && HasJSImportAttribute(method) {
+                    if !TryGetJSImportArguments(importSyntax, out let functionName, out let moduleName) {
+                        context.ReportDiagnostic(Diagnostic.Create(
+                            s_unsupportedDeclaration,
+                            tree.GetLocation(declaration.Identifier.Span),
+                            method.Name,
+                            "the attribute requires constant function and module name strings"))
+                    } else if !TryCreateImport(method, declaration, functionName, moduleName, out let source, out let reason) {
+                        context.ReportDiagnostic(Diagnostic.Create(
+                            s_unsupportedDeclaration,
+                            tree.GetLocation(declaration.Identifier.Span),
+                            method.Name,
+                            reason))
+                    } else {
+                        let containingTypeName = method.ContainingType!.ToDisplayString().Replace('.', '_')
+                        context.AddSource("JavaScriptInterop/${containingTypeName}_${method.Name}_${declaration.Span.Start}.g.rvn", source)
+                    }
+                }
+
+                if !hasExport || !HasJSExportAttribute(method) {
+                    continue
+                }
+
+                if !TryCreateExport(method, declaration, out let export, out let exportReason) {
+                    context.ReportDiagnostic(Diagnostic.Create(
+                        s_unsupportedExport,
+                        tree.GetLocation(declaration.Identifier.Span),
+                        method.Name,
+                        exportReason))
+                    continue
+                }
+
+                exports.Add(export)
+            }
+        }
+
+        if exports.Count > 0 {
+            context.AddSource(
+                "JavaScriptInterop/JSExports.g.rvn",
+                RenderExports(context.Compilation.AssemblyName, exports))
+        }
+    }
+
+    internal static func HasCandidate(compilation: Compilation) -> bool
+        => compilation.SyntaxTrees.Any(static func(tree) =>
+            tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Any(HasInteropCandidate))
+
+    private static func HasInteropCandidate(declaration: MethodDeclarationSyntax) -> bool
+        => FindInteropAttributes(declaration, out let hasExport) is not null || hasExport
+
+    private static func FindInteropAttributes(declaration: MethodDeclarationSyntax, out hasExport: bool) -> AttributeSyntax? {
+        var importAttribute: AttributeSyntax? = null
+        hasExport = false
+        for list in declaration.AttributeLists {
+            for attribute in list.Attributes {
+                let name = attribute.Name.ToString()
+                if name is "JSImport" or "JSImportAttribute" ||
+                    name.EndsWith(".JSImport", StringComparison.Ordinal) ||
+                    name.EndsWith(".JSImportAttribute", StringComparison.Ordinal) {
+                    if importAttribute is null {
+                        importAttribute = attribute
+                    }
+                } else if name is "JSExport" or "JSExportAttribute" ||
+                    name.EndsWith(".JSExport", StringComparison.Ordinal) ||
+                    name.EndsWith(".JSExportAttribute", StringComparison.Ordinal) {
+                    hasExport = true
+                }
+            }
+        }
+
+        return importAttribute
+    }
+
+    private static func TryGetJSImportArguments(
+        attribute: AttributeSyntax,
+        out functionName: string,
+        out moduleName: string) -> bool {
+        if let arguments: ArgumentListSyntax = attribute.ArgumentList {
+            if arguments.Arguments.Count == 2 &&
+                arguments.Arguments[0].Expression is LiteralExpressionSyntax first &&
+                arguments.Arguments[1].Expression is LiteralExpressionSyntax second &&
+                first.Token.Value is string functionNameValue &&
+                second.Token.Value is string moduleNameValue {
+                functionName = functionNameValue
+                moduleName = moduleNameValue
+                return true
+            }
+        }
+
+        functionName = string.Empty
+        moduleName = string.Empty
+        return false
+    }
+
+    private static func HasJSImportAttribute(method: MethodSymbol) -> bool
+        => method.GetAttributes().Any(static func(attribute) =>
+            attribute.AttributeClass.ToFullyQualifiedMetadataName() ==
+            "System.Runtime.InteropServices.JavaScript.JSImportAttribute")
+
+    private static func HasJSExportAttribute(method: MethodSymbol) -> bool
+        => method.GetAttributes().Any(static func(attribute) =>
+            attribute.AttributeClass.ToFullyQualifiedMetadataName() ==
+            "System.Runtime.InteropServices.JavaScript.JSExportAttribute")
+
+    private static func TryCreateImport(
+        method: MethodSymbol,
+        declaration: MethodDeclarationSyntax,
+        functionName: string,
+        moduleName: string,
+        out source: string,
+        out reason: string) -> bool {
+        source = string.Empty
+        reason = string.Empty
+
+        if method.ContainingType is not NamedTypeSymbol containingType || containingType.ContainingType is not null {
+            reason = "the containing type must be a top-level class"
+            return false
+        }
+
+        if containingType.TypeKind != TypeKind.Class || containingType.Arity != 0 {
+            reason = "the containing type must be a non-generic class"
+            return false
+        }
+
+        if !declaration.Modifiers.Any(static func(modifier) => modifier.IsKind(SyntaxKind.StaticKeyword)) ||
+            !declaration.Modifiers.Any(static func(modifier) => modifier.IsKind(SyntaxKind.PartialKeyword)) ||
+            declaration.Body is not null ||
+            declaration.ExpressionBody is not null {
+            reason = "the declaration must be a static partial method without a body"
+            return false
+        }
+
+        if method.IsGenericMethod || method.ReturnType.SpecialType is not (SpecialType.System_Unit or SpecialType.System_Void) {
+            reason = "generic methods and non-unit return values are not supported"
+            return false
+        }
+
+        let parameters = List<ImportParameter>(method.Parameters.Length)
+        for parameter in method.Parameters {
+            if parameter.RefKind != RefKind.None {
+                reason = "ref, in, and out parameters are not supported"
+                return false
+            }
+
+            if parameter.Type.SpecialType == SpecialType.System_String {
+                parameters.Add(ImportParameter(parameter.Name, "string", "JSMarshalerType.String", IsCallback: false))
+                continue
+            }
+
+            if IsStringAction(parameter.Type) {
+                parameters.Add(ImportParameter(
+                    parameter.Name,
+                    "Action<string>",
+                    "JSMarshalerType.Action(JSMarshalerType.String)",
+                    IsCallback: true))
+                continue
+            }
+
+            reason = "parameter '${parameter.Name}' has unsupported type '${parameter.Type.ToDisplayString()}'"
+            return false
+        }
+
+        source = RenderSource(method, containingType, functionName, moduleName, parameters)
+        return true
+    }
+
+    private static func IsStringAction(type: TypeSymbol) -> bool
+        => type is NamedTypeSymbol named && named.Name == "Action" && named.Arity == 1 &&
+            named.TypeArguments.Length == 1 && named.TypeArguments[0].SpecialType == SpecialType.System_String &&
+            named.ContainingNamespace?.ToDisplayString() == "System"
+
+    private static func RenderSource(
+        method: MethodSymbol,
+        containingType: NamedTypeSymbol,
+        functionName: string,
+        moduleName: string,
+        parameters: IReadOnlyList<ImportParameter>) -> string {
+        let builder = StringBuilder()
+        builder.AppendLine("import System.*")
+        builder.AppendLine("import System.Runtime.InteropServices.JavaScript.*")
+        builder.AppendLine()
+
+        let namespaceName: string? = if containingType.ContainingNamespace is { IsGlobalNamespace: false } containingNamespace {
+            containingNamespace.ToDisplayString()
+        } else {
+            null
+        }
+        if namespaceName is not null {
+            builder.Append("namespace ").Append(namespaceName).AppendLine(" {")
+            builder.AppendLine()
+        }
+
+        let outerIndent = if namespaceName is null then string.Empty else "    "
+        let memberIndent = outerIndent + "    "
+        builder.Append(outerIndent).Append("partial class ").Append(containingType.Name).AppendLine(" {")
+
+        for callback in parameters.Where(static func(parameter) => parameter.IsCallback) {
+            builder.Append(memberIndent).Append("private static func __ReadString_").Append(method.Name).Append('_')
+                .Append(callback.Name).AppendLine("(ref argument: JSMarshalerArgument, out value: string) {")
+            builder.Append(memberIndent).AppendLine("    value = \"\"")
+            builder.Append(memberIndent).AppendLine("    argument.ToManaged(out value)")
+            builder.Append(memberIndent).AppendLine("}")
+            builder.AppendLine()
+        }
+
+        builder.Append(memberIndent).Append("static partial func ").Append(method.Name).Append('(')
+            .Append(string.Join(", ", parameters.Select(static func(parameter) => "${parameter.Name}: ${parameter.TypeName}")))
+            .AppendLine(") {")
+        builder.Append(memberIndent).AppendLine("    let signature = JSFunctionBinding.BindJSFunction(")
+        builder.Append(memberIndent).Append("        \"").Append(EscapeString(functionName)).AppendLine("\",")
+        builder.Append(memberIndent).Append("        \"").Append(EscapeString(moduleName)).AppendLine("\",")
+        builder.Append(memberIndent).AppendLine("        [")
+        builder.Append(memberIndent).Append("            JSMarshalerType.Discard")
+        for parameter in parameters {
+            builder.AppendLine(",").Append(memberIndent).Append("            ").Append(parameter.MarshalerType)
+        }
+        builder.AppendLine()
+        builder.Append(memberIndent).AppendLine("        ]")
+        builder.Append(memberIndent).AppendLine("    )")
+        builder.AppendLine()
+        builder.Append(memberIndent).AppendLine("    var exceptionArgument = default(JSMarshalerArgument)")
+        builder.Append(memberIndent).AppendLine("    var returnArgument = default(JSMarshalerArgument)")
+        for parameter in parameters {
+            builder.Append(memberIndent).Append("    var ").Append(parameter.Name).AppendLine("Argument = default(JSMarshalerArgument)")
+        }
+        builder.AppendLine()
+        builder.Append(memberIndent).AppendLine("    exceptionArgument.Initialize()")
+        builder.Append(memberIndent).AppendLine("    returnArgument.Initialize()")
+        for parameter in parameters {
+            builder.Append(memberIndent).Append("    ").Append(parameter.Name).Append("Argument.ToJS(").Append(parameter.Name)
+            if parameter.IsCallback {
+                builder.Append(", __ReadString_").Append(method.Name).Append('_').Append(parameter.Name)
+            }
+            builder.AppendLine(")")
+        }
+
+        builder.AppendLine()
+        builder.Append(memberIndent).AppendLine("    JSFunctionBinding.InvokeJS(")
+        builder.Append(memberIndent).AppendLine("        signature,")
+        builder.Append(memberIndent).Append("        [exceptionArgument, returnArgument")
+        for parameter in parameters {
+            builder.Append(", ").Append(parameter.Name).Append("Argument")
+        }
+        builder.AppendLine("]")
+        builder.Append(memberIndent).AppendLine("    )")
+        builder.Append(memberIndent).AppendLine("}")
+        builder.Append(outerIndent).AppendLine("}")
+
+        if namespaceName is not null {
+            builder.AppendLine("}")
+        }
+
+        return builder.ToString()
+    }
+
+    private static func TryCreateExport(
+        method: MethodSymbol,
+        declaration: MethodDeclarationSyntax,
+        out export: ExportMethod,
+        out reason: string) -> bool {
+        export = default
+        reason = string.Empty
+
+        if method.ContainingType is not NamedTypeSymbol containingType || containingType.ContainingType is not null {
+            reason = "the containing type must be a top-level class"
+            return false
+        }
+
+        if containingType.TypeKind != TypeKind.Class || containingType.Arity != 0 {
+            reason = "the containing type must be a non-generic class"
+            return false
+        }
+
+        if declaration.Parent is not ClassDeclarationSyntax containingDeclaration ||
+            !containingDeclaration.Modifiers.Any(static func(modifier) => modifier.IsKind(SyntaxKind.PartialKeyword)) {
+            reason = "the containing class must be partial"
+            return false
+        }
+
+        if !declaration.Modifiers.Any(static func(modifier) => modifier.IsKind(SyntaxKind.StaticKeyword)) ||
+            declaration.Body is null && declaration.ExpressionBody is null {
+            reason = "the declaration must be a static method with a body"
+            return false
+        }
+
+        if method.IsGenericMethod || method.ReturnType.SpecialType != SpecialType.System_String {
+            reason = "generic methods and return values other than string are not supported"
+            return false
+        }
+
+        let parameters = List<string>(method.Parameters.Length)
+        for parameter in method.Parameters {
+            if parameter.RefKind != RefKind.None || parameter.Type.SpecialType != SpecialType.System_String {
+                reason = "parameter '${parameter.Name}' has unsupported type '${parameter.Type.ToDisplayString()}'"
+                return false
+            }
+
+            parameters.Add(parameter.Name)
+        }
+
+        let namespaceName: string? = if containingType.ContainingNamespace is { IsGlobalNamespace: false } containingNamespace {
+            containingNamespace.ToDisplayString()
+        } else {
+            null
+        }
+        let typeFullName = if namespaceName is null {
+            containingType.Name
+        } else {
+            "${namespaceName}.${containingType.Name}"
+        }
+        let typesHash = ComputeTypesHash(method.Parameters.Length + 1)
+
+        export = ExportMethod(
+            method.Name,
+            containingType.Name,
+            typeFullName,
+            namespaceName,
+            parameters,
+            typesHash)
+        return true
+    }
+
+    private static func ComputeTypesHash(stringTypeCount: int) -> int {
+        var hash: uint = (uint)17
+        for index in 0..stringTypeCount {
+            for character in "string" {
+                hash = unchecked(hash * (uint)31 + (uint)character)
+            }
+        }
+
+        return (int)(hash & (uint)0x7FFFFFFF)
+    }
+
+    private static func RenderExports(assemblyName: string, exports: IReadOnlyList<ExportMethod>) -> string {
+        let builder = StringBuilder()
+        builder.AppendLine("import System.*")
+        builder.AppendLine("import System.Diagnostics.CodeAnalysis.*")
+        builder.AppendLine("import System.Runtime.CompilerServices.*")
+        builder.AppendLine("import System.Runtime.InteropServices.*")
+        builder.AppendLine("import System.Runtime.InteropServices.JavaScript.*")
+        builder.AppendLine()
+        builder.AppendLine("namespace System.Runtime.InteropServices.JavaScript {")
+        builder.AppendLine("    [CompilerGenerated]")
+        builder.AppendLine("    class __GeneratedInitializer {")
+        builder.AppendLine("        static field initialized: bool = false")
+        builder.AppendLine()
+        builder.AppendLine("        [ModuleInitializer, DynamicDependency(")
+        builder.AppendLine("            DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.NonPublicMethods,")
+        builder.AppendLine("            \"System.Runtime.InteropServices.JavaScript.__GeneratedInitializer\",")
+        builder.Append("            \"").Append(EscapeString(assemblyName)).AppendLine("\"")
+        builder.AppendLine("        )]")
+        builder.AppendLine("        static func __TrimmingPreserve_() {}")
+        builder.AppendLine()
+        for export in exports {
+            builder.Append("        [DynamicDependency(\"").Append(export.WrapperName).Append("\", \"")
+                .Append(EscapeString(export.TypeFullName)).Append("\", \"")
+                .Append(EscapeString(assemblyName)).AppendLine("\")]")
+        }
+
+        builder.AppendLine("        static func __Register_() {")
+        builder.AppendLine("            if initialized || RuntimeInformation.OSArchitecture != Architecture.Wasm {")
+        builder.AppendLine("                return")
+        builder.AppendLine("            }")
+        builder.AppendLine("            initialized = true")
+        for export in exports {
+            builder.AppendLine()
+            builder.Append("            _ = JSFunctionBinding.BindManagedFunction(\"[")
+                .Append(EscapeString(assemblyName)).Append(']')
+                .Append(EscapeString(export.TypeFullName)).Append(':').Append(export.MethodName).AppendLine("\",")
+            builder.Append("                ").Append(export.TypesHash).AppendLine(",")
+            builder.Append("                [JSMarshalerType.String")
+            for _ in export.Parameters {
+                builder.Append(", JSMarshalerType.String")
+            }
+            builder.AppendLine("]")
+            builder.AppendLine("            )")
+        }
+
+        builder.AppendLine("        }")
+        builder.AppendLine("    }")
+        builder.AppendLine("}")
+
+        for export in exports {
+            builder.AppendLine()
+            if export.NamespaceName is not null {
+                builder.Append("namespace ").Append(export.NamespaceName).AppendLine(" {")
+                builder.AppendLine()
+            }
+
+            let outerIndent = if export.NamespaceName is null then string.Empty else "    "
+            let memberIndent = outerIndent + "    "
+            builder.Append(outerIndent).Append("partial class ").Append(export.TypeName).AppendLine(" {")
+            builder.Append(memberIndent).Append("unsafe static func ").Append(export.WrapperName)
+                .AppendLine("(__arguments_buffer: *JSMarshalerArgument) {")
+            for parameter in export.Parameters {
+                builder.Append(memberIndent).Append("    var ").Append(parameter).AppendLine(": string = \"\"")
+            }
+            builder.Append(memberIndent).AppendLine("    try {")
+            for index in 0..export.Parameters.Count {
+                builder.Append(memberIndent).Append("        (__arguments_buffer + ").Append(index + 2)
+                    .Append(")->ToManaged(out ").Append(export.Parameters[index]).AppendLine(")")
+            }
+
+            builder.Append(memberIndent).Append("        let result = ").Append(export.MethodName).Append('(')
+                .Append(string.Join(", ", export.Parameters)).AppendLine(")")
+            builder.Append(memberIndent).AppendLine("        (__arguments_buffer + 1)->ToJS(result)")
+            builder.Append(memberIndent).AppendLine("    } catch (Exception exception) {")
+            builder.Append(memberIndent).AppendLine("        __arguments_buffer->ToJS(exception)")
+            builder.Append(memberIndent).AppendLine("    }")
+            builder.Append(memberIndent).AppendLine("}")
+            builder.Append(outerIndent).AppendLine("}")
+
+            if export.NamespaceName is not null {
+                builder.AppendLine("}")
+            }
+        }
+
+        return builder.ToString()
+    }
+
+    private static func EscapeString(value: string) -> string
+        => value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal)
+
+    private readonly record struct ImportParameter(
+        Name: string,
+        TypeName: string,
+        MarshalerType: string,
+        IsCallback: bool)
+
+    private readonly record struct ExportMethod(
+        MethodName: string,
+        TypeName: string,
+        TypeFullName: string,
+        NamespaceName: string?,
+        Parameters: IReadOnlyList<string>,
+        TypesHash: int) {
+        val WrapperName: string => "__Wrapper_${MethodName}_${TypesHash}"
+    }
+}

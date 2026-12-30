@@ -1,0 +1,122 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import System.Text.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class StateMachineMetadata {
+    internal static func Apply(generator: CodeGenerator, method: MethodSymbol, target: MethodBase) {
+        let asyncMachine: SynthesizedAsyncStateMachineTypeSymbol? = method match {
+            SourceMethodSymbol source => source.AsyncStateMachine
+            SourceLambdaSymbol lambda => lambda.AsyncStateMachine
+            _ => null
+        }
+        let iterator: SynthesizedIteratorTypeSymbol? = method match {
+            SourceMethodSymbol source => source.IteratorStateMachine
+            SourceLambdaSymbol lambda => lambda.IteratorStateMachine
+            _ => null
+        }
+        if asyncMachine is null && iterator is null {
+            return
+        }
+
+        let compilation = generator.Compilation
+        if compilation.GetSpecialType(SpecialType.System_Type) is ErrorTypeSymbol {
+            return
+        }
+
+        if let machine: SynthesizedAsyncStateMachineTypeSymbol = asyncMachine {
+            ApplyAttribute(generator, target, compilation.GetSpecialType(SpecialType.System_Runtime_CompilerServices_AsyncStateMachineAttribute), machine)
+
+            let builderAttribute = compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.AsyncMethodBuilderAttribute")
+            if builderAttribute is NamedTypeSymbol { TypeKind: not TypeKind.Error } attribute {
+                let builder = machine.SubstituteStateMachineTypeParameters(machine.BuilderField.Type)
+                if !RuntimeGenericScope.HasMethodParameter(builder) {
+                    ApplyAttribute(generator, target, attribute, builder)
+                }
+            }
+        }
+
+        if let machine: SynthesizedIteratorTypeSymbol = iterator {
+            let attribute: TypeSymbol? = if machine.IteratorKind is IteratorMethodKind.AsyncEnumerable or IteratorMethodKind.AsyncEnumerator {
+                compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.AsyncIteratorStateMachineAttribute")
+            } else {
+                compilation.GetSpecialType(SpecialType.System_Runtime_CompilerServices_IteratorStateMachineAttribute)
+            }
+            ApplyAttribute(generator, target, attribute, machine)
+        }
+    }
+
+    private static func ApplyAttribute(generator: CodeGenerator, target: MethodBase, attribute: TypeSymbol?, argument: TypeSymbol) {
+        let symbol: TypeSymbol = attribute else {
+            return
+        }
+        if symbol is ErrorTypeSymbol {
+            return
+        }
+
+        let runtime = generator.RuntimeSymbolResolver.GetType(symbol)
+        for constructor in runtime.GetConstructors() {
+            let parameters = constructor.GetParameters()
+            if parameters.Length != 1 || parameters[0].ParameterType.FullName != "System.Type" {
+                continue
+            }
+
+            let blob = AttributeBlob.StringArgument(QualifiedName(generator, argument))
+            match target {
+                MethodBuilder method => {
+                    method.SetCustomAttribute(constructor, blob)
+                }
+                ConstructorBuilder initializer => {
+                    initializer.SetCustomAttribute(constructor, blob)
+                }
+                _ => {
+                    throw InvalidOperationException("Unexpected method base type for attribute emission.")
+                }
+            }
+
+            return
+        }
+    }
+
+    private static func QualifiedName(generator: CodeGenerator, symbol: TypeSymbol) -> string {
+        // Attribute type arguments cannot refer to an open slot by its source name.
+        let machine = symbol is SynthesizedAsyncStateMachineTypeSymbol or SynthesizedIteratorTypeSymbol
+        try {
+            var runtime = TypeSymbolExtensionsForCodeGen.GetClrType(symbol, generator)
+            if runtime.IsGenericType && runtime.ContainsGenericParameters && !runtime.IsGenericTypeDefinition {
+                runtime = runtime.GetGenericTypeDefinition()
+            }
+            if let qualified: string = runtime.AssemblyQualifiedName {
+                return qualified
+            }
+        } catch (NotSupportedException) {
+            // A persisted builder can lack a reflection name until the type is complete.
+        } catch (InvalidOperationException) {
+            // The synthesized type may still be under construction.
+        }
+
+        var name = symbol.ToFullyQualifiedMetadataName()
+        if !machine && symbol is NamedTypeSymbol { IsGenericType: true, IsUnboundGenericType: false } named {
+            let arguments = named.TypeArguments
+            let builder = StringBuilder((named.ConstructedFrom ?? named).ToFullyQualifiedMetadataName())
+            builder.Append('[')
+            var i = 0
+            while i < arguments.Length {
+                if i > 0 {
+                    builder.Append(',')
+                }
+                builder.Append('[').Append(QualifiedName(generator, arguments[i])).Append(']')
+                i += 1
+            }
+
+            name = builder.Append(']').ToString()
+        }
+
+        let assembly = symbol.ContainingAssembly?.Name
+        return if string.IsNullOrEmpty(assembly) { name } else { "${name}, ${assembly}" }
+    }
+}

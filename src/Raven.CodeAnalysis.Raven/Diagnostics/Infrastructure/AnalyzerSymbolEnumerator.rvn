@@ -1,0 +1,64 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Threading.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class AnalyzerSymbolEnumerator {
+    static func EnumerateSymbols(
+        syntaxTree: SyntaxTree,
+        semanticModel: SemanticModel,
+        symbolKinds: IImmutableSet<SymbolKind>,
+        cancellationToken: CancellationToken
+    ) -> IEnumerable<Symbol> {
+        if symbolKinds.Count == 0 {
+            return
+        }
+
+        let root = syntaxTree.GetRoot(cancellationToken)
+        for node in root.DescendantNodesAndSelf() {
+            cancellationToken.ThrowIfCancellationRequested()
+            if !CanDeclareRequestedSymbol(node, symbolKinds) {
+                continue
+            }
+
+            let declared: Symbol = TryGetDeclaredSymbol(semanticModel, node) else {
+                continue
+            }
+            let symbol = declared.UnderlyingSymbol
+            if symbolKinds.Contains(symbol.Kind) {
+                yield symbol
+            }
+        }
+    }
+
+    private static func TryGetDeclaredSymbol(semanticModel: SemanticModel, node: SyntaxNode) -> Symbol? {
+        try {
+            return semanticModel.GetDeclaredSymbol(node)
+        } catch (OperationCanceledException) {
+            throw
+        } catch {
+            // Skip declarations the semantic model cannot answer yet.
+            return null
+        }
+    }
+
+    private static func CanDeclareRequestedSymbol(node: SyntaxNode, symbolKinds: IImmutableSet<SymbolKind>) -> bool =>
+        node match {
+            TypeDeclarationSyntax or DelegateDeclarationSyntax or UnionDeclarationSyntax or EnumDeclarationSyntax =>
+                symbolKinds.Contains(SymbolKind.Type)
+            BaseMethodDeclarationSyntax or BaseConstructorDeclarationSyntax or ParameterlessConstructorDeclarationSyntax or FunctionStatementSyntax or FunctionExpressionSyntax =>
+                symbolKinds.Contains(SymbolKind.Method)
+            MacroDeclarationSyntax => symbolKinds.Contains(SymbolKind.Macro)
+            BasePropertyDeclarationSyntax => symbolKinds.Contains(SymbolKind.Property)
+            EventDeclarationSyntax => symbolKinds.Contains(SymbolKind.Event)
+            EnumMemberDeclarationSyntax => symbolKinds.Contains(SymbolKind.Field)
+            VariableDeclaratorSyntax declarator when declarator.Parent?.Parent is FieldDeclarationSyntax or ConstDeclarationSyntax =>
+                symbolKinds.Contains(SymbolKind.Field)
+            ParameterSyntax => symbolKinds.Contains(SymbolKind.Parameter)
+            _ => false
+        }
+}

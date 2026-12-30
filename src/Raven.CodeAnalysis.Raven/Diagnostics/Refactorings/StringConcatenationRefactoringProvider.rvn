@@ -1,0 +1,24 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+
+public class StringConcatenationRefactoringProvider : CodeRefactoringProvider {
+    override func RegisterRefactorings(context: CodeRefactoringContext) {
+        if !RefactoringSelectionHelper.TryGetSelectedNode(context, out _, out _, out var selected) {
+            return
+        }
+        let node: SyntaxNode = selected else {
+            return
+        }
+        let concat: InfixOperatorExpressionSyntax = node.FirstAncestorOrSelf<InfixOperatorExpressionSyntax>() else {
+            return
+        }
+        if !RefactoringSelectionHelper.IntersectsSelection(context, concat.Span) {
+            return
+        }
+        if let action: CodeAction = StringConcatenationEdit.Create(context.Document, concat, context.CancellationToken, null, null) {
+            context.RegisterRefactoring(action)
+        }
+    }
+}

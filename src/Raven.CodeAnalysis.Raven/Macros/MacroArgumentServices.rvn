@@ -1,0 +1,21 @@
+namespace Raven.CodeAnalysis.Macros
+
+import System.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Syntax.*
+
+// Compiler-owned semantic operations for an authored macro argument.
+internal interface MacroArgumentServices {
+    func ForExpression(expression: ExpressionSyntax) -> MacroArgumentServices => self
+
+    func BindArgument(expression: ExpressionSyntax) -> (Type: TypeSymbol?, Diagnostics: ImmutableArray<Diagnostic>) =>
+        (GetArgumentType(expression), ImmutableArray<Diagnostic>.Empty)
+
+    func GetSpecialType(specialType: SpecialType) -> TypeSymbol
+
+    func GetArgumentType(expression: ExpressionSyntax) -> TypeSymbol?
+
+    func ResolveConstraint(runtimeType: Type) -> TypeSymbol?
+
+    func ClassifyConversion(source: TypeSymbol, destination: TypeSymbol) -> Conversion
+}

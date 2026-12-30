@@ -49,6 +49,7 @@ public partial class SemanticModel
 
         using var semanticAccess = EnterSemanticAccess(cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
+        InvalidateStaleFreestandingMacroExpansions();
         EnsureDiagnosticBindingCompleted();
 
         if (_expandedDeclarationCache.TryGetValue(attribute, out var cached))
@@ -63,9 +64,6 @@ public partial class SemanticModel
         DeclarationAttachmentSyntax attribute,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(attribute);
-        cancellationToken.ThrowIfCancellationRequested();
-        EnsureDiagnosticBindingCompleted();
         if (TryGetMacroTarget(attribute) is not { } targetDeclaration)
             return ImmutableArray<SyntaxNode>.Empty;
 
@@ -205,13 +203,10 @@ public partial class SemanticModel
                 cancellationToken));
         }
 
-        foreach (var expandedMember in IntegrateExpandedMembers(member, [
-                     .. introducedMembers,
-                     rewrittenMember,
-                     .. peerDeclarations]))
-        {
+        introducedMembers.Add(rewrittenMember);
+        introducedMembers.AddRange(peerDeclarations);
+        foreach (var expandedMember in IntegrateExpandedMembers(member, introducedMembers))
             yield return expandedMember;
-        }
     }
 
     private static IEnumerable<MemberDeclarationSyntax> RewriteExpandedMembers(
@@ -285,25 +280,27 @@ public partial class SemanticModel
             entry.Expressions.Add(expression);
         }
 
-        var scopeReplacements = new Dictionary<GreenNode, GreenNode>(ReferenceEqualityComparer.Instance);
+        var scopeReplacements = new Dictionary<GreenNode, GreenNode>(scopes.Count, ReferenceEqualityComparer.Instance);
         foreach (var (_, entry) in scopes)
         {
             var expressionReplacements = new Dictionary<GreenNode, GreenNode>(
                 entry.Expressions.Count,
                 ReferenceEqualityComparer.Instance);
+            var preserveTrailing = false;
             foreach (var expression in entry.Expressions)
             {
                 var replacement = semanticModel.GetMacroExpansion(expression, cancellationToken)?.Expression is { } expandedExpression
                     ? PrepareExpandedExpression(expandedExpression, expression).Green
                     : expression.Green;
                 expressionReplacements.Add(expression.Green, replacement);
+                preserveTrailing |= expression.TokenTree is not null;
             }
 
             var rewrittenScope = entry.Scope.Green.ReplaceNodes(
                 expressionReplacements.ContainsKey,
                 green => expressionReplacements[green]);
             var rewrittenScopeNode = rewrittenScope.CreateRed();
-            if (entry.Expressions.Any(static expression => expression.TokenTree is not null))
+            if (preserveTrailing)
             {
                 rewrittenScopeNode = rewrittenScopeNode.WithTrailingTrivia(
                     entry.Scope.GetLastToken(includeZeroWidth: false).TrailingTrivia);
@@ -374,26 +371,19 @@ public partial class SemanticModel
         MemberDeclarationSyntax originalMember,
         IReadOnlyList<MemberDeclarationSyntax> expandedMembers)
     {
-        if (expandedMembers.Count == 0)
-            yield break;
-
-        var updatedMembers = expandedMembers.ToArray();
-        updatedMembers[0] = updatedMembers[0].WithLeadingTrivia(
-            originalMember.GetFirstToken(includeZeroWidth: true).LeadingTrivia);
-        updatedMembers[^1] = updatedMembers[^1].WithTrailingTrivia(
-            originalMember.GetLastToken(includeZeroWidth: true).TrailingTrivia);
-
-        for (var i = 0; i < updatedMembers.Length; i++)
+        for (var i = 0; i < expandedMembers.Count; i++)
         {
-            yield return i < updatedMembers.Length - 1
-                ? EnsureTrailingLineBreaks(updatedMembers[i], lineBreakCount: 1)
-                : updatedMembers[i];
+            var member = expandedMembers[i];
+            if (i == 0)
+                member = member.WithLeadingTrivia(originalMember.GetFirstToken(includeZeroWidth: true).LeadingTrivia);
+
+            yield return i == expandedMembers.Count - 1
+                ? member.WithTrailingTrivia(originalMember.GetLastToken(includeZeroWidth: true).TrailingTrivia)
+                : EnsureTrailingLineBreak(member);
         }
     }
 
-    private static MemberDeclarationSyntax EnsureTrailingLineBreaks(
-        MemberDeclarationSyntax member,
-        int lineBreakCount)
+    private static MemberDeclarationSyntax EnsureTrailingLineBreak(MemberDeclarationSyntax member)
     {
         var lastToken = member.GetLastToken(includeZeroWidth: true);
         var preservedTrivia = new List<SyntaxTrivia>();
@@ -404,8 +394,7 @@ public partial class SemanticModel
                 preservedTrivia.Add(trivia);
         }
 
-        for (var i = 0; i < lineBreakCount; i++)
-            preservedTrivia.Add(SyntaxFactory.LineFeed);
+        preservedTrivia.Add(SyntaxFactory.LineFeed);
 
         return member.ReplaceToken(
             lastToken,

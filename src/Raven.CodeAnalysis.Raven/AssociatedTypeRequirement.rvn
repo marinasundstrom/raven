@@ -1,0 +1,18 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+
+/// A type-valued requirement identified by its declaring interface and member name.
+public record class AssociatedTypeRequirement(val DeclaringInterface: NamedTypeSymbol, val Name: string) {
+    /// Returns the associated member names of an interface in declaration order.
+    static func GetNames(contract: NamedTypeSymbol) -> ImmutableArray<string> {
+        if contract.TypeKind != TypeKind.Interface {
+            return ImmutableArray<string>.Empty
+        }
+        return AssociatedTypeBinding.DeclarationNames((NamedTypeSymbol)contract.OriginalDefinition)
+    }
+}
+
+/// The selected interface conformance and its type argument, which may still be open.
+public record class AssociatedTypeProjectionInfo(val Receiver: TypeSymbol, val Requirement: AssociatedTypeRequirement,
+    val Conformance: NamedTypeSymbol, val BoundType: TypeSymbol)

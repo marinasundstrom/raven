@@ -1,0 +1,65 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+// Generated visitors preserve payload locals and node flags while dispatching
+// each type, method and property through these substitution hooks.
+internal class AsyncMethodExpressionSubstituter(machine: SynthesizedAsyncStateMachineTypeSymbol) : BoundTreeRewriter {
+    internal func Substitute(expression: BoundExpression) -> BoundExpression => VisitExpression(expression) ?? expression
+
+    override func VisitType(type: TypeSymbol) -> TypeSymbol => machine.SubstituteStateMachineTypeParameters(type)
+
+    override func VisitMethod(method: MethodSymbol) -> MethodSymbol => machine.SubstituteStateMachineTypeParameters(method)
+
+    override func VisitProperty(property: PropertySymbol) -> PropertySymbol => machine.SubstituteStateMachineTypeParameters(property)
+
+    override func VisitInvocationExpression(node: BoundInvocationExpression) -> BoundNode => RewriteInvocation(self, node)
+
+    // Check aliases before visiting. Rewriting the same receiver twice can
+    // create distinct nodes or lower the same suspension point twice.
+    internal static func RewriteInvocation(visitor: BoundTreeRewriter, node: BoundInvocationExpression) -> BoundInvocationExpression {
+        let method = visitor.VisitMethod(node.Method)
+        let items = (node.Arguments as BoundExpression[]) ?? node.Arguments.ToArray()
+        var receiver = node.Receiver
+        var extension = node.ExtensionReceiver
+        let source = extension ?? receiver
+        var arguments = items
+        var offset = 0
+        if method.IsExtensionMethod && source is BoundExpression instance {
+            let full = items.Length > 0 && items.Length == method.Parameters.Length
+            let qualified = full && extension is null && receiver is BoundTypeExpression
+            let embedded = full && Object.ReferenceEquals(items[0], instance)
+            if !qualified && !embedded {
+                offset = 1
+                arguments = BoundExpression[](items.Length + 1)
+                arguments[0] = visitor.VisitExpression(instance) ?? instance
+            }
+            receiver = null
+            extension = null
+        } else {
+            receiver = visitor.VisitExpression(receiver) ?? receiver
+            extension = if Object.ReferenceEquals(node.Receiver, extension) {
+                receiver
+            } else {
+                visitor.VisitExpression(extension) ?? extension
+            }
+        }
+
+        for i in 0..items.Length {
+            let value = visitor.VisitExpression(items[i]) ?? items[i]
+            if Object.ReferenceEquals(arguments, items) {
+                if Object.ReferenceEquals(value, items[i]) {
+                    continue
+                }
+
+                arguments = BoundExpression[](items.Length)
+                Array.Copy(items, arguments, i)
+            }
+            arguments[i + offset] = value
+        }
+
+        return node.Update(method, arguments, receiver, extension, node.RequiresReceiverAddress, node.IsConditionallyOmitted)
+    }
+}

@@ -1,5 +1,3 @@
-using System.Collections.Immutable;
-
 using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Diagnostics;
@@ -27,7 +25,7 @@ public sealed class MemberCanBeStaticAnalyzer : DiagnosticAnalyzer
         if (context.Node is not MethodDeclarationSyntax methodDecl)
             return;
 
-        if (context.SemanticModel.GetDeclaredSymbol(methodDecl) is not IMethodSymbol methodSymbol)
+        if (context.SemanticModel.GetDeclaredSymbol(methodDecl) is not MethodSymbol methodSymbol)
             return;
 
         if (!CanBeStatic(methodDecl, methodSymbol))
@@ -42,139 +40,64 @@ public sealed class MemberCanBeStaticAnalyzer : DiagnosticAnalyzer
             methodSymbol.Name));
     }
 
-    private static bool CanBeStatic(MethodDeclarationSyntax methodDecl, IMethodSymbol methodSymbol)
+    private static bool CanBeStatic(MethodDeclarationSyntax methodDecl, MethodSymbol methodSymbol)
     {
-        if (methodSymbol.IsStatic ||
-            methodSymbol.IsAbstract ||
-            methodSymbol.IsVirtual ||
-            methodSymbol.IsOverride ||
-            methodSymbol.IsExtern ||
-            methodSymbol.MethodKind != MethodKind.Ordinary ||
-            !methodSymbol.ExplicitInterfaceImplementations.IsDefaultOrEmpty ||
-            methodSymbol.ContainingType is null ||
-            methodSymbol.ContainingType.TypeKind is not (TypeKind.Class or TypeKind.Struct) ||
-            methodSymbol.ContainingType.IsStatic ||
-            ImplementsInterfaceMember(methodSymbol))
-        {
-            return false;
-        }
-
-        return methodDecl.Body is not null || methodDecl.ExpressionBody is not null;
-    }
-
-    private static bool ImplementsInterfaceMember(IMethodSymbol methodSymbol)
-    {
-        if (methodSymbol.ContainingType is null)
-            return false;
-
-        foreach (var interfaceType in methodSymbol.ContainingType.AllInterfaces)
-        {
-            foreach (var interfaceMember in interfaceType.GetMembers(methodSymbol.Name))
-            {
-                if (interfaceMember is IMethodSymbol interfaceMethod &&
-                    IsMatchingInterfaceMethod(methodSymbol, interfaceMethod))
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
-    private static bool IsMatchingInterfaceMethod(IMethodSymbol methodSymbol, IMethodSymbol interfaceMethod)
-    {
-        return methodSymbol.MethodKind == MethodKind.Ordinary &&
-            interfaceMethod.MethodKind == MethodKind.Ordinary &&
-            HasSameParameters(methodSymbol.Parameters, interfaceMethod.Parameters) &&
-            SymbolEqualityComparer.Default.Equals(methodSymbol.ReturnType, interfaceMethod.ReturnType);
-    }
-
-    private static bool HasSameParameters(
-        ImmutableArray<IParameterSymbol> left,
-        ImmutableArray<IParameterSymbol> right)
-    {
-        if (left.Length != right.Length)
-            return false;
-
-        for (var i = 0; i < left.Length; i++)
-        {
-            if (left[i].RefKind != right[i].RefKind)
-                return false;
-
-            if (!SymbolEqualityComparer.Default.Equals(left[i].Type, right[i].Type))
-                return false;
-        }
-
-        return true;
+        return (methodDecl.Body is not null || methodDecl.ExpressionBody is not null) &&
+            !methodSymbol.IsStatic && !methodSymbol.IsAbstract && !methodSymbol.IsExtern &&
+            methodSymbol.MethodKind == MethodKind.Ordinary &&
+            methodSymbol.ContainingType is { TypeKind: TypeKind.Class or TypeKind.Struct, IsStatic: false } &&
+            !AnalyzerContractFacts.IsContractMethod(methodSymbol);
     }
 
     private static bool UsesInstanceState(
         MethodDeclarationSyntax methodDecl,
-        IMethodSymbol methodSymbol,
+        MethodSymbol methodSymbol,
         SemanticModel semanticModel)
     {
-        SyntaxNode? body = methodDecl.Body is not null
-            ? methodDecl.Body
-            : methodDecl.ExpressionBody?.Expression;
+        var body = (SyntaxNode?)methodDecl.Body ?? methodDecl.ExpressionBody?.Expression;
         if (body is null)
             return false;
 
+        var owner = methodSymbol.ContainingType;
         foreach (var node in body.DescendantNodesAndSelf())
         {
-            if (node is SelfExpressionSyntax)
+            if (node is SelfExpressionSyntax or BaseExpressionSyntax)
                 return true;
 
-            if (node is not (IdentifierNameSyntax or MemberAccessExpressionSyntax or InvocationExpressionSyntax))
+            // For an explicit receiver, inspect the receiver itself, not the selected member.
+            if (node is not SimpleNameSyntax name ||
+                name.Parent is MemberAccessExpressionSyntax access && access.Name.Span == name.Span ||
+                name.Parent is MemberBindingExpressionSyntax)
                 continue;
 
-            var referenced = ResolveReferencedSymbol(node, semanticModel);
+            var referenced = (semanticModel.TryLookupVisibleValueSymbol(name) ??
+                semanticModel.GetSymbolInfo(name).Symbol)?.UnderlyingSymbol;
             if (referenced is null || referenced.IsStatic)
                 continue;
 
-            if (referenced is IParameterSymbol parameterSymbol &&
-                IsPrimaryConstructorParameterOfContainingType(parameterSymbol, methodSymbol.ContainingType))
-            {
+            if (referenced is ParameterSymbol parameter && IsPrimaryConstructorParameterOfContainingType(parameter, owner))
                 return true;
-            }
 
-            if (referenced.ContainingType is null ||
-                !SymbolEqualityComparer.Default.Equals(referenced.ContainingType, methodSymbol.ContainingType))
-            {
-                continue;
-            }
-
-            if (referenced.Kind is not (SymbolKind.Field or SymbolKind.Property or SymbolKind.Event or SymbolKind.Method))
+            if (referenced.Kind is not (SymbolKind.Field or SymbolKind.Property or SymbolKind.Event or SymbolKind.Method) ||
+                referenced.ContainingType is not { } declaringType ||
+                SymbolEqualityComparer.Default.Equals(referenced, methodSymbol))
                 continue;
 
-            if (SymbolEqualityComparer.Default.Equals(referenced, methodSymbol))
-                continue;
-
-            return true;
+            if (SymbolEqualityComparer.Default.Equals(declaringType, owner) || owner.IsDerivedFrom(declaringType))
+                return true;
         }
 
         return false;
     }
 
-    private static ISymbol? ResolveReferencedSymbol(SyntaxNode node, SemanticModel semanticModel)
-    {
-        if (node is IdentifierNameSyntax identifier)
-        {
-            if (semanticModel.TryLookupVisibleValueSymbol(identifier) is { } visibleSymbol)
-                return visibleSymbol.UnderlyingSymbol;
-        }
-
-        return semanticModel.GetSymbolInfo(node).Symbol?.UnderlyingSymbol;
-    }
-
     private static bool IsPrimaryConstructorParameterOfContainingType(
-        IParameterSymbol parameterSymbol,
-        INamedTypeSymbol? containingType)
+        ParameterSymbol parameterSymbol,
+        NamedTypeSymbol? containingType)
     {
         if (containingType is null)
             return false;
 
-        if (parameterSymbol.ContainingSymbol is not IMethodSymbol methodSymbol ||
+        if (parameterSymbol.ContainingSymbol is not MethodSymbol methodSymbol ||
             methodSymbol.MethodKind != MethodKind.Constructor)
         {
             return false;

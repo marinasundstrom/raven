@@ -12,26 +12,26 @@ internal sealed class NeoClrNativeCallbacks(AssemblyBuilder assembly, Func<Signa
     private readonly Dictionary<SignatureType, (MethodBuilder Constructor, MethodBuilder Invoke)> adapters = [];
     private int importCount;
 
-    internal void SetImport(MethodBuilder method, NativeImportDefinition import, IMethodSymbol symbol,
-        Func<IMethodSymbol, ImportedMethodReference> importMethod)
+    internal void SetImport(MethodBuilder method, NativeImportDefinition import, MethodSymbol symbol,
+        Func<MethodSymbol, ImportedMethodReference> importMethod)
     {
         var source = method.Signature;
         var parameters = source.ParameterTypes.ToArray();
         // Only project a closed System.Runtime pointer. Use the actual imported
         // accessors so neither the compiler nor the ABI depends on field layout.
-        ImportedConstructedMethodReference? PointerMember(ITypeSymbol type, SignatureType signature, bool result)
+        ImportedConstructedMethodReference? PointerMember(TypeSymbol type, SignatureType signature, bool result)
         {
             if (signature.ImportedType is not
                 {
                     AssemblyIdentity.Name: "System.Runtime", Namespace: "System", Name: "Ptr`1",
                     DeclaringType: null, IsValueType: true, TypeArguments: [var element]
                 } ||
-                type.OriginalDefinition is not INamedTypeSymbol owner)
+                type.OriginalDefinition is not NamedTypeSymbol owner)
                 return null;
 
             var member = result
-                ? owner.InstanceConstructors.SingleOrDefault(m => m.Parameters is [{ Type: IPointerTypeSymbol }])
-                : owner.GetMembers("Pointer").OfType<IPropertySymbol>().SingleOrDefault()?.GetMethod;
+                ? owner.InstanceConstructors.SingleOrDefault(m => m.Parameters is [{ Type: PointerTypeSymbol }])
+                : owner.GetMembers("Pointer").OfType<PropertySymbol>().SingleOrDefault()?.GetMethod;
             if (member is null || member.IsStatic || member.DeclaredAccessibility != Accessibility.Public)
                 throw new InvalidDataException("System.Ptr<T> requires its public pointer constructor and getter");
             var reference = importMethod(member).MakeConstructedReference([element]);

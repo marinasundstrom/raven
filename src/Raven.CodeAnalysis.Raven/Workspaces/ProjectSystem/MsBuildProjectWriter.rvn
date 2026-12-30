@@ -1,0 +1,270 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.IO.*
+import System.Linq.*
+import System.Xml.Linq.*
+
+alias MSBuildGlob = Microsoft.Build.Globbing.MSBuildGlob
+
+internal static class MsBuildProjectWriter {
+    internal static func Save(project: Project, filePath: string, preserveReferences: bool) {
+        ArgumentNullException.ThrowIfNull(project, nameof(project))
+        ArgumentException.ThrowIfNullOrWhiteSpace(filePath, nameof(filePath))
+
+        let fullPath = Path.GetFullPath(filePath)
+        let directory = Path.GetDirectoryName(fullPath) ?? Environment.CurrentDirectory
+        Directory.CreateDirectory(directory)
+        let document = if File.Exists(fullPath) {
+            XDocument.Load(fullPath, LoadOptions.PreserveWhitespace)
+        } else {
+            XDocument()
+        }
+        let root = if let element: XElement = document.Root {
+            element
+        } else {
+            let created = XElement(XName.Get("Project"))
+            document.Add(created)
+            created
+        }
+
+        let explicitItems = UsesExplicitCompileItems(root)
+        let sources = HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        for source in project.Documents {
+            if !ShouldPersistDocument(source) {
+                continue
+            }
+
+            var path = source.FilePath ?? ""
+            if string.IsNullOrWhiteSpace(path) {
+                path = if RavenFileExtensions.HasRavenExtension(source.Name) {
+                    source.Name
+                } else {
+                    source.Name + RavenFileExtensions.Raven
+                }
+            }
+
+            path = Path.GetFullPath(path, directory)
+            Directory.CreateDirectory(Path.GetDirectoryName(path) ?? directory)
+            File.WriteAllText(path, source.Text.ToString())
+            if explicitItems {
+                sources.Add(Path.GetRelativePath(directory, path))
+            }
+        }
+
+        WriteProperties(root, project)
+        if explicitItems {
+            RewriteItems(root, directory, "Compile", sources, null, false)
+        }
+
+        let references = HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        for reference in project.ProjectReferences {
+            if let path: string = project.Solution.GetProject(reference.ProjectId)?.FilePath {
+                if path.Length > 0 {
+                    references.Add(Path.GetRelativePath(directory, path))
+                }
+            }
+        }
+
+        for macro in project.MacroReferences {
+            if let path: string = macro.SourceProjectFilePath {
+                if !string.IsNullOrWhiteSpace(path) {
+                    references.Add(Path.GetRelativePath(directory, path))
+                }
+            }
+        }
+
+        RewriteItems(root, directory, "ProjectReference", references, project.Solution.Services.ProjectSystemService, preserveReferences)
+        document.Save(fullPath)
+    }
+
+    private static func ShouldPersistDocument(document: Document) -> bool {
+        let path = document.FilePath ?? ""
+        if !RavenFileExtensions.HasRavenExtension(document.Name) && !RavenFileExtensions.HasRavenExtension(path) {
+            return false
+        }
+
+        if string.IsNullOrWhiteSpace(path) {
+            return true
+        }
+
+        let generated = RavenFileExtensions.All.Any(func(ext) =>
+            path.EndsWith(".TargetFrameworkAttribute.g${ext}", StringComparison.OrdinalIgnoreCase) ||
+            path.EndsWith(".Prelude.g${ext}", StringComparison.OrdinalIgnoreCase))
+        if !generated {
+            return true
+        }
+
+        let segments = path.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries)
+        return !segments.Any(static func(segment) => segment.Equals("obj", StringComparison.OrdinalIgnoreCase))
+    }
+
+    private static func RemoveGlobMatches(directory: string, item: XElement, pending: HashSet<string>) {
+        let glob = MSBuildGlob.Parse(directory, item.Attribute(XName.Get("Include"))!.Value)
+        let excludes = (item.Attribute(XName.Get("Exclude"))?.Value ?? "")
+            .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(func(pattern) => MSBuildGlob.Parse(directory, pattern)).ToArray()
+        pending.RemoveWhere(func(path) => glob.IsMatch(path) && !excludes.Any(func(exclude) => exclude.IsMatch(path)))
+    }
+
+    private static func UsesExplicitCompileItems(root: XElement) -> bool {
+        let value = root.Descendants()
+            .LastOrDefault(static func(element) => string.Equals(element.Name.LocalName, "EnableDefaultCompileItems", StringComparison.OrdinalIgnoreCase))?.Value
+        return bool.TryParse(value, out let enabled) && !enabled
+    }
+
+    private static func RewriteItems(root: XElement, directory: string, kind: string, pending: HashSet<string>,
+        service: IProjectSystemService?, preserveReferences: bool) {
+        let ns = root.Name.Namespace
+        var globs: List<XElement>? = null
+        for group in root.Elements(ns.GetName("ItemGroup")) {
+            for item in group.Elements(ns.GetName(kind)).ToArray() {
+                let include: string = item.Attribute(XName.Get("Include"))?.Value else {
+                    continue
+                }
+
+                if string.IsNullOrWhiteSpace(include) || include.Contains("$(") {
+                    continue
+                }
+
+                if include.Contains('*') || include.Contains('?') {
+                    globs ??= List<XElement>()
+                    globs!.Add(item)
+                    continue
+                }
+
+                let path = Path.GetFullPath(include.Replace('\\', Path.DirectorySeparatorChar), directory)
+                if pending.Remove(Path.GetRelativePath(directory, path)) {
+                    continue
+                }
+
+                if group.Attribute(XName.Get("Condition")) is not null || item.Attribute(XName.Get("Condition")) is not null {
+                    continue
+                }
+
+                if kind == "Compile" {
+                    if RavenFileExtensions.HasRavenExtension(include) {
+                        item.Remove()
+                    }
+                } else if !preserveReferences && service?.CanOpenProject(path) == true {
+                    let output = item.Attribute(XName.Get("ReferenceOutputAssembly"))?.Value ??
+                        item.Element(ns.GetName("ReferenceOutputAssembly"))?.Value
+                    if !string.Equals(output, "false", StringComparison.OrdinalIgnoreCase) {
+                        item.Remove()
+                    }
+                }
+            }
+        }
+
+        if let patterns: List<XElement> = globs {
+            if pending.Count > 0 {
+                MsBuildLocatorRegistration.EnsureRegistered()
+                for item in patterns {
+                    RemoveGlobMatches(directory, item, pending)
+                }
+            }
+        }
+
+        if pending.Count == 0 {
+            return
+        }
+
+        let added = XElement(ns.GetName("ItemGroup"))
+        for path in pending.OrderBy(static func(path) => path, StringComparer.OrdinalIgnoreCase) {
+            let item = XElement(ns.GetName(kind))
+            item.SetAttributeValue(XName.Get("Include"), path)
+            added.Add(item)
+        }
+
+        root.Add(added)
+    }
+
+    private static func Boolean(value: bool) -> string => if value { "true" } else { "false" }
+
+    private static func WriteProperties(root: XElement, project: Project) {
+        let options = project.CompilationOptions
+        let docs = project.DocumentationOptions
+        let values = Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+        values["AssemblyName"] = project.AssemblyName
+        values["TargetFramework"] = project.TargetFramework
+        values["RavenTargetPlatform"] = (options?.TargetPlatform ?? TargetPlatform.DotNet).ToString()
+        values["OutputType"] = if options?.OutputKind == OutputKind.DynamicallyLinkedLibrary { "Library" } else { "Exe" }
+        values["AllowUnsafeBlocks"] = Boolean(options?.AllowUnsafe ?? false)
+        values["RavenAllowGlobalStatements"] = Boolean(options?.AllowGlobalStatements ?? true)
+        values["RavenAllowNamespaceMembers"] = Boolean(options?.AllowNamespaceMembers ?? true)
+        values["RavenAllowNamespaceMemberImports"] = Boolean(options?.AllowNamespaceMemberImports ?? true)
+        values["RavenFrameworkProjections"] = (options?.FrameworkProjectionMode ?? FrameworkProjectionMode.Standard).ToString()
+        values["RavenAllowNullableValueTypes"] = Boolean(options?.AllowNullableValueTypes ?? true)
+        values["EnableIsNotNullNarrowing"] = Boolean(options?.EnableIsNotNullNarrowing ?? false)
+        values["RavenRunAnalyzers"] = Boolean(options?.RunAnalyzers ?? true)
+        values["RavenDisabledAnalyzers"] = null
+        values["RavenEnabledAnalyzers"] = null
+        values["RavenReturnedValueHandlingMode"] = null
+        if let configured: CompilationOptions = options {
+            if !configured.DisabledAnalyzers.IsEmpty {
+                values["RavenDisabledAnalyzers"] = AnalyzerOptionUtilities.FormatAnalyzerNameSet(configured.DisabledAnalyzers)
+            }
+
+            if !configured.EnabledAnalyzers.IsEmpty {
+                values["RavenEnabledAnalyzers"] = AnalyzerOptionUtilities.FormatAnalyzerNameSet(configured.EnabledAnalyzers)
+            }
+
+            if configured.ReturnedValueHandlingModeConfigured {
+                values["RavenReturnedValueHandlingMode"] = ReturnedValueHandlingOptions.ToProjectFileValue(configured.ReturnedValueHandlingMode)
+            }
+        }
+
+        values["GenerateDocumentationFile"] = Boolean(docs?.GenerateXmlDocumentation ?? false)
+        values["GenerateMarkdownDocumentationFile"] = Boolean(docs?.GenerateMarkdownDocumentation ?? false)
+        values["GenerateXmlDocumentationFromMarkdownComments"] = Boolean(docs?.GenerateXmlDocumentationFromMarkdownComments ?? false)
+        values["DocumentationFile"] = docs?.XmlDocumentationFile
+        values["MarkdownDocumentationOutputPath"] = docs?.MarkdownDocumentationOutputPath
+        values["EnableNullFlowAnalysis"] = null
+        values["RavenEnableNullFlowAnalysis"] = null
+        values["RavenReturnedValueHandling"] = null
+        values["MembersPublicByDefault"] = null
+        values["RavenMembersPublicByDefault"] = null
+
+        let ns = root.Name.Namespace
+        var destination: XElement? = null
+        for group in root.Elements(ns.GetName("PropertyGroup")).Reverse() {
+            if group.Attribute(XName.Get("Condition")) is not null {
+                continue
+            }
+
+            if destination is null {
+                destination = group
+            }
+
+            for property in group.Elements().Reverse() {
+                let name = property.Name.LocalName
+                if property.Attribute(XName.Get("Condition")) is not null || !values.TryGetValue(name, out var value) {
+                    continue
+                }
+
+                let text = value ?? ""
+                if string.IsNullOrWhiteSpace(text) {
+                    property.Remove()
+                } else {
+                    property.Value = text
+                    values.Remove(name)
+                }
+            }
+        }
+
+        let target = if let existing: XElement = destination {
+            existing
+        } else {
+            let created = XElement(ns.GetName("PropertyGroup"))
+            root.AddFirst(created)
+            created
+        }
+
+        for pair in values {
+            if !string.IsNullOrWhiteSpace(pair.Value) {
+                target.Add(XElement(ns.GetName(pair.Key), pair.Value))
+            }
+        }
+    }
+}

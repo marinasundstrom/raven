@@ -10,7 +10,7 @@ shipped surface rather than reintroduce the older draft syntax that previously a
 ## Syntax
 
 Collection expressions provide a terse way to construct arrays and other list-like containers.
-Bare collection expressions are immutable-by-default; prefixing the literal with `!` selects a mutable default instead. Pipe-delimited literals `[| ... |]` opt into explicit CLR-array syntax.
+Untargeted collection expressions use mutable List/Dictionary defaults on .NET; there is no special bang marker. Pipe-delimited literals `[| ... |]` opt into explicit CLR-array syntax.
 Collection expressions may also use dictionary-shaped elements to build dictionary-like targets.
 
 ### Basic syntax
@@ -18,14 +18,13 @@ Collection expressions may also use dictionary-shaped elements to build dictiona
 ```raven
 let marvel = ["Tony Stark", "Spiderman", "Thor"]
 let names = [1, 2, 3]
-let scratch = ![1, 2, 3]
 let fixed = [|1, 2, 3|]
 let lookup = ["a": 1, "b": 2]
 ```
 
-> ℹ️ Collection expressions are target-typed. When no target type is available, plain literals infer list-family defaults: bare literals fall back to `ImmutableList<T>`, `![...]` literals fall back to `List<T>`, and `[| ... |]` literals fall back to ordinary CLR arrays. Target-typed `[...]` expressions can still bind to arrays when the surrounding type requires one.
+> Collection expressions are target-typed. Without an expected type, .NET literals infer `List<T>` or `Dictionary<K,V>`; neoCLR selects readonly List/Map contracts subject to the runtime gaps documented in the reference. `[|...|]` explicitly selects array storage.
 
-Separator-less forms such as `[]` and `![value]` still rely on target typing when Raven cannot infer an element type.
+Empty `[]` requires an expected type to supply element-type information.
 
 ### Empty expressions
 
@@ -36,15 +35,15 @@ let numbers: int[] = []
 let strings: List<string> = []
 ```
 
-`![]` is also target-typed because the literal still does not provide enough information to infer an element type on its own.
+`![]` has no special collection meaning; it parses as ordinary logical negation.
 
 ### Default inference
 
 Without an explicit target type, collection expressions infer list-family defaults:
 
 ```raven
-let values = [1, 2, 3]    // inferred as ImmutableList<int>
-let scratch = ![1, 2, 3]  // inferred as List<int>
+let values = [1, 2, 3]    // inferred as List<int>
+let immutable: ImmutableList<int> = [1, 2, 3]
 ```
 
 Use `[| ... |]` when you want explicit array defaults and fixed-length array inference:
@@ -61,11 +60,10 @@ let values: int[] = [1, 2, 3]
 let queue: Queue<int> = [1, 2, 3]
 ```
 
-Dictionary entries follow the same immutable-by-default rule as other collection expressions:
+Dictionary entries use the .NET Dictionary default without an expected type:
 
 ```raven
-let lookup = ["a": 1, "b": 2] // ImmutableDictionary<string, int>
-let mutableLookup = !["a": 1, "b": 2] // Dictionary<string, int>
+let lookup = ["a": 1, "b": 2] // Dictionary<string, int>
 ```
 
 With an explicit target type, Raven binds through an accessible `Add(key, value)` method:
@@ -120,7 +118,7 @@ If `expr` evaluates to `null` a runtime exception is produced, matching the beha
 When no target type is present:
 
 * Spread operands contribute their element types to inference.
-* The resulting collection still defaults to `ImmutableList<T>` or `List<T>` depending on whether the literal is bare or prefixed with `!`.
+* The resulting collection defaults to `List<T>` on .NET.
 * `[| ... |]` switches that targetless fallback to CLR arrays.
 * If you want another collection type, add an explicit target type.
 
@@ -130,11 +128,11 @@ let list: ImmutableList<int> = [
     3
     4
 ]
-let inferred = [7, ...list, 5] // ImmutableList<int>
+let inferred = [7, ...list, 5] // List<int>
 
 let a: ImmutableList<int> = [1]
 let b: List<int> = [2]
-let x = [...a, ...b] // ImmutableList<int>
+let x = [...a, ...b] // List<int>
 let y: int[] = [...a, ...b] // ok
 ```
 

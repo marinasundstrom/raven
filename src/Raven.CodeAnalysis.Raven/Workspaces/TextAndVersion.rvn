@@ -1,0 +1,11 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Text.*
+
+public class TextAndVersion(text: SourceText, version: VersionStamp, filePath: string? = null) {
+    var Text: SourceText { get; set; } = text
+
+    var Version: VersionStamp { get; set; } = version
+
+    var FilePath: string? { get; set; } = filePath
+}

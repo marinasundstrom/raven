@@ -97,6 +97,8 @@ public sealed class EmbedFileContentMacroTests
             var initial = model.GetMacroExpansion(invocation);
             Assert.Equal("first", GetEmbeddedValue(initial));
             Assert.Single(initial!.FileDependencies);
+            Assert.Same(initial, model.GetMacroExpansion(invocation));
+            Assert.Equal(embeddedPath, Assert.Single(compilation.GetObservedMacroFilePaths()));
 
             File.WriteAllText(embeddedPath, "second");
             File.SetLastWriteTimeUtc(embeddedPath, DateTime.UtcNow.AddSeconds(2));
@@ -105,6 +107,7 @@ public sealed class EmbedFileContentMacroTests
             File.Delete(embeddedPath);
             var missing = model.GetMacroExpansion(invocation);
             Assert.Null(missing?.Expression);
+            Assert.Equal(embeddedPath, Assert.Single(compilation.GetObservedMacroFilePaths()));
             Assert.Contains(
                 missing!.MacroDiagnostics,
                 static diagnostic => diagnostic.Code == "EMBEDFILE001");

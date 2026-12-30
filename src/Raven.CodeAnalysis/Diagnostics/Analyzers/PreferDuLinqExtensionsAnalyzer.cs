@@ -1,6 +1,4 @@
 using System;
-using System.Collections.Frozen;
-using System.Collections.Generic;
 
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
@@ -10,19 +8,6 @@ namespace Raven.CodeAnalysis.Diagnostics;
 public sealed class PreferDuLinqExtensionsAnalyzer : DiagnosticAnalyzer
 {
     public const string DiagnosticId = "RAV9014";
-
-    private static readonly FrozenDictionary<string, string> PreferredAlternatives =
-        new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["First"] = "FirstOrError",
-            ["FirstOrDefault"] = "FirstOrNone",
-            ["Single"] = "SingleOrError",
-            ["SingleOrDefault"] = "SingleOrNone",
-            ["Last"] = "LastOrError",
-            ["LastOrDefault"] = "LastOrNone",
-            ["ElementAt"] = "ElementAtOrError",
-            ["ElementAtOrDefault"] = "ElementAtOrNone",
-        }.ToFrozenDictionary(StringComparer.Ordinal);
 
     private static readonly DiagnosticDescriptor Descriptor = DiagnosticDescriptor.Create(
         id: DiagnosticId,
@@ -43,48 +28,46 @@ public sealed class PreferDuLinqExtensionsAnalyzer : DiagnosticAnalyzer
 
         // Conditional receiver binding paths can throw in symbol resolution and are
         // outside the scope of this preference rule.
-        if (invocation.Expression is ReceiverBindingExpressionSyntax)
+        var expression = invocation.Expression;
+        if (expression is ReceiverBindingExpressionSyntax)
             return;
 
-        IMethodSymbol? method;
+        MethodSymbol? method;
         try
         {
-            method = context.SemanticModel.GetSymbolInfo(invocation).Symbol as IMethodSymbol;
+            method = context.SemanticModel.GetSymbolInfo(invocation).Symbol as MethodSymbol;
         }
         catch (NotSupportedException)
         {
             return;
         }
 
-        if (method is null)
+        if (method is null || PreferredAlternative(method.Name) is not { } preferredName)
             return;
 
-        if (!IsLinqMethod(method))
+        if (method.ContainingType?.Name is not ("Enumerable" or "Queryable" or "ParallelEnumerable") ||
+            method.ContainingNamespace?.ToMetadataName() != "System.Linq")
             return;
 
-        if (!PreferredAlternatives.TryGetValue(method.Name, out var preferredName))
-            return;
-
-        var location = invocation.Expression switch
+        var location = expression switch
         {
-            MemberAccessExpressionSyntax memberAccess => memberAccess.Name.GetLocation(),
-            _ => invocation.Expression.GetLocation()
+            MemberAccessExpressionSyntax access => access.Name.GetLocation(),
+            _ => expression.GetLocation()
         };
-
-        var diagnostic = Diagnostic.Create(Descriptor, location, /* method.Name, */ preferredName);
-        context.ReportDiagnostic(diagnostic);
+        context.ReportDiagnostic(Diagnostic.Create(Descriptor, location, preferredName));
     }
 
-    private static bool IsLinqMethod(IMethodSymbol method)
-    {
-        var ns = method.ContainingNamespace;
-        if (ns is null || !string.Equals(ns.ToMetadataName(), "System.Linq", StringComparison.Ordinal))
-            return false;
-
-        var containingType = method.ContainingType;
-        if (containingType is null)
-            return false;
-
-        return containingType.Name is "Enumerable" or "Queryable" or "ParallelEnumerable";
-    }
+    private static string? PreferredAlternative(string name) =>
+        name switch
+        {
+            "First" => "FirstOrError",
+            "FirstOrDefault" => "FirstOrNone",
+            "Single" => "SingleOrError",
+            "SingleOrDefault" => "SingleOrNone",
+            "Last" => "LastOrError",
+            "LastOrDefault" => "LastOrNone",
+            "ElementAt" => "ElementAtOrError",
+            "ElementAtOrDefault" => "ElementAtOrNone",
+            _ => null
+        };
 }

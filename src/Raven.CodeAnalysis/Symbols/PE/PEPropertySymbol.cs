@@ -1,20 +1,25 @@
 using System.Collections.Immutable;
 using System.Reflection;
 
+using Raven.CodeAnalysis.Documentation;
+using Raven.CodeAnalysis.Metadata;
+
 namespace Raven.CodeAnalysis.Symbols;
 
-internal partial class PEPropertySymbol : PESymbol, IPropertySymbol
+internal partial class PEPropertySymbol : PESymbol, PropertySymbol
 {
-    private readonly ReflectionTypeLoader _reflectionTypeLoader;
+    internal override string DocumentationMemberId => DocumentationCommentIdBuilder.GetPropertyMemberId(GetPropertyInfo());
+
+    private readonly ReflectionPropertyTypeProvider _reflectionTypeLoader;
     private readonly PropertyInfo _propertyInfo;
-    private ITypeSymbol? _type;
+    private TypeSymbol? _type;
     private Accessibility? _accessibility;
-    private ImmutableArray<IPropertySymbol>? _explicitInterfaceImplementations;
+    private ImmutableArray<PropertySymbol>? _explicitInterfaceImplementations;
     private ImmutableArray<AttributeData>? _attributes;
     private string? _name;
     private string? _extensionMarkerName;
 
-    public PEPropertySymbol(ReflectionTypeLoader reflectionTypeLoader, PropertyInfo propertyInfo, INamedTypeSymbol containingType, Location[] locations)
+    public PEPropertySymbol(ReflectionPropertyTypeProvider reflectionTypeLoader, PropertyInfo propertyInfo, NamedTypeSymbol containingType, Location[] locations)
         : base(containingType, containingType, containingType.ContainingNamespace, locations)
     {
         _reflectionTypeLoader = reflectionTypeLoader;
@@ -43,19 +48,20 @@ internal partial class PEPropertySymbol : PESymbol, IPropertySymbol
         }
     }
 
-    public ITypeSymbol Type
+    public TypeSymbol Type
     {
         get
         {
-            return _type ??= _reflectionTypeLoader.ResolveType(_propertyInfo)
-                ?? _reflectionTypeLoader.Compilation.ErrorTypeSymbol;
+            _type ??= _reflectionTypeLoader.ResolveType(_propertyInfo)
+                ?? _reflectionTypeLoader.ErrorTypeSymbol;
+            return _type;
         }
     }
 
-    public IMethodSymbol? GetMethod { get; set; }
-    public IMethodSymbol? SetMethod { get; set; }
+    public MethodSymbol? GetMethod { get; set; }
+    public MethodSymbol? SetMethod { get; set; }
 
-    public IPropertySymbol OriginalDefinition => this;
+    public PropertySymbol OriginalDefinition => this;
 
     private bool? _isRequired;
 
@@ -63,22 +69,37 @@ internal partial class PEPropertySymbol : PESymbol, IPropertySymbol
     {
         get
         {
-            return _isRequired ??= _propertyInfo.GetCustomAttributesData().Any(attribute =>
+            _isRequired ??= _propertyInfo.GetCustomAttributesData().Any(attribute =>
                 attribute.AttributeType.FullName == "System.Runtime.CompilerServices.RequiredMemberAttribute");
+            return _isRequired.Value;
         }
     }
 
-    public override Accessibility DeclaredAccessibility => _accessibility ??= MapAccessibility(_propertyInfo);
+    public override Accessibility DeclaredAccessibility
+    {
+        get
+        {
+            _accessibility ??= MapAccessibility(_propertyInfo);
+            return _accessibility.Value;
+        }
+    }
 
     public override bool IsStatic => (_propertyInfo.GetMethod?.IsStatic ?? false) || (_propertyInfo.SetMethod?.IsStatic ?? false);
 
     public bool IsIndexer => _propertyInfo.GetIndexParameters().Length > 0;
 
-    private ImmutableArray<IParameterSymbol>? _parameters;
-    public ImmutableArray<IParameterSymbol> Parameters => _parameters ??= !IsIndexer ? [] : GetMethod?.Parameters ??
-        (SetMethod is { Parameters: var parameters } && !parameters.IsEmpty ? parameters.RemoveAt(parameters.Length - 1) : []);
+    private ImmutableArray<ParameterSymbol>? _parameters;
+    public ImmutableArray<ParameterSymbol> Parameters
+    {
+        get
+        {
+            _parameters ??= !IsIndexer ? [] : GetMethod?.Parameters ??
+                (SetMethod is { Parameters: var parameters } && !parameters.IsEmpty ? parameters.RemoveAt(parameters.Length - 1) : []);
+            return _parameters.Value;
+        }
+    }
 
-    public ImmutableArray<IPropertySymbol> ExplicitInterfaceImplementations
+    public ImmutableArray<PropertySymbol> ExplicitInterfaceImplementations
     {
         get
         {
@@ -88,7 +109,7 @@ internal partial class PEPropertySymbol : PESymbol, IPropertySymbol
             var declaringType = _propertyInfo.DeclaringType;
             if (declaringType is null)
             {
-                _explicitInterfaceImplementations = ImmutableArray<IPropertySymbol>.Empty;
+                _explicitInterfaceImplementations = ImmutableArray<PropertySymbol>.Empty;
                 return _explicitInterfaceImplementations.Value;
             }
 
@@ -96,7 +117,7 @@ internal partial class PEPropertySymbol : PESymbol, IPropertySymbol
             var accessor = _propertyInfo.GetMethod ?? _propertyInfo.SetMethod;
             if (accessor is null)
             {
-                _explicitInterfaceImplementations = ImmutableArray<IPropertySymbol>.Empty;
+                _explicitInterfaceImplementations = ImmutableArray<PropertySymbol>.Empty;
                 return _explicitInterfaceImplementations.Value;
             }
 
@@ -106,32 +127,32 @@ internal partial class PEPropertySymbol : PESymbol, IPropertySymbol
             // Fast-path: non-explicit properties have accessor name without a dot
             if (!metadataName.Contains('.'))
             {
-                _explicitInterfaceImplementations = ImmutableArray<IPropertySymbol>.Empty;
+                _explicitInterfaceImplementations = ImmutableArray<PropertySymbol>.Empty;
                 return _explicitInterfaceImplementations.Value;
             }
 
             var lastDot = metadataName.LastIndexOf('.');
             if (lastDot <= 0)
             {
-                _explicitInterfaceImplementations = ImmutableArray<IPropertySymbol>.Empty;
+                _explicitInterfaceImplementations = ImmutableArray<PropertySymbol>.Empty;
                 return _explicitInterfaceImplementations.Value;
             }
 
-            var ifaceMetadataName = metadataName.Substring(0, lastDot);   // "Namespace.IFoo`1"
+            var ifaceMetadataName = PEExplicitInterfaceNames.Normalize(metadataName.Substring(0, lastDot));   // "Namespace.IFoo`1"
             var ifaceAccessorName = metadataName.Substring(lastDot + 1);  // "get_Value" / "set_Value"
 
-            var builder = ImmutableArray.CreateBuilder<IPropertySymbol>();
+            var builder = ImmutableArray.CreateBuilder<PropertySymbol>();
 
             foreach (var iface in declaringType.GetInterfaces())
             {
-                // Compare to generic *definition* name, because explicit impl prefix uses that
-                var candidateName = GetFormattedTypeName(iface);
+                // Match the constructed interface encoded in the explicit member name.
+                var candidateName = PEExplicitInterfaceNames.Format(iface);
                 if (!string.Equals(candidateName, ifaceMetadataName, StringComparison.Ordinal))
                     continue;
 
                 // We have the right interface. Now find the matching property on that interface.
                 foreach (var ifaceProp in iface.GetProperties(
-                             BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
+                             BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static))
                 {
                     var ifaceGet = ifaceProp.GetMethod;
                     var ifaceSet = ifaceProp.SetMethod;
@@ -160,24 +181,6 @@ internal partial class PEPropertySymbol : PESymbol, IPropertySymbol
         }
     }
 
-    private static string GetFormattedTypeName(Type t)
-    {
-        // For generic constructed interfaces, we want the definition name
-        if (t.IsGenericType && !t.IsGenericTypeDefinition)
-            t = t.GetGenericTypeDefinition();
-
-        // Metadata-style full name (includes `1, + for nested, etc.)
-        var name = t.FullName ?? t.Name;
-        var i = name.LastIndexOf('`');
-        if (i > -1)
-        {
-            name = name[..i];
-            var param = t.GetGenericArguments().Select(x => x.Name);
-            name = $"{name}<{string.Join(",", param)}>";
-        }
-
-        return name;
-    }
 
     private static bool PropertySignaturesMatch(PropertyInfo impl, PropertyInfo iface)
     {
@@ -242,7 +245,7 @@ internal partial class PEPropertySymbol : PESymbol, IPropertySymbol
         {
             foreach (var attribute in _propertyInfo.GetCustomAttributesData())
             {
-                if (attribute.AttributeType.FullName != "System.Runtime.CompilerServices.ExtensionMarkerNameAttribute")
+                if (attribute.AttributeType.FullName is not ("System.Runtime.CompilerServices.ExtensionMarkerAttribute" or "System.Runtime.CompilerServices.ExtensionMarkerNameAttribute"))
                     continue;
 
                 if (attribute.ConstructorArguments is [{ Value: string name }])

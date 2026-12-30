@@ -1,0 +1,136 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+
+// Preserve the selected overload when changing the arguments of its declaring type.
+internal static class RuntimeMemberMapping {
+    internal static func TryMapMethod(owner: Type?, method: MethodInfo) -> MethodInfo? =>
+        TryMap(owner, method) as MethodInfo
+
+    internal static func TryMapConstructor(owner: Type, constructor: ConstructorInfo) -> ConstructorInfo? =>
+        TryMap(owner, constructor) as ConstructorInfo
+
+    private static func TryMap(owner: Type?, member: MethodBase) -> MethodBase? {
+        let destination: Type = owner else {
+            return null
+        }
+
+        let source: Type = member.DeclaringType else {
+            return null
+        }
+
+        if destination == source {
+            return member
+        }
+
+        if !source.IsGenericType || !destination.IsGenericType {
+            return null
+        }
+
+        try {
+            let definition = source.GetGenericTypeDefinition()
+            let target = destination.GetGenericTypeDefinition()
+            let constructed = member is MethodInfo info && info.IsConstructedGenericMethod
+            let original: MethodBase = if constructed {
+                ((MethodInfo)member).GetGenericMethodDefinition()
+            } else {
+                member
+            }
+
+            var mapped: MethodBase? = null
+            if definition == target {
+                mapped = Project(destination, original)
+            } else {
+                // Reference assemblies and runtime implementations can use different tokens.
+                if !RuntimeMethodSignature.MatchesType(definition, target) {
+                    return null
+                }
+
+                let definitionMember = OnDefinition(definition, original)
+                if let equivalent: MethodBase = FindEquivalent(target, definitionMember) {
+                    mapped = Project(destination, equivalent)
+                }
+            }
+
+            if constructed && mapped is MethodInfo generic && generic.IsGenericMethodDefinition {
+                return generic.MakeGenericMethod(member.GetGenericArguments())
+            }
+
+            return mapped
+        } catch (ArgumentException) {
+            return null
+        } catch (InvalidOperationException) {
+            return null
+        } catch (NotSupportedException) {
+            return null
+        }
+    }
+
+    private static func OnDefinition(definition: Type, member: MethodBase) -> MethodBase {
+        return if definition == member.DeclaringType {
+            member
+        } else {
+            (MethodBase)definition.GetMemberWithSameMetadataDefinitionAs(member)
+        }
+    }
+
+    private static func Project(owner: Type, member: MethodBase) -> MethodBase {
+        if owner == member.DeclaringType {
+            return member
+        }
+
+        try {
+            return (MethodBase)owner.GetMemberWithSameMetadataDefinitionAs(member)
+        } catch (NotSupportedException) {
+            // An unfinished constructed type cannot enumerate its members.
+            let definitionMember = OnDefinition(owner.GetGenericTypeDefinition(), member)
+            if let method: MethodInfo = definitionMember {
+                return TypeBuilder.GetMethod(owner, method)
+            }
+
+            return TypeBuilder.GetConstructor(owner, (ConstructorInfo)definitionMember)
+        }
+    }
+
+    private static func FindEquivalent(target: Type, original: MethodBase) -> MethodBase? {
+        let scope = if original.IsStatic {
+            BindingFlags.Static
+        } else {
+            BindingFlags.Instance
+        }
+        let flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly | scope
+        if let method: MethodInfo = original {
+            for member in target.GetMember(method.Name, MemberTypes.Method, flags) {
+                if member is MethodInfo candidate && RuntimeMethodSignature.Matches(candidate, method) {
+                    return candidate
+                }
+            }
+        } else {
+            let expected = original.GetParameters()
+            for constructor in target.GetConstructors(flags) {
+                if MatchesParameters(constructor.GetParameters(), expected) {
+                    return constructor
+                }
+            }
+        }
+
+        return null
+    }
+
+    private static func MatchesParameters(actual: ParameterInfo[], expected: ParameterInfo[]) -> bool {
+        if actual.Length != expected.Length {
+            return false
+        }
+
+        for i in 0..actual.Length {
+            if actual[i].IsOut != expected[i].IsOut ||
+                !RuntimeMethodSignature.MatchesType(actual[i].ParameterType, expected[i].ParameterType) {
+                return false
+            }
+        }
+
+        return true
+    }
+}

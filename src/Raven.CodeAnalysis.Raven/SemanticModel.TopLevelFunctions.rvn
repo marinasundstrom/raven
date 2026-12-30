@@ -1,0 +1,132 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func DeclareTopLevelFunctionSymbol(functionStatement: FunctionStatementSyntax, parentNamespace: NamespaceSymbol) {
+        let identifier = functionStatement.Identifier
+        if !Compilation.Options.AllowNamespaceMembers {
+            _declarationDiagnostics.Report(Diagnostic.Create(s_namespaceMembersDisabled, identifier.GetLocation()))
+            return
+        }
+
+        let name = identifier.ValueText
+        let modifiers = functionStatement.Modifiers
+        var isAsync = false
+        var isExtern = false
+        for i in 0..modifiers.Count {
+            let modifier = modifiers[i]
+            match modifier.Kind {
+                SyntaxKind.AsyncKeyword => {
+                    isAsync = true
+                }
+                SyntaxKind.ExternKeyword => {
+                    isExtern = true
+                }
+                SyntaxKind.PublicKeyword or SyntaxKind.InternalKeyword or SyntaxKind.FileprivateKeyword or SyntaxKind.UnsafeKeyword => {}
+                _ => {
+                    DiagnosticBagExtensions.ReportModifierNotValidOnMember(_declarationDiagnostics,
+                        modifier.Text, "top-level function", name, modifier.GetLocation())
+                }
+            }
+        }
+
+        let container = GetOrCreateNamespaceMembersContainer(functionStatement, parentNamespace)
+        for member in container.GetMembers(name) {
+            if let method: MethodSymbol = member {
+                if DeclaresFunction(method, functionStatement) {
+                    return
+                }
+            }
+        }
+
+        if isExtern && (functionStatement.Body is not null || functionStatement.ExpressionBody is not null) {
+            DiagnosticBagExtensions.ReportExternMemberCannotHaveBody(_declarationDiagnostics, name, identifier.GetLocation())
+        }
+
+        var returnType: TypeSymbol = Compilation.GetSpecialType(
+            if isAsync then SpecialType.System_Threading_Tasks_Task else SpecialType.System_Unit)
+        let accessibility = AccessibilityUtilities.DetermineAccessibility(modifiers,
+            if Compilation.IsSubmission then Accessibility.Public else Accessibility.Internal)
+        let methodSymbol = SourceMethodSymbol(name, returnType, ImmutableArray<SourceParameterSymbol>.Empty,
+            container, container, container.ContainingNamespace,
+            [functionStatement.GetLocation()], [functionStatement.GetReference()],
+            isStatic: true, isAsync: isAsync, isExtern: isExtern, declaredAccessibility: accessibility)
+
+        TypeParameterInitializer.InitializeMethodTypeParameters(methodSymbol, container,
+            functionStatement.TypeParameterList, functionStatement.ConstraintClauses,
+            functionStatement.SyntaxTree, _declarationDiagnostics)
+
+        if let returnTypeSyntax: ArrowTypeClauseSyntax = functionStatement.ReturnType {
+            returnType = MemberSignatureDeclarationPass.ResolveSkeletonType(self, returnTypeSyntax.Type,
+                returnType, container, methodSymbol.TypeParameters)
+            methodSymbol.SetReturnType(returnType)
+
+            // FunctionBinder validates unresolved types once the full signature is bound.
+            if isAsync && !AsyncReturnTypeUtilities.IsValidAsyncReturnType(returnType, allowErrorType: true) &&
+                !AsyncReturnTypeUtilities.TryGetRuntimeIterator(Compilation, returnType, out _, out _) {
+                let display = if returnType.TypeKind == TypeKind.Error {
+                    returnTypeSyntax.Type.ToString()
+                } else {
+                    returnType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+                }
+                let suggestion = AsyncReturnTypeUtilities.GetSuggestedAsyncReturnTypeDisplay(Compilation, returnType)
+                DiagnosticBagExtensions.ReportAsyncReturnTypeMustBeTaskLike(_declarationDiagnostics,
+                    display, suggestion, returnTypeSyntax.Type.GetLocation())
+            }
+        }
+
+        let syntaxParameters = functionStatement.ParameterList.Parameters
+        if syntaxParameters.Count > 0 {
+            let parameters = ImmutableArray.CreateBuilder<SourceParameterSymbol>(syntaxParameters.Count)
+            for parameter in syntaxParameters {
+                parameters.Add(MemberSignatureDeclarationPass.CreateSkeletonParameterSymbol(self, parameter, methodSymbol, container))
+            }
+            methodSymbol.SetParameters(parameters.DrainToImmutable())
+        }
+        methodSymbol.MarkSignatureSkeleton()
+
+        if HasFileScopeModifier(modifiers) {
+            methodSymbol.MarkFileScoped(functionStatement.SyntaxTree?.FilePath)
+        }
+
+        RegisterMethodSymbol(functionStatement, methodSymbol)
+        for member in container.GetMembers(name) {
+            let existing: MethodSymbol = member else {
+                continue
+            }
+            if !DeclaresFunction(existing, functionStatement) && HaveSameSignature(existing, methodSymbol) {
+                ReportTopLevelFunctionAlreadyDefined(methodSymbol.Name, identifier.GetLocation())
+                break
+            }
+        }
+        container.AddMember(methodSymbol)
+    }
+
+    private static func DeclaresFunction(method: MethodSymbol, declaration: FunctionStatementSyntax) -> bool {
+        for reference in method.DeclaringSyntaxReferences {
+            if reference.GetSyntax() == declaration {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func HaveSameSignature(first: MethodSymbol, second: MethodSymbol) -> bool {
+        let left = first.Parameters
+        let right = second.Parameters
+        if left.Length != right.Length || first.TypeParameters.Length != second.TypeParameters.Length {
+            return false
+        }
+
+        for i in 0..left.Length {
+            if !SymbolEqualityComparer.Default.Equals(left[i].Type, right[i].Type) {
+                return false
+            }
+        }
+        return true
+    }
+}

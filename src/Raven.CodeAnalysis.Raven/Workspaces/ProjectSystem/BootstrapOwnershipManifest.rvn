@@ -1,0 +1,213 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.IO.*
+import System.Linq.*
+import System.Text.Json.*
+import System.Text.Json.Serialization.*
+import Raven.CodeAnalysis.Symbols.*
+
+// The host selects semantic contracts and checks ownership independently of metadata encoding.
+internal record class BootstrapSourceLibrary(AssemblyName: string, Sources: string[], Types: string[])
+
+internal record class BootstrapOwnershipManifest(
+    Version: int,
+    Libraries: BootstrapSourceLibrary[],
+    Iteration: RuntimeIterationContract? = null,
+    TypeOf: RuntimeTypeOfContract? = null,
+    Propagation: RuntimePropagationContract? = null,
+    Unit: RuntimeUnitContract? = null,
+    Self: RuntimeSelfTypeContract? = null,
+    NativePrimitives: Dictionary<string, string>? = null,
+    Disposal: RuntimeDisposalContract? = null,
+    Failure: RuntimeFailureContract? = null
+) {
+    private static readonly field SerializerOptions: JsonSerializerOptions = JsonSerializerOptions() {
+        PropertyNameCaseInsensitive = true,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
+    }
+
+    internal static func Read(path: string) -> BootstrapOwnershipManifest {
+        if FileInfo(path).Length > 1024 * 1024 {
+            throw InvalidDataException("Bootstrap ownership manifest exceeds 1 MiB.")
+        }
+        try {
+            let manifest: BootstrapOwnershipManifest = JsonSerializer.Deserialize<BootstrapOwnershipManifest>(
+                File.ReadAllText(path), SerializerOptions) else {
+                throw InvalidDataException("Empty bootstrap ownership manifest.")
+            }
+            manifest.ValidateCatalog()
+            return manifest
+        } catch (JsonException error) {
+            throw InvalidDataException("Malformed bootstrap ownership manifest: " + error.Message, error)
+        }
+    }
+
+    private func ValidateCatalog() {
+        if Version != 1 || Libraries is not { Length: > 0 and <= 32 } {
+            throw InvalidDataException("Unsupported bootstrap ownership manifest version or library catalog.")
+        }
+        let types = Dictionary<string, string>(StringComparer.Ordinal)
+        let names = HashSet<string>(StringComparer.Ordinal)
+        for library in Libraries {
+            if library is null || string.IsNullOrWhiteSpace(library.AssemblyName) || !names.Add(library.AssemblyName) ||
+                library.Sources is not { Length: > 0 and <= 256 } || library.Sources.Any(string.IsNullOrWhiteSpace) ||
+                library.Types is not { Length: > 0 and <= 4096 } {
+                throw InvalidDataException("Invalid bootstrap source-library declaration.")
+            }
+            for type in library.Types {
+                if string.IsNullOrWhiteSpace(type) || !types.TryAdd(type, library.AssemblyName) {
+                    throw InvalidDataException("Duplicate or invalid bootstrap type owner: " + type)
+                }
+            }
+        }
+
+        func OwnedBy(typeName: string?, assemblyName: string) -> bool {
+            let key: string = typeName else {
+                return false
+            }
+            return types.TryGetValue(key, out var owner) && owner == assemblyName
+        }
+
+        if let iteration: RuntimeIterationContract = Iteration {
+            if !OwnedBy(iteration.IterableTypeName, iteration.AssemblyName) ||
+                !OwnedBy(iteration.IteratorTypeName, iteration.AssemblyName) {
+                throw InvalidDataException("Iteration contracts must belong to their declared source library.")
+            }
+        }
+        if let disposal: RuntimeDisposalContract = Disposal {
+            if !OwnedBy(disposal.InterfaceTypeName, disposal.AssemblyName) {
+                throw InvalidDataException("Disposal contract must belong to its declared source library.")
+            }
+        }
+        if let failure: RuntimeFailureContract = Failure {
+            if !names.Contains(failure.AssemblyName) || string.IsNullOrWhiteSpace(failure.NamespaceName) ||
+                string.IsNullOrWhiteSpace(failure.FunctionName) {
+                throw InvalidDataException("Failure contract must name its declared source-library owner and namespace function.")
+            }
+        }
+        if let primitives: Dictionary<string, string> = NativePrimitives {
+            for pair in primitives {
+                let name = pair.Key
+                if !OwnedBy(name, pair.Value) || (name != "System.Runtime.Value" && !NativePrimitiveSpecialType(name, out _)) {
+                    throw InvalidDataException("Native primitive must name its declared source-library owner: " + name)
+                }
+            }
+        }
+    }
+
+    internal func Apply(options: CompilationOptions, outputAssemblyName: string? = null,
+        primitiveCoreAssemblyName: string? = null) -> CompilationOptions {
+        var configured = options.WithRuntimeIterationContract(Iteration)
+            .WithRuntimeTypeOfContract(TypeOf).WithRuntimePropagationContract(Propagation)
+            .WithRuntimeSelfTypeContract(Self).WithRuntimeFailureContract(Failure)
+        if let disposal: RuntimeDisposalContract = Disposal {
+            configured = configured.WithRuntimeDisposalContract(disposal)
+        }
+        if NativePrimitives is { Count: > 0 } primitives {
+            let core: string = primitiveCoreAssemblyName else {
+                throw InvalidDataException("Native primitive providers require an explicit NeoCLR core and output identity.")
+            }
+            if options.TargetPlatform != TargetPlatform.NeoCLR || outputAssemblyName is null {
+                throw InvalidDataException("Native primitive providers require an explicit NeoCLR core and output identity.")
+            }
+            let providers = Dictionary<SpecialType, string>()
+            let sourcePrimitives = List<SpecialType>()
+            for pair in primitives {
+                if pair.Key == "System.Runtime.Value" {
+                    continue
+                }
+                NativePrimitiveSpecialType(pair.Key, out var special)
+                if pair.Value == outputAssemblyName {
+                    sourcePrimitives.Add(special)
+                } else {
+                    providers.Add(special, pair.Value)
+                }
+            }
+            configured = configured.WithMetadataImportOptions(MetadataImportOptions(core, providers, sourcePrimitives))
+        }
+        return if Unit is null { configured } else { configured.WithRuntimeUnitContract(Unit) }
+    }
+
+    internal static func NativePrimitiveSpecialType(name: string, out special: SpecialType) -> bool {
+        if name == "System.Character" {
+            special = SpecialType.System_Char
+            return true
+        }
+        special = SpecialType.None
+        return name.StartsWith("System.", StringComparison.Ordinal) && Enum.TryParse<SpecialType>(name.Replace('.', '_'), out special) &&
+            special is SpecialType.System_SByte or SpecialType.System_Byte or SpecialType.System_Int16 or SpecialType.System_UInt16 or
+                SpecialType.System_Int32 or SpecialType.System_UInt32 or SpecialType.System_Int64 or SpecialType.System_UInt64 or
+                SpecialType.System_IntPtr or SpecialType.System_UIntPtr or SpecialType.System_Single or SpecialType.System_Double or
+                SpecialType.System_String or SpecialType.System_Boolean or SpecialType.System_RuntimeTypeHandle
+    }
+
+    internal func Validate(compilation: Compilation) {
+        // Initialize symbols before enumerating the selected input catalog.
+        compilation.GetSpecialType(SpecialType.System_Object)
+        let assemblies = compilation.ReferencedAssemblySymbols.Prepend(compilation.Assembly).ToArray()
+        if Self is not null && compilation.ResolveRuntimeSelfType() is null {
+            throw InvalidDataException("Bootstrap Self contract requires its exact configured marker identity.")
+        }
+        if let primitives: Dictionary<string, string> = NativePrimitives {
+            for pair in primitives {
+                let name = pair.Key
+                let owner = pair.Value
+                if name == "System.Runtime.Value" || owner == compilation.Assembly.Name {
+                    continue
+                }
+                NativePrimitiveSpecialType(name, out var special)
+                let selected = compilation.GetSpecialType(special)
+                if selected.TypeKind == TypeKind.Error || selected.SpecialType != special || selected.ContainingAssembly?.Name != owner {
+                    throw InvalidDataException("Missing or incompatible native primitive provider: " + name + " in " + owner)
+                }
+            }
+        }
+        for library in Libraries {
+            for name in library.Types {
+                compilation.GetTypeByMetadataName(name)
+                let native = NativePrimitives?.ContainsKey(name) == true
+                let replacesBootstrap = native || (Unit?.TypeName == name && Unit?.AssemblyName == library.AssemblyName)
+                let matches = if native {
+                    HashSet<NamedTypeSymbol>(ReferenceEqualityComparer.Instance)
+                } else {
+                    HashSet<NamedTypeSymbol>(SymbolEqualityComparer.Default)
+                }
+                for assembly in assemblies {
+                    var type: NamedTypeSymbol? = assembly.GetTypeByMetadataName(name)
+                    // Native extensions lift receiver parameters onto methods.
+                    // The manifest names their emitted nongeneric container.
+                    if type is null && Object.ReferenceEquals(assembly, compilation.Assembly) {
+                        let separator = name.LastIndexOf('.')
+                        var ns: NamespaceSymbol? = assembly.GlobalNamespace
+                        if separator >= 0 {
+                            for part in name.Substring(0, separator).Split('.') {
+                                ns = ns?.GetMembers(part).OfType<NamespaceSymbol>().FirstOrDefault()
+                            }
+                        }
+                        type = ns?.GetMembers(name.Substring(separator + 1)).OfType<SourceNamedTypeSymbol>()
+                            .Where(candidate => candidate.IsExtensionDeclaration).Distinct(SymbolEqualityComparer.Default)
+                            .Cast<NamedTypeSymbol>().SingleOrDefault()
+                    }
+                    let declaration: NamedTypeSymbol = type else {
+                        continue
+                    }
+                    if replacesBootstrap && compilation.Options.MetadataImportOptions?.UseNativeMetadata != true &&
+                        declaration.ContainingAssembly?.Name == compilation.Options.MetadataImportOptions?.CoreAssemblyName {
+                        continue
+                    }
+                    matches.Add(declaration)
+                }
+                if matches.Count != 1 || matches.Single().ContainingAssembly?.Name != library.AssemblyName {
+                    let found = if matches.Count == 0 {
+                        "none."
+                    } else {
+                        string.Join(", ", matches.Select(t => t.ContainingAssembly?.Name).Order()) + "."
+                    }
+                    throw InvalidDataException("Bootstrap ownership for '${name}' requires exactly one declaration in '${library.AssemblyName}'; found " + found)
+                }
+            }
+        }
+    }
+}

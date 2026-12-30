@@ -31,8 +31,8 @@ public sealed class IncrementalCompilationReuseTests
         Assert.NotEmpty(previousType.GetMembers("Substring"));
         Assert.NotEmpty(currentType.GetMembers("Substring"));
 
-        var previousList = Assert.IsAssignableFrom<INamedTypeSymbol>(previous.GetType(typeof(List<int>)));
-        var currentList = Assert.IsAssignableFrom<INamedTypeSymbol>(current.GetType(typeof(List<int>)));
+        var previousList = Assert.IsAssignableFrom<NamedTypeSymbol>(previous.GetType(typeof(List<int>)));
+        var currentList = Assert.IsAssignableFrom<NamedTypeSymbol>(current.GetType(typeof(List<int>)));
         Assert.NotSame(previous.ReflectionTypeLoader, current.ReflectionTypeLoader);
         Assert.NotSame(previousList, currentList);
         Assert.Same(currentList, current.GetType(typeof(List<int>)));
@@ -55,7 +55,7 @@ public sealed class IncrementalCompilationReuseTests
     {
         var compilation = Compilation.Create("test", syntaxTrees: [], references: TestMetadataReferences.Default);
         var type = compilation.GetTypeByMetadataName("System.String")!;
-        var methods = type.GetMembers("Substring").OfType<IMethodSymbol>().ToArray();
+        var methods = type.GetMembers("Substring").OfType<MethodSymbol>().ToArray();
         Assert.NotEmpty(methods);
         foreach (var method in methods)
             Assert.NotEmpty(method.Parameters);
@@ -124,7 +124,7 @@ public sealed class IncrementalCompilationReuseTests
         Assert.Empty(current.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
         var textType = current.GetTypeByMetadataName("System.String");
         Assert.NotNull(textType);
-        Assert.NotEmpty(textType.GetMembers("Substring").OfType<IMethodSymbol>());
+        Assert.NotEmpty(textType.GetMembers("Substring").OfType<MethodSymbol>());
         GC.KeepAlive(current);
     }
 
@@ -176,9 +176,13 @@ public sealed class IncrementalCompilationReuseTests
         servicesField.ShouldNotBeNull();
         var services = servicesField!.GetValue(target);
         services.ShouldNotBeNull();
-        var field = services!.GetType().GetField("_metadataSession", BindingFlags.Instance | BindingFlags.NonPublic);
+        var metadataField = services!.GetType().GetField("_metadata", BindingFlags.Instance | BindingFlags.NonPublic);
+        metadataField.ShouldNotBeNull();
+        var metadata = metadataField!.GetValue(services);
+        metadata.ShouldNotBeNull();
+        var field = metadata!.GetType().GetField("_metadataSession", BindingFlags.Instance | BindingFlags.NonPublic);
         field.ShouldNotBeNull();
-        var session = field!.GetValue(services);
+        var session = field!.GetValue(metadata);
         session.ShouldNotBeNull();
         var contextField = session!.GetType().GetField("_context", BindingFlags.Instance | BindingFlags.NonPublic);
         contextField.ShouldNotBeNull();
@@ -1245,8 +1249,8 @@ public sealed class IncrementalCompilationReuseTests
         updatedCompilation.SourceDeclarationsDeclared.ShouldBeFalse();
         updatedModel.MemberSignaturesDeclared.ShouldBeFalse();
         updatedCompilation.HasTransferredNodeInterestSymbolDescriptorForTesting(updatedStableIdentifier).ShouldBeTrue();
-        updatedModel.GetDeclaredSymbol(updatedStableMethod).ShouldBeAssignableTo<IMethodSymbol>();
-        updatedModel.GetDeclaredSymbol(updatedStableParameter).ShouldBeAssignableTo<IParameterSymbol>();
+        updatedModel.GetDeclaredSymbol(updatedStableMethod).ShouldBeAssignableTo<MethodSymbol>();
+        updatedModel.GetDeclaredSymbol(updatedStableParameter).ShouldBeAssignableTo<ParameterSymbol>();
 
         updatedModel.GetSymbolInfo(updatedStableIdentifier).Symbol?.Name.ShouldBe("value");
     }
@@ -1283,13 +1287,13 @@ public sealed class IncrementalCompilationReuseTests
         var model = compilation.GetSemanticModel(tree);
         var method = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
 
-        var signatureSymbol = model.GetDeclaredSymbol(method).ShouldBeAssignableTo<IMethodSymbol>();
+        var signatureSymbol = model.GetDeclaredSymbol(method).ShouldBeAssignableTo<MethodSymbol>();
 
         compilation.SourceDeclarationsDeclared.ShouldBeTrue();
 
         model.GetDiagnostics();
 
-        var completedSymbol = model.GetDeclaredSymbol(method).ShouldBeAssignableTo<IMethodSymbol>();
+        var completedSymbol = model.GetDeclaredSymbol(method).ShouldBeAssignableTo<MethodSymbol>();
 
         completedSymbol.ShouldBeSameAs(signatureSymbol);
         model.RootBinderCreated.ShouldBeTrue();
@@ -1410,7 +1414,7 @@ public sealed class IncrementalCompilationReuseTests
         var model = compilation.GetSemanticModel(tree);
         var eventDeclaration = tree.GetRoot().DescendantNodes().OfType<EventDeclarationSyntax>().Single();
 
-        var eventSymbol = model.GetDeclaredSymbol(eventDeclaration).ShouldBeAssignableTo<IEventSymbol>();
+        var eventSymbol = model.GetDeclaredSymbol(eventDeclaration).ShouldBeAssignableTo<EventSymbol>();
 
         eventSymbol.Name.ShouldBe("Clicked");
         model.MemberSignaturesDeclared.ShouldBeTrue();
@@ -1450,10 +1454,10 @@ public sealed class IncrementalCompilationReuseTests
         var accessor = tree.GetRoot().DescendantNodes().OfType<AccessorDeclarationSyntax>().Single();
         var property = accessor.Ancestors().OfType<PropertyDeclarationSyntax>().Single();
 
-        var propertySymbol = model.GetDeclaredSymbol(property).ShouldBeAssignableTo<IPropertySymbol>();
+        var propertySymbol = model.GetDeclaredSymbol(property).ShouldBeAssignableTo<PropertySymbol>();
         propertySymbol.GetMethod.ShouldNotBeNull();
 
-        var accessorSymbol = model.GetDeclaredSymbol(accessor).ShouldBeAssignableTo<IMethodSymbol>();
+        var accessorSymbol = model.GetDeclaredSymbol(accessor).ShouldBeAssignableTo<MethodSymbol>();
 
         accessorSymbol.Name.ShouldBe("get_Name");
         model.MemberSignaturesDeclared.ShouldBeTrue();
@@ -1494,7 +1498,7 @@ public sealed class IncrementalCompilationReuseTests
         var model = compilation.GetSemanticModel(tree);
         var method = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
 
-        var signatureSymbol = model.GetDeclaredSymbol(method).ShouldBeAssignableTo<IMethodSymbol>();
+        var signatureSymbol = model.GetDeclaredSymbol(method).ShouldBeAssignableTo<MethodSymbol>();
 
         compilation.SourceDeclarationsDeclared.ShouldBeTrue();
         signatureSymbol.ReturnType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat).ShouldBe("User");
@@ -1557,7 +1561,7 @@ public sealed class IncrementalCompilationReuseTests
             .OfType<MethodDeclarationSyntax>()
             .Single(method => method.ParameterList!.Parameters.Single().Identifier.ValueText == "text");
 
-        var addedSymbol = updatedModel.GetDeclaredSymbol(addedOverload).ShouldBeAssignableTo<IMethodSymbol>();
+        var addedSymbol = updatedModel.GetDeclaredSymbol(addedOverload).ShouldBeAssignableTo<MethodSymbol>();
 
         updatedCompilation.SourceDeclarationsDeclared.ShouldBeTrue();
         addedSymbol.Name.ShouldBe("Pick");
@@ -1666,14 +1670,14 @@ public sealed class IncrementalCompilationReuseTests
         var model = compilation.GetSemanticModel(tree);
         var property = tree.GetRoot().DescendantNodes().OfType<PropertyDeclarationSyntax>().Single();
 
-        var signatureSymbol = model.GetDeclaredSymbol(property).ShouldBeAssignableTo<IPropertySymbol>();
+        var signatureSymbol = model.GetDeclaredSymbol(property).ShouldBeAssignableTo<PropertySymbol>();
 
         compilation.SourceDeclarationsDeclared.ShouldBeTrue();
         signatureSymbol.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat).ShouldBe("string");
 
         model.GetDiagnostics();
 
-        var completedSymbol = model.GetDeclaredSymbol(property).ShouldBeAssignableTo<IPropertySymbol>();
+        var completedSymbol = model.GetDeclaredSymbol(property).ShouldBeAssignableTo<PropertySymbol>();
 
         completedSymbol.ShouldBeSameAs(signatureSymbol);
         model.RootBinderCreated.ShouldBeTrue();
@@ -1712,14 +1716,14 @@ public sealed class IncrementalCompilationReuseTests
         var model = compilation.GetSemanticModel(tree);
         var property = tree.GetRoot().DescendantNodes().OfType<PropertyDeclarationSyntax>().Single();
 
-        var signatureSymbol = model.GetDeclaredSymbol(property).ShouldBeAssignableTo<IPropertySymbol>();
+        var signatureSymbol = model.GetDeclaredSymbol(property).ShouldBeAssignableTo<PropertySymbol>();
 
         compilation.SourceDeclarationsDeclared.ShouldBeTrue();
         signatureSymbol.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat).ShouldBe("string");
 
         model.GetDiagnostics();
 
-        var completedSymbol = model.GetDeclaredSymbol(property).ShouldBeAssignableTo<IPropertySymbol>();
+        var completedSymbol = model.GetDeclaredSymbol(property).ShouldBeAssignableTo<PropertySymbol>();
 
         completedSymbol.ShouldBeSameAs(signatureSymbol);
         model.RootBinderCreated.ShouldBeTrue();
@@ -1760,7 +1764,7 @@ public sealed class IncrementalCompilationReuseTests
         var model = compilation.GetSemanticModel(tree);
         var property = tree.GetRoot().DescendantNodes().OfType<PropertyDeclarationSyntax>().Single();
 
-        var signatureSymbol = model.GetDeclaredSymbol(property).ShouldBeAssignableTo<IPropertySymbol>();
+        var signatureSymbol = model.GetDeclaredSymbol(property).ShouldBeAssignableTo<PropertySymbol>();
 
         compilation.SourceDeclarationsDeclared.ShouldBeTrue();
         signatureSymbol.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat).ShouldBe("User");
@@ -1806,7 +1810,7 @@ public sealed class IncrementalCompilationReuseTests
             .OfType<PropertyDeclarationSyntax>()
             .Single();
 
-        initialModel.GetDeclaredSymbol(initialProperty).ShouldBeAssignableTo<IPropertySymbol>().Name.ShouldBe("Test");
+        initialModel.GetDeclaredSymbol(initialProperty).ShouldBeAssignableTo<PropertySymbol>().Name.ShouldBe("Test");
 
         var editedDocument = workspace.CurrentSolution.GetProject(projectId)!.Documents.Single(document => document.FilePath == "/tmp/edited.rav");
         var withoutProperty = workspace.CurrentSolution.WithDocumentText(
@@ -1853,7 +1857,7 @@ public sealed class IncrementalCompilationReuseTests
             .OfType<PropertyDeclarationSyntax>()
             .Single();
 
-        var updatedSymbol = updatedModel.GetDeclaredSymbol(updatedProperty).ShouldBeAssignableTo<IPropertySymbol>();
+        var updatedSymbol = updatedModel.GetDeclaredSymbol(updatedProperty).ShouldBeAssignableTo<PropertySymbol>();
 
         updatedSymbol.Name.ShouldBe("Test");
         updatedSymbol.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat).ShouldBe("string");
@@ -1880,7 +1884,7 @@ public sealed class IncrementalCompilationReuseTests
             "edited.rav",
             SourceText.From(
                 """
-                class User(Name: string)
+                class User(val Name: string)
 
                 class Edited {
                     func Changed() -> int {
@@ -1905,14 +1909,15 @@ public sealed class IncrementalCompilationReuseTests
             .Single();
         var initialMemberName = (IdentifierNameSyntax)initialMemberAccess.Name;
 
-        initialModel.GetSymbolInfo(initialMemberName).Symbol?.Name.ShouldBe("Name");
+        var initialInfo = initialModel.GetSymbolInfo(initialMemberName);
+        initialInfo.Symbol.ShouldBeAssignableTo<PropertySymbol>().Name.ShouldBe("Name");
 
         var editedDocument = workspace.CurrentSolution.GetProject(projectId)!.Documents.Single(document => document.FilePath == "/tmp/edited.rav");
         var updatedSolution = workspace.CurrentSolution.WithDocumentText(
             editedDocument.Id,
             SourceText.From(
                 """
-                class User(Name: string)
+                class User(val Name: string)
 
                 class Edited {
                     func Changed() -> int {
@@ -1941,7 +1946,7 @@ public sealed class IncrementalCompilationReuseTests
 
         var updatedInfo = updatedModel.GetSymbolInfo(updatedMemberName);
 
-        updatedInfo.Symbol?.Name.ShouldBe("Name");
+        updatedInfo.Symbol.ShouldBeAssignableTo<PropertySymbol>().Name.ShouldBe("Name");
         updatedModel.RootBinderCreated.ShouldBeFalse();
         updatedModel.GetMatchedExecutableOwnerForTesting(updatedMemberName).ShouldNotBeNull();
         instrumentation.BinderReentry.GetBindExecutionCount(updatedMemberName).ShouldBe(0);
@@ -2057,10 +2062,10 @@ public sealed class IncrementalCompilationReuseTests
             .Single(static invocation => invocation.Expression.ToString() == "Status.ToStatus");
         var memberAccess = invocation.Expression.ShouldBeAssignableTo<MemberAccessExpressionSyntax>();
 
-        var method = model.GetSymbolInfo(invocation).Symbol.ShouldBeAssignableTo<IMethodSymbol>();
+        var method = model.GetSymbolInfo(invocation).Symbol.ShouldBeAssignableTo<MethodSymbol>();
         method.Name.ShouldBe("ToStatus");
         method.ReturnType.SpecialType.ShouldBe(SpecialType.System_Int32);
-        model.GetTypeInfo(memberAccess.Expression).Type.ShouldBeAssignableTo<INamedTypeSymbol>()
+        model.GetTypeInfo(memberAccess.Expression).Type.ShouldBeAssignableTo<NamedTypeSymbol>()
             .Name.ShouldBe("VehicleStatusDto");
         compilation.SourceDeclarationsComplete.ShouldBeFalse();
         model.RootBinderCreated.ShouldBeFalse();
@@ -2139,16 +2144,16 @@ public sealed class IncrementalCompilationReuseTests
             .Single(identifier => identifier.Identifier.ValueText == "Where");
 
         var onlyActiveAdultsLocal = updatedModel.GetDeclaredSymbol(onlyActiveAdultsDeclarator)
-            .ShouldBeAssignableTo<ILocalSymbol>();
+            .ShouldBeAssignableTo<LocalSymbol>();
         onlyActiveAdultsLocal.Name.ShouldBe("onlyActiveAdults");
         onlyActiveAdultsLocal.Type.TypeKind.ShouldNotBe(TypeKind.Error);
 
         var queryLocal = updatedModel.GetDeclaredSymbol(queryDeclarator)
-            .ShouldBeAssignableTo<ILocalSymbol>();
+            .ShouldBeAssignableTo<LocalSymbol>();
         queryLocal.Name.ShouldBe("query");
         var whereSymbolInfoAfterQueryDeclaration = updatedModel.GetSymbolInfo(whereIdentifier);
         (whereSymbolInfoAfterQueryDeclaration.Symbol ?? whereSymbolInfoAfterQueryDeclaration.CandidateSymbols.FirstOrDefault())
-            .ShouldBeAssignableTo<IMethodSymbol>();
+            .ShouldBeAssignableTo<MethodSymbol>();
         queryLocal.Type.TypeKind.ShouldNotBe(TypeKind.Error);
 
         var diagnostics = updatedCompilation.GetDocumentDiagnostics(updatedTree, analyzerOptions: null, CancellationToken.None);
@@ -2456,7 +2461,7 @@ public sealed class IncrementalCompilationReuseTests
             .OfType<MethodDeclarationSyntax>()
             .Single();
 
-        var initialSymbol = initialModel.GetDeclaredSymbol(initialMethod).ShouldBeAssignableTo<IMethodSymbol>();
+        var initialSymbol = initialModel.GetDeclaredSymbol(initialMethod).ShouldBeAssignableTo<MethodSymbol>();
         initialSymbol.GetAttributes().Single().AttributeClass?.Name.ShouldBe("ObsoleteAttribute");
 
         var editedDocument = workspace.CurrentSolution.GetProject(projectId)!.Documents.Single(document => document.FilePath == "/tmp/edited.rav");
@@ -2484,7 +2489,7 @@ public sealed class IncrementalCompilationReuseTests
             .OfType<MethodDeclarationSyntax>()
             .Single();
 
-        var updatedSymbol = updatedModel.GetDeclaredSymbol(updatedMethod).ShouldBeAssignableTo<IMethodSymbol>();
+        var updatedSymbol = updatedModel.GetDeclaredSymbol(updatedMethod).ShouldBeAssignableTo<MethodSymbol>();
         var updatedAttribute = updatedSymbol.GetAttributes().Single();
 
         updatedAttribute.AttributeClass?.Name.ShouldBe("ObsoleteAttribute");
@@ -2730,6 +2735,98 @@ public sealed class IncrementalCompilationReuseTests
 
         matchedOwner.ShouldNotBeNull();
         updatedDescriptor.ShouldBe(initialDescriptor);
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void InterestBindingRoot_ExtendedQueryDoesNotReplaceStatementRoot()
+    {
+        var tree = SyntaxTree.ParseText("class C { func Run() -> int { let x = 1; return x } }");
+        var compilation = Compilation.Create("roots", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var model = compilation.GetSemanticModel(tree);
+        var variable = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().Single();
+        var statement = variable.FirstAncestorOrSelf<LocalDeclarationStatementSyntax>()!;
+        var block = variable.FirstAncestorOrSelf<BlockStatementSyntax>()!;
+
+        Assert.Equal(statement.Span, model.GetInterestBindingRootDescriptorForTesting(variable, false)?.Span);
+        Assert.Equal(block.Span, model.GetInterestBindingRootDescriptorForTesting(variable, true)?.Span);
+        Assert.Equal(statement.Span, model.GetInterestBindingRootDescriptorForTesting(variable, false)?.Span);
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("lambda")]
+    [InlineData("statement")]
+    [InlineData("context")]
+    [InlineData("anchor")]
+    public void FunctionExpressionRebindRoot_MovedLambdaIgnoresAnotherStatementAtItsOldSpan(string query)
+    {
+        TextSpan Lookup(SemanticModel model, FunctionExpressionSyntax function)
+        {
+            var variable = function.FirstAncestorOrSelf<VariableDeclaratorSyntax>()!;
+            return query switch
+            {
+                "lambda" => model.GetFunctionExpressionRebindRootDescriptorForTesting(function).Span,
+                "statement" => model.GetInterestBindingRootDescriptorForTesting(variable, false)!.Value.Span,
+                "context" => model.GetContextualBindingRootDescriptorForTesting(variable).Span,
+                "anchor" => model.GetBinderParentAnchorDescriptorForTesting(variable)!.Value.Span,
+                _ => throw new System.ArgumentOutOfRangeException(nameof(query))
+            };
+        }
+
+        const string source = """
+            class Edited {
+                func Pad() -> int { 1 }
+                func Before(value: int) -> int {
+                    let projection = func item: int -> int => item + value
+                    return projection(value)
+                }
+                func Stable(value: int) -> int {
+                    let projection = func item: int -> int => item + value
+                    return projection(value)
+                }
+            }
+            """;
+        var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+        var projectId = workspace.AddProject("test", compilationOptions: new CompilationOptions(OutputKind.DynamicallyLinkedLibrary),
+            targetFramework: TestMetadataReferences.TargetFramework);
+        var project = workspace.CurrentSolution.GetProject(projectId)!;
+        foreach (var reference in TestMetadataReferences.Default)
+            project = project.AddMetadataReference(reference);
+        var document = project.AddDocument("edited.rav", SourceText.From(source), "/tmp/edited.rav");
+        workspace.TryApplyChanges(document.Project.Solution);
+
+        var initial = workspace.GetCompilation(projectId);
+        var tree = initial.SyntaxTrees.Single(t => t.FilePath == "/tmp/edited.rav");
+        var function = tree.GetRoot().DescendantNodes().OfType<FunctionExpressionSyntax>().Last();
+        var original = Lookup(initial.GetSemanticModel(tree), function);
+
+        // Move Before's declaration onto Stable's old span without editing either method.
+        var shift = source.IndexOf("func Stable", System.StringComparison.Ordinal) -
+            source.IndexOf("func Before", System.StringComparison.Ordinal);
+        var changed = source.Insert(source.IndexOf("1 }", System.StringComparison.Ordinal), new string(' ', shift));
+        workspace.TryApplyChanges(workspace.CurrentSolution.WithDocumentText(document.Id, SourceText.From(changed)));
+        var updated = workspace.GetCompilation(projectId);
+        var updatedTree = updated.SyntaxTrees.Single(t => t.FilePath == "/tmp/edited.rav");
+        var functions = updatedTree.GetRoot().DescendantNodes().OfType<FunctionExpressionSyntax>().ToArray();
+        Assert.Equal(2, functions.Length);
+        var variable = functions[1].FirstAncestorOrSelf<VariableDeclaratorSyntax>()!;
+        Assert.True(query switch
+        {
+            "lambda" => updated.HasTransferredFunctionExpressionRebindRootDescriptorForTesting(functions[1]),
+            "statement" => updated.HasTransferredInterestBindingRootDescriptorForTesting(variable),
+            "context" => updated.HasTransferredContextualBindingRootDescriptorForTesting(variable),
+            "anchor" => updated.HasTransferredBinderParentAnchorDescriptorForTesting(variable),
+            _ => false
+        });
+
+        var model = updated.GetSemanticModel(updatedTree);
+        Assert.Equal(original, Lookup(model, functions[0]));
+        var expected = query is "lambda" or "statement"
+            ? variable.FirstAncestorOrSelf<LocalDeclarationStatementSyntax>()!.Span
+            : variable.FirstAncestorOrSelf<BlockStatementSyntax>()!.Span;
+        Assert.NotEqual(original, expected);
+        Assert.Equal(expected, Lookup(model, functions[1]));
+        Assert.Equal(expected, Lookup(model, functions[1]));
     }
 
     [Fact]
@@ -3223,6 +3320,35 @@ public sealed class IncrementalCompilationReuseTests
         updatedModel.GetSymbolInfo(updatedItemIdentifier).Symbol?.Name.ShouldBe("item");
     }
 
+    [Fact, Trait("Target", "Shared")]
+    public void VisibleValueScopeDeclarations_PreserveHeaderBindingsOnRepeatedLookup()
+    {
+        var tree = SyntaxTree.ParseText("""
+            class Example {
+                func Run(input: object) {
+                    if let text: string = input {
+                        let length = text.Length
+                    }
+                }
+            }
+            """);
+        var model = Compilation.Create("Scope", [tree], TestMetadataReferences.Default).GetSemanticModel(tree);
+        var method = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
+        var body = method.DescendantNodes().OfType<IfPatternStatementSyntax>().Single().ThenStatement;
+
+        for (var pass = 0; pass < 2; pass++)
+        {
+            var parameter = Assert.Single(model.GetVisibleValueDeclarationsForTesting(method));
+            Assert.Equal("input", parameter.Name);
+            Assert.Equal(int.MinValue, parameter.Start);
+
+            var declarations = model.GetVisibleValueDeclarationsForTesting(body);
+            Assert.Equal(new[] { "length", "text" }, declarations.Select(static item => item.Name));
+            Assert.True(declarations[1].Start < body.Span.Start);
+            Assert.Equal(declarations[1].DeclarationNode.Span.Start, declarations[1].Start);
+        }
+    }
+
     [Fact]
     public void WorkspaceCompilation_TransfersVisibleValueScopeDeclarations_ForMatchedExecutableOwnersInChangedSyntaxTree()
     {
@@ -3275,7 +3401,7 @@ public sealed class IncrementalCompilationReuseTests
                 """
                 class Edited {
                     func Changed() -> int {
-                        3
+                        12345
                     }
 
                     func Stable(value: int) -> int {
@@ -3296,7 +3422,16 @@ public sealed class IncrementalCompilationReuseTests
             .Single(method => method.Identifier.ValueText == "Stable");
         var updatedBlock = updatedStableMethod.DescendantNodes().OfType<BlockStatementSyntax>().Single();
 
+        updatedBlock.Span.Start.ShouldNotBe(initialBlock.Span.Start);
         updatedCompilation.HasTransferredVisibleValueScopeDeclarationsForTesting(updatedBlock).ShouldBeTrue();
+        var updatedDeclarations = updatedCompilation.GetSemanticModel(updatedTree)
+            .GetVisibleValueDeclarationsForTesting(updatedBlock);
+        updatedDeclarations.Select(static declaration => declaration.Name).ShouldBe(["second", "first"]);
+        foreach (var declaration in updatedDeclarations)
+        {
+            declaration.DeclarationNode.SyntaxTree.ShouldBeSameAs(updatedTree);
+            declaration.Start.ShouldBe(declaration.DeclarationNode.Span.Start);
+        }
     }
 
     [Fact]
@@ -3448,7 +3583,7 @@ public sealed class IncrementalCompilationReuseTests
         var queryDeclarator = updatedRoot.DescendantNodes()
             .OfType<VariableDeclaratorSyntax>()
             .Single(node => node.Identifier.ValueText == "query");
-        var queryLocal = Assert.IsAssignableFrom<ILocalSymbol>(updatedModel.GetDeclaredSymbol(queryDeclarator));
+        var queryLocal = Assert.IsAssignableFrom<LocalSymbol>(updatedModel.GetDeclaredSymbol(queryDeclarator));
         queryLocal.Type.TypeKind.ShouldNotBe(TypeKind.Error);
 
         var whereIdentifier = updatedRoot.DescendantNodes()
@@ -3457,7 +3592,7 @@ public sealed class IncrementalCompilationReuseTests
         var whereSymbolInfo = updatedModel.GetSymbolInfo(whereIdentifier);
         var whereSymbol = whereSymbolInfo.Symbol ?? whereSymbolInfo.CandidateSymbols.FirstOrDefault();
 
-        Assert.IsAssignableFrom<IMethodSymbol>(whereSymbol);
+        Assert.IsAssignableFrom<MethodSymbol>(whereSymbol);
     }
 
     [Fact]
@@ -3529,7 +3664,7 @@ public sealed class IncrementalCompilationReuseTests
         var whereSymbolInfo = updatedModel.GetSymbolInfo(whereIdentifier);
         var whereSymbol = whereSymbolInfo.Symbol ?? whereSymbolInfo.CandidateSymbols.FirstOrDefault();
 
-        Assert.IsAssignableFrom<IMethodSymbol>(whereSymbol);
+        Assert.IsAssignableFrom<MethodSymbol>(whereSymbol);
     }
 
     [Fact]
@@ -3646,6 +3781,48 @@ public sealed class IncrementalCompilationReuseTests
             .Single(node => node.Identifier.ValueText == "input");
 
         updatedCompilation.HasTransferredNodeInterestSymbolDescriptorForTesting(updatedInputIdentifier).ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DocumentDiagnostics_LengthChangingEditKeepsShiftedSiblingErrorOnce(bool primeDiagnostics)
+    {
+        const string source = """
+            class Edited {
+                func Changed() -> int { return removedName }
+                func Stable() -> int { return missingName }
+            }
+            """;
+        const string path = "/tmp/shifted-sibling.rav";
+        var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+        var projectId = workspace.AddProject("test",
+            compilationOptions: new CompilationOptions(OutputKind.DynamicallyLinkedLibrary),
+            targetFramework: TestMetadataReferences.TargetFramework);
+        var project = workspace.CurrentSolution.GetProject(projectId)!;
+        foreach (var reference in TestMetadataReferences.Default)
+            project = project.AddMetadataReference(reference);
+
+        var document = project.AddDocument("shifted-sibling.rav", SourceText.From(source), path);
+        workspace.TryApplyChanges(document.Project.Solution);
+        var initial = workspace.GetCompilation(projectId);
+        var originalTree = initial.SyntaxTrees.Single(tree => tree.FilePath == path);
+        if (primeDiagnostics)
+        {
+            var original = initial.GetDocumentDiagnostics(originalTree, analyzerOptions: null, CancellationToken.None);
+            Assert.Equal(2, original.Count(d => d.Descriptor == CompilerDiagnostics.TheNameDoesNotExistInTheCurrentContext));
+        }
+
+        var edited = source.Replace("removedName", "42", StringComparison.Ordinal);
+        workspace.TryApplyChanges(workspace.CurrentSolution.WithDocumentText(document.Id, SourceText.From(edited)));
+        var current = workspace.GetCompilation(projectId);
+        var tree = current.SyntaxTrees.Single(tree => tree.FilePath == path);
+        var diagnostics = current.GetDocumentDiagnostics(tree, analyzerOptions: null, CancellationToken.None);
+        var error = Assert.Single(diagnostics, d => d.Severity == DiagnosticSeverity.Error);
+        Assert.Equal(CompilerDiagnostics.TheNameDoesNotExistInTheCurrentContext, error.Descriptor);
+        Assert.Same(tree, error.Location.SourceTree);
+        Assert.Equal(new TextSpan(edited.IndexOf("missingName", StringComparison.Ordinal), "missingName".Length),
+            error.Location.SourceSpan);
     }
 
     [Fact]

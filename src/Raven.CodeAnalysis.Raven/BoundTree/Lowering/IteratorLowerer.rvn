@@ -1,0 +1,109 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal interface IteratorLoweringServices : IteratorBodyServices {
+    val ReturnTypes: AsyncReturnTypeServices { get; }
+
+    func CreateIterator(method: MethodSymbol, signature: IteratorSignature, selfType: TypeSymbol?) -> SynthesizedIteratorTypeSymbol
+}
+
+internal static class IteratorLowerer {
+    static func ShouldRewrite(method: SourceMethodSymbol, block: BoundBlockStatement) -> bool {
+        if method is null {
+            throw ArgumentNullException(nameof(method))
+        }
+        if block is null {
+            throw ArgumentNullException(nameof(block))
+        }
+
+        return IteratorAnalysis.ContainsYield(block)
+    }
+
+    static func ShouldRewrite(lambda: SourceLambdaSymbol, block: BoundBlockStatement) -> bool {
+        if lambda is null {
+            throw ArgumentNullException(nameof(lambda))
+        }
+        if block is null {
+            throw ArgumentNullException(nameof(block))
+        }
+
+        return IteratorAnalysis.ContainsYield(block)
+    }
+
+    static func Rewrite(method: SourceMethodSymbol, block: BoundBlockStatement) -> BoundBlockStatement {
+        if method is null {
+            throw ArgumentNullException(nameof(method))
+        }
+        if block is null {
+            throw ArgumentNullException(nameof(block))
+        }
+
+        return Rewrite(GetServices(method), method, block)
+    }
+
+    internal static func Rewrite(services: IteratorLoweringServices, method: SourceMethodSymbol,
+        block: BoundBlockStatement) -> BoundBlockStatement {
+        let signature = IteratorAnalysis.Classify(services.ReturnTypes, method.ReturnType)
+        if signature.Kind == IteratorMethodKind.None {
+            return block
+        }
+
+        method.MarkIterator(signature.Kind, signature.ElementType)
+        if let existing: SynthesizedIteratorTypeSymbol = method.IteratorStateMachine {
+            return RewriteBody(services, method, existing, block)
+        }
+
+        let machine = services.CreateIterator(method, signature, null)
+        method.SetIteratorStateMachine(machine)
+        return RewriteBody(services, method, machine, block)
+    }
+
+    static func Rewrite(lambda: SourceLambdaSymbol, block: BoundBlockStatement, selfType: TypeSymbol? = null) -> BoundBlockStatement {
+        if lambda is null {
+            throw ArgumentNullException(nameof(lambda))
+        }
+        if block is null {
+            throw ArgumentNullException(nameof(block))
+        }
+
+        return Rewrite(GetServices(lambda), lambda, block, selfType)
+    }
+
+    internal static func Rewrite(services: IteratorLoweringServices, lambda: SourceLambdaSymbol,
+        block: BoundBlockStatement, selfType: TypeSymbol? = null) -> BoundBlockStatement {
+        let signature = IteratorAnalysis.Classify(services.ReturnTypes, lambda.ReturnType)
+        if signature.Kind == IteratorMethodKind.None {
+            return block
+        }
+
+        lambda.MarkIterator(signature.Kind, signature.ElementType)
+        if let existing: SynthesizedIteratorTypeSymbol = lambda.IteratorStateMachine {
+            let receiver = existing.ThisField?.Type
+            if selfType is null || receiver is null || SymbolEqualityComparer.Default.Equals(receiver, selfType) {
+                return RewriteBody(services, lambda, existing, block)
+            }
+        }
+
+        let machine = services.CreateIterator(lambda, signature, selfType)
+        lambda.SetIteratorStateMachine(machine)
+        return RewriteBody(services, lambda, machine, block)
+    }
+
+    private static func RewriteBody(services: IteratorBodyServices, method: MethodSymbol,
+        machine: SynthesizedIteratorTypeSymbol, block: BoundBlockStatement) -> BoundBlockStatement {
+        IteratorBodyLowering.Ensure(services, machine, block)
+        return IteratorConstructionLowering.Rewrite(services, method, machine)
+    }
+
+    private static func GetServices(method: MethodSymbol) -> IteratorLoweringServices {
+        if let assembly: SourceAssemblySymbol = method.ContainingAssembly {
+            if let services: IteratorLoweringServices = assembly.Services {
+                return services
+            }
+        }
+
+        throw InvalidOperationException("Iterator lowering requires a source assembly method.")
+    }
+}

@@ -1,0 +1,5 @@
+namespace Raven.CodeAnalysis
+
+internal interface ParamsInferenceServices : TypeInferenceMatchingServices {
+    func ClassifyExpressionConversion(expression: BoundExpression, destination: TypeSymbol) -> Conversion
+}

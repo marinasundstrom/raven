@@ -1,0 +1,80 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    internal func AddAvailableImplicitDefaultConstructor(type: NamedTypeSymbol) -> unit {
+        let sourceType: SourceNamedTypeSymbol = type else {
+            return
+        }
+
+        if sourceType is UnionSymbol || sourceType.TypeKind == TypeKind.Interface ||
+            sourceType.IsStatic || sourceType.HasPrimaryConstructorSyntax {
+            return
+        }
+
+        if sourceType.GetDeclaredMembersWithoutEnsuring(".ctor").Any(static func(member) => member is MethodSymbol { IsStatic: false }) {
+            return
+        }
+
+        for reference in sourceType.DeclaringSyntaxReferences {
+            if reference.GetSyntax() is TypeDeclarationSyntax declaration &&
+                ConstructorDeclarationFacts.Declares(declaration, isStatic: false) {
+                return
+            }
+        }
+
+        SynthesizedDefaultConstructorSymbol(sourceType, Compilation.GetSpecialType(SpecialType.System_Unit))
+    }
+
+    private func AddAvailableStandardUnionConstructors(unionType: NamedTypeSymbol,
+        addIfNotPresent: (MethodSymbol?) -> unit) -> unit {
+        let declaration = unionType.DeclaringSyntaxReferences
+            .Select(static func(reference) => reference.GetSyntax())
+            .OfType<UnionDeclarationSyntax>()
+            .FirstOrDefault()
+        let memberTypes: UnionMemberTypeListSyntax = declaration?.MemberTypes else {
+            return
+        }
+
+        let unitType = Compilation.GetSpecialType(SpecialType.System_Unit)
+        let namespaceSymbol = unionType.ContainingNamespace
+        for memberTypeSyntax in memberTypes.Types {
+            if !TryResolveStandardUnionMemberTypeSyntax(unionType, memberTypeSyntax, out let memberType) {
+                continue
+            }
+
+            let location = memberTypeSyntax.GetLocation()
+            let constructor = SourceMethodSymbol(".ctor", unitType, ImmutableArray<SourceParameterSymbol>.Empty,
+                unionType, unionType, namespaceSymbol, [location], Array.Empty<SyntaxReference>(),
+                isStatic: false, methodKind: MethodKind.Constructor, declaredAccessibility: Accessibility.Public)
+            let parameter = SourceParameterSymbol("value", memberType, constructor,
+                unionType, namespaceSymbol, [location], Array.Empty<SyntaxReference>())
+            constructor.SetParameters([parameter])
+            addIfNotPresent(constructor)
+        }
+    }
+
+    private func TryResolveStandardUnionMemberTypeSyntax(unionType: NamedTypeSymbol,
+        memberTypeSyntax: TypeSyntax, out memberType: TypeSymbol) -> bool {
+        if let identifier: IdentifierNameSyntax = memberTypeSyntax {
+            let parameters = unionType.TypeParameters
+            let arguments = unionType.TypeArguments
+            if !parameters.IsDefaultOrEmpty && !arguments.IsDefaultOrEmpty && parameters.Length == arguments.Length {
+                let name = identifier.Identifier.ValueText
+                for i in 0..parameters.Length {
+                    if string.Equals(parameters[i].Name, name, StringComparison.Ordinal) {
+                        memberType = arguments[i]
+                        return true
+                    }
+                }
+            }
+        }
+
+        return TryResolveAvailableTypeSyntax(memberTypeSyntax, out memberType)
+    }
+}

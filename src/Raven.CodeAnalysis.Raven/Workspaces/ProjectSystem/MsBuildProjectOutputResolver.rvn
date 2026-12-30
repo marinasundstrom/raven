@@ -1,0 +1,25 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+
+public static class MsBuildProjectOutputResolver {
+    static func ResolveProjectOutputPath(projectFilePath: string, requestedTargetFramework: string? = null,
+        conventions: RavenProjectConventions? = null, requestedConfiguration: string? = null) -> string {
+        return Evaluate(projectFilePath, requestedTargetFramework, conventions, requestedConfiguration).OutputPath
+    }
+
+    static func ResolveProjectOutputDirectory(projectFilePath: string, requestedTargetFramework: string? = null,
+        conventions: RavenProjectConventions? = null, requestedConfiguration: string? = null) -> string {
+        return Evaluate(projectFilePath, requestedTargetFramework, conventions, requestedConfiguration).OutputDirectory
+    }
+
+    private static func Evaluate(projectFilePath: string, requestedTargetFramework: string?,
+        conventions: RavenProjectConventions?, requestedConfiguration: string?) -> MsBuildProjectEvaluationResult {
+        if string.IsNullOrWhiteSpace(projectFilePath) {
+            throw ArgumentException("Project file path is required.", nameof(projectFilePath))
+        }
+        MsBuildLocatorRegistration.EnsureRegistered()
+        return MsBuildProjectEvaluator.Evaluate(projectFilePath, conventions ?? RavenProjectConventions.Default,
+            requestedTargetFramework, requestedConfiguration)
+    }
+}

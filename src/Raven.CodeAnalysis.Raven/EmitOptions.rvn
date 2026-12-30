@@ -1,0 +1,61 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Reflection.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+
+/// <summary>Specifies options that affect the emitted assembly artifact.</summary>
+public class EmitOptions {
+    private readonly field _targetCoreLibraryIdentity: string?
+
+    /// <summary>Creates options with an optional target core identity; null uses normal .NET emission policy.</summary>
+    init(targetCoreLibraryIdentity: System.Reflection.AssemblyName? = null) : self(targetCoreLibraryIdentity, null, []) {
+    }
+
+    private init(targetCoreLibraryIdentity: System.Reflection.AssemblyName?, backend: ICompilationEmissionBackend?, manifestResources: ImmutableArray<ResourceDescription>) {
+        _targetCoreLibraryIdentity = targetCoreLibraryIdentity?.FullName
+        Backend = backend
+        ManifestResources = manifestResources
+    }
+
+    /// <summary>Gets a defensive copy of the target core identity, or null for the normal policy.</summary>
+    val TargetCoreLibraryIdentity: System.Reflection.AssemblyName? => if let identity: string = _targetCoreLibraryIdentity {
+        System.Reflection.AssemblyName(identity)
+    } else {
+        null
+    }
+
+    /// <summary>Gets the explicit artifact backend, or null for the target default.</summary>
+    val Backend: ICompilationEmissionBackend? { get; }
+
+    /// <summary>Selects an artifact backend without changing semantic target contracts.</summary>
+    func WithBackend(backend: ICompilationEmissionBackend?) -> EmitOptions {
+        return EmitOptions(TargetCoreLibraryIdentity, backend, ManifestResources)
+    }
+
+    /// <summary>Creates options with the specified target core-library identity.</summary>
+    func WithTargetCoreLibraryIdentity(targetCoreLibraryIdentity: System.Reflection.AssemblyName?) -> EmitOptions {
+        return EmitOptions(targetCoreLibraryIdentity, Backend, ManifestResources)
+    }
+
+    /// <summary>Gets the managed resources to embed in the assembly.</summary>
+    val ManifestResources: ImmutableArray<ResourceDescription> { get; }
+
+    /// <summary>Copies resource descriptions without opening their streams.</summary>
+    /// <remarks>Names must be ordinal-unique. Native backends may reject this option.</remarks>
+    func WithManifestResources(resources: IEnumerable<ResourceDescription>) -> EmitOptions {
+        ArgumentNullException.ThrowIfNull(resources)
+        let snapshot = resources.ToImmutableArray()
+        let names = HashSet<string>(StringComparer.Ordinal)
+        for resource in snapshot {
+            if resource is null {
+                throw ArgumentException("Resource descriptions cannot be null.", nameof(resources))
+            }
+            if !names.Add(resource.ResourceName) {
+                throw ArgumentException("Duplicate manifest resource name '${resource.ResourceName}'.", nameof(resources))
+            }
+        }
+        return EmitOptions(TargetCoreLibraryIdentity, Backend, snapshot)
+    }
+}

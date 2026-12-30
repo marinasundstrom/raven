@@ -1,0 +1,30 @@
+import System.*
+
+public type Transform = (value: int) -> int
+
+func Increment(value: int) -> int => value + 1
+
+class Offset {
+    var Amount: int = 1
+
+    func Add(value: int) -> int => value + Amount
+}
+
+func Capture(callback: Transform) -> (int) -> int {
+    return (value: int) => callback(value)
+}
+
+func Main() {
+    let transform: Transform = Increment
+    let invoke = Capture(transform)
+    if invoke(41) != 42 {
+        Panic("Captured method failed")
+    }
+    let offset = Offset()
+    let bound = Capture(offset.Add)
+    offset.Amount = 3
+    if bound(39) != 42 {
+        Panic("Captured method lost its receiver")
+    }
+    Console.WriteLine("Captured method passed")
+}

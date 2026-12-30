@@ -1,0 +1,14 @@
+namespace Raven.CodeAnalysis
+
+import System.Linq.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal class EnumDeclarationBinder(parent: Binder, containingType: NamedTypeSymbol, syntax: EnumDeclarationSyntax)
+    : TypeDeclarationBinder(parent, containingType, syntax) {
+    override func BindDeclaredSymbol(node: SyntaxNode) -> Symbol? {
+        if node is EnumMemberDeclarationSyntax member && member.Parent == Syntax {
+            return ContainingSymbol.GetMembers(member.Identifier.ValueText).OfType<FieldSymbol>().FirstOrDefault()
+        }
+        return base.BindDeclaredSymbol(node)
+    }
+}

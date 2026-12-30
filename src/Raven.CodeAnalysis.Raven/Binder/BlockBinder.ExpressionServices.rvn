@@ -1,0 +1,158 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : FreestandingMacroServices, NullCoalesceServices, TupleExpressionServices,
+    ConversionExpressionServices, CarrierOperatorServices {
+    protected virtual func OnFreestandingMacroExpressionBinding(syntax: FreestandingMacroExpressionSyntax) {
+    }
+
+    val FreestandingMacroServices.Scope: Binder => self
+
+    func FreestandingMacroServices.Expand(syntax: FreestandingMacroExpressionSyntax) -> FreestandingMacroExpansionResult? =>
+        GetFreestandingMacroExpansion(syntax)
+
+    func FreestandingMacroServices.BindReplacement(syntax: ExpressionSyntax, target: TypeSymbol?) -> BoundExpression =>
+        BindExpressionWithTargetType(syntax, target, _allowReturnsInExpression, _allowReturnsInBlockExpressionsOnly)
+
+    func FreestandingMacroServices.Accepts(target: TypeSymbol, source: TypeSymbol) -> bool =>
+        IsAssignable(target, source, out _)
+
+    func FreestandingMacroServices.Remember(syntax: SyntaxNode, bound: BoundNode) => CacheBoundNode(syntax, bound)
+
+    protected virtual func GetFreestandingMacroExpansion(syntax: FreestandingMacroExpressionSyntax) -> FreestandingMacroExpansionResult? =>
+        RequiredSemanticModel.GetMacroExpansion(syntax)
+
+    private func BindNullCoalesceExpression(coalesce: NullCoalesceExpressionSyntax) -> BoundExpression =>
+        NullCoalesceBinding.Bind(self, BindExpression(coalesce.Left), coalesce.Right)
+
+    func NullCoalesceServices.BindFallback(syntax: ExpressionSyntax, target: TypeSymbol) -> BoundExpression =>
+        BindExpressionWithTargetType(syntax, target)
+
+    func NullCoalesceServices.HasUnreachableEndPoint(block: BlockSyntax) -> bool =>
+        RequiredSemanticModel.AnalyzeControlFlowInternal(block, analyzeJumpPoints: false) is
+            { Succeeded: true, EndPointIsReachable: false }
+
+    private func BindSelfExpression(syntax: SelfExpressionSyntax) -> BoundExpression {
+        if let receiver: BoundExpression = InstanceReceiverBinding.Self(self) {
+            return receiver
+        }
+        DiagnosticBagExtensions.ReportSelfNotAvailableInStaticContext(_diagnostics, syntax.GetLocation())
+        return ErrorExpression(reason: BoundExpressionReason.NotFound)
+    }
+
+    private func BindBaseExpression(syntax: BaseExpressionSyntax) -> BoundExpression {
+        if let receiver: BoundExpression = InstanceReceiverBinding.Base(self) {
+            return receiver
+        }
+        DiagnosticBagExtensions.ReportBaseExpressionNotAvailable(_diagnostics, syntax.GetLocation())
+        return ErrorExpression(reason: BoundExpressionReason.NotFound)
+    }
+
+    func TupleExpressionServices.BindElement(syntax: ExpressionSyntax, expected: TypeSymbol?) -> BoundExpression =>
+        if expected is null then BindExpression(syntax) else BindExpressionWithTargetType(syntax, expected)
+
+    func TupleExpressionServices.BindMethodGroup(group: BoundMethodGroupExpression, target: TypeSymbol,
+        syntax: ExpressionSyntax) -> BoundExpression {
+        let converted = ConvertMethodGroupToDelegate(group, target, syntax)
+        return if let unresolved: BoundMethodGroupExpression = converted {
+            DelegateBinding.RequireSignature(self, unresolved, syntax)
+        } else {
+            converted
+        }
+    }
+
+    func TupleExpressionServices.ConvertElement(value: BoundExpression, target: TypeSymbol, argument: ArgumentSyntax) -> BoundExpression {
+        if !ShouldAttemptConversion(value) {
+            return value
+        }
+
+        if IsAssignable(target, value, out let conversion) {
+            return ApplyConversion(value, target, conversion, argument.Expression)
+        }
+
+        ReportCannotConvertFromTypeToType(
+            value.Type!.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            target.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            argument.GetLocation())
+        return value
+    }
+
+    protected override func IsAwaitExpressionAllowed() -> bool => AwaitExpressionBinding.Allowed(self)
+
+    func ConversionExpressionServices.Expected(syntax: ExpressionSyntax) -> TypeSymbol? => GetTargetType(syntax)
+
+    val ConversionExpressionServices.ReturnTarget: TypeSymbol? => GetContainingReturnTargetType()
+
+    func ConversionExpressionServices.Resolve(syntax: TypeSyntax) -> TypeSymbol => ResolveTypeSyntaxOrError(syntax)
+
+    func ConversionExpressionServices.Operand(syntax: ExpressionSyntax, target: TypeSymbol?) -> BoundExpression =>
+        BindExpressionWithTargetType(syntax, target)
+
+    func ConversionExpressionServices.ConvertMethodGroup(group: BoundMethodGroupExpression, target: TypeSymbol,
+        syntax: ExpressionSyntax) -> BoundExpression => ConvertMethodGroupToDelegate(group, target, syntax)
+
+    func ConversionExpressionServices.MissingSignature(group: BoundMethodGroupExpression, syntax: ExpressionSyntax) =>
+        DiagnosticBagExtensions.ReportMethodGroupRequiresDelegateType(_diagnostics, DelegateBinding.Display(group), syntax.GetLocation())
+
+    func ConversionExpressionServices.Mismatch(source: TypeSymbol, target: TypeSymbol, location: Location) =>
+        ReportCannotConvertFromTypeToType(source, target, location)
+
+    private func ConvertMethodGroupToDelegate(methodGroup: BoundMethodGroupExpression, targetType: TypeSymbol,
+        syntax: SyntaxNode?) -> BoundExpression {
+        let target = if targetType is NullableTypeSymbol { UnderlyingType: NamedTypeSymbol { TypeKind: TypeKind.Delegate } underlying } {
+            underlying
+        } else {
+            targetType
+        }
+        let named: NamedTypeSymbol = target else {
+            return methodGroup
+        }
+
+        if let signature: NamedTypeSymbol = Compilation.GetNominalCallableTarget(named) {
+            let function = ConvertMethodGroupToDelegate(methodGroup, signature, syntax)
+            return ApplyConversion(function, named, Compilation.ClassifyConversion(signature, named), syntax)
+        }
+
+        return if named.TypeKind == TypeKind.Delegate {
+            DelegateBinding.Convert(self, methodGroup, named, syntax)
+        } else {
+            methodGroup
+        }
+    }
+
+    protected override func GetAbruptExpressionType(expression: ExpressionSyntax) -> TypeSymbol {
+        let target = GetTargetType(expression)
+        let type = if let nullable: NullableTypeSymbol = target {
+            nullable.UnderlyingType
+        } else {
+            target
+        }
+        return if type is TypeSymbol { TypeKind: not TypeKind.Error } valid then valid else Compilation.UnitTypeSymbol
+    }
+
+    private func BindPropagateExpression(expression: PropagateExpressionSyntax) -> BoundExpression {
+        // The operand cannot contain an explicit return.
+        let operand = BindExpression(expression.Expression, allowReturn: false)
+        return CarrierOperatorBinding.Propagate(self, _diagnostics, operand, expression.QuestionToken)
+    }
+
+    val CarrierOperatorServices.ErrorType: TypeSymbol => Compilation.ErrorTypeSymbol
+
+    val CarrierOperatorServices.UnitType: TypeSymbol => Compilation.UnitTypeSymbol
+
+    val CarrierOperatorServices.EnclosingCarrier: NamedTypeSymbol? => CarrierOperatorBinding.EnclosingCarrier(self)
+
+    func CarrierOperatorServices.Resolve(carrier: NamedTypeSymbol) -> PropagationInfo? =>
+        PropagationBinding.Resolve(carrier, Compilation.Options.RuntimePropagationContract)
+
+    func CarrierOperatorServices.Classify(source: TypeSymbol, target: TypeSymbol) -> Conversion =>
+        Compilation.ClassifyConversion(source, target)
+
+    func CarrierOperatorServices.Temp(name: string, type: TypeSymbol, syntax: SyntaxNode) -> LocalSymbol =>
+        CreateTempLocal(name, type, syntax)
+
+    func CarrierOperatorServices.UnwrapFailure() -> BoundExpression => CarrierOperatorBinding.UnwrapFailure(Compilation)
+}

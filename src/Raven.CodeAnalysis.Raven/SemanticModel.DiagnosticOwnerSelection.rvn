@@ -1,0 +1,203 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+alias Owner = Raven.CodeAnalysis.Compilation.ExecutableOwnerDescriptor
+alias ChangeKind = Raven.CodeAnalysis.Compilation.OwnerRelativeChangeKind
+
+public open partial class SemanticModel {
+    private func TrySelectDiagnosticOwners(root: SyntaxNode, allOwners: SyntaxNode[],
+        cancellationToken: CancellationToken, out ownersToBind: SyntaxNode[]) -> bool {
+        let changed = List<SyntaxNode>()
+        for owner in allOwners {
+            cancellationToken.ThrowIfCancellationRequested()
+            if Compilation.IsChangedExecutableOwner(owner) {
+                changed.Add(owner)
+            }
+        }
+
+        // An empty successful plan lets the caller try transferring the entire document.
+        ownersToBind = []
+        if changed.Count == 0 {
+            return true
+        }
+
+        let keys = HashSet<Owner>()
+        let globals = List<SyntaxNode>()
+        let candidates = List<SyntaxNode>(changed.Count)
+        for owner in changed {
+            cancellationToken.ThrowIfCancellationRequested()
+            if changed.Count > 1 && CanTransferDiagnosticAncestor(owner, changed) {
+                continue
+            }
+
+            keys.Add(Owner(owner.Span, owner.Kind))
+            candidates.Add(owner)
+            if owner is GlobalStatementSyntax {
+                globals.Add(owner)
+            }
+        }
+
+        let selected = List<SyntaxNode>(candidates.Count)
+        let seen = HashSet<SyntaxNode>()
+        for owner in candidates {
+            cancellationToken.ThrowIfCancellationRequested()
+            if HasChangedDiagnosticAncestor(owner, keys) {
+                continue
+            }
+
+            if owner is not GlobalStatementSyntax && IsDiagnosticOwnerCovered(owner, globals, globals.Count) {
+                continue
+            }
+
+            if seen.Add(owner) {
+                selected.Add(owner)
+            }
+        }
+
+        // Global statements affect the scope of subsequent statements, even if nested.
+        for statement in globals {
+            if seen.Add(statement) {
+                selected.Add(statement)
+            }
+        }
+
+        if selected.Count == 0 {
+            return false
+        }
+
+        if globals.Count > 0 {
+            ExpandDiagnosticGlobals(root, selected, cancellationToken)
+        }
+
+        let initialCount = selected.Count
+        for owner in allOwners {
+            cancellationToken.ThrowIfCancellationRequested()
+            if !IsDiagnosticOwnerCovered(owner, selected, initialCount) &&
+                !Compilation.TryGetSemanticDiagnosticDescriptors(owner, out _) {
+                selected.Add(owner)
+            }
+        }
+
+        // A missing descriptor can add an enclosing body. Only traverse it once.
+        if selected.Count > initialCount {
+            candidates.Clear()
+            for owner in selected {
+                cancellationToken.ThrowIfCancellationRequested()
+                if !IsDiagnosticOwnerCovered(owner, selected, selected.Count, excludeSelf: true) {
+                    candidates.Add(owner)
+                }
+            }
+
+            ownersToBind = candidates.ToArray()
+        } else {
+            ownersToBind = selected.ToArray()
+        }
+
+        return true
+    }
+
+    private func CanTransferDiagnosticAncestor(owner: SyntaxNode, changed: List<SyntaxNode>) -> bool {
+        if !Compilation.TryGetExecutableOwnerChange(owner, out let change) ||
+            change.Kind is ChangeKind.SignatureOrDeclaration or ChangeKind.Unknown ||
+            !Compilation.TryGetSemanticDiagnosticDescriptors(owner, out _) {
+            return false
+        }
+
+        let span = owner.Span
+        let edit = TextSpan(span.Start + change.CurrentSpan.Start, change.CurrentSpan.Length)
+        for candidate in changed {
+            if object.ReferenceEquals(candidate, owner) {
+                continue
+            }
+
+            let nested = candidate.Span
+            if nested.Start < span.Start || nested.End > span.End {
+                continue
+            }
+
+            // An insertion immediately after a nested body can still extend it.
+            if edit.Start >= nested.Start && edit.End <= nested.End + (if edit.Length == 0 then 1 else 0) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private static func HasChangedDiagnosticAncestor(owner: SyntaxNode, keys: HashSet<Owner>) -> bool {
+        for ancestor in owner.Ancestors() {
+            if IncrementalExecutableOwnerAnalyzer.IsExecutableOwnerNode(ancestor) &&
+                keys.Contains(Owner(ancestor.Span, ancestor.Kind)) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private static func ExpandDiagnosticGlobals(root: SyntaxNode, selected: List<SyntaxNode>, cancellationToken: CancellationToken) {
+        var firstStart = int.MaxValue
+        let seen = HashSet<Owner>()
+        for owner in selected {
+            let span = owner.Span
+            if owner is GlobalStatementSyntax {
+                firstStart = Math.Min(firstStart, span.Start)
+            }
+
+            seen.Add(Owner(span, owner.Kind))
+        }
+
+        for node in root.DescendantNodesAndSelf() {
+            let statement: GlobalStatementSyntax = node else {
+                continue
+            }
+
+            cancellationToken.ThrowIfCancellationRequested()
+            let span = statement.Span
+            if span.Start >= firstStart && seen.Add(Owner(span, statement.Kind)) {
+                selected.Add(statement)
+            }
+        }
+    }
+
+    private static func IsDiagnosticOwnerCovered(owner: SyntaxNode, covering: IReadOnlyList<SyntaxNode>,
+        count: int, excludeSelf: bool = false) -> bool {
+        let span = owner.Span
+        for i in 0..count {
+            let candidate = covering[i]
+            if excludeSelf && object.ReferenceEquals(candidate, owner) {
+                continue
+            }
+
+            let outer = candidate.Span
+            if outer.Start <= span.Start && outer.End >= span.End {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private func TryAppendTransferredDiagnostics(allOwners: SyntaxNode[], ownersToBind: SyntaxNode[],
+        diagnostics: ImmutableArray<Diagnostic>.Builder, cancellationToken: CancellationToken) -> bool {
+        for owner in allOwners {
+            cancellationToken.ThrowIfCancellationRequested()
+            if ownersToBind.Length > 0 && IsDiagnosticOwnerCovered(owner, ownersToBind, ownersToBind.Length) {
+                continue
+            }
+
+            if !TryGetTransferredSemanticDiagnostics(owner, cancellationToken, out let transferred) {
+                return false
+            }
+
+            diagnostics.AddRange(transferred)
+        }
+
+        return true
+    }
+}

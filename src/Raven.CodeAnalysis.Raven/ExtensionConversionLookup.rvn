@@ -1,0 +1,203 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Threading.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal interface ExtensionConversionServices : TypeInferenceServices {
+    func GetExtensionConversionContainers() -> IEnumerable<NamedTypeSymbol>
+}
+
+internal class ExtensionConversionLookup {
+    private readonly record struct Entry(val Method: MethodSymbol, val Receiver: TypeSymbol)
+
+    private class Snapshot(val Operators: ImmutableArray<Entry>)
+
+    [ThreadStatic]
+    private static field _active: HashSet<ExtensionConversionLookup>?
+
+    private field _published: Snapshot?
+
+    internal val IsDiscovering: bool => _active?.Contains(self) == true
+
+    internal func Candidates(host: ExtensionConversionServices, source: TypeSymbol, destination: TypeSymbol,
+        declarationsComplete: bool) -> IEnumerable<MethodSymbol> {
+        let operators = GetOperators(host, declarationsComplete)
+        if !operators.IsDefaultOrEmpty {
+            let sourceUnion = source.TryGetUnionCase()?.Union
+            let destinationUnion = destination.TryGetUnionCase()?.Union
+            for entry in operators {
+                let method = entry.Method
+                let definition = method.OriginalDefinition ?? method
+                if definition.TypeParameters.IsDefaultOrEmpty && definition.ContainingType?.IsGenericType != true {
+                    yield method
+                    continue
+                }
+
+                let constructed = Construct(host, entry, source) ?? Construct(host, entry, destination) ??
+                    Construct(host, entry, sourceUnion) ?? Construct(host, entry, destinationUnion)
+                if let result: MethodSymbol = constructed {
+                    yield result
+                } else if !IsOpen(method) {
+                    yield method
+                }
+            }
+        }
+    }
+
+    private func GetOperators(host: ExtensionConversionServices, declarationsComplete: bool) -> ImmutableArray<Entry> {
+        if let snapshot: Snapshot = Volatile.Read(ref _published) {
+            return snapshot.Operators
+        }
+
+        // Recursive binding skips this lookup. Other threads may build independently.
+        let active = _active ?? HashSet<ExtensionConversionLookup>()
+        _active = active
+        if !active.Add(self) {
+            return []
+        }
+        try {
+            let builder = ImmutableArray.CreateBuilder<Entry>()
+            use containers = host.GetExtensionConversionContainers().GetEnumerator()
+            while containers.MoveNext() {
+                let container = containers.Current
+                Collect(container, "op_Implicit", builder)
+                Collect(container, "op_Explicit", builder)
+            }
+            let operators = builder.ToImmutable()
+            if !declarationsComplete {
+                return operators
+            }
+            let created = Snapshot(operators)
+            return (Interlocked.CompareExchange(ref _published, created, null) ?? created).Operators
+        } finally {
+            active.Remove(self)
+        }
+    }
+
+    private static func Collect(container: NamedTypeSymbol, name: string, builder: ImmutableArray<Entry>.Builder) {
+        for member in container.GetMembers(name) {
+            let method: MethodSymbol = member else {
+                continue
+            }
+            if method.MethodKind != MethodKind.Conversion {
+                continue
+            }
+            if let receiver: TypeSymbol = Receiver(method) {
+                builder.Add(Entry(method, receiver))
+            }
+        }
+    }
+
+    private static func Receiver(method: MethodSymbol) -> TypeSymbol? {
+        try {
+            return method.GetExtensionReceiverType()
+        } catch (InvalidOperationException) {
+            return null
+        }
+    }
+
+    private static func IsOpen(method: MethodSymbol) -> bool {
+        if !method.TypeParameters.IsDefaultOrEmpty {
+            return true
+        }
+        let owner: NamedTypeSymbol = method.ContainingType else {
+            return false
+        }
+        if !owner.IsGenericType {
+            return false
+        }
+        if owner.TypeArguments.IsDefaultOrEmpty {
+            return !owner.TypeParameters.IsDefaultOrEmpty
+        }
+        for argument in owner.TypeArguments {
+            if argument is TypeParameterSymbol {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func Construct(host: TypeInferenceServices, entry: Entry, receiver: TypeSymbol?) -> MethodSymbol? {
+        let actual: TypeSymbol = receiver else {
+            return null
+        }
+        if actual.TypeKind == TypeKind.Error {
+            return null
+        }
+        let bindings = Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default)
+        if !ExtensionReceiverInference(host, false).TryUnify(entry.Receiver, actual, bindings) {
+            return null
+        }
+
+        let method = entry.Method
+        let definition = method.OriginalDefinition ?? method
+        let owner = definition.ContainingType
+        let container = owner?.ConstructedFrom as NamedTypeSymbol ?? owner
+        if !definition.TypeParameters.IsDefaultOrEmpty {
+            let arguments: TypeSymbol[] = Arguments(definition.TypeParameters, bindings, true) else {
+                return null
+            }
+            if container is NamedTypeSymbol generic && generic.IsGenericType && !generic.TypeParameters.IsDefaultOrEmpty {
+                for parameter in generic.TypeParameters {
+                    if !bindings.TryGetValue(parameter, out let argument) || !SemanticFacts.SatisfiesConstraints(argument, parameter) {
+                        return null
+                    }
+                }
+            }
+            return definition.Construct(arguments)
+        }
+
+        let target: NamedTypeSymbol = container else {
+            return null
+        }
+        if !target.IsGenericType || target.TypeParameters.IsDefaultOrEmpty {
+            return method
+        }
+        let arguments: TypeSymbol[] = Arguments(target.TypeParameters, bindings, false) else {
+            return null
+        }
+        let constructed: NamedTypeSymbol = target.Construct(arguments) else {
+            return null
+        }
+        for member in constructed.GetMembers(method.Name) {
+            if member is MethodSymbol candidate && SymbolEqualityComparer.Default.Equals(candidate.OriginalDefinition ?? candidate, definition) {
+                return candidate
+            }
+        }
+        return null
+    }
+
+    private static func Arguments(parameters: ImmutableArray<TypeParameterSymbol>,
+        bindings: Dictionary<TypeParameterSymbol, TypeSymbol>, allowMethodFallback: bool) -> TypeSymbol[]? {
+        let arguments = TypeSymbol[](parameters.Length)
+        for i in 0..parameters.Length {
+            let parameter = parameters[i]
+            let argument: TypeSymbol = Substitute(parameter, bindings, allowMethodFallback) else {
+                return null
+            }
+            if !SemanticFacts.SatisfiesConstraints(argument, parameter) {
+                return null
+            }
+            arguments[i] = argument
+        }
+        return arguments
+    }
+
+    private static func Substitute(parameter: TypeParameterSymbol, bindings: Dictionary<TypeParameterSymbol, TypeSymbol>,
+        allowMethodFallback: bool) -> TypeSymbol? {
+        if bindings.TryGetValue(parameter, out let argument) {
+            return argument
+        }
+        if allowMethodFallback {
+            for pair in bindings {
+                if pair.Key.Ordinal == parameter.Ordinal && pair.Key.Name == parameter.Name {
+                    return pair.Value
+                }
+            }
+        }
+        return null
+    }
+}

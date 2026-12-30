@@ -8,17 +8,9 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal sealed class AttributeBinder : BlockBinder
+internal sealed class AttributeBinder(Symbol owner, Binder parent) : BlockBinder(owner, parent)
 {
-    private readonly ISymbol _owner;
-
-    public AttributeBinder(ISymbol owner, Binder parent)
-        : base(owner, parent)
-    {
-        _owner = owner;
-    }
-
-    public override ISymbol ContainingSymbol => _owner;
+    public override Symbol ContainingSymbol { get; } = owner;
 
     public override BoundNode GetOrBind(SyntaxNode node)
     {
@@ -65,7 +57,7 @@ internal sealed class AttributeBinder : BlockBinder
         {
             var typeExpression = BindTypeSyntaxAsExpression(attribute.Name);
 
-            if (typeExpression is not BoundTypeExpression boundType || boundType.Type is not INamedTypeSymbol resolvedType)
+            if (typeExpression is not BoundTypeExpression boundType || boundType.Type is not NamedTypeSymbol resolvedType)
                 return ErrorExpression(reason: BoundExpressionReason.NotFound);
 
             attributeType = resolvedType;
@@ -81,26 +73,25 @@ internal sealed class AttributeBinder : BlockBinder
         var argumentList = attribute.ArgumentList;
         var argumentSyntaxes = argumentList?.Arguments ?? SeparatedSyntaxList<ArgumentSyntax>.Empty;
 
-        var boundArguments = ImmutableArray.CreateBuilder<BoundArgument>(argumentSyntaxes.Count);
-        var namedAssignments = ImmutableArray.CreateBuilder<BoundObjectInitializerEntry>();
-        bool hasErrors = false;
+        var buffer = argumentSyntaxes.Count == 0 ? Array.Empty<BoundArgument>() : new BoundArgument[argumentSyntaxes.Count];
+        var count = 0;
+        var position = 0;
+        ImmutableArray<BoundObjectInitializerEntry>.Builder? namedAssignments = null;
+        var hasErrors = false;
 
-        for (int i = 0; i < argumentSyntaxes.Count; i++)
+        foreach (var argumentSyntax in argumentSyntaxes)
         {
-            var argumentSyntax = argumentSyntaxes[i];
             var name = argumentSyntax.NameColon?.Name.Identifier.ValueText;
-
-            // In attribute argument lists, named entries can target assignable
-            // instance properties/fields on the attribute type.
             if (!string.IsNullOrEmpty(name) &&
-                TryBindAttributeNamedArgument(attributeType, name, argumentSyntax.Expression, out var assignmentEntry, ref hasErrors))
+                BindNamedArgument(attributeType, name, argumentSyntax.Expression, ref hasErrors) is { } assignment)
             {
-                namedAssignments.Add(assignmentEntry);
+                (namedAssignments ??= ImmutableArray.CreateBuilder<BoundObjectInitializerEntry>()).Add(assignment);
                 continue;
             }
 
-            var targetType = TryGetAttributeConstructorParameterType(attributeType, argumentSyntaxes, i);
-            var enumTargetType = targetType ?? TryGetAttributeConstructorEnumParameterType(attributeType, argumentSyntaxes, i);
+            // Only positional arguments advance the target parameter index.
+            var index = argumentSyntax.NameColon is null ? position++ : -1;
+            var (targetType, enumTargetType) = AttributeArgumentTargets.Resolve(attributeType, index);
             BoundExpression boundArgumentExpression;
             if (enumTargetType is not null &&
                 TryBindAttributeEnumConstant(argumentSyntax.Expression, enumTargetType, out var enumConstant))
@@ -139,13 +130,13 @@ internal sealed class AttributeBinder : BlockBinder
                 name = null;
 
             var isSpread = argumentSyntax.DotDotDotToken.Kind == SyntaxKind.DotDotDotToken;
-            boundArguments.Add(new BoundArgument(boundArgumentExpression, RefKind.None, name, argumentSyntax, isSpread));
+            buffer[count++] = new BoundArgument(boundArgumentExpression, RefKind.None, name, argumentSyntax, isSpread);
         }
 
         if (hasErrors)
             return new BoundErrorExpression(attributeType, null, BoundExpressionReason.ArgumentBindingFailed);
 
-        var arguments = boundArguments.ToArray();
+        var arguments = count == buffer.Length ? buffer : buffer[..count];
         var resolution = OverloadResolver.ResolveOverload(attributeType.Constructors, arguments, Compilation, binder: this, callSyntax: attribute);
 
         if (resolution.Success)
@@ -155,8 +146,8 @@ internal sealed class AttributeBinder : BlockBinder
             if (!EnsureMemberAccessible(constructor, attribute.Name.GetLocation(), "constructor"))
                 return new BoundErrorExpression(attributeType, constructor, BoundExpressionReason.Inaccessible);
 
-            var converted = ConvertArguments(constructor.Parameters, arguments);
-            var initializer = namedAssignments.Count > 0
+            var converted = ConvertArguments(constructor.Parameters, arguments, attribute);
+            var initializer = namedAssignments is not null
                 ? new BoundObjectInitializer(namedAssignments.ToImmutable())
                 : null;
             return new BoundObjectCreationExpression(constructor, converted, initializer: initializer);
@@ -169,25 +160,25 @@ internal sealed class AttributeBinder : BlockBinder
                 attributeType,
                 null,
                 BoundExpressionReason.Ambiguous,
-                ImmutableArray.CreateRange(resolution.AmbiguousCandidates, static c => (ISymbol)c));
+                ImmutableArray.CreateRange(resolution.AmbiguousCandidates, static c => (Symbol)c));
         }
 
         _diagnostics.ReportNoOverloadForMethod("constructor for type", attributeType.Name, arguments.Length, attribute.GetLocation());
         return new BoundErrorExpression(attributeType, null, BoundExpressionReason.OverloadResolutionFailed);
     }
 
-    private BoundExpression BindAttributeArgumentExpression(ExpressionSyntax expression, ITypeSymbol targetType)
+    private BoundExpression BindAttributeArgumentExpression(ExpressionSyntax expression, TypeSymbol targetType)
     {
         using var _ = PushTargetType(targetType, expression);
         return BindExpression(expression);
     }
 
-    private bool TryBindAttributeEnumConstant(ExpressionSyntax expression, ITypeSymbol targetType, out BoundExpression bound)
+    private bool TryBindAttributeEnumConstant(ExpressionSyntax expression, TypeSymbol targetType, out BoundExpression bound)
     {
         bound = null!;
 
         targetType = targetType.UnwrapLiteralType() ?? targetType;
-        if (targetType is not INamedTypeSymbol { TypeKind: TypeKind.Enum } enumType)
+        if (targetType is not NamedTypeSymbol { TypeKind: TypeKind.Enum } enumType)
             return false;
 
         var memberName = expression switch
@@ -204,7 +195,7 @@ internal sealed class AttributeBinder : BlockBinder
             .FirstOrDefault()
             ?? new SymbolQuery(memberName, enumType, IsStatic: true)
                 .Lookup(this)
-                .OfType<IFieldSymbol>()
+                .OfType<FieldSymbol>()
                 .FirstOrDefault();
         if (field is null)
             return false;
@@ -213,12 +204,12 @@ internal sealed class AttributeBinder : BlockBinder
         return true;
     }
 
-    private static IEnumerable<IFieldSymbol> GetFieldsByName(INamedTypeSymbol type, string name)
+    private static IEnumerable<FieldSymbol> GetFieldsByName(NamedTypeSymbol type, string name)
     {
-        foreach (var member in type.GetMembers(name).OfType<IFieldSymbol>())
+        foreach (var member in type.GetMembers(name).OfType<FieldSymbol>())
             yield return member;
 
-        foreach (var member in type.GetMembers().OfType<IFieldSymbol>())
+        foreach (var member in type.GetMembers().OfType<FieldSymbol>())
         {
             if (member.Name == name)
                 yield return member;
@@ -237,108 +228,19 @@ internal sealed class AttributeBinder : BlockBinder
             return false;
 
         var field = LookupSymbols(memberName)
-            .OfType<IFieldSymbol>()
+            .OfType<FieldSymbol>()
             .FirstOrDefault(static field => field.ContainingType?.TypeKind == TypeKind.Enum);
-        if (field?.ContainingType is not INamedTypeSymbol enumType)
+        if (field?.ContainingType is not NamedTypeSymbol enumType)
             return false;
 
         bound = new BoundMemberAccessExpression(new BoundTypeExpression(enumType), field);
         return true;
     }
 
-    private static ITypeSymbol? TryGetAttributeConstructorParameterType(
-        INamedTypeSymbol attributeType,
-        SeparatedSyntaxList<ArgumentSyntax> arguments,
-        int argumentIndex)
+    private NamedTypeSymbol? BindAttributeType(TypeSyntax attributeName)
     {
-        if (arguments[argumentIndex].NameColon is not null)
-            return null;
-
-        var positionalIndex = 0;
-        for (var i = 0; i < argumentIndex; i++)
-        {
-            if (arguments[i].NameColon is null)
-                positionalIndex++;
-        }
-
-        ITypeSymbol? targetType = null;
-        foreach (var constructor in attributeType.Constructors.Where(static constructor => !constructor.IsStatic))
-        {
-            if (constructor.Parameters.Length <= positionalIndex)
-                continue;
-
-            var parameterType = constructor.Parameters[positionalIndex].Type;
-            if (targetType is null)
-            {
-                targetType = parameterType;
-                continue;
-            }
-
-            if (!HaveSameTypeIdentity(targetType, parameterType))
-                return null;
-        }
-
-        return targetType;
-    }
-
-    private static ITypeSymbol? TryGetAttributeConstructorEnumParameterType(
-        INamedTypeSymbol attributeType,
-        SeparatedSyntaxList<ArgumentSyntax> arguments,
-        int argumentIndex)
-    {
-        if (arguments[argumentIndex].NameColon is not null)
-            return null;
-
-        var positionalIndex = 0;
-        for (var i = 0; i < argumentIndex; i++)
-        {
-            if (arguments[i].NameColon is null)
-                positionalIndex++;
-        }
-
-        ITypeSymbol? enumType = null;
-        foreach (var constructor in attributeType.Constructors.Where(static constructor => !constructor.IsStatic))
-        {
-            if (constructor.Parameters.Length <= positionalIndex)
-                continue;
-
-            var parameterType = constructor.Parameters[positionalIndex].Type.UnwrapLiteralType()
-                ?? constructor.Parameters[positionalIndex].Type;
-            if (parameterType is not INamedTypeSymbol { TypeKind: TypeKind.Enum })
-                continue;
-
-            if (enumType is null || HaveSameTypeIdentity(enumType, parameterType))
-            {
-                enumType = parameterType;
-                continue;
-            }
-
-            return null;
-        }
-
-        return enumType;
-    }
-
-    private static bool HaveSameTypeIdentity(ITypeSymbol left, ITypeSymbol right)
-    {
-        if (SymbolEqualityComparer.Default.Equals(left, right))
-            return true;
-
-        if (left is INamedTypeSymbol leftNamed &&
-            right is INamedTypeSymbol rightNamed)
-        {
-            return string.Equals(
-                leftNamed.ToFullyQualifiedMetadataName(),
-                rightNamed.ToFullyQualifiedMetadataName(),
-                StringComparison.Ordinal);
-        }
-
-        return false;
-    }
-
-    private INamedTypeSymbol? BindAttributeType(TypeSyntax attributeName)
-    {
-        if (!HasAttributeSuffix(attributeName))
+        var hasSuffix = HasAttributeSuffix(attributeName);
+        if (!hasSuffix)
         {
             var suffixed = TryAppendAttributeSuffix(attributeName);
             if (suffixed is not null && TryBindAttributeTypeCore(suffixed, out var resolved))
@@ -348,12 +250,12 @@ internal sealed class AttributeBinder : BlockBinder
         if (TryBindAttributeTypeCore(attributeName, out var unsuffixedResolved))
             return unsuffixedResolved;
 
-        return TryResolveAttributeTypeFallback(attributeName);
+        return TryResolveAttributeTypeFallback(attributeName, hasSuffix);
     }
 
     private bool TryBindAttributeTypeCore(
         TypeSyntax attributeName,
-        out INamedTypeSymbol? resolved)
+        out NamedTypeSymbol? resolved)
     {
         if (TryBindNamedTypeFromTypeSyntax(attributeName, out resolved, reportDiagnostics: false))
             return true;
@@ -362,10 +264,8 @@ internal sealed class AttributeBinder : BlockBinder
         return false;
     }
 
-    private INamedTypeSymbol? TryResolveAttributeTypeFallback(TypeSyntax attributeName)
+    private NamedTypeSymbol? TryResolveAttributeTypeFallback(TypeSyntax attributeName, bool hasAttributeSuffix)
     {
-        var hasAttributeSuffix = HasAttributeSuffix(attributeName);
-
         if (!hasAttributeSuffix)
         {
             var withSuffix = TryLookupAttributeType(attributeName, appendAttributeSuffix: true);
@@ -379,33 +279,14 @@ internal sealed class AttributeBinder : BlockBinder
     private static bool HasIncompleteAttributeName(TypeSyntax attributeName)
         => attributeName.DescendantTokens().Any(static token => token.IsMissing);
 
-    private bool TryBindAttributeNamedArgument(
-        INamedTypeSymbol attributeType,
-        string name,
-        ExpressionSyntax expression,
-        out BoundObjectInitializerAssignmentEntry assignmentEntry,
-        ref bool hasErrors)
+    private BoundObjectInitializerAssignmentEntry? BindNamedArgument(
+        NamedTypeSymbol attributeType, string name, ExpressionSyntax expression, ref bool hasErrors)
     {
-        assignmentEntry = null!;
-
         var member = FindAttributeNamedMember(attributeType, name);
         if (member is null)
-            return false;
+            return null;
 
-        if (member.IsStatic)
-            return false;
-
-        var memberType = member switch
-        {
-            IPropertySymbol property => property.Type,
-            IFieldSymbol field => field.Type,
-            _ => null
-        };
-
-        if (memberType is null)
-            return false;
-
-        var memberKind = member is IPropertySymbol ? "property" : "field";
+        var memberKind = member is PropertySymbol ? "property" : "field";
         if (!EnsureMemberAccessible(member, expression.GetLocation(), memberKind))
             hasErrors = true;
 
@@ -424,27 +305,28 @@ internal sealed class AttributeBinder : BlockBinder
             hasErrors = true;
         }
 
-        assignmentEntry = new BoundObjectInitializerAssignmentEntry(member, boundValue);
-        return true;
+        return new BoundObjectInitializerAssignmentEntry(member, boundValue);
     }
 
-    private static ISymbol? FindAttributeNamedMember(INamedTypeSymbol attributeType, string name)
+    private static Symbol? FindAttributeNamedMember(NamedTypeSymbol attributeType, string name)
     {
-        for (INamedTypeSymbol? current = attributeType; current is not null; current = current.BaseType as INamedTypeSymbol)
+        for (NamedTypeSymbol? current = attributeType; current is not null; current = current.BaseType as NamedTypeSymbol)
         {
-            var members = current.GetMembers(name);
+            FieldSymbol? fallback = null;
+            foreach (var member in current.GetMembers(name))
+            {
+                if (member.IsStatic)
+                    continue;
 
-            var property = members
-                .OfType<IPropertySymbol>()
-                .FirstOrDefault(p => !p.IsStatic && p.SetMethod is not null);
-            if (property is not null)
-                return property;
+                if (member is PropertySymbol { SetMethod: not null })
+                    return member;
 
-            var field = members
-                .OfType<IFieldSymbol>()
-                .FirstOrDefault(f => !f.IsStatic);
-            if (field is not null)
-                return field;
+                if (member is FieldSymbol field)
+                    fallback ??= field;
+            }
+
+            if (fallback is not null)
+                return fallback;
         }
 
         return null;
@@ -469,7 +351,7 @@ internal sealed class AttributeBinder : BlockBinder
         };
     }
 
-    private INamedTypeSymbol? TryLookupAttributeType(TypeSyntax attributeName, bool appendAttributeSuffix)
+    private NamedTypeSymbol? TryLookupAttributeType(TypeSyntax attributeName, bool appendAttributeSuffix)
     {
         switch (attributeName)
         {
@@ -482,7 +364,7 @@ internal sealed class AttributeBinder : BlockBinder
             case GenericNameSyntax generic:
                 {
                     var candidateName = AppendAttributeSuffixIfNeeded(generic.Identifier.ValueText, appendAttributeSuffix);
-                    return FindAccessibleNamedType(candidateName, ComputeGenericArity(generic));
+                    return FindAccessibleNamedType(candidateName, TypeNameSyntaxFacts.Arity(generic));
                 }
 
             case QualifiedNameSyntax qualified when qualified.Right is IdentifierNameSyntax rightIdentifier:
@@ -502,7 +384,7 @@ internal sealed class AttributeBinder : BlockBinder
                         return null;
 
                     var candidateName = AppendAttributeSuffixIfNeeded(rightGeneric.Identifier.ValueText, appendAttributeSuffix);
-                    return TryLookupNestedNamedType(container, candidateName, ComputeGenericArity(rightGeneric));
+                    return TryLookupNestedNamedType(container, candidateName, TypeNameSyntaxFacts.Arity(rightGeneric));
                 }
 
             case AliasQualifiedNameSyntax aliasQualified:
@@ -521,7 +403,7 @@ internal sealed class AttributeBinder : BlockBinder
                         case GenericNameSyntax genericName:
                             {
                                 var candidateName = AppendAttributeSuffixIfNeeded(genericName.Identifier.ValueText, appendAttributeSuffix);
-                                return TryLookupNestedNamedType(container, candidateName, ComputeGenericArity(genericName));
+                                return TryLookupNestedNamedType(container, candidateName, TypeNameSyntaxFacts.Arity(genericName));
                             }
                     }
 
@@ -532,7 +414,7 @@ internal sealed class AttributeBinder : BlockBinder
         return null;
     }
 
-    private INamespaceOrTypeSymbol? TryLookupNamespaceOrType(TypeSyntax syntax)
+    private NamespaceOrTypeSymbol? TryLookupNamespaceOrType(TypeSyntax syntax)
     {
         switch (syntax)
         {
@@ -546,7 +428,7 @@ internal sealed class AttributeBinder : BlockBinder
                     if (type is not null)
                         return type;
 
-                    return LookupType(identifier.Identifier.ValueText) as INamespaceOrTypeSymbol;
+                    return LookupType(identifier.Identifier.ValueText) as NamespaceOrTypeSymbol;
                 }
 
             case AliasQualifiedNameSyntax aliasQualified:
@@ -560,7 +442,7 @@ internal sealed class AttributeBinder : BlockBinder
                     if (left is null)
                         return null;
 
-                    if (left is INamespaceSymbol namespaceSymbol)
+                    if (left is NamespaceSymbol namespaceSymbol)
                     {
                         var nestedNamespace = namespaceSymbol.LookupNamespace(rightIdentifier.Identifier.ValueText);
                         if (nestedNamespace is not null)
@@ -574,33 +456,22 @@ internal sealed class AttributeBinder : BlockBinder
         return null;
     }
 
-    private INamespaceOrTypeSymbol? TryLookupAliasTarget(IdentifierNameSyntax alias)
+    private NamespaceOrTypeSymbol? TryLookupAliasTarget(IdentifierNameSyntax alias)
     {
         var symbol = LookupSymbol(alias.Identifier.ValueText);
         return symbol switch
         {
-            INamespaceSymbol namespaceSymbol => namespaceSymbol,
-            INamedTypeSymbol typeSymbol => typeSymbol,
+            NamespaceSymbol namespaceSymbol => namespaceSymbol,
+            NamedTypeSymbol typeSymbol => typeSymbol,
             _ => null
         };
     }
 
-    private static INamedTypeSymbol? TryLookupNestedNamedType(INamespaceOrTypeSymbol container, string name, int arity)
+    private static NamedTypeSymbol? TryLookupNestedNamedType(NamespaceOrTypeSymbol container, string name, int arity)
     {
         return TypeLookupUtilities.SelectBestNamedTypeByArity(
             container.GetTypeMembers(name, arity).Select(NormalizeDefinition),
             arity);
-    }
-
-    private static int ComputeGenericArity(GenericNameSyntax generic)
-    {
-        var argumentCount = generic.TypeArgumentList.Arguments.Count;
-        var separators = generic.TypeArgumentList.Arguments.SeparatorCount + 1;
-
-        if (argumentCount == 0)
-            return Math.Max(1, separators);
-
-        return Math.Max(argumentCount, separators);
     }
 
     private static string AppendAttributeSuffix(string name)

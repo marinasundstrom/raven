@@ -1,0 +1,14 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Runtime.CompilerServices.*
+
+public static class RavenWorkspaceExtensions {
+    [Extension]
+    static func ToRavenWorkspace(workspace: AdhocWorkspace, sdkVersion: string? = null, targetFramework: string? = null) -> RavenWorkspace {
+        ArgumentNullException.ThrowIfNull(workspace, "workspace")
+        let raven = RavenWorkspace.Create(sdkVersion, targetFramework)
+        raven.OpenSolution(workspace.CurrentSolution.WithWorkspace(raven))
+        return raven
+    }
+}

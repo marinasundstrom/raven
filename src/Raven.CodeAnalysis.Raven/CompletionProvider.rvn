@@ -1,0 +1,308 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public static class CompletionProvider {
+    static func GetCompletions(token: SyntaxToken, model: SemanticModel, position: int,
+        forceInsertionAtCaret: bool = false) -> IEnumerable<CompletionItem> {
+        if position > 0 && CompletionSite.IsNonCodePosition(model.SyntaxTree.GetRoot().FindToken(position - 1), position) {
+            return []
+        }
+        return GetCompletionsCore(token, model, position, forceInsertionAtCaret, null)
+    }
+
+    internal static func GetCompletions(site: CompletionSite, model: SemanticModel) -> IEnumerable<CompletionItem> =>
+        GetCompletionsCore(site.Token, model, site.Position, site.ForceInsertionAtCaret, null)
+
+    internal static func GetCompletionsForMacroFragment(token: SyntaxToken, model: SemanticModel, invocation: SyntaxNode,
+        fragmentLocals: ImmutableArray<MacroFragmentLocal>, position: int, forceInsertionAtCaret: bool = false) -> IEnumerable<CompletionItem> =>
+        GetCompletionsCore(token, model, position, forceInsertionAtCaret, invocation, fragmentLocals)
+
+    private static func FragmentSymbols(model: SemanticModel, binder: Binder,
+        locals: ImmutableArray<MacroFragmentLocal>) -> ImmutableArray<Symbol> {
+        if locals.IsDefaultOrEmpty {
+            return ImmutableArray<Symbol>.Empty
+        }
+        let owner = binder.ContainingSymbol ?? model.Compilation.GlobalNamespace
+        let scope = (owner as NamespaceSymbol) ?? owner.ContainingNamespace
+        let builder = ImmutableArray.CreateBuilder<Symbol>(locals.Length)
+        for local in locals {
+            if local.IsParameter {
+                builder.Add(SourceParameterSymbol(local.Name, local.Type, owner, owner.ContainingType, scope, [], []))
+            } else {
+                builder.Add(SourceLocalSymbol(local.Name, local.Type, false, owner, owner.ContainingType, scope, [], []))
+            }
+        }
+        return builder.MoveToImmutable()
+    }
+
+    private static func MethodSelfType(method: MethodSymbol) -> TypeSymbol? {
+        if method.IsExtensionMethod {
+            let parameters = method.Parameters
+            if !parameters.IsDefaultOrEmpty {
+                return parameters[0].Type
+            }
+        }
+        return if method.IsStatic then null else method.ContainingType
+    }
+
+    private static func SelfType(context: CompletionReceiver, token: SyntaxToken) -> TypeSymbol? {
+        var cursor: Binder? = context.Scope
+        while let current: Binder = cursor {
+            if let method: MethodSymbol = current.ContainingSymbol {
+                if let receiver: TypeSymbol = MethodSelfType(method) {
+                    return receiver
+                }
+                if method is not LambdaSymbol {
+                    return null
+                }
+            }
+            cursor = current.ParentBinder
+        }
+        let declaration: SyntaxNode? = (token.GetAncestor<BaseMethodDeclarationSyntax>() as SyntaxNode)
+            ?? token.GetAncestor<ConstructorDeclarationSyntax>()
+        if declaration is SyntaxNode node && object.ReferenceEquals(node.SyntaxTree, context.Model.SyntaxTree) &&
+            context.Model.GetDeclaredSymbol(node) is MethodSymbol owner {
+            return MethodSelfType(owner)
+        }
+        return null
+    }
+
+    private static func AddSelf(context: CompletionReceiver, token: SyntaxToken, position: int, forceInsertion: bool,
+        seen: HashSet<string>, items: List<CompletionItem>) -> () {
+        let identifier: SyntaxToken? = match token.Parent {
+            IdentifierNameSyntax { Identifier.IsMissing: false } name => name.Identifier
+            _ => if token.Kind == SyntaxKind.IdentifierToken then token else null
+        }
+        if identifier is null && !(context.IsFragment && token.Kind == SyntaxKind.None) &&
+            token.GetAncestor<BaseMethodDeclarationSyntax>() is null && token.GetAncestor<ConstructorDeclarationSyntax>() is null &&
+            token.GetAncestor<BlockStatementSyntax>() is null && token.GetAncestor<BlockSyntax>() is null {
+            return
+        }
+        var span = TextSpan(position, 0)
+        if !forceInsertion && identifier is SyntaxToken nameToken {
+            if !"self".StartsWith(CompletionText.GetPrefix(nameToken, position), StringComparison.OrdinalIgnoreCase) {
+                return
+            }
+            span = nameToken.Span
+        }
+        if SelfType(context, token) is TypeSymbol type && seen.Add("self") {
+            items.Add(CompletionItem("self", "self", span,
+                Description: "Current instance of " + CompletionText.SafeToDisplayString(type), Symbol: type))
+        }
+    }
+
+    private static func PipeCandidates(context: CompletionReceiver, token: SyntaxToken) -> IEnumerable<Symbol> {
+        for symbol in context.Model.GetVisibleValueSymbols(context.Context) {
+            yield symbol
+        }
+        for symbol in context.Scope.LookupAvailableSymbols() {
+            yield symbol
+        }
+        var scope = context.Model.Compilation.GlobalNamespace
+        if token.GetAncestor<NamespaceDeclarationSyntax>() is NamespaceDeclarationSyntax declaration &&
+            object.ReferenceEquals(declaration.SyntaxTree, context.Model.SyntaxTree) &&
+            context.Model.GetDeclaredSymbol(declaration) is NamespaceSymbol current {
+            scope = current
+        }
+        for symbol in MemberAccessCompletion.NamespaceMembers(context.Model.Compilation, context.Scope, scope) {
+            yield symbol
+        }
+    }
+
+    private static func AddPipe(context: CompletionReceiver, token: SyntaxToken, site: PipeCompletion, hasArguments: bool,
+        seen: HashSet<string>, items: List<CompletionItem>) -> () {
+        let input: TypeSymbol = context.ExpressionType(site.Pipe.Left) else {
+            return
+        }
+        if input.TypeKind == TypeKind.Error {
+            return
+        }
+        let receiver = input.UnwrapLiteralType() ?? input
+        let model = context.Model
+        model.Compilation.EnsureSetup()
+        let values = ValueCompletion(site.Prefix, site.ReplacementSpan, model.SyntaxTree.Options.EnableCharKeyword, hasArguments)
+        for symbol in PipeCandidates(context, token) {
+            if symbol is MethodSymbol or PropertySymbol && CompletionText.NameMatchesPrefix(symbol.Name, site.Prefix) &&
+                MemberAccessCompletion.IsAccessible(context.Scope, symbol) && site.Accepts(model.Compilation, receiver, symbol) {
+                values.AddMatchedSymbol(symbol, seen, items)
+            }
+        }
+        let extensions = ExtensionCompletion.Lookup(model, token.Parent, receiver, site.Prefix, ExtensionMemberKinds.InstanceMethods)
+        ExtensionCompletion.AddItems(extensions, context.Scope, values, seen, items)
+    }
+
+    private static func AddLabels(statement: GotoStatementSyntax, position: int, enableChar: bool,
+        seen: HashSet<string>, items: List<CompletionItem>) -> () {
+        let identifier = statement.Identifier
+        let prefix = if identifier.IsMissing then string.Empty else CompletionText.GetPrefix(identifier, position)
+        let span = if identifier.IsMissing then TextSpan(position, 0) else identifier.Span
+        let stack = Stack<SyntaxNode>()
+        stack.Push(BlockDeclarationBinder.GetLabelBody(statement))
+        while let label: LabeledStatementSyntax = BlockDeclarationBinder.NextLabel(stack) {
+            let name = label.Identifier.ValueText
+            if !string.IsNullOrWhiteSpace(name) && CompletionText.NameMatchesPrefix(name, prefix) && seen.Add(name) {
+                let insertion = CompletionText.EscapeIdentifierForInsertion(name, enableChar)
+                items.Add(CompletionItem(insertion, insertion, span, insertion.Length, name))
+            }
+        }
+    }
+
+    private static func AttributeCandidates(names: CompletionNameLookup, site: AttributeCompletion) -> IEnumerable<Symbol> {
+        let binder = names.Context.Scope
+        if let name: NameSyntax = site.Receiver {
+            match names.AttributeReceiver(name) {
+                NamespaceSymbol scope => {
+                    for member in MemberAccessCompletion.NamespaceMembers(names.Context.Model.Compilation, binder, scope) {
+                        yield member
+                    }
+                }
+                NamespaceOrTypeSymbol owner => {
+                    for member in owner.GetMembers() {
+                        if MemberAccessCompletion.IsAccessible(binder, member) {
+                            yield member
+                        }
+                    }
+                }
+                _ => ()
+            }
+        } else {
+            for member in binder.LookupAvailableSymbols() {
+                if member is NamedTypeSymbol && MemberAccessCompletion.IsAccessible(binder, member) {
+                    yield member
+                }
+            }
+        }
+    }
+
+    private static func HasArguments(token: SyntaxToken) -> bool {
+        let parent: SyntaxNode = token.Parent else {
+            return false
+        }
+        for node in parent.AncestorsAndSelf() {
+            if node is InvocationExpressionSyntax invocation && invocation.Expression.Span.End == token.Span.End &&
+                !invocation.ArgumentList.OpenParenToken.IsMissing {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func GetCompletionsCore(token: SyntaxToken, model: SemanticModel, position: int,
+        forceInsertionAtCaret: bool, semanticContext: SyntaxNode?,
+        fragmentLocals: ImmutableArray<MacroFragmentLocal> = default) -> IEnumerable<CompletionItem> {
+        let items = List<CompletionItem>()
+        if MacroInvocationCompletion.AddCompletions(model.Compilation, model.SyntaxTree, token, position, items) {
+            return items
+        }
+
+        let node = semanticContext ?? token.Parent ?? model.SyntaxTree.GetRoot()
+        let binder = model.GetBinder(node)
+        model.EnsurePrecedingGlobalStatementsBoundForSemanticQuery(node)
+        let locals = FragmentSymbols(model, binder, fragmentLocals)
+        let seen = HashSet<string>(StringComparer.Ordinal)
+        for item in items {
+            seen.Add(item.DisplayText)
+        }
+        let context = CompletionReceiver(model, binder, node, locals, semanticContext is not null)
+        let names = CompletionNameLookup(context)
+        let prefix = if forceInsertionAtCaret then string.Empty else CompletionText.GetPrefix(token, position)
+        let hasArguments = HasArguments(token)
+        let span = if forceInsertionAtCaret then TextSpan(position, 0) else token.Span
+        let enableChar = model.SyntaxTree.Options.EnableCharKeyword
+
+        let targets = TargetCompletion(names, position, hasArguments)
+        if targets.TryAdd(token, forceInsertionAtCaret, seen, items) {
+            return items
+        }
+        if let pipe: PipeCompletion = PipeCompletion.Create(token, position) {
+            AddPipe(context, token, pipe, hasArguments, seen, items)
+            return items
+        }
+        let directives = DirectiveCompletion(names, hasArguments)
+        if directives.TryAdd(token, position, prefix, span, seen, items) {
+            return items
+        }
+        if token.Kind == SyntaxKind.NewKeyword {
+            for symbol in binder.LookupAvailableSymbols() {
+                if symbol is NamedTypeSymbol type && !type.IsAbstract && MemberAccessCompletion.IsAccessible(binder, type) &&
+                    type.Constructors.Any(func(ctor) => MemberAccessCompletion.IsAccessible(binder, ctor)) {
+                    let (display, insertion, key) = CompletionText.CreateParts(type, enableChar, hasArguments)
+                    if seen.Add(key) {
+                        items.Add(CompletionItem(display, insertion, span, insertion.Length, CompletionText.SafeToDisplayString(type), type))
+                    }
+                }
+            }
+        }
+        if let statement: GotoStatementSyntax = token.Parent {
+            AddLabels(statement, position, enableChar, seen, items)
+            return items
+        }
+        if token.GetAncestor<AttributeSyntax>() is AttributeSyntax attribute &&
+            AttributeCompletion.Create(attribute, position, prefix, span) is AttributeCompletion site {
+            site.AddItems(AttributeCandidates(names, site), enableChar, seen, items)
+            return items
+        }
+        if let access: MemberAccessCompletion = MemberAccessCompletion.Create(token, position, forceInsertionAtCaret) {
+            if access.OrdinaryAccess is MemberAccessExpressionSyntax ordinary && directives.IsImportLine(ordinary) {
+                directives.AddRecoveredImport(access, seen, items)
+                return items
+            }
+            let receiver = if access.OrdinaryAccess is not null && access.Receiver is NameSyntax name &&
+                names.Resolve(name) is NamespaceOrTypeSymbol owner {
+                ResolvedReceiver(owner, owner as TypeSymbol)
+            } else {
+                context.Resolve(access.Receiver)
+            }
+            let selfType: TypeSymbol? = if access.Receiver is SelfExpressionSyntax then SelfType(context, token) else null
+            access.AddItems(model, binder, token, receiver.Symbol, receiver.Type, selfType, hasArguments, seen, items)
+            return items
+        }
+        if token.GetAncestor<QualifiedNameSyntax>() is QualifiedNameSyntax { Right: SimpleNameSyntax simple } qualified &&
+            (!forceInsertionAtCaret || simple.Identifier.IsMissing) {
+            directives.AddQualified(qualified, simple.Identifier, position, seen, items)
+            return items
+        }
+
+        AddSelf(context, token, position, forceInsertionAtCaret, seen, items)
+        let start = ValueCompletion.IsValueStart(token)
+        let values = ValueCompletion(if start then string.Empty else prefix,
+            if start then TextSpan(position, 0) else span, enableChar, hasArguments)
+        if forceInsertionAtCaret || token.Parent is IdentifierNameSyntax { Parent: BlockStatementSyntax or ExpressionStatementSyntax } ||
+            token.Kind is SyntaxKind.IdentifierToken or SyntaxKind.EndOfFileToken ||
+            (context.IsFragment && token.Kind == SyntaxKind.None) || start {
+            for symbol in locals {
+                values.AddSymbol(symbol, seen, items)
+            }
+            for symbol in model.GetVisibleValueSymbols(node, context.IsFragment) {
+                if MemberAccessCompletion.IsAccessible(binder, symbol) && ValueCompletion.IsValueSymbol(symbol, false) {
+                    values.AddSymbol(symbol, seen, items)
+                }
+            }
+            let allowTypes = values.AllowsTypes
+            for symbol in binder.LookupAvailableSymbols() {
+                if !MemberAccessCompletion.IsAccessible(binder, symbol) || !ValueCompletion.IsValueSymbol(symbol, allowTypes) {
+                    continue
+                }
+                if symbol is MethodSymbol method && CompletionMembers.IsSuppressedCompletionMethod(method) {
+                    continue
+                }
+                values.AddSymbol(symbol, seen, items)
+            }
+        }
+
+        // Add keywords last so escaped identifiers win on duplicates.
+        if forceInsertionAtCaret || token.GetAncestor<MemberAccessExpressionSyntax>() is null &&
+            token.GetAncestor<QualifiedNameSyntax>() is null && token.Kind != SyntaxKind.DotToken {
+            values.AddKeywords(seen, items)
+        }
+        return items
+    }
+}

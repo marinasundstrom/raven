@@ -45,6 +45,40 @@ metadata is matched against its declared members under the same rule. A future
 .NET closed-enum metadata contract may let Raven distinguish closed and open
 foreign enums without changing Raven-authored syntax.
 
+### Constant initializers
+
+An initializer may combine previously declared enum members with `|`, `&`, or
+`^`, or complement a member with `~`. Evaluation uses the enum's underlying
+integral width and signedness, as on .NET:
+
+```raven
+enum Access : byte {
+    Read = 1,
+    Write = 2,
+    ReadWrite = Read | Write,
+    WithoutRead = ~Read, // 254
+}
+```
+
+### Enum names shared with values
+
+A simple name can denote both an enum type and a value of that same type. In
+`Format.Markdown`, the enum constant uses the type interpretation even when a
+property, field, parameter, or local named `Format` is in scope with type `Format`:
+
+```raven
+enum Format { Xml, Markdown }
+class Options {
+    init(format: Format = Format.Markdown) { Format = format }
+    val Format: Format { get; init; }
+}
+```
+
+This follows C#'s identical-simple-name/type-name rule for enum constants. The
+property getter is not evaluated. The exception requires the same enum type;
+a differently typed value still follows ordinary value lookup. A qualified
+value expression such as `self.Format.Markdown` is not a type-name access.
+
 ### Underlying type
 
 An enum may optionally specify an explicit underlying type using a base list after
@@ -103,7 +137,10 @@ import System.AttributeTargets.Delegate
 ```
 
 Explicit enum-member imports are deliberate and use the same precedence as other
-specific imports. Qualified and target-typed enum access remain supported.
+specific imports. A local variable or parameter with the same name shadows an
+imported enum member, even when the expected type is that enum. Target typing
+must not replace the lexical value with the enum constant. Use a qualified member
+or `.Member` target-typed access to select the enum constant explicitly.
 
 An enum member may optionally declare an explicit value using `=` followed by a
 constant expression that is convertible to the enum’s underlying type:
@@ -121,7 +158,10 @@ greater than the previous member. The first member defaults to zero when no
 explicit initializer is present.
 
 Enum member initializers must be constant expressions and may reference
-previously declared members. A non-constant initializer reports `RAV0412`; a
+previously declared members and accessible metadata constants such as
+`uint.MaxValue`. A member may have the maximum underlying value. A following
+member needs an explicit initializer to avoid overflowing the implicit increment;
+the overflow diagnostic belongs to that following member. A non-constant initializer reports `RAV0412`; a
 value that cannot be converted to the underlying type reports `RAV0413`.
 
 ### Conversions
@@ -132,8 +172,21 @@ An explicit conversion exists from an enum type to its underlying type:
 let code: int = (int)ErrorCode.NotFound
 ```
 
-The reverse conversion—from the underlying type to the enum type—requires an
-explicit cast and is not validated for named membership at compile time.
+The reverse conversion—from the underlying type to the enum type—normally requires
+an explicit cast and is not validated for named membership at compile time.
+Integer constant zero is the exception: it converts implicitly to an enum or a
+nullable enum, including in arguments and enum comparisons. This includes named
+constants and constant expressions such as `1 - 1`. A nonconstant integer, a
+nonzero integer, or floating-point zero still requires an explicit conversion.
+Zero need not name a declared member; this conversion does not expand the enum's
+named set for exhaustiveness analysis. These conversion rules are shared across
+targets.
+
+```raven
+let flags: Flags = 0
+let optionalFlags: Flags? = 0
+let empty = (flags & Flags.Read) == 0
+```
 
 ### Enums vs. discriminated unions
 
@@ -187,6 +240,14 @@ value that can be converted to the `Command` carrier and matched as one of the
 declared cases. Both declarations have closed alternatives and participate in
 exhaustiveness; only the union expresses a tagged domain with distinct semantic
 cases and optional payloads.
+
+### Comparisons
+
+Values of the same enum type support `==`, `!=`, `<`, `<=`, `>` and `>=`.
+Relational comparisons use the underlying integral type's signedness and width,
+including unsigned values above the signed range. Different enum types do not
+acquire an implicit conversion for comparison. These are shared language rules;
+a runtime backend may have narrower experimental enum representation support.
 
 ### Runtime representation
 

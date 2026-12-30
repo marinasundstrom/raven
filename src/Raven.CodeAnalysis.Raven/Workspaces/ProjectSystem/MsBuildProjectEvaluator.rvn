@@ -1,0 +1,607 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.IO.*
+import System.Linq.*
+import System.Xml.Linq.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+alias MSBuildProject = Microsoft.Build.Evaluation.Project
+alias ProjectCollection = Microsoft.Build.Evaluation.ProjectCollection
+alias ProjectItem = Microsoft.Build.Evaluation.ProjectItem
+alias CSharpSyntaxTree = Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree
+alias CSharpCompilationUnit = Microsoft.CodeAnalysis.CSharp.Syntax.CompilationUnitSyntax
+
+internal static class MsBuildProjectEvaluator {
+    static func Evaluate(projectFilePath: string, conventions: RavenProjectConventions,
+        requestedTargetFramework: string? = null, requestedConfiguration: string? = null) -> MsBuildProjectEvaluationResult {
+        let path = Path.GetFullPath(projectFilePath)
+        var configuration = requestedConfiguration ?? ""
+        var targetFramework = requestedTargetFramework ?? ""
+        if string.IsNullOrWhiteSpace(configuration) || string.IsNullOrWhiteSpace(targetFramework) {
+            use initialCollection = ProjectCollection()
+            let initial = initialCollection.LoadProject(path)
+            if string.IsNullOrWhiteSpace(configuration) {
+                configuration = GetOptionalProperty(initial, "Configuration") ?? conventions.DefaultConfiguration
+            }
+            if string.IsNullOrWhiteSpace(targetFramework) {
+                targetFramework = GetEffectiveTargetFramework(initial)
+            }
+        }
+        configuration = conventions.NormalizeConfiguration(configuration)
+        let globalProperties = GetGlobalProperties(configuration, targetFramework)
+        globalProperties["ProvideCommandLineArgs"] = "true"
+        use collection = ProjectCollection(globalProperties)
+        let project = collection.LoadProject(path)
+        if string.IsNullOrWhiteSpace(targetFramework) {
+            targetFramework = GetEffectiveTargetFramework(project)
+        }
+        return ReadProject(project, path, conventions, configuration, targetFramework)
+    }
+
+    private static func GetGlobalProperties(configuration: string, targetFramework: string?) -> Dictionary<string, string> {
+        let properties = Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        properties["Configuration"] = configuration
+        properties["DesignTimeBuild"] = "true"
+        properties["BuildingInsideVisualStudio"] = "true"
+        properties["SkipCompilerExecution"] = "true"
+        if let framework: string = targetFramework {
+            if !string.IsNullOrWhiteSpace(framework) {
+                properties["TargetFramework"] = framework
+            }
+        }
+        return properties
+    }
+
+    private static func ReadProject(project: MSBuildProject, projectFilePath: string, conventions: RavenProjectConventions,
+        configuration: string, targetFramework: string) -> MsBuildProjectEvaluationResult {
+        let projectDirectory = Path.GetDirectoryName(projectFilePath) ?? Environment.CurrentDirectory
+        let sources = ExistingPaths(project, projectDirectory, "Compile")
+        let documents = sources.Where(static func(path) => RavenFileExtensions.HasRavenExtension(path))
+            .OrderBy(static func(path) => path, StringComparer.OrdinalIgnoreCase)
+            .Select(static func(path) => ReadDocument(path))
+            .ToImmutableArray()
+        let managedSourcePaths = sources.Where(static func(path) =>
+            string.Equals(Path.GetExtension(path), ".cs", StringComparison.OrdinalIgnoreCase)).ToImmutableArray()
+
+        let format = GetOptionalProperty(project, "RavenMetadataFormat")
+        let customMetadata = format is not null && !string.Equals(format, "CLI", StringComparison.OrdinalIgnoreCase)
+        let metadataReferencePaths = GetMetadataReferences(project, projectDirectory, customMetadata)
+        let projectReferencePaths = project.GetItems("ProjectReference")
+            .Where(static func(item) => !string.Equals(item.GetMetadataValue("ReferenceOutputAssembly"), "false", StringComparison.OrdinalIgnoreCase))
+            .Select(func(item) => GetFullPath(projectDirectory, item))
+            .Where(func(path) => customMetadata || File.Exists(path))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToImmutableArray()
+        if project.GetItems("RavenMacro").Count > 0 {
+            throw InvalidDataException("The RavenMacro project item is no longer supported. " +
+                "Reference a project marked with RavenCompilerPlugin using ProjectReference.")
+        }
+        let analyzerReferencePaths = ExistingPaths(project, projectDirectory, "Analyzer")
+        let generatorReferencePaths = ExistingPaths(project, projectDirectory, "SourceGenerator")
+        let packageReferences = project.GetItems("PackageReference")
+            .Select(static func(item) => PackageReferenceInfo(item.EvaluatedInclude, item.GetMetadataValue("Version")))
+            .Where(static func(item) => !string.IsNullOrWhiteSpace(item.Id) && !string.IsNullOrWhiteSpace(item.Version))
+            .ToImmutableArray()
+        let frameworkReferences = project.GetItems("FrameworkReference")
+            .Where(static func(item) => !string.Equals(item.EvaluatedInclude, "Microsoft.NETCore.App", StringComparison.OrdinalIgnoreCase))
+            .Select(static func(item) => FrameworkReferenceInfo(item.EvaluatedInclude))
+            .Where(static func(item) => !string.IsNullOrWhiteSpace(item.Name))
+            .ToImmutableArray()
+        let preludeImports = project.GetItems("Import")
+            .Select(static func(item) => ProjectPreludeImportInfo(item.EvaluatedInclude,
+                ParseBoolean(item.GetMetadataValue("Static")) ?? false, GetOptionalMetadata(item, "Alias")))
+            .Where(static func(item) => !string.IsNullOrWhiteSpace(item.Include))
+            .ToImmutableArray()
+
+        let targetPlatform = ParseTargetPlatform(GetOptionalProperty(project, "RavenTargetPlatform"))
+        let defaults = if targetPlatform == TargetPlatform.NeoCLR { CompilationOptions.NeoCLR } else { CompilationOptions() }
+        let outputType = project.GetPropertyValue("OutputType")
+        let allowUnsafe = GetBooleanProperty(project, "AllowUnsafe") ?? GetBooleanProperty(project, "AllowUnsafeBlocks") ?? false
+        let allowGlobalStatements = GetBooleanProperty(project, "AllowGlobalStatements")
+            ?? GetBooleanProperty(project, "RavenAllowGlobalStatements")
+            ?? true
+        let allowNamespaceMembers = GetBooleanProperty(project, "AllowNamespaceMembers")
+            ?? GetBooleanProperty(project, "RavenAllowNamespaceMembers")
+            ?? GetBooleanProperty(project, "AllowTopLevelMembers")
+            ?? GetBooleanProperty(project, "RavenAllowTopLevelMembers")
+            ?? true
+        let allowNamespaceMemberImports = GetBooleanProperty(project, "AllowNamespaceMemberImports")
+            ?? GetBooleanProperty(project, "RavenAllowNamespaceMemberImports")
+            ?? GetBooleanProperty(project, "AllowTopLevelMemberImports")
+            ?? GetBooleanProperty(project, "RavenAllowTopLevelMemberImports")
+            ?? true
+        let runAnalyzers = GetBooleanProperty(project, "RunAnalyzers")
+            ?? GetBooleanProperty(project, "RavenRunAnalyzers")
+            ?? true
+        let allowNullableValueTypes = GetBooleanProperty(project, "RavenAllowNullableValueTypes") ?? defaults.AllowNullableValueTypes
+        let enableIsNotNullNarrowing = GetBooleanProperty(project, "EnableIsNotNullNarrowing") ?? false
+        let disabledAnalyzers = AnalyzerOptionUtilities.ParseAnalyzerNameSet(
+            GetOptionalProperty(project, "DisabledAnalyzers") ??
+            GetOptionalProperty(project, "RavenDisabledAnalyzers"))
+        let enabledAnalyzers = AnalyzerOptionUtilities.ParseAnalyzerNameSet(
+            GetOptionalProperty(project, "EnabledAnalyzers") ??
+            GetOptionalProperty(project, "RavenEnabledAnalyzers"))
+        let returnedValueHandling = GetReturnedValueHandlingProperty(project)
+        let implicitImports = GetImplicitImportsProperty(project)
+            ?? GetBooleanProperty(project, "GeneratePreludeImports")
+            ?? GetBooleanProperty(project, "RavenGeneratePreludeImports")
+            ?? (targetPlatform != TargetPlatform.NeoCLR)
+        let sdkProvidesImplicitImports = GetBooleanProperty(project, "_RavenSdkProvidesImplicitImports") ?? false
+        let emitCoreTypesOnly = GetBooleanProperty(project, "RavenEmitCoreTypesOnly") ?? false
+        let useHostFrameworkReferences = GetBooleanProperty(project, "RavenUseHostFrameworkReferences") ?? (targetPlatform != TargetPlatform.NeoCLR)
+        let frameworkProjectionMode = if emitCoreTypesOnly {
+            FrameworkProjectionMode.None
+        } else {
+            ParseFrameworkProjectionMode(GetOptionalProperty(project, "FrameworkProjections")
+                ?? GetOptionalProperty(project, "RavenFrameworkProjections") ?? defaults.FrameworkProjectionMode.ToString())
+        }
+        let macroOptions = GetItemValues(project, "MacroOption")
+        let externalConstantValues = GetItemValues(project, "RavenConstant")
+        let parseOptions = ParseOptions() {
+            Features = macroOptions,
+            EnableCharKeyword = targetPlatform != TargetPlatform.NeoCLR
+        }.WithPreprocessorSymbols(ParsePreprocessorSymbols(project.GetPropertyValue("DefineConstants")))
+
+        var compilationOptions = defaults.WithOutputKind(ParseOutputKind(outputType))
+            .WithOptimizationLevel(ParseOptimizationLevel(project, configuration))
+            .WithAllowUnsafe(allowUnsafe)
+            .WithAllowGlobalStatements(allowGlobalStatements)
+            .WithAllowNamespaceMembers(allowNamespaceMembers)
+            .WithAllowNamespaceMemberImports(allowNamespaceMemberImports)
+            .WithRunAnalyzers(runAnalyzers)
+            .WithEnableIsNotNullNarrowing(enableIsNotNullNarrowing)
+            .WithAllowNullableValueTypes(allowNullableValueTypes)
+            .WithDisabledAnalyzers(disabledAnalyzers)
+            .WithEnabledAnalyzers(enabledAnalyzers)
+            .WithFrameworkProjectionMode(frameworkProjectionMode)
+            .WithExternalConstantValues(externalConstantValues)
+            .WithUnicodeScalarChar(GetBooleanProperty(project, "RavenUnicodeScalarChar") ?? defaults.UseUnicodeScalarChar)
+            .WithAsyncCancellationPropagation(GetBooleanProperty(project, "RavenPropagateAsyncCancellation") ?? defaults.PropagateAsyncCancellation)
+            .WithHeapAsyncStateMachines(GetBooleanProperty(project, "RavenHeapAsyncStateMachines") ?? defaults.UseHeapAsyncStateMachines)
+            .WithAsyncExceptionCapture(GetBooleanProperty(project, "RavenCaptureAsyncExceptions") ?? defaults.CaptureAsyncExceptions)
+            .WithGraphemeChar(GetBooleanProperty(project, "RavenGraphemeChar") ?? defaults.UseGraphemeChar)
+            .WithAllowArrayCovariance(GetBooleanProperty(project, "RavenAllowArrayCovariance") ?? defaults.AllowArrayCovariance)
+            .WithTargetCoreAssemblyName(GetOptionalProperty(project, "RavenTargetCoreAssemblyName") ?? defaults.TargetCoreAssemblyName)
+
+        if let core: string = GetOptionalProperty(project, "RavenMetadataCoreAssemblyName") {
+            compilationOptions = compilationOptions.WithMetadataImportOptions(MetadataImportOptions(core))
+        }
+        compilationOptions = ApplyRuntimeContracts(project, compilationOptions, defaults)
+        if emitCoreTypesOnly {
+            compilationOptions = compilationOptions.WithEmbedCoreTypes(true)
+        }
+        if let mode: ReturnedValueHandlingMode = returnedValueHandling {
+            compilationOptions = compilationOptions.WithReturnedValueHandlingMode(mode)
+        }
+
+        compilationOptions = EditorConfigDiagnosticOptions.ApplyOptions(compilationOptions, projectFilePath,
+            documents.Select(static func(document) => document.FilePath))
+        if targetFramework.StartsWith("netnano", StringComparison.OrdinalIgnoreCase) {
+            compilationOptions = compilationOptions.WithSynthesizeStructuralToString(false)
+        }
+
+        let intermediateOutputPath = project.GetPropertyValue("IntermediateOutputPath")
+        let generatedSourceDirectory = GetGeneratedSourceDirectory(projectDirectory, intermediateOutputPath, configuration, conventions)
+        let baseName = Path.GetFileNameWithoutExtension(projectFilePath) ?? ""
+        let name = GetOptionalProperty(project, "RootNamespace") ?? baseName
+        let assemblyName = GetOptionalProperty(project, "AssemblyName") ?? baseName
+        let embeddedResources = GetEmbeddedResources(project, projectDirectory, assemblyName)
+        let generateDocumentationByDefault =
+            compilationOptions.OutputKind == OutputKind.DynamicallyLinkedLibrary &&
+            (GetBooleanProperty(project, "RavenGenerateDocumentation") ?? true)
+        let documentationOptions = ProjectDocumentationOptions(
+            GenerateXmlDocumentation: GetExplicitProjectBooleanProperty(project, "GenerateDocumentationFile") ?? generateDocumentationByDefault,
+            GenerateMarkdownDocumentation: GetExplicitProjectBooleanProperty(project, "GenerateMarkdownDocumentationFile") ?? generateDocumentationByDefault,
+            GenerateXmlDocumentationFromMarkdownComments: GetExplicitProjectBooleanProperty(project, "GenerateXmlDocumentationFromMarkdownComments") ?? generateDocumentationByDefault,
+            XmlDocumentationFile: GetOptionalProperty(project, "DocumentationFile"),
+            MarkdownDocumentationOutputPath: GetOptionalProperty(project, "MarkdownDocumentationOutputPath"))
+
+        let outputPath = GetProjectOutputPath(projectDirectory, project, targetFramework, configuration, assemblyName)
+        let isCompilerPlugin = documents.Any(static func(document) => LocalMacroSyntaxClassifier.IsCompilerPluginTree(
+            SyntaxTree.ParseText(document.Text, path: document.FilePath ?? document.Name))) ||
+            managedSourcePaths.Any(static func(path) => IsCSharpCompilerPluginSource(path))
+        let inputs = project.Imports.Select(static func(entry) => entry.ImportedProject.FullPath)
+            .Append(projectFilePath)
+            .Concat(documents.Select(static func(document) => document.FilePath ?? ""))
+            .Concat(managedSourcePaths)
+            .Concat(embeddedResources.Select(static func(resource) => resource.FilePath))
+            .Where(static func(path) => !string.IsNullOrWhiteSpace(path))
+            .Select(static func(path) => Path.GetFullPath(path))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToImmutableArray()
+        let generatedOutput: string? = if GetBooleanProperty(project, "EmitCompilerGeneratedFiles") == true {
+            Path.GetFullPath(NormalizePathSeparators(GetOptionalProperty(project, "CompilerGeneratedFilesOutputPath")
+                ?? Path.Combine(intermediateOutputPath, "generated")), projectDirectory)
+        } else {
+            null
+        }
+        let properties = ImmutableDictionary.CreateBuilder<string, string>(StringComparer.OrdinalIgnoreCase)
+        for property in project.AllEvaluatedProperties {
+            if property.Name.StartsWith("Raven", StringComparison.OrdinalIgnoreCase) {
+                properties[property.Name] = property.EvaluatedValue
+            }
+        }
+
+        return MsBuildProjectEvaluationResult(name, assemblyName, targetFramework, configuration,
+            Path.GetDirectoryName(outputPath) ?? projectDirectory, outputPath, compilationOptions,
+            documents, embeddedResources, metadataReferencePaths, projectReferencePaths,
+            analyzerReferencePaths, generatorReferencePaths, packageReferences, frameworkReferences,
+            ProjectPreludeOptions(implicitImports && !sdkProvidesImplicitImports, preludeImports),
+            generatedSourceDirectory, documentationOptions, isCompilerPlugin, parseOptions,
+            useHostFrameworkReferences, inputs, generatedOutput, properties.ToImmutable())
+    }
+
+    private static func ApplyRuntimeContracts(project: MSBuildProject, options: CompilationOptions,
+        defaults: CompilationOptions) -> CompilationOptions {
+        var compilationOptions = options
+        let typeOfAssembly = GetOptionalProperty(project, "RavenTypeOfAssemblyName")
+        let typeOfInfo = GetOptionalProperty(project, "RavenTypeOfInfoType")
+        let typeOfContext = GetOptionalProperty(project, "RavenTypeOfContextType")
+        // Explicitly clearing the complete mapping disables a preset contract,
+        // as when compiling the runtime's own descriptor declarations.
+        if typeOfAssembly is null && typeOfInfo is null && typeOfContext is null
+            && project.GetProperty("RavenTypeOfAssemblyName") is not null
+            && project.GetProperty("RavenTypeOfInfoType") is not null
+            && project.GetProperty("RavenTypeOfContextType") is not null {
+            compilationOptions = compilationOptions.WithRuntimeTypeOfContract(null)
+        } else if typeOfAssembly is not null || typeOfInfo is not null || typeOfContext is not null {
+            compilationOptions = compilationOptions.WithRuntimeTypeOfContract(RuntimeTypeOfContract(
+                typeOfAssembly ?? defaults.RuntimeTypeOfContract?.AssemblyName ?? "", typeOfInfo ?? defaults.RuntimeTypeOfContract?.TypeInfoTypeName ?? "", typeOfContext ?? defaults.RuntimeTypeOfContract?.ContextTypeName ?? ""))
+        }
+
+        let unitAssembly = GetOptionalProperty(project, "RavenUnitAssemblyName")
+        let selfAssembly = GetOptionalProperty(project, "RavenSelfAssemblyName")
+        let selfType = GetOptionalProperty(project, "RavenSelfType")
+        if selfAssembly is not null || selfType is not null {
+            compilationOptions = compilationOptions.WithRuntimeSelfTypeContract(RuntimeSelfTypeContract(selfAssembly ?? "", selfType ?? ""))
+        }
+        let unitType = GetOptionalProperty(project, "RavenUnitType")
+        if unitAssembly is not null || unitType is not null {
+            compilationOptions = compilationOptions.WithRuntimeUnitContract(RuntimeUnitContract(unitAssembly ?? defaults.RuntimeUnitContract?.AssemblyName ?? "", unitType ?? defaults.RuntimeUnitContract?.TypeName ?? ""))
+        }
+
+        let propagationAssembly = GetOptionalProperty(project, "RavenPropagationAssemblyName")
+        let propagationInterface = GetOptionalProperty(project, "RavenPropagationInterfaceType")
+        if propagationAssembly is not null || propagationInterface is not null {
+            compilationOptions = compilationOptions.WithRuntimePropagationContract(RuntimePropagationContract(
+                propagationAssembly ?? defaults.RuntimePropagationContract?.AssemblyName ?? "", propagationInterface ?? defaults.RuntimePropagationContract?.InterfaceTypeName ?? ""))
+        }
+
+        let iterationAssembly = GetOptionalProperty(project, "RavenIterationAssemblyName")
+        let iterableType = GetOptionalProperty(project, "RavenIterationIterableType")
+        let iteratorType = GetOptionalProperty(project, "RavenIterationIteratorType")
+        let acquisitionMethod = GetOptionalProperty(project, "RavenIterationAcquisitionMethod")
+        let advanceMethod = GetOptionalProperty(project, "RavenIterationAdvanceMethod")
+        let currentProperty = GetOptionalProperty(project, "RavenIterationCurrentProperty")
+        let arrayIteration = GetOptionalProperty(project, "RavenIterationArraysImplementIterable")
+        let arrayShapeType = GetOptionalProperty(project, "RavenIterationArrayShapeType")
+        if (iterationAssembly is not null || iterableType is not null || iteratorType is not null
+            || acquisitionMethod is not null || advanceMethod is not null || currentProperty is not null || arrayIteration is not null || arrayShapeType is not null) {
+            // Preserve partial configuration so binding reports RAVT001 instead of
+            // silently choosing the default .NET protocol.
+            compilationOptions = compilationOptions.WithRuntimeIterationContract(RuntimeIterationContract(
+                iterationAssembly ?? defaults.RuntimeIterationContract?.AssemblyName ?? "", iterableType ?? defaults.RuntimeIterationContract?.IterableTypeName ?? "", iteratorType ?? defaults.RuntimeIterationContract?.IteratorTypeName ?? "",
+                acquisitionMethod ?? "GetIterator", advanceMethod ?? "MoveNext", currentProperty ?? "Current",
+                bool.TryParse(arrayIteration, out let arraysImplementIterable) && arraysImplementIterable, arrayShapeType ?? defaults.RuntimeIterationContract?.ArrayShapeTypeName))
+        }
+        return compilationOptions
+    }
+
+    private static func ExistingPaths(project: MSBuildProject, directory: string, itemType: string) -> ImmutableArray<string> {
+        return project.GetItems(itemType).Select(func(item) => GetFullPath(directory, item))
+            .Where(static func(path) => File.Exists(path))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToImmutableArray()
+    }
+
+    private static func ReadDocument(path: string) -> DocumentInfo {
+        let documentId = DocumentId.CreateNew(ProjectId.CreateNew(SolutionId.CreateNew()))
+        return DocumentInfo.Create(documentId, Path.GetFileName(path) ?? path, SourceText.From(File.ReadAllText(path)), path)
+    }
+
+    private static func GetMetadataReferences(project: MSBuildProject, directory: string, customMetadata: bool) -> ImmutableArray<string> {
+        let paths = ImmutableArray.CreateBuilder<string>()
+        for item in project.GetItems("Reference") {
+            let hint = item.GetMetadataValue("HintPath")
+            if string.IsNullOrWhiteSpace(hint) {
+                if customMetadata {
+                    throw InvalidOperationException("Explicit metadata formats require a HintPath for every Reference.")
+                }
+                continue
+            }
+            let path = if Path.IsPathRooted(hint) { hint } else { Path.GetFullPath(Path.Combine(directory, hint)) }
+            if customMetadata || File.Exists(path) {
+                paths.Add(path)
+            }
+        }
+        return if customMetadata { paths.ToImmutable() } else { paths.Distinct(StringComparer.OrdinalIgnoreCase).ToImmutableArray() }
+    }
+
+    private static func GetItemValues(project: MSBuildProject, itemType: string) -> ImmutableDictionary<string, string> {
+        let values = ImmutableDictionary.CreateBuilder<string, string>(StringComparer.Ordinal)
+        for item in project.GetItems(itemType) {
+            let key = item.EvaluatedInclude.Trim()
+            if key.Length > 0 {
+                values[key] = item.GetMetadataValue("Value")
+            }
+        }
+        return values.ToImmutable()
+    }
+
+    private static func GetEmbeddedResources(project: MSBuildProject, projectDirectory: string,
+        assemblyName: string) -> ImmutableArray<ProjectResourceInfo> {
+        let rootNamespace = project.GetProperty("RootNamespace")?.EvaluatedValue ?? assemblyName
+        let resources = ImmutableArray.CreateBuilder<ProjectResourceInfo>()
+        let names = HashSet<string>(StringComparer.Ordinal)
+        for item in project.GetItems("EmbeddedResource") {
+            let path = GetFullPath(projectDirectory, item)
+            if string.Equals(Path.GetExtension(path), ".resx", StringComparison.OrdinalIgnoreCase) {
+                throw InvalidDataException("Raven does not yet compile .resx resources. Embed a precompiled .resources file instead.")
+            }
+            let explicitName = GetOptionalMetadata(item, "LogicalName") ?? GetOptionalMetadata(item, "ManifestResourceName")
+            let name = if let declared: string = explicitName {
+                declared
+            } else {
+                let relative = GetOptionalMetadata(item, "Link") ?? Path.GetRelativePath(projectDirectory, path)
+                let suffix = relative.Replace('\\', '.').Replace('/', '.')
+                if string.IsNullOrEmpty(rootNamespace) { suffix } else { rootNamespace + "." + suffix }
+            }
+            if !names.Add(name) {
+                throw InvalidDataException("Duplicate embedded resource name '${name}'.")
+            }
+            let access = GetOptionalMetadata(item, "Access") ?? "Public"
+            let isPublic = string.Equals(access, "Public", StringComparison.OrdinalIgnoreCase)
+            if !isPublic && !string.Equals(access, "Private", StringComparison.OrdinalIgnoreCase) {
+                throw InvalidDataException("Invalid embedded resource access '${access}' for '${name}'. Expected Public or Private.")
+            }
+            resources.Add(ProjectResourceInfo(path, name, isPublic))
+        }
+        return resources.ToImmutable()
+    }
+
+    private static func IsCSharpCompilerPluginSource(sourcePath: string) -> bool {
+        let tree = CSharpSyntaxTree.ParseText(File.ReadAllText(sourcePath), path: sourcePath)
+        let root = (CSharpCompilationUnit)tree.GetRoot()
+        for attributes in root.AttributeLists {
+            if !string.Equals(attributes.Target?.Identifier.ValueText, "assembly", StringComparison.Ordinal) {
+                continue
+            }
+            for attribute in attributes.Attributes {
+                let name = attribute.Name.GetLastToken().ValueText
+                if name == nameof(RavenCompilerPluginAttribute) || name == "RavenCompilerPlugin" {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    static func TryResolveReferencedProjectOutputPath(projectFilePath: string, configuration: string,
+        requestedTargetFramework: string?) -> string? {
+        if !File.Exists(projectFilePath) {
+            return null
+        }
+        let document: XDocument = ReadProjectDocument(projectFilePath) else {
+            return null
+        }
+        if IsRavenMsBuildProject(document) {
+            return null
+        }
+        let properties = GetGlobalProperties(configuration, requestedTargetFramework)
+        use collection = ProjectCollection(properties)
+        let project = collection.LoadProject(projectFilePath)
+        let targetPath: string = GetOptionalProperty(project, "TargetPath") else {
+            return null
+        }
+        return Path.GetFullPath(NormalizePathSeparators(targetPath), project.DirectoryPath)
+    }
+
+    private static func ReadProjectDocument(path: string) -> XDocument? {
+        try {
+            return XDocument.Load(path, LoadOptions.PreserveWhitespace)
+        } catch {
+            return null
+        }
+    }
+
+    internal static func CanOpenProject(projectFilePath: string) -> bool {
+        if !File.Exists(projectFilePath) {
+            return false
+        }
+
+        let document: XDocument = ReadProjectDocument(projectFilePath) else {
+            return false
+        }
+
+        if string.Equals(Path.GetExtension(projectFilePath), ".rvnproj", StringComparison.OrdinalIgnoreCase) {
+            return string.Equals(document.Root?.Name.LocalName, "Project", StringComparison.OrdinalIgnoreCase)
+        }
+
+        return IsRavenMsBuildProject(document)
+    }
+
+    internal static func IsRavenMsBuildProject(document: XDocument) -> bool {
+        let root: XElement = document.Root else {
+            return false
+        }
+        if !string.Equals(root.Name.LocalName, "Project", StringComparison.OrdinalIgnoreCase) {
+            return false
+        }
+        if let sdk: string = root.Attribute(XName.Get("Sdk"))?.Value {
+            if sdk.Contains("Raven", StringComparison.OrdinalIgnoreCase) {
+                return true
+            }
+        }
+        for element in root.Descendants() {
+            if string.Equals(element.Name.LocalName, "Language", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(element.Value.Trim(), "Raven", StringComparison.OrdinalIgnoreCase) {
+                return true
+            }
+            if string.Equals(element.Name.LocalName, "LanguageTargets", StringComparison.OrdinalIgnoreCase) &&
+                element.Value.Contains("Raven", StringComparison.OrdinalIgnoreCase) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func GetExplicitProjectBooleanProperty(project: MSBuildProject, propertyName: string) -> bool? {
+        let property = project.Xml.Properties.LastOrDefault(item =>
+            string.Equals(item.Name, propertyName, StringComparison.OrdinalIgnoreCase))
+        return ParseBoolean(property?.Value)
+    }
+
+    private static func GetGeneratedSourceDirectory(projectDirectory: string, intermediateOutputPath: string,
+        configuration: string, conventions: RavenProjectConventions) -> string {
+        if string.IsNullOrWhiteSpace(intermediateOutputPath) {
+            return conventions.GetGeneratedSourceDirectory(projectDirectory, configuration)
+        }
+        let fullPath = Path.GetFullPath(NormalizePathSeparators(intermediateOutputPath), projectDirectory)
+        return Path.Combine(fullPath, "raven", "generated")
+    }
+
+    private static func GetProjectOutputPath(projectDirectory: string, project: MSBuildProject,
+        targetFramework: string, configuration: string, assemblyName: string) -> string {
+        if let targetPath: string = GetOptionalProperty(project, "TargetPath") {
+            return Path.GetFullPath(NormalizePathSeparators(targetPath), projectDirectory)
+        }
+        let configured = GetOptionalProperty(project, "OutputPath") ?? GetOptionalProperty(project, "OutDir")
+        let directory = if let path: string = configured {
+            Path.GetFullPath(NormalizePathSeparators(path), projectDirectory)
+        } else {
+            Path.Combine(projectDirectory, "bin", configuration, targetFramework)
+        }
+        return Path.Combine(directory, "${assemblyName}.dll")
+    }
+
+    private static func NormalizePathSeparators(path: string) -> string =>
+        path.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar)
+
+    private static func GetEffectiveTargetFramework(project: MSBuildProject) -> string {
+        if let framework: string = GetOptionalProperty(project, "TargetFramework") {
+            return framework
+        }
+        return project.GetPropertyValue("TargetFrameworks")
+            .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .FirstOrDefault() ?? ""
+    }
+
+    private static func ParseOptimizationLevel(project: MSBuildProject, configuration: string) -> OptimizationLevel {
+        let optimize = GetBooleanProperty(project, "Optimize") ?? string.Equals(configuration, "Release", StringComparison.OrdinalIgnoreCase)
+        return if optimize { OptimizationLevel.Release } else { OptimizationLevel.Debug }
+    }
+
+    private static func GetFullPath(directory: string, item: ProjectItem) -> string {
+        if let path: string = GetOptionalMetadata(item, "FullPath") {
+            return Path.GetFullPath(path)
+        }
+        return Path.GetFullPath(item.EvaluatedInclude, directory)
+    }
+
+    private static func ParseBoolean(value: string?) -> bool? {
+        return if bool.TryParse(value, out let parsed) { parsed } else { null }
+    }
+
+    private static func GetBooleanProperty(project: MSBuildProject, propertyName: string) -> bool? =>
+        ParseBoolean(project.GetPropertyValue(propertyName))
+
+    private static func GetImplicitImportsProperty(project: MSBuildProject) -> bool? {
+        let value = GetOptionalProperty(project, "ImplicitImports") ?? project.GetPropertyValue("ImplicitUsings")
+        if string.Equals(value, "enable", StringComparison.OrdinalIgnoreCase) {
+            return true
+        }
+        if string.Equals(value, "disable", StringComparison.OrdinalIgnoreCase) {
+            return false
+        }
+        return ParseBoolean(value)
+    }
+
+    private static func GetReturnedValueHandlingProperty(project: MSBuildProject) -> ReturnedValueHandlingMode? {
+        let handling = GetOptionalProperty(project, "ReturnedValueHandlingMode")
+            ?? GetOptionalProperty(project, "RavenReturnedValueHandlingMode")
+            ?? GetOptionalProperty(project, "ReturnedValueHandling")
+            ?? GetOptionalProperty(project, "RavenReturnedValueHandling")
+        if ReturnedValueHandlingOptions.TryParse(handling, out let mode) {
+            return mode
+        }
+        let enabled = GetBooleanProperty(project, "EnableReturnedValueAnalyzer")
+            ?? GetBooleanProperty(project, "RavenEnableReturnedValueAnalyzer")
+        return enabled match {
+            true => ReturnedValueHandlingMode.Full
+            false => ReturnedValueHandlingMode.Off
+            _ => null
+        }
+    }
+
+    private static func GetOptionalMetadata(item: ProjectItem, metadataName: string) -> string? {
+        let value = item.GetMetadataValue(metadataName)
+        return if string.IsNullOrWhiteSpace(value) { null } else { value }
+    }
+
+    private static func GetOptionalProperty(project: MSBuildProject, propertyName: string) -> string? {
+        let value = project.GetPropertyValue(propertyName)
+        return if string.IsNullOrWhiteSpace(value) { null } else { value }
+    }
+
+    private static func ParseTargetPlatform(value: string?) -> TargetPlatform {
+        let platform = value?.Trim() ?? "DotNet"
+        if string.Equals(platform, nameof(TargetPlatform.DotNet), StringComparison.OrdinalIgnoreCase) {
+            return TargetPlatform.DotNet
+        }
+        if string.Equals(platform, nameof(TargetPlatform.NeoCLR), StringComparison.OrdinalIgnoreCase) {
+            return TargetPlatform.NeoCLR
+        }
+        throw InvalidDataException("Unsupported RavenTargetPlatform '${value}'. Supported values: DotNet, NeoCLR. " +
+            "Reference frameworks and core assemblies must be configured separately.")
+    }
+
+    private static func ParseFrameworkProjectionMode(value: string?) -> FrameworkProjectionMode =>
+        value?.Trim() match {
+            "None" or "none" => FrameworkProjectionMode.None
+            _ => FrameworkProjectionMode.Standard
+        }
+
+    private static func ParsePreprocessorSymbols(value: string) -> IEnumerable<string> {
+        let separators: char[] = [';', ',', ' ', '\t', '\r', '\n']
+        return value.Split(separators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+    }
+
+    private static func ParseOutputKind(outputType: string) -> OutputKind {
+        return if string.Equals(outputType, "Library", StringComparison.OrdinalIgnoreCase) {
+            OutputKind.DynamicallyLinkedLibrary
+        } else {
+            OutputKind.ConsoleApplication
+        }
+    }
+}
+
+internal readonly record struct MsBuildProjectEvaluationResult(
+    Name: string,
+    AssemblyName: string,
+    TargetFramework: string?,
+    Configuration: string,
+    OutputDirectory: string,
+    OutputPath: string,
+    CompilationOptions: CompilationOptions,
+    Documents: ImmutableArray<DocumentInfo>,
+    EmbeddedResources: ImmutableArray<ProjectResourceInfo>,
+    MetadataReferencePaths: ImmutableArray<string>,
+    ProjectReferencePaths: ImmutableArray<string>,
+    AnalyzerReferencePaths: ImmutableArray<string>,
+    GeneratorReferencePaths: ImmutableArray<string>,
+    PackageReferences: ImmutableArray<PackageReferenceInfo>,
+    FrameworkReferences: ImmutableArray<FrameworkReferenceInfo>,
+    PreludeOptions: ProjectPreludeOptions,
+    GeneratedSourceDirectory: string,
+    DocumentationOptions: ProjectDocumentationOptions,
+    IsCompilerPlugin: bool,
+    ParseOptions: ParseOptions,
+    UseHostFrameworkReferences: bool,
+    EvaluationInputPaths: ImmutableArray<string>,
+    CompilerGeneratedFilesOutputPath: string?,
+    TargetProperties: ImmutableDictionary<string, string>)

@@ -84,8 +84,8 @@ public class NullableTypeTests : CompilationTestBase
         var compilation = CreateCompilation();
         compilation.EnsureSetup();
 
-        var consoleType = Assert.IsAssignableFrom<INamedTypeSymbol>(compilation.GetType(typeof(Console)));
-        var readLine = consoleType.GetMembers("ReadLine").OfType<IMethodSymbol>().First(m => m.Parameters.Length == 0);
+        var consoleType = Assert.IsAssignableFrom<NamedTypeSymbol>(compilation.GetType(typeof(Console)));
+        var readLine = consoleType.GetMembers("ReadLine").OfType<MethodSymbol>().First(m => m.Parameters.Length == 0);
         var returnType = Assert.IsType<NullableTypeSymbol>(readLine.ReturnType);
 
         Assert.Equal(SpecialType.System_String, returnType.UnderlyingType.SpecialType);
@@ -153,6 +153,31 @@ func Inspect(value: Person?) -> unit {
             diagnostic => diagnostic.Descriptor == CompilerDiagnostics.NullableValueMemberAccess);
     }
 
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OrPattern_PreservesNullableStorageAndNonNullCapture(bool compatibility)
+    {
+        var options = new CompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+            .WithEnableIsNotNullNarrowing(compatibility);
+        var (compilation, tree) = CreateCompilation("""
+            func Inspect(value: object?) {
+                if value is string or int {
+                    let original = value
+                }
+                if value is object item && item is string or int {
+                    let captured = item
+                }
+            }
+            """, options);
+        var model = compilation.GetSemanticModel(tree);
+        var locals = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().ToArray();
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        Assert.IsType<NullableTypeSymbol>(model.GetTypeInfo(locals[0].Initializer!.Value).Type);
+        Assert.False(model.GetTypeInfo(locals[1].Initializer!.Value).Type!.IsNullable);
+    }
+
     [Fact]
     public void GetTypeInfo_RemainsStaticInsideNullCheck()
     {
@@ -212,7 +237,7 @@ func Inspect(value: Person?) -> unit {
             .ToArray();
         var narrowedIdentifier = Assert.Single(identifiers.Where(identifier => identifier.Parent is MemberAccessExpressionSyntax));
         var outsideIdentifier = identifiers.Last();
-        var parameter = Assert.IsAssignableFrom<IParameterSymbol>(model.GetSymbolInfo(narrowedIdentifier).Symbol);
+        var parameter = Assert.IsAssignableFrom<ParameterSymbol>(model.GetSymbolInfo(narrowedIdentifier).Symbol);
 
         Assert.False(model.GetTypeInfo(narrowedIdentifier).Type?.IsNullable);
         Assert.True(model.GetTypeInfo(outsideIdentifier).Type?.IsNullable);
@@ -446,6 +471,25 @@ func GetLength(value: string?) -> int? {
             diagnostic => diagnostic.Descriptor == CompilerDiagnostics.NullableValueMemberAccess);
     }
 
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNet_NestedNullableDoesNotIntroduceLiftedConversions()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            namespace System
+
+            class Container {
+                class Nullable<T> {}
+            }
+            """, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var nested = tree.GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>().Last();
+        var definition = Assert.IsAssignableFrom<NamedTypeSymbol>(compilation.GetSemanticModel(tree).GetDeclaredSymbol(nested));
+        var number = compilation.GetSpecialType(SpecialType.System_Int32);
+        var constructed = definition.Construct(number);
+        Assert.False(compilation.ClassifyConversion(number, constructed).Exists);
+        Assert.False(compilation.ClassifyConversion(constructed, number).Exists);
+    }
+
     [Fact]
     public void ExplicitNullableGenericSyntax_BindsToSystemNullable()
     {
@@ -457,7 +501,7 @@ let number: Nullable<int> = null
 
         var (compilation, tree) = CreateCompilation(source);
         var declarator = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().Single();
-        var type = Assert.IsAssignableFrom<INamedTypeSymbol>(
+        var type = Assert.IsAssignableFrom<NamedTypeSymbol>(
             compilation.GetSemanticModel(tree).GetTypeInfo(declarator.TypeAnnotation!.Type).Type);
 
         Assert.Equal(SpecialType.System_Nullable_T, type.SpecialType);
@@ -475,7 +519,7 @@ let number: Nullable<int> = null
         var (compilation, tree) = CreateCompilation(source);
         var property = tree.GetRoot().DescendantNodes().OfType<PropertyDeclarationSyntax>().Single();
         var type = compilation.GetSemanticModel(tree).GetTypeInfo(property.Type.Type).Type;
-        var typeParameter = Assert.IsAssignableFrom<ITypeParameterSymbol>(
+        var typeParameter = Assert.IsAssignableFrom<TypeParameterSymbol>(
             Assert.IsType<NullableTypeSymbol>(type).UnderlyingType);
 
         Assert.Equal(expectedConstraint, typeParameter.ConstraintKind);
@@ -539,7 +583,7 @@ class Box<T : notnull> {
         var property = tree.GetRoot().DescendantNodes().OfType<PropertyDeclarationSyntax>().Single();
         var nullable = Assert.IsType<NullableTypeSymbol>(
             compilation.GetSemanticModel(tree).GetTypeInfo(property.Type.Type).Type);
-        var typeParameter = Assert.IsAssignableFrom<ITypeParameterSymbol>(nullable.UnderlyingType);
+        var typeParameter = Assert.IsAssignableFrom<TypeParameterSymbol>(nullable.UnderlyingType);
 
         Assert.True((typeParameter.ConstraintKind & TypeParameterConstraintKind.NotNull) != 0);
         Assert.Empty(compilation.GetDiagnostics());

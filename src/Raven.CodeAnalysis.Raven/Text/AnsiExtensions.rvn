@@ -1,0 +1,11 @@
+namespace Raven.CodeAnalysis.Text
+
+import System.Runtime.CompilerServices.*
+import System.Text.RegularExpressions.*
+
+public static class AnsiExtensions {
+    private static readonly field s_ansiRegex: Regex = Regex("\u001B\\[[0-9;:]*m", RegexOptions.Compiled)
+
+    [Extension]
+    static func StripAnsiCodes(text: string) -> string => s_ansiRegex.Replace(text, string.Empty)
+}

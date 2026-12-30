@@ -1,0 +1,105 @@
+namespace Raven.CodeAnalysis.Documentation
+
+import System.*
+import System.Collections.Generic.*
+import System.Xml.*
+import System.Xml.Linq.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static partial class DocumentationCommentValidator {
+    static func Analyze(options: ParseOptions, root: SyntaxNode, diagnostics: DiagnosticBag) {
+        if !options.DocumentationMode {
+            return
+        }
+        let associatedTrivia = HashSet<SyntaxTrivia>()
+        let fallbackLocation = Location.None
+        for node in root.DescendantNodes() {
+            let format = node.SyntaxTree?.Options?.DocumentationFormat ?? options.DocumentationFormat
+            if !DocumentationCommentUtilities.TryGetDocumentationComment(node, format, out let comment, out let trivia) {
+                continue
+            }
+            for item in trivia {
+                associatedTrivia.Add(item)
+            }
+            let attachedComment: DocumentationComment = comment else {
+                continue
+            }
+            let location = GetDocumentationLocation(node, trivia) ?? fallbackLocation
+            ValidateContent(format, attachedComment.Content, location, diagnostics)
+        }
+        for trivia in root.DescendantTrivia() {
+            if !IsDocumentationTrivia(trivia.Kind) {
+                continue
+            }
+            if associatedTrivia.Contains(trivia) {
+                continue
+            }
+            diagnostics.ReportDocumentationCommentNotAttached(trivia.GetLocation())
+        }
+    }
+
+    private static func ValidateContent(format: DocumentationFormat, content: string, location: Location, diagnostics: DiagnosticBag) {
+        match format {
+            DocumentationFormat.Xml => {
+                if !TryValidateXml(content, out let xmlError) {
+                    diagnostics.ReportDocumentationCommentInvalidXml(xmlError, location)
+                }
+            }
+            _ => {
+                if !TryValidateMarkdown(content, out let markdownError) {
+                    diagnostics.ReportDocumentationCommentInvalidMarkdown(markdownError, location)
+                }
+            }
+        }
+    }
+
+    private static func TryValidateXml(content: string, out message: string) -> bool {
+        try {
+            _ = XDocument.Parse("<doc>${content}</doc>")
+            message = string.Empty
+            return true
+        } catch (XmlException ex) {
+            message = ex.Message
+            return false
+        }
+    }
+
+    private static func TryValidateMarkdown(content: string, out message: string) -> bool {
+        // Look for unterminated fenced code blocks (```), a common authoring error.
+        let fenceCount = CountOccurrences(content, "```")
+        if fenceCount % 2 != 0 {
+            message = "Unterminated fenced code block"
+            return false
+        }
+        message = string.Empty
+        return true
+    }
+
+    private static func CountOccurrences(content: string, value: string) -> int {
+        if string.IsNullOrEmpty(content) || string.IsNullOrEmpty(value) {
+            return 0
+        }
+        var count = 0
+        var index = 0
+        while ({
+            index = content.IndexOf(value, index, StringComparison.Ordinal)
+            index
+        }) >= 0 {
+            count += 1
+            index += value.Length
+        }
+        return count
+    }
+
+    private static func IsDocumentationTrivia(kind: SyntaxKind) -> bool {
+        return kind is SyntaxKind.DocumentationCommentTrivia
+    }
+
+    private static func GetDocumentationLocation(node: SyntaxNode, trivia: IReadOnlyList<SyntaxTrivia>) -> Location? {
+        if trivia.Count > 0 {
+            return trivia[0].GetLocation()
+        }
+        return node.GetLocation()
+    }
+}

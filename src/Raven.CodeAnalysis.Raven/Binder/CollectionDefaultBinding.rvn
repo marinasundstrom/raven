@@ -1,0 +1,82 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface CollectionDefaultServices {
+    val ItemDefaults: (Exposed: string, Implementation: string) { get; }
+
+    val KeyedDefaults: (Exposed: string, Implementation: string) { get; }
+
+    func LookupProvider(metadataName: string) -> NamedTypeSymbol?
+
+    func CanAccessProviderMember(member: MethodSymbol) -> bool
+
+    func UsesDictionaryFactory(target: NamedTypeSymbol) -> bool
+
+    func LookupAddMembers(target: NamedTypeSymbol) -> IEnumerable<Symbol>
+
+    func ReportInvalidProvider(syntax: SyntaxNode, destination: string) -> unit
+}
+
+internal readonly record struct CollectionProvider(Implementation: NamedTypeSymbol, Exposed: NamedTypeSymbol, Add: MethodSymbol)
+
+internal static class CollectionDefaultBinding {
+    internal static func Resolve(services: CollectionDefaultServices, syntax: SyntaxNode,
+        names: (Exposed: string, Implementation: string), arguments: TypeSymbol[]) -> CollectionProvider? =>
+        ResolveProvider(services, syntax, names, arguments, services.LookupProvider(names.Exposed), null)
+
+    internal static func ResolveProvider(services: CollectionDefaultServices, syntax: SyntaxNode,
+        names: (Exposed: string, Implementation: string), arguments: TypeSymbol[], exposedDefinition: NamedTypeSymbol?,
+        exposed: NamedTypeSymbol?) -> CollectionProvider? {
+        let contract: NamedTypeSymbol = exposedDefinition else {
+            services.ReportInvalidProvider(syntax, names.Exposed)
+            return null
+        }
+
+        let candidate = if names.Implementation == names.Exposed then contract else services.LookupProvider(names.Implementation)
+        let definition: NamedTypeSymbol = candidate else {
+            services.ReportInvalidProvider(syntax, names.Implementation)
+            return null
+        }
+
+        let provider = (NamedTypeSymbol)definition.Construct(arguments)
+        let add: MethodSymbol = FindInsertion(services, provider, arguments.Length) else {
+            services.ReportInvalidProvider(syntax, names.Implementation)
+            return null
+        }
+
+        let result = exposed ?? (if object.ReferenceEquals(contract, definition) {
+            provider
+        } else {
+            (NamedTypeSymbol)contract.Construct(arguments)
+        })
+        return CollectionProvider(provider, result, add)
+    }
+
+    internal static func FindInsertion(services: CollectionDefaultServices, target: NamedTypeSymbol, parameterCount: int) -> MethodSymbol? {
+        if target.IsAbstract || (!CanConstruct(services, target) &&
+            (parameterCount != 2 || !services.UsesDictionaryFactory(target))) {
+            return null
+        }
+
+        for member in services.LookupAddMembers(target) {
+            let method: MethodSymbol = member else {
+                continue
+            }
+            if !method.IsStatic && method.Parameters.Length == parameterCount && services.CanAccessProviderMember(method) {
+                return method
+            }
+        }
+        return null
+    }
+
+    private static func CanConstruct(services: CollectionDefaultServices, provider: NamedTypeSymbol) -> bool {
+        for constructor in provider.Constructors {
+            if !constructor.IsStatic && constructor.Parameters.IsEmpty && services.CanAccessProviderMember(constructor) {
+                return true
+            }
+        }
+        return false
+    }
+}

@@ -1,0 +1,123 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func SynthesizeUnionMembers(declaration: UnionDeclarationSyntax, symbol: SourceUnionSymbol,
+        introducedMembers: ImmutableArray<MemberDeclarationSyntax>) {
+        let location = declaration.GetLocation()
+        let reference = declaration.GetReference()
+        let objectType = Compilation.GetSpecialType(SpecialType.System_Object)
+        EnsureUnionProperty(symbol, "Value", objectType.GetNullableType(), location, reference)
+        EnsureUnionProperty(symbol, "HasValue", Compilation.GetSpecialType(SpecialType.System_Boolean), location, reference)
+
+        if !Compilation.Options.SynthesizeStructuralToString {
+            return
+        }
+
+        if !SynthesizedMemberSignatures.HasMethod(symbol, "ToString", MethodKind.Ordinary) &&
+            !HasDeclaredUnionToStringMethod(symbol, declaration, introducedMembers) {
+            SynthesizeUnionToString(symbol, location)
+        }
+
+        if !SynthesizedMemberSignatures.HasMethod(symbol, SynthesizedUnionMethodNames.FormatValueHelper, MethodKind.Ordinary, objectType) {
+            SynthesizeUnionFormatHelper(symbol, location)
+        }
+    }
+
+    private static func EnsureUnionProperty(symbol: SourceUnionSymbol, name: string, type: TypeSymbol,
+        location: Location, reference: SyntaxReference) {
+        for member in symbol.GetMembers(name) {
+            if member is PropertySymbol {
+                return
+            }
+        }
+
+        let property = SourcePropertySymbol(name, type, symbol, symbol, symbol.ContainingNamespace,
+            [location], [reference], declaredAccessibility: Accessibility.Public)
+        let getter = SourceMethodSymbol("get_" + name, type, ImmutableArray<SourceParameterSymbol>.Empty,
+            property, symbol, symbol.ContainingNamespace, [location], [], isStatic: false,
+            methodKind: MethodKind.PropertyGet, declaredAccessibility: Accessibility.Public)
+        property.SetAccessors(getter, null)
+    }
+
+    private func SynthesizeUnionToString(owner: SourceNamedTypeSymbol, location: Location) {
+        let method = SourceMethodSymbol("ToString", Compilation.GetSpecialType(SpecialType.System_String),
+            ImmutableArray<SourceParameterSymbol>.Empty, owner, owner, owner.ContainingNamespace, [location], [],
+            isStatic: false, methodKind: MethodKind.Ordinary, isOverride: true, declaredAccessibility: Accessibility.Public)
+        method.SetOverriddenMethod(GetObjectToStringMethod())
+    }
+
+    private func SynthesizeUnionFormatHelper(owner: SourceNamedTypeSymbol, location: Location) {
+        let helper = SourceMethodSymbol(SynthesizedUnionMethodNames.FormatValueHelper,
+            Compilation.GetSpecialType(SpecialType.System_String), ImmutableArray<SourceParameterSymbol>.Empty,
+            owner, owner, owner.ContainingNamespace, [location], [], isStatic: true,
+            methodKind: MethodKind.Ordinary, declaredAccessibility: Accessibility.Private)
+        let parameter = SourceParameterSymbol("value", Compilation.GetSpecialType(SpecialType.System_Object),
+            helper, owner, owner.ContainingNamespace, [location], [])
+        helper.SetParameters([parameter])
+    }
+
+    private func RegisterUnionPayload(symbol: SourceUnionSymbol, memberType: TypeSymbol, storageType: TypeSymbol,
+        location: Location, reference: SyntaxReference) -> SourceFieldSymbol {
+        let ns = symbol.ContainingNamespace
+        let payload = SourceFieldSymbol(UnionFieldUtilities.GetPayloadFieldName(memberType.Name), storageType,
+            isStatic: false, isMutable: false, isConst: false, constantValue: null, symbol, symbol, ns,
+            [location], [reference], declaredAccessibility: Accessibility.Private)
+        let constructor = SourceMethodSymbol(".ctor", Compilation.GetSpecialType(SpecialType.System_Unit),
+            ImmutableArray<SourceParameterSymbol>.Empty, symbol, symbol, ns, [location], [],
+            isStatic: false, methodKind: MethodKind.Constructor, declaredAccessibility: Accessibility.Public)
+        constructor.SetParameters([SourceParameterSymbol("value", storageType, constructor, symbol, ns, [location], [])])
+
+        if !UnionContentNullability.IsNullableContentType(storageType) {
+            let tryGet = SourceMethodSymbol("TryGetValue", Compilation.GetSpecialType(SpecialType.System_Boolean),
+                ImmutableArray<SourceParameterSymbol>.Empty, symbol, symbol, ns, [location], [],
+                isStatic: false, methodKind: MethodKind.Ordinary, declaredAccessibility: Accessibility.Public)
+            tryGet.SetParameters([SourceParameterSymbol("value", storageType, tryGet, symbol, ns, [location], [], RefKind.Out)])
+        }
+
+        return payload
+    }
+
+    private func RegisterUnionMemberTypes(members: UnionMemberTypeListSyntax, binder: UnionDeclarationBinder, symbol: SourceUnionSymbol) {
+        // A later binding pass can revisit the same list. Other partial declarations
+        // may contribute more payloads, even in this syntax tree.
+        for payload in symbol.PayloadFields {
+            for reference in payload.DeclaringSyntaxReferences {
+                if reference.SyntaxTree == members.SyntaxTree && reference.Span.Start >= members.Span.Start &&
+                    reference.Span.End <= members.Span.End {
+                    return
+                }
+            }
+        }
+
+        let memberTypes = symbol.MemberTypes.ToList()
+        let payloads = symbol.PayloadFields.OfType<SourceFieldSymbol>().ToList()
+        let display = symbol.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+        for syntax in members.Types {
+            let location = syntax.GetLocation()
+            if syntax is NullTypeSyntax {
+                _declarationDiagnostics.ReportTypeExpectedWithoutWildcard(location)
+                continue
+            }
+
+            let storageType = binder.BindTypeSyntaxAndReport(syntax)
+            TypeMemberBinder.ValidateTypeAccessibility(storageType, symbol.DeclaredAccessibility, symbol.ContainingType,
+                "union", display, "member", _declarationDiagnostics, location)
+            let memberType = UnionContentNullability.GetNonNullContentType(storageType, out let nullable)
+            if nullable {
+                symbol.SetContentMayBeNull(true)
+            }
+
+            memberTypes.Add(memberType)
+            payloads.Add(RegisterUnionPayload(symbol, memberType, storageType, location, syntax.GetReference()))
+        }
+
+        symbol.SetMemberTypes(memberTypes)
+        symbol.SetVariants(symbol.MemberTypes)
+        symbol.SetPayloadFields(payloads)
+    }
+}

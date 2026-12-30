@@ -19,8 +19,8 @@ internal class SyntaxToken : GreenNode
     public SyntaxToken(
         SyntaxKind kind,
         string text,
-        SyntaxTriviaList leadingTrivia = null,
-        SyntaxTriviaList trailingTrivia = null,
+        SyntaxTriviaList? leadingTrivia = null,
+        SyntaxTriviaList? trailingTrivia = null,
         IEnumerable<DiagnosticInfo>? diagnostics = null,
         IEnumerable<SyntaxAnnotation>? annotations = null)
     : this(kind, text, null, text.Length, leadingTrivia, trailingTrivia, diagnostics, annotations)
@@ -77,19 +77,19 @@ internal class SyntaxToken : GreenNode
 
     public int RawKind => _rawKind;
 
-    public override GreenNode GetSlot(int index) => throw new InvalidOperationException("SyntaxToken has no children.");
+    public override GreenNode? GetSlot(int index) => throw new InvalidOperationException("SyntaxToken has no children.");
 
     public override object? GetValue() => _value;
 
     public override string? GetValueText() => _value?.ToString() ?? _text;
 
-    public SyntaxToken WithLeadingTrivia(params IEnumerable<SyntaxTrivia> trivias)
+    public SyntaxToken WithLeadingTrivia(params IEnumerable<SyntaxTrivia>? trivias)
     {
         var triviaArray = trivias?.ToArray() ?? Array.Empty<SyntaxTrivia>();
         return WithLeadingTrivia(SyntaxFactory.TriviaList(triviaArray));
     }
 
-    public SyntaxToken WithTrailingTrivia(params IEnumerable<SyntaxTrivia> trivias)
+    public SyntaxToken WithTrailingTrivia(params IEnumerable<SyntaxTrivia>? trivias)
     {
         var triviaArray = trivias?.ToArray() ?? Array.Empty<SyntaxTrivia>();
         return WithTrailingTrivia(SyntaxFactory.TriviaList(triviaArray));
@@ -97,17 +97,17 @@ internal class SyntaxToken : GreenNode
 
     public SyntaxToken WithLeadingTrivia(SyntaxTriviaList triviaList)
     {
-        return new SyntaxToken(_rawKind, Kind, _text, _value, Width, triviaList, TrailingTrivia, _diagnostics, _annotations);
+        return PreserveMissing(new SyntaxToken(_rawKind, Kind, _text, _value, Width, triviaList, TrailingTrivia, _diagnostics, _annotations));
     }
 
     public SyntaxToken WithTrailingTrivia(SyntaxTriviaList triviaList)
     {
-        return new SyntaxToken(_rawKind, Kind, _text, _value, Width, LeadingTrivia, triviaList, _diagnostics, _annotations);
+        return PreserveMissing(new SyntaxToken(_rawKind, Kind, _text, _value, Width, LeadingTrivia, triviaList, _diagnostics, _annotations));
     }
 
     public SyntaxToken WithRawKind(int rawKind)
     {
-        return new SyntaxToken(rawKind, Kind, _text, _value, Width, LeadingTrivia, TrailingTrivia, _diagnostics, _annotations);
+        return PreserveMissing(new SyntaxToken(rawKind, Kind, _text, _value, Width, LeadingTrivia, TrailingTrivia, _diagnostics, _annotations));
     }
 
     public override int GetLeadingTriviaWidth() => LeadingTrivia.Width;
@@ -124,14 +124,14 @@ internal class SyntaxToken : GreenNode
         return new Syntax.SyntaxToken(token, null!);
     }
 
-    internal override GreenNode With(GreenNode[] children, DiagnosticInfo[]? diagnostics = null, SyntaxAnnotation[]? annotations = null)
+    internal override GreenNode With(GreenNode?[] children, DiagnosticInfo[]? diagnostics = null, SyntaxAnnotation[]? annotations = null)
     {
         if (diagnostics is null && annotations is null)
         {
             return this;
         }
 
-        return new SyntaxToken(_rawKind, Kind, _text, _value, Width, LeadingTrivia, TrailingTrivia, diagnostics ?? _diagnostics, annotations ?? _annotations);
+        return PreserveMissing(new SyntaxToken(_rawKind, Kind, _text, _value, Width, LeadingTrivia, TrailingTrivia, diagnostics ?? _diagnostics, annotations ?? _annotations));
     }
 
     internal override IEnumerable<DiagnosticInfo> GetDiagnosticsRecursive()
@@ -157,7 +157,13 @@ internal class SyntaxToken : GreenNode
 
     internal override GreenNode SetDiagnostics(params DiagnosticInfo[] diagnostics)
     {
-        return new SyntaxToken(_rawKind, Kind, _text, _value, Width, LeadingTrivia, TrailingTrivia, diagnostics, _annotations);
+        return PreserveMissing(new SyntaxToken(_rawKind, Kind, _text, _value, Width, LeadingTrivia, TrailingTrivia, diagnostics, _annotations));
+    }
+
+    private SyntaxToken PreserveMissing(SyntaxToken token)
+    {
+        token._isMissing = _isMissing;
+        return token;
     }
 
     private string GetDebuggerDisplay()

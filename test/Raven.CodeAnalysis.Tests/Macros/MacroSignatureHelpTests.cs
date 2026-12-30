@@ -7,6 +7,26 @@ namespace Raven.CodeAnalysis.Tests.Macros;
 
 public sealed class MacroSignatureHelpTests
 {
+    [Theory]
+    [InlineData("exportedIdentity<int>!(1)|", true)]
+    [InlineData("exportedIdentity<int>!(1)| + 2", true)]
+    [InlineData("exportedIdentity<int>!(1) + |2", false)]
+    [InlineData("exportedIdentity<int>!(Other(|1))", false)]
+    [InlineData("exportedIdentity<int>!(Other(1), |2)", true)]
+    public void SignatureHelpUsesTheInnermostListAtTheCaret(string invocation, bool expected)
+    {
+        var marked = "import Raven.CodeAnalysis.Tests.Macros.*\nlet value = " + invocation;
+        var position = marked.IndexOf('|');
+        var tree = SyntaxTree.ParseText(marked.Remove(position, 1));
+        var compilation = Compilation.Create("test", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(tree)
+            .AddMacroReferences(new MacroReference(new ExportedIdentityExecutor()));
+
+        var signature = compilation.GetMacroSignatureHelp(tree, position);
+
+        Assert.Equal(expected ? "exportedIdentity<int>" : null, signature?.Name);
+    }
+
     [Fact]
     public void GetMacroSignatureHelp_GenericLocalMacro_UsesConstructedExpandSignature()
     {

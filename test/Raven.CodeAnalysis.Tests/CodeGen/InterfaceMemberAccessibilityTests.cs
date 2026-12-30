@@ -55,7 +55,7 @@ public class InterfaceMemberAccessibilityTests
             """);
         Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
         var type = compilation.GetTypeByMetadataName("Contract")!;
-        var methods = type.GetMembers().OfType<IMethodSymbol>().ToArray();
+        var methods = type.GetMembers().OfType<MethodSymbol>().ToArray();
         Assert.NotEmpty(methods);
         Assert.All(methods, m =>
         {
@@ -154,7 +154,8 @@ public class InterfaceMemberAccessibilityTests
     [Theory]
     [InlineData("private")]
     [InlineData("sealed")]
-    public void NonVirtualHelper_IsCallableInsideDefaultImplementation(string modifier)
+    [Trait("Target", "DotNet")]
+    public void DotNet_NonVirtualHelper_DoesNotClaimMatchingClassMethod(string modifier)
     {
         var compilation = Compile($$"""
             public interface Contract {
@@ -168,8 +169,12 @@ public class InterfaceMemberAccessibilityTests
         var result = compilation.Emit(image);
         Assert.True(result.Success, string.Join("; ", result.Diagnostics));
         var assembly = Assembly.Load(image.ToArray());
-        var instance = Activator.CreateInstance(assembly.GetType("Provider")!);
+        var provider = assembly.GetType("Provider")!;
+        var instance = Activator.CreateInstance(provider);
         Assert.Equal(42, assembly.GetType("Contract")!.GetMethod("Read")!.Invoke(instance, null));
+        var helper = provider.GetMethod("Helper")!;
+        Assert.Equal(1, helper.Invoke(instance, null));
+        Assert.False(helper.IsVirtual);
     }
 
     [Fact]
@@ -204,7 +209,7 @@ public class InterfaceMemberAccessibilityTests
             }
             """);
         Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
-        var properties = compilation.GetTypeByMetadataName("Contract")!.GetMembers().OfType<IPropertySymbol>();
+        var properties = compilation.GetTypeByMetadataName("Contract")!.GetMembers().OfType<PropertySymbol>();
         Assert.All(properties, p => Assert.Equal(expected, p.SetMethod!.DeclaredAccessibility));
     }
 

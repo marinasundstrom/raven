@@ -1,0 +1,31 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : DeclarationPatternServices {
+    val DeclarationPatternServices.ObjectType: TypeSymbol =>
+        Compilation.GetSpecialType(SpecialType.System_Object)
+
+    val DeclarationPatternServices.ErrorType: TypeSymbol => Compilation.ErrorTypeSymbol
+
+    func DeclarationPatternServices.Candidates(name: string) -> IEnumerable<NamedTypeSymbol> =>
+        LookupNamedTypeCandidates(name)
+
+    func DeclarationPatternServices.BindType(syntax: TypeSyntax) -> BoundExpression =>
+        BindTypeSyntaxAsExpression(syntax)
+
+    func DeclarationPatternServices.AccessibleType(type: TypeSymbol, location: Location) -> TypeSymbol =>
+        EnsureTypeAccessible(type, location)
+
+    func DeclarationPatternServices.Capture(syntax: SyntaxNode,
+        name: string, mutable: bool, type: TypeSymbol) -> BoundDesignator {
+        let local = GetOrCreatePatternLocal(syntax, name, mutable, type)
+        let designator = BoundSingleVariableDesignator(local)
+        if let single: SingleVariableDesignationSyntax = syntax {
+            CacheBoundNode(single, designator)
+        }
+        return designator
+    }
+}

@@ -1,0 +1,11 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Text.*
+
+/// A context-driven change for a selection in a document.
+public record class CodeRefactoring(
+    DocumentId: DocumentId,
+    Span: TextSpan,
+    Action: CodeAction,
+    Provider: CodeRefactoringProvider
+)

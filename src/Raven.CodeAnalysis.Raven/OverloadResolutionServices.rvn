@@ -1,0 +1,15 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface OverloadResolutionServices : OverloadCandidateSelectionServices {
+    val Logger: IOverloadResolutionLogger? { get; }
+
+    func GetExplicitTypeArguments(callSyntax: SyntaxNode?) -> ImmutableArray<TypeSymbol>
+
+    func InferCandidate(candidate: MethodSymbol, receiver: BoundExpression?, arguments: BoundArgument[], explicitTypeArguments: ImmutableArray<TypeSymbol>, out constraintFailure: TypeArgumentConstraintFailure?) -> MethodSymbol?
+
+    func TryMatch(method: MethodSymbol, arguments: BoundArgument[], receiver: BoundExpression?, treatAsExtension: bool, comparisons: List<OverloadArgumentComparisonLog>?, out score: int, out expanded: bool) -> bool
+}

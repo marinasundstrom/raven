@@ -1,0 +1,24 @@
+namespace Raven.CodeAnalysis
+
+/// <summary>Helpers for comparing versions of solution entities.</summary>
+public static class VersionUtilities {
+    static func HasProjectChanged(oldSolution: Solution, newSolution: Solution, projectId: ProjectId) -> bool {
+        let oldProject: Project = oldSolution.GetProject(projectId) else {
+            return false
+        }
+        let newProject: Project = newSolution.GetProject(projectId) else {
+            return false
+        }
+        return oldProject.Version != newProject.Version
+    }
+
+    static func HasDocumentChanged(oldSolution: Solution, newSolution: Solution, documentId: DocumentId) -> bool {
+        let oldDoc: Document = oldSolution.GetDocument(documentId) else {
+            return false
+        }
+        let newDoc: Document = newSolution.GetDocument(documentId) else {
+            return false
+        }
+        return oldDoc.Version != newDoc.Version
+    }
+}

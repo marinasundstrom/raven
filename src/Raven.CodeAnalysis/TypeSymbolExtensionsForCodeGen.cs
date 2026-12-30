@@ -12,14 +12,14 @@ namespace Raven.CodeAnalysis;
 
 public static class TypeSymbolExtensionsForCodeGen
 {
-    internal static Type GetClrType(ITypeSymbol typeSymbol, CodeGenerator codeGen)
+    internal static Type GetClrType(TypeSymbol typeSymbol, CodeGenerator codeGen)
         => ResolveType(typeSymbol, codeGen, treatUnitAsVoid: false, RuntimeTypeUsage.Signature);
 
-    internal static Type GetClrTypeTreatingUnitAsVoid(ITypeSymbol typeSymbol, CodeGenerator codeGen)
+    internal static Type GetClrTypeTreatingUnitAsVoid(TypeSymbol typeSymbol, CodeGenerator codeGen)
         => ResolveType(typeSymbol, codeGen, treatUnitAsVoid: true, RuntimeTypeUsage.Signature);
 
     internal static Type ResolveType(
-        ITypeSymbol typeSymbol,
+        TypeSymbol typeSymbol,
         CodeGenerator codeGen,
         bool treatUnitAsVoid,
         RuntimeTypeUsage usage)
@@ -29,7 +29,7 @@ public static class TypeSymbolExtensionsForCodeGen
             treatUnitAsVoid,
             usage,
             isTopLevel: true,
-            visiting: new HashSet<ITypeSymbol>(ReferenceEqualityComparer.Instance));
+            visiting: new HashSet<TypeSymbol>(ReferenceEqualityComparer.Instance));
 
     // Keep target-only types in the metadata context. Loading them into the compiler
     // host is neither necessary for persisted emission nor valid for reference assemblies.
@@ -39,42 +39,54 @@ public static class TypeSymbolExtensionsForCodeGen
            type.IsConstructedGenericType && (ContainsEmittedType(type.GetGenericTypeDefinition()) ||
                type.GetGenericArguments().Any(ContainsEmittedType));
 
-    private static Type? TryGetTargetMetadataType(ITypeSymbol symbol)
+    private static Type? TryGetTargetMetadataType(TypeSymbol symbol)
     {
         // Reference nullability annotates the target type; it must not cause a
         // generic argument to fall back to the compiler host's reflection types.
-        if (symbol is ITupleTypeSymbol { UnderlyingTupleType: { } tuple })
+        if (symbol is TupleTypeSymbol { UnderlyingTupleType: { } tuple })
             return TryGetTargetMetadataType(tuple);
         if (symbol is NullableTypeSymbol nullable &&
             nullable.GetNullableAbiProjection() != NullableAbiProjection.NullableValueType)
             return TryGetTargetMetadataType(nullable.UnderlyingType);
-        if (symbol is IArrayTypeSymbol array &&
+        if (symbol is ArrayTypeSymbol array &&
             TryGetTargetMetadataType(array.ElementType) is { } element)
-            return array.Rank == 1 ? element.MakeArrayType() : element.MakeArrayType(array.Rank);
+            return RuntimeTypeSubstitution.MakeArray(array, element);
         if (symbol is PENamedTypeSymbol peType)
             return peType.GetTypeInfo();
         if (symbol is ConstructedNamedTypeSymbol constructed &&
-            constructed.ConstructedFrom is INamedTypeSymbol definition &&
+            constructed.ConstructedFrom is NamedTypeSymbol definition &&
             TryGetTargetMetadataType(definition) is { } genericDefinition)
         {
-            var arguments = constructed.GetAllTypeArguments().Select(TryGetTargetMetadataType).ToArray();
-            // A nongeneric companion case can have a constructed symbol because
-            // its union carrier is generic. Its metadata type still has arity zero.
+            var symbols = constructed.GetAllTypeArguments();
+            // A nongeneric companion case may have a generic union carrier.
             if (!genericDefinition.IsGenericTypeDefinition)
-                return arguments.Length == 0 ? genericDefinition : null;
-            if (arguments.All(argument => argument is not null))
-                return genericDefinition.MakeGenericType(arguments.Cast<Type>().ToArray());
+                return symbols.Length == 0 ? genericDefinition : null;
+
+            var arguments = new Type[symbols.Length];
+            for (var i = 0; i < symbols.Length; i++)
+            {
+                if (TryGetTargetMetadataType(symbols[i]) is not { } argument)
+                    return null;
+                arguments[i] = argument;
+            }
+
+            return genericDefinition.MakeGenericType(arguments);
         }
         return null;
     }
 
+    // Keep the definition open until the caller applies the explicit arguments.
+    // Only the arguments should see the active method's generic slots.
+    private static RuntimeTypeUsage DefinitionUsage(RuntimeTypeUsage usage)
+        => usage == RuntimeTypeUsage.MethodBody ? RuntimeTypeUsage.Signature : usage;
+
     private static Type GetClrTypeInternal(
-        ITypeSymbol typeSymbol,
+        TypeSymbol typeSymbol,
         CodeGenerator codeGen,
         bool treatUnitAsVoid,
         RuntimeTypeUsage usage,
         bool isTopLevel,
-        HashSet<ITypeSymbol> visiting)
+        HashSet<TypeSymbol> visiting)
     {
         if (typeSymbol == null)
             throw new ArgumentNullException(nameof(typeSymbol));
@@ -95,16 +107,16 @@ public static class TypeSymbolExtensionsForCodeGen
             if (typeSymbol.TypeKind == TypeKind.Error)
                 return GetSpecialClrType(SpecialType.System_Object, compilation);
 
-            if (typeSymbol.IsAlias && typeSymbol is IAliasSymbol { UnderlyingSymbol: ITypeSymbol aliasUnderlying })
+            if (typeSymbol.IsAlias && typeSymbol is AliasSymbol { UnderlyingSymbol: TypeSymbol aliasUnderlying })
             {
                 return GetClrTypeInternal(aliasUnderlying, codeGen, treatUnitAsVoid, usage, isTopLevel, visiting);
             }
             if (typeSymbol is ConstructedNamedTypeSymbol constructedType)
             {
-                if (constructedType.ConstructedFrom is not INamedTypeSymbol definition)
+                if (constructedType.ConstructedFrom is not NamedTypeSymbol definition)
                     throw new InvalidOperationException("Constructed type is missing its original definition.");
 
-                var genericDefinition = GetClrTypeInternal(definition, codeGen, treatUnitAsVoid, usage, isTopLevel: false, visiting);
+                var genericDefinition = GetClrTypeInternal(definition, codeGen, treatUnitAsVoid, DefinitionUsage(usage), isTopLevel: false, visiting);
                 var explicitArguments = constructedType.GetExplicitTypeArgumentsForInference();
                 var directArguments = constructedType.TypeArguments;
                 var allArguments = constructedType.GetAllTypeArguments();
@@ -113,7 +125,7 @@ public static class TypeSymbolExtensionsForCodeGen
                     explicitArguments,
                     directArguments,
                     allArguments);
-                ImmutableArray<ITypeSymbol> symbolArguments = preferredArguments;
+                ImmutableArray<TypeSymbol> symbolArguments = preferredArguments;
                 Type[] arguments;
 
                 if (CodeGenFlags.PrintDebug)
@@ -125,22 +137,18 @@ public static class TypeSymbolExtensionsForCodeGen
 
                 try
                 {
-                    arguments = preferredArguments
-                            .Select(arg => GetClrTypeInternal(arg, codeGen, treatUnitAsVoid, usage, isTopLevel: false, visiting))
-                        .ToArray();
+                    arguments = ResolveArguments(preferredArguments, codeGen, treatUnitAsVoid, usage, visiting);
                 }
                 catch (InvalidOperationException ex) when (ex.Message.StartsWith("Unable to resolve runtime type for type parameter:", StringComparison.Ordinal))
                 {
                     // Some metadata constructs can retain method type parameters in explicit arguments.
                     // Retry with normalized arguments that may already be substituted in this context.
-                    var normalizedArguments = constructedType.TypeArguments;
+                    var normalizedArguments = directArguments;
                     if (normalizedArguments.IsDefaultOrEmpty || normalizedArguments.Length != preferredArguments.Length)
                         throw;
 
                     symbolArguments = normalizedArguments;
-                    arguments = normalizedArguments
-                        .Select(arg => GetClrTypeInternal(arg, codeGen, treatUnitAsVoid, usage, isTopLevel: false, visiting))
-                        .ToArray();
+                    arguments = ResolveArguments(normalizedArguments, codeGen, treatUnitAsVoid, usage, visiting);
 
                     if (CodeGenFlags.PrintDebug)
                     {
@@ -182,6 +190,16 @@ public static class TypeSymbolExtensionsForCodeGen
                 if (nullableType.GetNullableAbiProjection() != NullableAbiProjection.NullableValueType)
                     return underlying;
 
+                // Keep closed metadata nullable types in the target context. Mixing
+                // a host Nullable<> definition with a metadata argument creates a
+                // TypeBuilderInstantiation whose member tokens belong to the host.
+                if (codeGen.UsesTargetMetadata &&
+                    TryGetTargetMetadataType(nullableType.UnderlyingType) is { } metadataUnderlying &&
+                    TryGetTargetMetadataType(compilation.GetSpecialType(SpecialType.System_Nullable_T)) is { } metadataNullable)
+                {
+                    return metadataNullable.MakeGenericType(metadataUnderlying);
+                }
+
                 var nullableDefinition = GetNullableRuntimeType(codeGen.Compilation);
                 return nullableDefinition.MakeGenericType(underlying);
             }
@@ -195,11 +213,11 @@ public static class TypeSymbolExtensionsForCodeGen
                 if (namedTypeSymbol.SpecialType is not SpecialType.None)
                     return GetSpecialClrType(namedTypeSymbol.SpecialType, compilation);
 
-                var metadataName = ((INamedTypeSymbol)namedTypeSymbol).ToFullyQualifiedMetadataName();
+                var metadataName = ((NamedTypeSymbol)namedTypeSymbol).ToFullyQualifiedMetadataName();
                 throw new InvalidOperationException($"Unable to resolve runtime type for metadata symbol: {metadataName}");
             }
 
-            if (typeSymbol is ITypeParameterSymbol typeParameterSymbol)
+            if (typeSymbol is TypeParameterSymbol typeParameterSymbol)
             {
                 if (codeGen.RuntimeTypeMap.TryResolveTypeParameter(typeParameterSymbol, usage, out var parameterType))
                     return parameterType;
@@ -207,19 +225,17 @@ public static class TypeSymbolExtensionsForCodeGen
                 if (TryResolveRuntimeTypeParameterFallback(typeParameterSymbol, codeGen, out var fallbackType))
                     return fallbackType;
 
-                var original = typeParameterSymbol.OriginalDefinition as ITypeParameterSymbol;
+                var original = typeParameterSymbol.OriginalDefinition as TypeParameterSymbol;
                 throw new InvalidOperationException(
                     $"Unable to resolve runtime type for type parameter: {typeParameterSymbol.Name}, in {typeParameterSymbol.ContainingSymbol} " +
                     $"[symbolType={typeParameterSymbol.GetType().Name}, ordinal={typeParameterSymbol.Ordinal}, " +
                     $"originalType={(original?.GetType().Name ?? "<null>")}, originalContaining={(original?.ContainingSymbol?.ToString() ?? "<null>")}]");
             }
 
-            if (typeSymbol is IArrayTypeSymbol arrayType)
+            if (typeSymbol is ArrayTypeSymbol arrayType)
             {
                 var elementClrType = GetClrTypeInternal(arrayType.ElementType, codeGen, treatUnitAsVoid, usage, isTopLevel: false, visiting);
-                return arrayType.Rank == 1
-                    ? elementClrType.MakeArrayType()
-                    : elementClrType.MakeArrayType(arrayType.Rank);
+                return RuntimeTypeSubstitution.MakeArray(arrayType, elementClrType);
             }
 
             if (typeSymbol is RefTypeSymbol refTypeType)
@@ -228,13 +244,13 @@ public static class TypeSymbolExtensionsForCodeGen
                 return elementClrType.MakeByRefType();
             }
 
-            if (typeSymbol is IAddressTypeSymbol addressType)
+            if (typeSymbol is AddressTypeSymbol addressType)
             {
                 var elementClrType = GetClrTypeInternal(addressType.ReferencedType, codeGen, treatUnitAsVoid, usage, isTopLevel: false, visiting);
                 return elementClrType.MakeByRefType();
             }
 
-            if (typeSymbol is IPointerTypeSymbol pointerType)
+            if (typeSymbol is PointerTypeSymbol pointerType)
             {
                 // *() is the native void-pointer signature, independently of the
                 // value representation selected for ordinary unit storage.
@@ -244,11 +260,12 @@ public static class TypeSymbolExtensionsForCodeGen
                 return elementClrType.MakePointerType();
             }
 
-            if (typeSymbol is ITupleTypeSymbol tupleSymbol)
+            if (typeSymbol is TupleTypeSymbol tupleSymbol)
             {
-                var elementClrTypes = tupleSymbol.TupleElements
-                    .Select(e => GetClrTypeInternal(e.Type, codeGen, treatUnitAsVoid, usage, isTopLevel: false, visiting))
-                    .ToArray();
+                var elements = tupleSymbol.TupleElements;
+                var elementClrTypes = new Type[elements.Length];
+                for (var i = 0; i < elements.Length; i++)
+                    elementClrTypes[i] = GetClrTypeInternal(elements[i].Type, codeGen, treatUnitAsVoid, usage, false, visiting);
 
                 return GetValueTupleClrType(elementClrTypes, compilation);
             }
@@ -266,25 +283,21 @@ public static class TypeSymbolExtensionsForCodeGen
                 return GetClrTypeInternal(literalType.UnderlyingType, codeGen, treatUnitAsVoid, usage, isTopLevel: false, visiting);
             }
 
-            if (typeSymbol is INamedTypeSymbol named &&
+            if (typeSymbol is NamedTypeSymbol named &&
                 named is not ConstructedNamedTypeSymbol &&
                 named.IsGenericType &&
                 !named.IsUnboundGenericType)
             {
-                if (named.ConstructedFrom is INamedTypeSymbol definition &&
+                if (named.ConstructedFrom is NamedTypeSymbol definition &&
                     !ReferenceEquals(named, definition))
                 {
-                    var genericDef = GetClrTypeInternal(definition, codeGen, treatUnitAsVoid, usage, isTopLevel: false, visiting);
-                    var args = named.TypeArguments
-                        .Select(arg => GetClrTypeInternal(arg, codeGen, treatUnitAsVoid, usage, isTopLevel: false, visiting))
-                        .ToArray();
-
+                    var genericDef = GetClrTypeInternal(definition, codeGen, treatUnitAsVoid, DefinitionUsage(usage), isTopLevel: false, visiting);
                     if (!genericDef.IsGenericTypeDefinition && !genericDef.ContainsGenericParameters)
                     {
                         return genericDef;
                     }
 
-                    return genericDef.MakeGenericType(args);
+                    return genericDef.MakeGenericType(ResolveArguments(named.TypeArguments, codeGen, treatUnitAsVoid, usage, visiting));
                 }
             }
 
@@ -293,7 +306,7 @@ public static class TypeSymbolExtensionsForCodeGen
                 return GetSpecialClrType(typeSymbol.SpecialType, compilation);
             }
 
-            if (typeSymbol is INamedTypeSymbol namedType)
+            if (typeSymbol is NamedTypeSymbol namedType)
             {
                 if (codeGen.TryEnsureRuntimeTypeForSymbol(namedType, out var builtType))
                 {
@@ -332,7 +345,16 @@ public static class TypeSymbolExtensionsForCodeGen
         }
     }
 
-    internal static ImmutableArray<ITypeSymbol> GetRuntimeTypeArguments(INamedTypeSymbol symbol, Type runtimeDefinition)
+    private static Type[] ResolveArguments(ImmutableArray<TypeSymbol> symbols, CodeGenerator codeGen,
+        bool treatUnitAsVoid, RuntimeTypeUsage usage, HashSet<TypeSymbol> visiting)
+    {
+        var arguments = new Type[symbols.Length];
+        for (var i = 0; i < symbols.Length; i++)
+            arguments[i] = GetClrTypeInternal(symbols[i], codeGen, treatUnitAsVoid, usage, false, visiting);
+        return arguments;
+    }
+
+    internal static ImmutableArray<TypeSymbol> GetRuntimeTypeArguments(NamedTypeSymbol symbol, Type runtimeDefinition)
     {
         var constructed = symbol as ConstructedNamedTypeSymbol
             ?? new ConstructedNamedTypeSymbol(symbol, symbol.TypeArguments);
@@ -340,43 +362,32 @@ public static class TypeSymbolExtensionsForCodeGen
             constructed.GetExplicitTypeArgumentsForInference(), symbol.TypeArguments, constructed.GetAllTypeArguments());
     }
 
-    private static ImmutableArray<ITypeSymbol> SelectRuntimeTypeArguments(
+    private static ImmutableArray<TypeSymbol> SelectRuntimeTypeArguments(
         Type genericDefinition,
-        ImmutableArray<ITypeSymbol> explicitArguments,
-        ImmutableArray<ITypeSymbol> directArguments,
-        ImmutableArray<ITypeSymbol> allArguments)
+        ImmutableArray<TypeSymbol> explicitArguments,
+        ImmutableArray<TypeSymbol> directArguments,
+        ImmutableArray<TypeSymbol> allArguments)
     {
-        var candidates = new[]
-        {
-            explicitArguments,
-            directArguments,
-            allArguments
-        };
-
         if (genericDefinition.IsGenericTypeDefinition || genericDefinition.ContainsGenericParameters)
         {
-            var expectedArity = genericDefinition.GetGenericArguments().Length;
-            foreach (var candidate in candidates)
-            {
-                if (candidate.IsDefaultOrEmpty)
-                    continue;
-
-                if (candidate.Length == expectedArity)
-                    return candidate;
-            }
+            var arity = genericDefinition.GetGenericArguments().Length;
+            if (!explicitArguments.IsDefaultOrEmpty && explicitArguments.Length == arity)
+                return explicitArguments;
+            if (!directArguments.IsDefaultOrEmpty && directArguments.Length == arity)
+                return directArguments;
+            if (!allArguments.IsDefaultOrEmpty && allArguments.Length == arity)
+                return allArguments;
         }
 
-        foreach (var candidate in candidates)
-        {
-            if (!candidate.IsDefaultOrEmpty)
-                return candidate;
-        }
-
-        return ImmutableArray<ITypeSymbol>.Empty;
+        if (!explicitArguments.IsDefaultOrEmpty)
+            return explicitArguments;
+        if (!directArguments.IsDefaultOrEmpty)
+            return directArguments;
+        return allArguments.IsDefaultOrEmpty ? ImmutableArray<TypeSymbol>.Empty : allArguments;
     }
 
     private static Type ResolveCycleFallback(
-        ITypeSymbol typeSymbol,
+        TypeSymbol typeSymbol,
         CodeGenerator codeGen,
         bool treatUnitAsVoid,
         RuntimeTypeUsage usage,
@@ -388,14 +399,14 @@ public static class TypeSymbolExtensionsForCodeGen
         if (typeSymbol.SpecialType != SpecialType.None)
             return GetSpecialClrType(typeSymbol.SpecialType, codeGen.Compilation);
 
-        if (typeSymbol is ITypeParameterSymbol typeParameter &&
+        if (typeSymbol is TypeParameterSymbol typeParameter &&
             (codeGen.TryGetRuntimeTypeForTypeParameter(typeParameter, out var parameterType)
              || TryResolveRuntimeTypeParameterFallback(typeParameter, codeGen, out parameterType)))
         {
             return parameterType;
         }
 
-        if (typeSymbol is INamedTypeSymbol named)
+        if (typeSymbol is NamedTypeSymbol named)
         {
             if (codeGen.TryEnsureRuntimeTypeForSymbol(named, out var builtType))
             {
@@ -408,7 +419,7 @@ public static class TypeSymbolExtensionsForCodeGen
                 return builtType;
             }
 
-            if (named.ConstructedFrom is INamedTypeSymbol definition && !ReferenceEquals(definition, named))
+            if (named.ConstructedFrom is NamedTypeSymbol definition && !ReferenceEquals(definition, named))
             {
                 if (codeGen.TryEnsureRuntimeTypeForSymbol(definition, out var definitionType))
                     return definitionType;
@@ -419,12 +430,12 @@ public static class TypeSymbolExtensionsForCodeGen
     }
 
     private static bool TryResolveRuntimeTypeParameterFallback(
-        ITypeParameterSymbol symbol,
+        TypeParameterSymbol symbol,
         CodeGenerator codeGen,
         out Type type)
     {
         if (symbol.OwnerKind == TypeParameterOwnerKind.Type &&
-            symbol.DeclaringTypeParameterOwner is INamedTypeSymbol containingType)
+            symbol.DeclaringTypeParameterOwner is NamedTypeSymbol containingType)
         {
             var runtimeType = GetClrTypeTreatingUnitAsVoid(containingType, codeGen);
             if (runtimeType.IsGenericType)
@@ -457,11 +468,11 @@ public static class TypeSymbolExtensionsForCodeGen
     }
 
     private static bool TryConstructMethodBodyGenericType(
-        INamedTypeSymbol symbol,
+        NamedTypeSymbol symbol,
         Type runtimeType,
         CodeGenerator codeGen,
         bool treatUnitAsVoid,
-        HashSet<ITypeSymbol>? visiting,
+        HashSet<TypeSymbol>? visiting,
         out Type constructedType)
     {
         if (!symbol.IsGenericType ||
@@ -475,15 +486,9 @@ public static class TypeSymbolExtensionsForCodeGen
         var genericDefinition = runtimeType.IsGenericTypeDefinition
             ? runtimeType
             : runtimeType.GetGenericTypeDefinition();
-        var arguments = GetRuntimeTypeArguments(symbol, genericDefinition)
-            .Select(argument => GetClrTypeInternal(
-                argument,
-                codeGen,
-                treatUnitAsVoid,
-                RuntimeTypeUsage.MethodBody,
-                isTopLevel: false,
-                visiting ?? new HashSet<ITypeSymbol>(ReferenceEqualityComparer.Instance)))
-            .ToArray();
+        var symbols = GetRuntimeTypeArguments(symbol, genericDefinition);
+        var arguments = ResolveArguments(symbols, codeGen, treatUnitAsVoid, RuntimeTypeUsage.MethodBody,
+            visiting ?? new HashSet<TypeSymbol>(ReferenceEqualityComparer.Instance));
 
         constructedType = genericDefinition.MakeGenericType(arguments);
         return true;
@@ -569,27 +574,32 @@ public static class TypeSymbolExtensionsForCodeGen
 
     internal static Type GetValueTupleClrType(Type[] elementClrTypes, Compilation compilation)
     {
-        if (elementClrTypes.Length == 0)
-            return ResolveRuntimeTypeOrThrow(compilation, compilation.RuntimeTupleTypeName);
+        var name = compilation.RuntimeTupleTypeName;
+        var count = elementClrTypes.Length;
+        if (count == 0)
+            return ResolveRuntimeTypeOrThrow(compilation, name);
 
-        if (elementClrTypes.Length <= 7)
-        {
-            var metadataName = $"{compilation.RuntimeTupleTypeName}`{elementClrTypes.Length}";
-            var definition = ResolveRuntimeTypeOrThrow(compilation, metadataName);
+        // Build the innermost group first. Every outer group holds seven items and Rest.
+        var offset = ((count - 1) / 7) * 7;
+        var size = count - offset;
+        var definition = ResolveRuntimeTypeOrThrow(compilation, $"{name}`{size}");
+        if (offset == 0)
             return definition.MakeGenericType(elementClrTypes);
+
+        var tail = new Type[size];
+        Array.Copy(elementClrTypes, offset, tail, 0, size);
+        var tuple = definition.MakeGenericType(tail);
+        var outer = ResolveRuntimeTypeOrThrow(compilation, $"{name}`8");
+        while (offset > 0)
+        {
+            offset -= 7;
+            var arguments = new Type[8];
+            Array.Copy(elementClrTypes, offset, arguments, 0, 7);
+            arguments[7] = tuple;
+            tuple = outer.MakeGenericType(arguments);
         }
 
-        var restLength = elementClrTypes.Length - 7;
-        var restTypes = new Type[restLength];
-        Array.Copy(elementClrTypes, 7, restTypes, 0, restLength);
-        var restTuple = GetValueTupleClrType(restTypes, compilation);
-
-        var args = new Type[8];
-        Array.Copy(elementClrTypes, args, 7);
-        args[7] = restTuple;
-
-        var valueTuple8 = ResolveRuntimeTypeOrThrow(compilation, $"{compilation.RuntimeTupleTypeName}`8");
-        return valueTuple8.MakeGenericType(args);
+        return tuple;
     }
 
     private static Type ResolveRuntimeTypeOrThrow(Compilation compilation, string metadataName)
@@ -599,7 +609,7 @@ public static class TypeSymbolExtensionsForCodeGen
     }
 
     private static Type ResolveUnitRuntimeType(
-        ITypeSymbol unitSymbol,
+        TypeSymbol unitSymbol,
         Compilation compilation,
         CodeGenerator codeGen,
         bool treatUnitAsVoid,
@@ -619,7 +629,7 @@ public static class TypeSymbolExtensionsForCodeGen
         return GetSpecialClrType(SpecialType.System_Void, compilation);
     }
 
-    private static bool IsCompilationUnitType(ITypeSymbol unitSymbol, Compilation compilation)
+    private static bool IsCompilationUnitType(TypeSymbol unitSymbol, Compilation compilation)
     {
         if (unitSymbol is UnitTypeSymbol)
             return true;
@@ -627,7 +637,7 @@ public static class TypeSymbolExtensionsForCodeGen
         if (SymbolEqualityComparer.Default.Equals(unitSymbol, compilation.UnitTypeSymbol))
             return true;
 
-        if (unitSymbol is INamedTypeSymbol named)
+        if (unitSymbol is NamedTypeSymbol named)
         {
             var original = named.OriginalDefinition;
             if (original is not null && SymbolEqualityComparer.Default.Equals(original, compilation.UnitTypeSymbol))

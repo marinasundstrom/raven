@@ -19,6 +19,9 @@ public sealed class ImplementInterfaceMembersCodeFixProvider : CodeFixProvider
         SymbolDisplayFormat.MinimallyQualifiedFormat.WithMemberOptions(
             SymbolDisplayMemberOptions.IncludeParameters);
 
+    private static readonly SymbolDisplayFormat PropertyDisplayFormat =
+        MemberDisplayFormat.WithMemberOptions(SymbolDisplayMemberOptions.None);
+
     private static readonly SymbolDisplayFormat GeneratedTypeDisplayFormat =
         SymbolDisplayFormat.RavenSignatureFormat.WithTypeQualificationStyle(
             SymbolDisplayTypeQualificationStyle.NameAndContainingTypesAndNamespaces);
@@ -40,7 +43,7 @@ public sealed class ImplementInterfaceMembersCodeFixProvider : CodeFixProvider
             return;
         }
 
-        var syntaxTree = context.Document.GetSyntaxTreeAsync(context.CancellationToken).GetAwaiter().GetResult();
+        var syntaxTree = context.Document.SyntaxTree;
         var root = syntaxTree?.GetRoot(context.CancellationToken);
         if (root is null)
             return;
@@ -60,40 +63,34 @@ public sealed class ImplementInterfaceMembersCodeFixProvider : CodeFixProvider
             semanticModel.SyntaxTree.GetRoot(context.CancellationToken),
             diagnostic.Location.SourceSpan);
         if (semanticDeclaration is null ||
-            semanticModel.GetDeclaredSymbol(semanticDeclaration) is not INamedTypeSymbol typeSymbol)
+            semanticModel.GetDeclaredSymbol(semanticDeclaration) is not NamedTypeSymbol typeSymbol)
         {
             return;
         }
 
         var missingMembers = GetMissingInterfaceMembers(context, typeSymbol, declaration.Identifier.Span);
-        if (missingMembers.IsDefaultOrEmpty)
+        if (CreateInsertion(context.Document.Text, declaration, missingMembers) is not { } change)
             return;
 
-        var sourceText = context.Document.GetTextAsync(context.CancellationToken).GetAwaiter().GetResult();
-        var insertion = CreateInsertion(sourceText.ToString(), declaration, missingMembers);
-        if (insertion.Text.Length == 0)
-            return;
-
-        context.RegisterCodeFix(
-            CodeAction.CreateTextChange(
-                "Implement missing interface members",
-                context.Document.Id,
-                new TextChange(new TextSpan(insertion.Position, 0), insertion.Text),
-                EquivalenceKey));
+        context.RegisterCodeFix(CodeAction.CreateTextChange(
+            "Implement missing interface members", context.Document.Id, change, EquivalenceKey));
     }
 
     private static bool IsPrimaryDiagnostic(CodeFixContext context, Diagnostic diagnostic)
     {
-        var first = context.Diagnostics.FirstOrDefault(candidate =>
-            string.Equals(
-                candidate.Id,
-                CompilerDiagnostics.TypeDoesNotImplementAbstractMember.Id,
-                StringComparison.OrdinalIgnoreCase) &&
-            candidate.Location.SourceSpan.Equals(diagnostic.Location.SourceSpan) &&
-            ReferenceEquals(candidate.Location.SourceTree, diagnostic.Location.SourceTree));
+        foreach (var candidate in context.Diagnostics)
+        {
+            if (Matches(candidate, diagnostic, diagnostic.Location.SourceSpan))
+                return ReferenceEquals(candidate, diagnostic);
+        }
 
-        return first is null || ReferenceEquals(first, diagnostic);
+        return true;
     }
+
+    private static bool Matches(Diagnostic candidate, Diagnostic diagnostic, TextSpan span) =>
+        string.Equals(candidate.Id, diagnostic.Id, StringComparison.OrdinalIgnoreCase) &&
+        candidate.Location.SourceSpan == span &&
+        ReferenceEquals(candidate.Location.SourceTree, diagnostic.Location.SourceTree);
 
     private static BaseTypeDeclarationSyntax? FindTypeDeclaration(SyntaxNode root, TextSpan diagnosticSpan)
     {
@@ -101,157 +98,106 @@ public sealed class ImplementInterfaceMembersCodeFixProvider : CodeFixProvider
         return token.Parent?.FirstAncestorOrSelf<BaseTypeDeclarationSyntax>();
     }
 
-    private static ImmutableArray<MissingInterfaceMember> GetMissingInterfaceMembers(
-        CodeFixContext context,
-        INamedTypeSymbol typeSymbol,
-        TextSpan identifierSpan)
+    private static IEnumerable<Symbol> GetMissingInterfaceMembers(
+        CodeFixContext context, NamedTypeSymbol typeSymbol, TextSpan identifierSpan)
     {
-        var builder = ImmutableArray.CreateBuilder<MissingInterfaceMember>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-
+        var requested = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         foreach (var diagnostic in context.Diagnostics)
         {
-            if (!string.Equals(
-                    diagnostic.Id,
-                    CompilerDiagnostics.TypeDoesNotImplementAbstractMember.Id,
-                    StringComparison.OrdinalIgnoreCase) ||
-                !ReferenceEquals(diagnostic.Location.SourceTree, context.Diagnostic.Location.SourceTree) ||
-                !diagnostic.Location.SourceSpan.Equals(identifierSpan))
-            {
+            if (!Matches(diagnostic, context.Diagnostic, identifierSpan))
                 continue;
+
+            var args = diagnostic.GetMessageArgs();
+            if (args.Length < 3 || args[0] is not string type || type != typeSymbol.Name ||
+                args[1] is not string member || args[2] is not string contract)
+                continue;
+
+            if (!requested.TryGetValue(contract, out var names))
+            {
+                names = new HashSet<string>(StringComparer.Ordinal);
+                requested.Add(contract, names);
             }
 
-            var arguments = diagnostic.GetMessageArgs();
-            if (arguments.Length < 3 ||
-                arguments[0] is not string diagnosedTypeName ||
-                arguments[1] is not string memberDisplay ||
-                arguments[2] is not string declaringTypeDisplay ||
-                !string.Equals(diagnosedTypeName, typeSymbol.Name, StringComparison.Ordinal))
-            {
-                continue;
-            }
+            names.Add(member);
+        }
 
-            foreach (var interfaceType in typeSymbol.AllInterfaces)
+        var missing = new List<Symbol>();
+        foreach (var contract in typeSymbol.AllInterfaces)
+        {
+            var display = contract.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
+            if (!requested.TryGetValue(display, out var names))
+                continue;
+
+            foreach (var member in contract.GetMembers())
             {
-                if (!string.Equals(
-                        GetTypeDisplay(interfaceType),
-                        declaringTypeDisplay,
-                        StringComparison.Ordinal))
+                if (names.Count == 0)
+                    break;
+
+                var name = member switch
                 {
-                    continue;
-                }
-
-                var member = FindMember(interfaceType, memberDisplay);
-                if (member is null)
-                    continue;
-
-                var key = string.Concat(
-                    interfaceType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
-                    "|",
-                    member.Kind,
-                    "|",
-                    memberDisplay);
-                if (seen.Add(key))
-                    builder.Add(new MissingInterfaceMember(member));
-
-                break;
+                    MethodSymbol { AssociatedSymbol: null } method when method.MethodKind is not (MethodKind.Constructor or MethodKind.StaticConstructor)
+                        => method.ToDisplayString(MemberDisplayFormat),
+                    PropertySymbol property => property.ToDisplayString(PropertyDisplayFormat),
+                    _ => null
+                };
+                if (name is not null && names.Remove(name))
+                    missing.Add(member);
             }
         }
 
-        return builder
-            .OrderBy(static missing => missing.Member.Locations
-                .FirstOrDefault(static location => location.IsInSource)?.SourceSpan.Start ?? int.MaxValue)
-            .ToImmutableArray();
+        return missing.OrderBy(static member => member.Locations
+            .FirstOrDefault(static location => location.IsInSource)?.SourceSpan.Start ?? int.MaxValue);
     }
 
-    private static ISymbol? FindMember(INamedTypeSymbol interfaceType, string memberDisplay)
+    private static TextChange? CreateInsertion(SourceText text, BaseTypeDeclarationSyntax declaration, IEnumerable<Symbol> missing)
     {
-        foreach (var method in interfaceType.GetMembers().OfType<IMethodSymbol>())
+        var close = declaration.CloseBraceToken.Span.Start;
+        var line = CodeFixLine.GetLineStart(text, close);
+        var indentEnd = CodeFixLine.GetIndentEnd(text, line, close);
+        var ownLine = indentEnd == close;
+        var position = ownLine ? line : close;
+        var indent = text.ToString(TextSpan.FromBounds(line, indentEnd));
+        var memberIndent = indent + "    ";
+        var newline = CodeFixLine.GetNewline(text, line);
+        var generated = new HashSet<string>(StringComparer.Ordinal);
+        var builder = new StringBuilder();
+        foreach (var member in missing)
         {
-            if (method.AssociatedSymbol is not null ||
-                method.MethodKind is MethodKind.Constructor or MethodKind.StaticConstructor)
+            var stub = member switch
             {
+                MethodSymbol method => GenerateMethod(method),
+                PropertySymbol property => GenerateProperty(property),
+                _ => string.Empty
+            };
+            if (stub.Length == 0 || !generated.Add(stub))
                 continue;
-            }
 
-            if (string.Equals(GetMethodDiagnosticDisplay(method), memberDisplay, StringComparison.Ordinal))
-                return method;
+            if (builder.Length > 0 || !ownLine || HasContent(text, declaration.OpenBraceToken.Span.End, position))
+                builder.Append(newline);
+            builder.Append(memberIndent);
+            builder.Append(stub.Replace("\n", newline + memberIndent, StringComparison.Ordinal));
+            builder.Append(newline);
         }
 
-        foreach (var property in interfaceType.GetMembers().OfType<IPropertySymbol>())
+        if (builder.Length == 0)
+            return null;
+        if (!ownLine)
+            builder.Append(indent);
+        return new TextChange(new TextSpan(position, 0), builder.ToString());
+    }
+
+    private static bool HasContent(SourceText text, int start, int end)
+    {
+        for (var i = start; i < end; i++)
         {
-            if (string.Equals(GetPropertyDiagnosticDisplay(property), memberDisplay, StringComparison.Ordinal) ||
-                IsPropertyDiagnosticDisplay(property, memberDisplay))
-            {
-                return property;
-            }
+            if (!char.IsWhiteSpace(text[i]))
+                return true;
         }
 
-        return null;
+        return false;
     }
 
-    private static string GetMethodDiagnosticDisplay(IMethodSymbol method)
-        => method.ToDisplayString(MemberDisplayFormat);
-
-    private static string GetPropertyDiagnosticDisplay(IPropertySymbol property)
-        => property.ToDisplayString(MemberDisplayFormat.WithMemberOptions(SymbolDisplayMemberOptions.None));
-
-    private static bool IsPropertyDiagnosticDisplay(IPropertySymbol property, string memberDisplay)
-    {
-        var propertyName = property.Name;
-        return string.Equals(memberDisplay, propertyName, StringComparison.Ordinal) ||
-            memberDisplay.StartsWith(propertyName + " ", StringComparison.Ordinal) ||
-            memberDisplay.StartsWith(propertyName + "[", StringComparison.Ordinal);
-    }
-
-    private static string GetTypeDisplay(INamedTypeSymbol type)
-        => type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
-
-    private static (int Position, string Text) CreateInsertion(
-        string source,
-        BaseTypeDeclarationSyntax declaration,
-        ImmutableArray<MissingInterfaceMember> missingMembers)
-    {
-        var closeBracePosition = declaration.CloseBraceToken.Span.Start;
-        var closeBraceLineStart = GetLineStart(source, closeBracePosition);
-        var closeBraceOnOwnLine = source.AsSpan(closeBraceLineStart, closeBracePosition - closeBraceLineStart)
-            .Trim()
-            .IsEmpty;
-        var insertionPosition = closeBraceOnOwnLine ? closeBraceLineStart : closeBracePosition;
-        var closingIndent = closeBraceOnOwnLine
-            ? source.Substring(closeBraceLineStart, closeBracePosition - closeBraceLineStart)
-            : GetLineIndent(source, declaration.OpenBraceToken.Span.Start);
-        var memberIndent = closingIndent + "    ";
-
-        var generatedMembers = missingMembers
-            .Select(missing => IndentMember(GenerateMember(missing), memberIndent))
-            .Where(static member => member.Length > 0)
-            .ToArray();
-        if (generatedMembers.Length == 0)
-            return (insertionPosition, string.Empty);
-
-        var hasExistingMember = declaration.OpenBraceToken.Span.End < insertionPosition &&
-            source.AsSpan(declaration.OpenBraceToken.Span.End, insertionPosition - declaration.OpenBraceToken.Span.End)
-                .IndexOfAnyExcept(" \t\r\n".AsSpan()) >= 0;
-        var prefix = closeBraceOnOwnLine
-            ? hasExistingMember ? "\n" : string.Empty
-            : "\n";
-        var suffix = closeBraceOnOwnLine ? string.Empty : "\n" + closingIndent;
-
-        return (
-            insertionPosition,
-            prefix + string.Join("\n\n", generatedMembers) + "\n" + suffix);
-    }
-
-    private static string GenerateMember(MissingInterfaceMember missing)
-        => missing.Member switch
-        {
-            IMethodSymbol method => GenerateMethod(method),
-            IPropertySymbol property => GenerateProperty(property),
-            _ => string.Empty
-        };
-
-    private static string GenerateMethod(IMethodSymbol method)
+    private static string GenerateMethod(MethodSymbol method)
     {
         var modifiers = method.IsStatic ? "static " : string.Empty;
         var name = EscapeIdentifier(method.Name);
@@ -267,7 +213,7 @@ public sealed class ImplementInterfaceMembersCodeFixProvider : CodeFixProvider
         return signature + constraints + " => " + PlaceholderExpression;
     }
 
-    private static string GenerateProperty(IPropertySymbol property)
+    private static string GenerateProperty(PropertySymbol property)
     {
         var bindingKeyword = property.SetMethod is null ? "val" : "var";
         var name = property.IsIndexer ? "self" : EscapeIdentifier(property.Name);
@@ -275,7 +221,8 @@ public sealed class ImplementInterfaceMembersCodeFixProvider : CodeFixProvider
             ? "[" + string.Join(", ", property.Parameters.Select(FormatParameter)) + "]"
             : string.Empty;
         var type = property.Type.ToDisplayStringKeywordAware(GeneratedTypeDisplayFormat);
-        var declaration = $"{bindingKeyword} {name}{parameters}: {type}";
+        var modifiers = property.IsStatic ? "static " : string.Empty;
+        var declaration = $"{modifiers}{bindingKeyword} {name}{parameters}: {type}";
 
         if (property.GetMethod is not null && property.SetMethod is null)
             return declaration + " => " + PlaceholderExpression;
@@ -292,7 +239,7 @@ public sealed class ImplementInterfaceMembersCodeFixProvider : CodeFixProvider
         return declaration + " {\n    " + string.Join("\n    ", accessors) + "\n}";
     }
 
-    private static string FormatParameter(IParameterSymbol parameter)
+    private static string FormatParameter(ParameterSymbol parameter)
     {
         var prefix = parameter.RefKind switch
         {
@@ -309,8 +256,11 @@ public sealed class ImplementInterfaceMembersCodeFixProvider : CodeFixProvider
         return $"{prefix}{name}: {type}";
     }
 
-    private static string FormatConstraints(ImmutableArray<ITypeParameterSymbol> typeParameters)
+    private static string FormatConstraints(ImmutableArray<TypeParameterSymbol> typeParameters)
     {
+        if (typeParameters.IsDefaultOrEmpty)
+            return string.Empty;
+
         var builder = new StringBuilder();
         foreach (var typeParameter in typeParameters)
         {
@@ -347,25 +297,4 @@ public sealed class ImplementInterfaceMembersCodeFixProvider : CodeFixProvider
 
     private static string EscapeIdentifier(string identifier)
         => SyntaxFacts.EscapeIdentifier(identifier);
-
-    private static string IndentMember(string member, string indent)
-        => indent + member.Replace("\n", "\n" + indent, StringComparison.Ordinal);
-
-    private static int GetLineStart(string text, int position)
-    {
-        var lineBreak = text.LastIndexOf('\n', Math.Max(0, position - 1));
-        return lineBreak < 0 ? 0 : lineBreak + 1;
-    }
-
-    private static string GetLineIndent(string text, int position)
-    {
-        var lineStart = GetLineStart(text, position);
-        var index = lineStart;
-        while (index < position && text[index] is ' ' or '\t')
-            index++;
-
-        return text.Substring(lineStart, index - lineStart);
-    }
-
-    private readonly record struct MissingInterfaceMember(ISymbol Member);
 }

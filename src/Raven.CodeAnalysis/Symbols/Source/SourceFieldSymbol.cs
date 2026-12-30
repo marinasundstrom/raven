@@ -5,9 +5,9 @@ using Raven.CodeAnalysis;
 
 namespace Raven.CodeAnalysis.Symbols;
 
-internal partial class SourceFieldSymbol : SourceSymbol, IFieldSymbol
+internal partial class SourceFieldSymbol : SourceSymbol, FieldSymbol
 {
-    private readonly object? _constantValue;
+    private object? _constantValue;
     private readonly bool _isMutable;
     private readonly bool _isStatic;
     private bool _isRequired;
@@ -15,7 +15,7 @@ internal partial class SourceFieldSymbol : SourceSymbol, IFieldSymbol
     private SourceEventSymbol? _associatedEvent;
     private ImmutableArray<AttributeData> _lazyAttributesWithSynthesized;
 
-    public SourceFieldSymbol(string name, ITypeSymbol fieldType, bool isStatic, bool isMutable, bool isConst, object? constantValue, ISymbol containingSymbol, INamedTypeSymbol? containingType, INamespaceSymbol? containingNamespace, Location[] locations, SyntaxReference[] declaringSyntaxReferences, BoundExpression? initializer = null, Accessibility declaredAccessibility = Accessibility.NotApplicable)
+    public SourceFieldSymbol(string name, TypeSymbol fieldType, bool isStatic, bool isMutable, bool isConst, object? constantValue, Symbol containingSymbol, NamedTypeSymbol? containingType, NamespaceSymbol? containingNamespace, Location[] locations, SyntaxReference[] declaringSyntaxReferences, BoundExpression? initializer = null, Accessibility declaredAccessibility = Accessibility.NotApplicable)
         : base(SymbolKind.Field, name, containingSymbol, containingType, containingNamespace, locations, declaringSyntaxReferences, declaredAccessibility)
     {
         Type = fieldType;
@@ -23,16 +23,16 @@ internal partial class SourceFieldSymbol : SourceSymbol, IFieldSymbol
         _isStatic = isStatic;
         IsConst = isConst;
         _constantValue = constantValue;
-        Initializer = initializer;
+        Initializer = isConst && constantValue is decimal ? ConstantInitializer(fieldType, constantValue) : initializer;
     }
 
-    public ITypeSymbol Type { get; }
+    public TypeSymbol Type { get; private set; }
 
     public override string MetadataName => Name;
 
     public RefKind RefKind => Type is RefTypeSymbol ? RefKind.Ref : RefKind.None;
 
-    public bool IsConst { get; }
+    public bool IsConst { get; private set; }
 
     public bool IsReadOnly => !_isMutable;
 
@@ -41,6 +41,19 @@ internal partial class SourceFieldSymbol : SourceSymbol, IFieldSymbol
     public BoundExpression? Initializer { get; private set; }
 
     internal void SetInitializer(BoundExpression? initializer) => Initializer = initializer;
+
+    internal void CompleteConstant(TypeSymbol type, object? value)
+    {
+        Type = type;
+        _constantValue = value;
+        IsConst = true;
+        Initializer = ConstantInitializer(type, value);
+    }
+
+    // Decimal constants also need storage for runtime field reads.
+    private static BoundExpression? ConstantInitializer(TypeSymbol type, object? value) =>
+        value is decimal ? new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, value, type) : null;
+
 
     internal bool IsAutoPropertyBackingField => _associatedProperty is not null || _associatedEvent is not null;
 
@@ -51,11 +64,20 @@ internal partial class SourceFieldSymbol : SourceSymbol, IFieldSymbol
 
     public override bool IsStatic => _isStatic;
 
+    protected override void InvalidateAttributeCaches()
+    {
+        base.InvalidateAttributeCaches();
+        _lazyAttributesWithSynthesized = default;
+    }
+
     public override ImmutableArray<AttributeData> GetAttributes()
     {
+        var attributes = base.GetAttributes();
+        if (AreAttributesDeferred)
+            return attributes;
+
         if (_lazyAttributesWithSynthesized.IsDefault)
         {
-            var attributes = base.GetAttributes();
             var builder = ImmutableArray.CreateBuilder<AttributeData>();
 
             if (IsAutoPropertyBackingField)
@@ -71,7 +93,7 @@ internal partial class SourceFieldSymbol : SourceSymbol, IFieldSymbol
 
             if (IsRequired)
             {
-                var requiredMember = CreateRequiredMemberAttribute()!;
+                var requiredMember = CreateRequiredMemberAttribute();
                 if (requiredMember is not null)
                     builder.Add(requiredMember);
             }
@@ -84,21 +106,23 @@ internal partial class SourceFieldSymbol : SourceSymbol, IFieldSymbol
         return _lazyAttributesWithSynthesized;
     }
 
-    public ISymbol? AssociatedSymbol => (ISymbol?)_associatedProperty ?? _associatedEvent;
+    public Symbol? AssociatedSymbol => (Symbol?)_associatedProperty ?? _associatedEvent;
 
     internal void SetAssociatedProperty(SourcePropertySymbol property)
     {
         _associatedProperty = property;
+        InvalidateAttributeCaches();
     }
 
     internal void SetAssociatedEvent(SourceEventSymbol @event)
     {
         _associatedEvent = @event;
+        InvalidateAttributeCaches();
     }
 
     private AttributeData? CreateDebuggerBrowsableAttribute()
     {
-        var compilation = GetDeclaringCompilation();
+        var compilation = GetDeclaringServices();
         if (compilation is null)
             return null;
 
@@ -109,14 +133,14 @@ internal partial class SourceFieldSymbol : SourceSymbol, IFieldSymbol
         var attributeType = compilation.GetTypeByMetadataName("System.Diagnostics.DebuggerBrowsableAttribute");
         var stateType = compilation.GetTypeByMetadataName("System.Diagnostics.DebuggerBrowsableState");
 
-        if (attributeType is not INamedTypeSymbol namedAttributeType || stateType is null)
+        if (attributeType is not NamedTypeSymbol namedAttributeType || stateType is null)
             return null;
 
         var constructor = namedAttributeType.Constructors.FirstOrDefault(c => !c.IsStatic && c.Parameters.Length == 1);
         if (constructor is null)
             return null;
 
-        var stateNever = TypedConstant.CreatePrimitive(stateType, 0);
+        var stateNever = TypedConstant.CreateEnum(stateType, 0);
 
         return new AttributeData(
             namedAttributeType,
@@ -126,5 +150,10 @@ internal partial class SourceFieldSymbol : SourceSymbol, IFieldSymbol
             syntaxReference);
     }
 
-    public void MarkAsRequired() => _isRequired = true;
+    public void MarkAsRequired()
+    {
+        if (_isRequired) return;
+        _isRequired = true;
+        InvalidateAttributeCaches();
+    }
 }

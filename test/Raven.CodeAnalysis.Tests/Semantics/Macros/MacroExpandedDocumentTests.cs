@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Immutable;
+using System.IO;
 using System.Linq;
+using System.Threading;
 
 using Raven.CodeAnalysis.Macros;
 using Raven.CodeAnalysis.Semantics.Tests;
@@ -28,6 +30,48 @@ public sealed class MacroExpandedDocumentTests : CompilationTestBase
         return (
             base.CreateCompilation([imports, tree], options, references, assemblyName),
             tree);
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void RecursiveDiagnosticQuery_DoesNotPublishPartialResults(bool document)
+    {
+        var (compilation, tree) = CreateCompilation("""
+            class Probe {
+                func Value() -> int => inspect!()
+                func Other() -> int => Missing()
+            }
+            """);
+        SemanticModel? model = null;
+        System.Collections.Generic.IEnumerable<Diagnostic>? nested = null;
+        var called = false;
+        var macro = new DiagnosticQueryMacro(() =>
+        {
+            called = true;
+            nested = document ? model!.GetDocumentDiagnostics() : model!.GetDiagnostics();
+        });
+        model = compilation.AddMacroReferences(new MacroReference(macro)).GetSemanticModel(tree);
+
+        var result = document ? model.GetDocumentDiagnostics() : model.GetDiagnostics();
+
+        Assert.True(called);
+        Assert.NotNull(nested);
+        Assert.Empty(nested);
+        Assert.Contains(result, d => d.GetMessage().Contains("Missing", StringComparison.Ordinal));
+        Assert.Same(result, document ? model.GetDocumentDiagnostics() : model.GetDiagnostics());
+    }
+
+    private sealed class DiagnosticQueryMacro(Action query) : IMacroDefinition
+    {
+        public string Name => "inspect";
+
+        public FreestandingMacroExpansionResult Expand(FreestandingMacroContext context)
+        {
+            query();
+            return FreestandingMacroExpansionResult.FromExpression(
+                SyntaxFactory.LiteralExpression(SyntaxKind.NumericLiteralExpression, SyntaxFactory.Literal(1)));
+        }
     }
 
     [Fact]
@@ -235,6 +279,20 @@ public sealed class MacroExpandedDocumentTests : CompilationTestBase
         Assert.Contains("Existing", expandedText, StringComparison.Ordinal);
     }
 
+    [Fact, Trait("Target", "Shared")]
+    public void EffectiveNamespaceMembers_CancellationStopsWithinOneMacroExpansion()
+    {
+        var (compilation, tree) = CreateCompilation("GenerateNamespaceMembers! { Id, Name }");
+        compilation = compilation.AddMacroReferences(new MacroReference(new GenerateNamespaceMembersMacro()));
+        using var cancellation = new CancellationTokenSource();
+        using var members = compilation.GetEffectiveNamespaceMembers(tree.GetRoot(), cancellation.Token).GetEnumerator();
+
+        Assert.True(members.MoveNext());
+        Assert.Equal("GeneratedFirst", Assert.IsType<ClassDeclarationSyntax>(members.Current).Identifier.ValueText);
+        cancellation.Cancel();
+        Assert.Equal(cancellation.Token, Assert.Throws<OperationCanceledException>(() => members.MoveNext()).CancellationToken);
+    }
+
     [Fact]
     public void GetExpandedRoot_ReplacesFileMemberInvocationWithOrderedMembers()
     {
@@ -328,8 +386,8 @@ public sealed class MacroExpandedDocumentTests : CompilationTestBase
             .GetExpandedRoot()
             .ToFullString();
 
-        Assert.Matches("}\\r?\\n(?:\\r?\\n)*\\[#ComponentBoundary]", expandedText);
-        Assert.DoesNotContain("}[#ComponentBoundary]", expandedText, StringComparison.Ordinal);
+        Assert.Matches("}\\r?\\n(?:\\r?\\n)*#\\[ComponentBoundary]", expandedText);
+        Assert.DoesNotContain("}#[ComponentBoundary]", expandedText, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -352,6 +410,55 @@ public sealed class MacroExpandedDocumentTests : CompilationTestBase
         var second = model.GetExpandedRoot();
 
         Assert.Same(first, second);
+    }
+
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GetExpandedDeclaration_RefreshesNestedFileDependencies(bool rootFirst)
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, "a");
+            var (compilation, tree) = CreateCompilation("""
+                #[AddEquatable]
+                class Harness {
+                    func Size() -> int => size!()
+                }
+                """);
+            compilation = compilation.AddMacroReferences(
+                new MacroReference(new AttachedMacroCodeGenTests.IntroducedMethodMacro()),
+                new MacroReference(new FileSizeMacro(path)));
+            var model = compilation.GetSemanticModel(tree);
+            var attribute = tree.GetRoot().DescendantNodes().OfType<AttributeSyntax>().Single();
+            string ExpandedClass() => model.GetExpandedDeclaration(attribute)
+                .OfType<ClassDeclarationSyntax>().Single().ToFullString();
+
+            Assert.Contains("=> 1", ExpandedClass());
+            File.WriteAllText(path, "abc");
+            if (rootFirst)
+                Assert.Contains("=> 3", model.GetExpandedRoot().ToFullString());
+
+            Assert.Contains("=> 3", ExpandedClass());
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    private sealed class FileSizeMacro(string path) : IMacroDefinition
+    {
+        public string Name => "size";
+
+        public FreestandingMacroExpansionResult Expand(FreestandingMacroContext context) => new()
+        {
+            Expression = SyntaxFactory.LiteralExpression(
+                SyntaxKind.NumericLiteralExpression, SyntaxFactory.Literal(File.ReadAllText(path).Length)),
+            FileDependencies = [MacroFileDependency.Capture(path)]
+        };
     }
 
     [Fact]

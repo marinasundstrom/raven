@@ -1,0 +1,98 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Linq.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    // A green node may occur more than once or be shared across syntax trees.
+    private readonly record struct MacroSyntaxKey(Owner: object, Green: GreenNode, Position: int)
+
+    private readonly field _macroReplacementSyntaxMap = ConcurrentDictionary<MacroSyntaxKey, SyntaxNode>()
+
+    private readonly field _macroContainingTypeSyntaxMap = ConcurrentDictionary<MacroSyntaxKey, BaseTypeDeclarationSyntax>()
+
+    private static func GetMacroSyntaxKey(node: SyntaxNode) -> MacroSyntaxKey {
+        let owner: object = if let tree: SyntaxTree = node.SyntaxTree {
+            tree
+        } else {
+            node
+        }
+        return MacroSyntaxKey(owner, node.Green, node.Position)
+    }
+
+    internal func TryGetMacroReplacementSyntax(node: SyntaxNode,
+        [NotNullWhen(true)] out replacement: SyntaxNode?) -> bool =>
+        _macroReplacementSyntaxMap.TryGetValue(GetMacroSyntaxKey(node), out replacement)
+
+    private func EnsureContainingFreestandingMacroReplacementSyntax(node: SyntaxNode) {
+        if _macroReplacementSyntaxMap.ContainsKey(GetMacroSyntaxKey(node)) {
+            return
+        }
+
+        let invocation: FreestandingMacroExpressionSyntax = node.Ancestors().OfType<FreestandingMacroExpressionSyntax>().FirstOrDefault() else {
+            return
+        }
+        if let replacement: ExpressionSyntax = GetMacroExpansion(invocation)?.Expression {
+            RegisterMacroReplacementSyntaxTree(invocation, replacement)
+        }
+    }
+
+    internal func RegisterMacroReplacementSyntax(original: SyntaxNode, replacement: SyntaxNode) {
+        _macroReplacementSyntaxMap[GetMacroSyntaxKey(original)] = replacement
+    }
+
+    internal func RegisterMacroReplacementSyntaxTree(originalRoot: SyntaxNode, replacementRoot: SyntaxNode) {
+        RegisterMacroReplacementSyntaxTrees(originalRoot, [replacementRoot])
+    }
+
+    internal func RegisterMacroReplacementSyntaxTrees(originalRoot: SyntaxNode, replacementRoots: IEnumerable<SyntaxNode>) {
+        ArgumentNullException.ThrowIfNull(originalRoot, nameof(originalRoot))
+        ArgumentNullException.ThrowIfNull(replacementRoots, nameof(replacementRoots))
+
+        var firstRoot: SyntaxNode? = null
+        let lookup = Dictionary<GreenNode, Queue<SyntaxNode>>(ReferenceEqualityComparer.Instance)
+        for replacementRoot in replacementRoots {
+            if replacementRoot is null {
+                continue
+            }
+            firstRoot ??= replacementRoot
+            for replacement in replacementRoot.DescendantNodesAndSelf() {
+                if lookup.TryGetValue(replacement.Green, out let existing) {
+                    existing.Enqueue(replacement)
+                } else {
+                    let matches = Queue<SyntaxNode>()
+                    matches.Enqueue(replacement)
+                    lookup.Add(replacement.Green, matches)
+                }
+            }
+        }
+
+        let root: SyntaxNode = firstRoot else {
+            return
+        }
+        RegisterMacroReplacementSyntax(originalRoot, root)
+        for original in originalRoot.DescendantNodes() {
+            if lookup.TryGetValue(original.Green, out let matches) && matches.Count > 0 {
+                RegisterMacroReplacementSyntax(original, matches.Dequeue())
+            }
+        }
+    }
+
+    internal func TryGetMacroContainingTypeSyntax(generatedType: BaseTypeDeclarationSyntax,
+        [NotNullWhen(true)] out containingType: BaseTypeDeclarationSyntax?) -> bool =>
+        _macroContainingTypeSyntaxMap.TryGetValue(GetMacroSyntaxKey(generatedType), out containingType)
+
+    internal func RegisterMacroContainingTypeSyntax(generatedType: BaseTypeDeclarationSyntax, containingType: BaseTypeDeclarationSyntax) {
+        _macroContainingTypeSyntaxMap[GetMacroSyntaxKey(generatedType)] = containingType
+    }
+
+    private func RegisterMacroContainingTypeSyntax(member: MemberDeclarationSyntax, containingTypeDeclaration: BaseTypeDeclarationSyntax) {
+        if let generated: BaseTypeDeclarationSyntax = member.Parent {
+            RegisterMacroContainingTypeSyntax(generated, containingTypeDeclaration)
+        }
+    }
+}

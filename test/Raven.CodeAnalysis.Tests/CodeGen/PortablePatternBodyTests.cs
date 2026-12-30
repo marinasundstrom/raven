@@ -9,6 +9,106 @@ public class PortablePatternBodyTests
 {
     [Theory]
     [Trait("Target", "NeoCLR")]
+    [InlineData("[1, ...let segment, 9]", "[4, 5]")]
+    [InlineData("[...let segment, 9]", "[]")]
+    [InlineData("[1, ...let segment]", "[4, 5]")]
+    [InlineData("[..., ..2 let segment, 9]", "[4, 5]")]
+    public void NeoClrCapturedArraySegmentCanBeMatchedAgain(string pattern, string nested)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            public static class Consumer {
+                public static func Read(input: int[]) -> bool {
+                    if input is {{pattern}} {
+                        return segment is {{nested}}
+                    }
+                    return false
+                }
+            }
+            """);
+        var compilation = Compilation.Create("NativeArraySegment", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithTargetPlatform(TargetPlatform.NeoCLR)
+                .WithMetadataImportOptions(new MetadataImportOptions()));
+        var model = compilation.GetSemanticModel(tree);
+        Assert.DoesNotContain(model.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
+        var symbol = (MethodSymbol)model.GetDeclaredSymbol(syntax)!;
+        var capabilities = new EmissionCapabilities(Enum.GetValues<EmissionPrimitiveType>(), Enum.GetValues<LinearInstructionKind>(),
+            Enum.GetValues<EmissionDeclarationKind>(), Enum.GetValues<Accessibility>(), Enum.GetValues<Accessibility>(),
+            allowsArrays: true, allowsCasePatterns: true);
+        Assert.True(SourceCallablePlan.TryCreate(symbol, out var plan, capabilities));
+        Assert.True(plan!.TryLowerBody(compilation, _ => false, out _, out var failure, capabilities), failure?.Detail);
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("== expected", true, false, false, true)]
+    [InlineData("!= expected", false, true, true, false)]
+    [InlineData("\"same\"", true, false, false, false)]
+    public void DotNetStringPatternsPreserveContentAndNullSemantics(string pattern, bool equal, bool different,
+        bool nullSubject, bool bothNull)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            public static class Consumer {
+                public static func Read(input: string, expected: string) -> bool {
+                    if input is {{pattern}} { return true }
+                    return false
+                }
+            }
+            """);
+        var compilation = Compilation.Create("PatternComparison", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
+        var symbol = (MethodSymbol)compilation.GetSemanticModel(tree).GetDeclaredSymbol(syntax)!;
+        var capabilities = new EmissionCapabilities(Enum.GetValues<EmissionPrimitiveType>(), Enum.GetValues<LinearInstructionKind>(),
+            Enum.GetValues<EmissionDeclarationKind>(), Enum.GetValues<Accessibility>(), Enum.GetValues<Accessibility>(),
+            allowsExternalReferenceSignatures: true, allowsCasePatterns: true);
+        Assert.True(SourceCallablePlan.TryCreate(symbol, out var plan, capabilities));
+        Assert.True(plan!.TryLowerBody(compilation, _ => false, out _, out var failure, capabilities), failure?.Detail);
+
+        using var image = new MemoryStream();
+        var emitted = compilation.Emit(image);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, TestMetadataReferences.Default);
+        var read = loaded.Assembly.GetType("Consumer")!.GetMethod("Read")!.CreateDelegate<Func<string?, string?, bool>>();
+        Assert.Equal(equal, read(new string("same".AsSpan()), "same"));
+        Assert.Equal(different, read("other", "same"));
+        Assert.Equal(nullSubject, read(null, "same"));
+        Assert.Equal(bothNull, read(null, null));
+    }
+
+    [Fact]
+    [Trait("Target", "NeoCLR")]
+    public void NeoClrDeconstructionStoresUseSharedLocationAndConversionLowering()
+    {
+        var tree = SyntaxTree.ParseText("""
+            public record class Pair(Left: int, Right: int)
+            public class Consumer {
+                public field First: int = 0
+                public field Second: int = 0
+                public func Assign(pair: Pair) -> int {
+                    (First, self.Second) = pair
+                    return First + Second
+                }
+            }
+            """);
+        var compilation = Compilation.Create("NativeDeconstructionTargets", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithTargetPlatform(TargetPlatform.NeoCLR)
+                .WithMetadataImportOptions(new MetadataImportOptions()));
+        var model = compilation.GetSemanticModel(tree);
+        Assert.DoesNotContain(model.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "Assign");
+        var symbol = (MethodSymbol)model.GetDeclaredSymbol(syntax)!;
+        var capabilities = new EmissionCapabilities(Enum.GetValues<EmissionPrimitiveType>(), Enum.GetValues<LinearInstructionKind>(),
+            Enum.GetValues<EmissionDeclarationKind>(), Enum.GetValues<Accessibility>(), Enum.GetValues<Accessibility>(), Enum.GetValues<Accessibility>(),
+            allowsRootClassLocals: true, allowsRootClassSignatures: true, allowsManagedReferences: true,
+            allowsImportedCompositionCalls: true, allowsCasePatterns: true);
+        Assert.True(SourceCallablePlan.TryCreate(symbol, out var plan, capabilities));
+        Assert.True(plan!.TryLowerBody(compilation, _ => false, out _, out var failure, capabilities), failure?.Detail);
+    }
+
+    [Theory]
+    [Trait("Target", "NeoCLR")]
     [InlineData("Result<Route, int>")]
     [InlineData("Optional<Route>")]
     public void ConditionalChainRequiresCarrierCaseSupport(string carrier)
@@ -29,7 +129,7 @@ public class PortablePatternBodyTests
         var syntax = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Last();
         var model = compilation.GetSemanticModel(tree);
         Assert.DoesNotContain(model.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
-        var method = (IMethodSymbol)model.GetDeclaredSymbol(syntax)!;
+        var method = (MethodSymbol)model.GetDeclaredSymbol(syntax)!;
 
         bool CanLower(bool cases, out string? detail)
         {
@@ -63,7 +163,7 @@ public class PortablePatternBodyTests
             new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
         var syntax = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
-        var symbol = (IMethodSymbol)compilation.GetSemanticModel(tree).GetDeclaredSymbol(syntax)!;
+        var symbol = (MethodSymbol)compilation.GetSemanticModel(tree).GetDeclaredSymbol(syntax)!;
         var capabilities = new EmissionCapabilities(Enum.GetValues<EmissionPrimitiveType>(), Enum.GetValues<LinearInstructionKind>(),
             Enum.GetValues<EmissionDeclarationKind>(), Enum.GetValues<Accessibility>(), Enum.GetValues<Accessibility>(), Enum.GetValues<Accessibility>(),
             allowsRootClassLocals: true, allowsRootClassSignatures: true, allowsGenericMethods: true, allowsExternalReferenceSignatures: true,
@@ -106,7 +206,7 @@ public class PortablePatternBodyTests
         var model = compilation.GetSemanticModel(tree);
         Assert.DoesNotContain(model.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
         var syntax = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "Read");
-        var symbol = (IMethodSymbol)model.GetDeclaredSymbol(syntax)!;
+        var symbol = (MethodSymbol)model.GetDeclaredSymbol(syntax)!;
         var capabilities = new EmissionCapabilities(Enum.GetValues<EmissionPrimitiveType>(), Enum.GetValues<LinearInstructionKind>(),
             Enum.GetValues<EmissionDeclarationKind>(), Enum.GetValues<Accessibility>(), Enum.GetValues<Accessibility>(), Enum.GetValues<Accessibility>(),
             allowsRootClassLocals: true, allowsRootClassSignatures: true, allowsManagedReferences: true,
@@ -142,7 +242,7 @@ public class PortablePatternBodyTests
             new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
         var syntax = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "Read");
-        var symbol = (IMethodSymbol)compilation.GetSemanticModel(tree).GetDeclaredSymbol(syntax)!;
+        var symbol = (MethodSymbol)compilation.GetSemanticModel(tree).GetDeclaredSymbol(syntax)!;
         var capabilities = new EmissionCapabilities(Enum.GetValues<EmissionPrimitiveType>(), Enum.GetValues<LinearInstructionKind>(),
             Enum.GetValues<EmissionDeclarationKind>(), Enum.GetValues<Accessibility>(), Enum.GetValues<Accessibility>(), Enum.GetValues<Accessibility>(),
             allowsRootClassLocals: true, allowsRootClassSignatures: true, allowsCasePatterns: true);
@@ -290,7 +390,7 @@ public class PortablePatternBodyTests
             new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
         var syntax = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "Read");
-        var symbol = (IMethodSymbol)compilation.GetSemanticModel(tree).GetDeclaredSymbol(syntax)!;
+        var symbol = (MethodSymbol)compilation.GetSemanticModel(tree).GetDeclaredSymbol(syntax)!;
         var capabilities = new EmissionCapabilities(Enum.GetValues<EmissionPrimitiveType>(), Enum.GetValues<LinearInstructionKind>(),
             Enum.GetValues<EmissionDeclarationKind>(), Enum.GetValues<Accessibility>(), Enum.GetValues<Accessibility>(), Enum.GetValues<Accessibility>(),
             allowsRootClassLocals: true, allowsRootClassSignatures: true, allowsGenericClassOwners: true,

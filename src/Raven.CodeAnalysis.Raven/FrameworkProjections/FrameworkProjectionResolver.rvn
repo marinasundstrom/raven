@@ -1,0 +1,97 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Linq.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class FrameworkProjectionResolver {
+    internal static func Resolve(services: FrameworkProjectionServices, descriptors: ImmutableArray<FrameworkProjectionDescriptor>, receiverType: TypeSymbol, memberName: string? = null) -> FrameworkProjectionResolution {
+        let namedReceiverType: NamedTypeSymbol = receiverType else {
+            return FrameworkProjectionResolution.Empty
+        }
+        let builder = ImmutableArray.CreateBuilder<MethodSymbol>()
+        let failures = ImmutableArray.CreateBuilder<FrameworkProjectionFailure>()
+        for descriptor in descriptors {
+            if memberName is not null && !string.Equals(descriptor.MemberName, memberName, StringComparison.Ordinal) {
+                continue
+            }
+            if !MatchesReceiver(descriptor, receiverType) {
+                continue
+            }
+            let receiverDefinition = namedReceiverType.OriginalDefinition as NamedTypeSymbol ?? namedReceiverType
+            if !services.HasExactSourceSignature(receiverDefinition, descriptor.SourceSignature) {
+                failures.Add(FrameworkProjectionFailure(descriptor.Id, "source framework signature does not match the catalog descriptor"))
+                continue
+            }
+            let containerDefinition: NamedTypeSymbol = services.GetTypeByMetadataName(descriptor.ProjectedContainer) else {
+                failures.Add(FrameworkProjectionFailure(descriptor.Id, "bridge container '${descriptor.ProjectedContainer}' was not found"))
+                continue
+            }
+            let adapterDefinitions = containerDefinition.GetMembers(descriptor.MemberName).OfType<MethodSymbol>().Where(func(method) => HasProjectionId(method, descriptor.Id)).ToImmutableArray()
+            if adapterDefinitions.IsDefaultOrEmpty {
+                failures.Add(FrameworkProjectionFailure(descriptor.Id, "no bridge carries the matching projection ID"))
+                continue
+            }
+            if adapterDefinitions.Length > 1 {
+                failures.Add(FrameworkProjectionFailure(descriptor.Id, "multiple bridges carry the same projection ID"))
+                continue
+            }
+            let adapterDefinition = adapterDefinitions[0]
+            if !string.Equals(adapterDefinition.ContainingAssembly?.Name, "Raven.Core", StringComparison.Ordinal) || !services.HasExactProjectedSignature(adapterDefinition, descriptor.ProjectedSignature) {
+                failures.Add(FrameworkProjectionFailure(descriptor.Id, "bridge signature does not match the catalog descriptor"))
+                continue
+            }
+            let container: NamedTypeSymbol = ConstructBridgeContainer(containerDefinition, namedReceiverType) else {
+                failures.Add(FrameworkProjectionFailure(descriptor.Id, "bridge generic arity does not match the catalog receiver"))
+                continue
+            }
+            let adapterCandidate = container.GetMembers(descriptor.MemberName).OfType<MethodSymbol>().SingleOrDefault(func(method) => SymbolEqualityComparer.Default.Equals(method.OriginalDefinition ?? method, adapterDefinition))
+            var adapter: MethodSymbol = adapterCandidate else {
+                failures.Add(FrameworkProjectionFailure(descriptor.Id, "constructed bridge does not contain the validated adapter"))
+                continue
+            }
+            if adapter.IsGenericMethod {
+                if adapter.Arity != namedReceiverType.TypeArguments.Length {
+                    failures.Add(FrameworkProjectionFailure(descriptor.Id, "bridge method generic arity does not match the catalog receiver"))
+                    continue
+                }
+                adapter = adapter.Construct(namedReceiverType.TypeArguments.ToArray())
+            }
+            if !SymbolEqualityComparer.Default.Equals(adapter.GetExtensionReceiverType(), receiverType) {
+                failures.Add(FrameworkProjectionFailure(descriptor.Id, "bridge receiver does not match the catalog receiver"))
+                continue
+            }
+            builder.Add(ProjectedMethodSymbol(namedReceiverType, adapter))
+        }
+        return FrameworkProjectionResolution(builder.ToImmutable(), failures.ToImmutable())
+    }
+
+    internal static func IsProjectionAdapter(method: MethodSymbol) -> bool => method.GetAttributes().Any(func(attribute) => string.Equals("${attribute.AttributeClass.ContainingNamespace?.ToMetadataName()}.${attribute.AttributeClass.MetadataName}", "System.Runtime.CompilerServices.FrameworkProjectionAttribute", StringComparison.Ordinal))
+
+    private static func HasProjectionId(method: MethodSymbol, projectionId: string) -> bool => method.GetAttributes().Any(func(attribute) => string.Equals("${attribute.AttributeClass.ContainingNamespace?.ToMetadataName()}.${attribute.AttributeClass.MetadataName}", "System.Runtime.CompilerServices.FrameworkProjectionAttribute", StringComparison.Ordinal) && attribute.ConstructorArguments is [{ Value: string adapterId }] && string.Equals(adapterId, projectionId, StringComparison.Ordinal))
+
+    internal static func MatchesReceiver(descriptor: FrameworkProjectionDescriptor, receiverInput: TypeSymbol) -> bool {
+        var receiverType = receiverInput
+        if receiverType is NamedTypeSymbol namedType && namedType.OriginalDefinition is NamedTypeSymbol originalDefinition {
+            receiverType = originalDefinition
+        }
+        let namespaceName = receiverType.ContainingNamespace?.ToMetadataName()
+        let receiverMetadataName = if string.IsNullOrEmpty(namespaceName) {
+            receiverType.MetadataName
+        } else {
+            "${namespaceName}.${receiverType.MetadataName}"
+        }
+        return string.Equals(descriptor.ReceiverType, receiverMetadataName, StringComparison.Ordinal)
+    }
+
+    private static func ConstructBridgeContainer(containerDefinition: NamedTypeSymbol, receiverType: NamedTypeSymbol) -> NamedTypeSymbol? {
+        if containerDefinition.Arity == 0 {
+            return containerDefinition
+        }
+        if containerDefinition.Arity != receiverType.TypeArguments.Length {
+            return null
+        }
+        return (NamedTypeSymbol)containerDefinition.Construct(receiverType.TypeArguments.ToArray())
+    }
+}

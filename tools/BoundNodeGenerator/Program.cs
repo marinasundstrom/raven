@@ -18,6 +18,59 @@ var symbolOutputDir = Path.Combine(symbolsDir, "generated");
 var stampPath = Path.Combine(boundOutputDir, ".stamp");
 var lockPath = Path.Combine(repoRoot, "src", "Raven.CodeAnalysis", "obj", "BoundNodeGenerator.lock");
 
+if (args.FirstOrDefault() == "--raven-bound-tree")
+{
+    if (args.Length < 3)
+        throw new ArgumentException("--raven-bound-tree requires an output directory and concrete bound node names.");
+    var outputDirectory = Path.GetFullPath(args[1]);
+    var source = RavenBoundTreeGenerator.Generate(SpecificationLoader.LoadBoundNodes(boundTreeDir), args.Skip(2));
+    Directory.CreateDirectory(outputDirectory);
+    File.WriteAllText(Path.Combine(outputDirectory, "BoundTree.g.rvn"), source);
+    return;
+}
+
+if (args.FirstOrDefault() == "--raven-symbol-nodes")
+{
+    if (args.Length < 3)
+        throw new ArgumentException("--raven-symbol-nodes requires an output directory and symbol class names.");
+
+    var outputDirectory = Path.GetFullPath(args[1]);
+    var models = SpecificationLoader.LoadSymbolClasses(symbolsDir)
+        .ToDictionary(model => model.Name, StringComparer.Ordinal);
+    var selected = args.Skip(2).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
+        .Select(name => models.TryGetValue(name, out var model)
+            ? model
+            : throw new ArgumentException($"Unknown generated symbol class '{name}'."))
+        .ToArray();
+    Directory.CreateDirectory(outputDirectory);
+    // Only this mode's outputs are replaced; visitors and C# outputs remain intact.
+    foreach (var path in Directory.EnumerateFiles(outputDirectory, "*.symbol.g.rvn"))
+        File.Delete(path);
+    foreach (var model in selected)
+        File.WriteAllText(Path.Combine(outputDirectory, $"{model.Name}.symbol.g.rvn"),
+            SymbolPartialGenerator.GenerateRaven(model));
+    Console.WriteLine($"Generated {selected.Length} Raven symbol partials in {outputDirectory}.");
+    return;
+}
+
+var ravenVisitorsOption = Array.IndexOf(args, "--raven-symbol-visitors");
+if (ravenVisitorsOption >= 0)
+{
+    if (ravenVisitorsOption + 1 >= args.Length)
+        throw new ArgumentException("--raven-symbol-visitors requires an output directory.");
+
+    var outputDirectory = Path.GetFullPath(args[ravenVisitorsOption + 1]);
+    var interfaces = SpecificationLoader.LoadSymbolInterfaces(symbolsDir);
+    Directory.CreateDirectory(outputDirectory);
+    // This mode owns only these Raven outputs; C# outputs and their stamp stay intact.
+    File.WriteAllText(Path.Combine(outputDirectory, "SymbolVisitor.g.rvn"),
+        SymbolVisitorGenerator.GenerateRavenVisitor(interfaces));
+    File.WriteAllText(Path.Combine(outputDirectory, "SymbolVisitor.Generic.g.rvn"),
+        SymbolVisitorGenerator.GenerateRavenVisitor(interfaces, generic: true));
+    Console.WriteLine($"Generated Raven symbol visitors in {outputDirectory}.");
+    return;
+}
+
 using var generationLock = AcquireGenerationLock(lockPath);
 var inputs = EnumerateInputs(repoRoot, boundTreeDir, symbolsDir).ToList();
 var hash = ComputeHash(inputs);

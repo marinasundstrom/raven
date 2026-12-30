@@ -25,7 +25,7 @@ public class PortableNullableArrayLocalTests
         Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
         var syntax = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
         var model = compilation.GetSemanticModel(tree);
-        var method = (IMethodSymbol)model.GetDeclaredSymbol(syntax)!;
+        var method = (MethodSymbol)model.GetDeclaredSymbol(syntax)!;
         var supported = new EmissionCapabilities(Enum.GetValues<EmissionPrimitiveType>(),
             Enum.GetValues<LinearInstructionKind>(), allowsArrays: true);
         Assert.True(LinearMethodBody.TryLower(method, model, syntax.Body!, _ => false,

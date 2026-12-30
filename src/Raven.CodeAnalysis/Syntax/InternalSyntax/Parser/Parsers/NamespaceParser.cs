@@ -260,6 +260,9 @@ internal class NamespaceDeclarationParser : SyntaxParser
                     DiagnosticInfo.Create(
                         CompilerDiagnostics.ImportDirectiveOutOfOrder,
                         GetActualTextSpan(start, importDirective)));
+                memberDeclarations.Add(PreserveMisplacedDirective(importDirective));
+                order = MemberOrder.Members;
+                return;
             }
 
             importDirectives.Add(importDirective);
@@ -276,6 +279,9 @@ internal class NamespaceDeclarationParser : SyntaxParser
                     DiagnosticInfo.Create(
                         CompilerDiagnostics.AliasDirectiveOutOfOrder,
                         GetActualTextSpan(start, aliasDirective)));
+                memberDeclarations.Add(PreserveMisplacedDirective(aliasDirective));
+                order = MemberOrder.Members;
+                return;
             }
 
             aliasDirectives.Add(aliasDirective);
@@ -306,7 +312,8 @@ internal class NamespaceDeclarationParser : SyntaxParser
             AddMemberDeclarationWithSeparatorValidation(declaration);
             order = MemberOrder.Members;
         }
-        else if (nextToken.IsKind(SyntaxKind.ConstKeyword) ||
+        else if (TypeDeclarationParser.IsNominalCallableStart(this, nextToken) ||
+                 nextToken.IsKind(SyntaxKind.ConstKeyword) ||
                  nextToken.IsKind(SyntaxKind.EnumKeyword) ||
                  nextToken.IsKind(SyntaxKind.UnionKeyword) ||
                  nextToken.IsKind(SyntaxKind.DelegateKeyword) ||
@@ -380,9 +387,7 @@ internal class NamespaceDeclarationParser : SyntaxParser
                 return;
             }
 
-            if (tokenAfterModifiers.Kind == SyntaxKind.IdentifierToken && tokenAfterModifiers.GetValueText() == "type" &&
-                CanTokenBeIdentifier(PeekToken(1)) && (PeekToken(2).Kind == SyntaxKind.LessThanToken ||
-                PeekToken(2).Kind == SyntaxKind.EqualsToken && PeekToken(3).Kind == SyntaxKind.OpenParenToken))
+            if (TypeDeclarationParser.IsNominalCallableStart(this, tokenAfterModifiers))
             {
                 var declaration = new TypeDeclarationParser(this).ParseNominalCallable(attributeLists, modifiers);
                 AddMemberDeclarationWithSeparatorValidation(declaration);
@@ -527,7 +532,8 @@ internal class NamespaceDeclarationParser : SyntaxParser
                      SyntaxKind.OpenKeyword or
                      SyntaxKind.RecordKeyword or
                      SyntaxKind.OverrideKeyword ||
-                (kind == SyntaxKind.ExternKeyword && IsExternConstDeclarationStart()))
+                (kind == SyntaxKind.ExternKeyword &&
+                 (IsExternConstDeclarationStart() || new MacroDeclarationParser(this).IsDeclarationStartAfterModifiers())))
             {
                 modifiers = modifiers.Add(ReadToken());
             }

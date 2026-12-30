@@ -1,0 +1,128 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class InvocationEmission {
+    internal static func Emit(host: ExpressionGenerator, invocation: BoundInvocationExpression, receiverAlreadyLoaded: bool, preserveResult: bool) {
+        EmitCall(host, invocation, receiverAlreadyLoaded)
+
+        if invocation.Type.IsNever() {
+            // The CLR does not enforce DoesNotReturn on foreign implementations.
+            host.EmitUnexpectedNeverReturn()
+        } else if InvocationFacts.ReturnsStoredUnit(host.Compilation, invocation) {
+            if !preserveResult {
+                host.ILGenerator.Emit(OpCodes.Pop)
+            }
+        } else if preserveResult && invocation.Type?.SpecialType == SpecialType.System_Unit {
+            host.EmitUnitValue()
+        }
+    }
+
+    internal static func EmitCall(host: ExpressionGenerator, invocation: BoundInvocationExpression, receiverAlreadyLoaded: bool) {
+        let target = InvocationFacts.Target(invocation)
+        let parameters = target.Parameters
+        if target.IsStatic && target.IsExtensionMethod && parameters.Length > 0 {
+            InvocationArgumentEmission.EmitExtension(host, invocation, target, parameters, receiverAlreadyLoaded)
+            return
+        }
+
+        var receiver = invocation.Receiver
+        var receiverType = receiver?.Type?.UnwrapLiteralType()
+        if target is SourceLambdaSymbol { IsStatic: false } &&
+            (receiver is BoundSelfExpression or BoundBaseExpression ||
+             receiverType is not null && target.ContainingType is {} owner &&
+             !SymbolEqualityComparer.Default.Equals(receiverType, owner)) {
+            receiver = null
+            receiverType = null
+        }
+
+        let closure = MethodGroupEmission.GetClosure(host, target)
+        if let captured: LambdaClosure = closure {
+            LambdaEmission.EmitClosure(host, captured, captured.GetRuntimeType(host.MethodGenerator.TypeGenerator.CodeGen))
+        }
+
+        let constrained = InvocationFacts.RequiresConstrainedCall(target, receiverType)
+        if !target.IsStatic {
+            EmitReceiver(host, receiver, receiverType, target.ContainingType, receiverAlreadyLoaded,
+                invocation.RequiresReceiverAddress || constrained, constrained)
+        }
+
+        InvocationArgumentEmission.EmitOrdinary(host, invocation, target, parameters, receiver)
+        Dispatch(host, target, closure, receiver, receiverType, constrained)
+    }
+
+    private static func EmitReceiver(host: ExpressionGenerator, receiver: BoundExpression?, type: TypeSymbol?,
+        owner: TypeSymbol?, loaded: bool, needsAddress: bool, constrained: bool) {
+        let il = host.ILGenerator
+        var addressLoaded = loaded && needsAddress
+        if !loaded {
+            addressLoaded = (needsAddress || owner?.IsValueType == true) &&
+                TryLoadAddress(host, receiver, type, owner, constrained)
+            if !addressLoaded {
+                if let value: BoundExpression = receiver {
+                    host.EmitRequiredValue(value)
+                } else {
+                    il.Emit(OpCodes.Ldarg_0)
+                }
+            }
+        }
+
+        let effective = if (loaded || addressLoaded) && type is NullableTypeSymbol nullable &&
+            nullable.GetNullableAbiProjection() == NullableAbiProjection.NullableValueType &&
+            owner?.SpecialType != SpecialType.System_Nullable_T {
+            nullable.UnderlyingType
+        } else {
+            type
+        }
+        let actual: TypeSymbol = effective else {
+            return
+        }
+        if !constrained && !actual.IsValueType {
+            return
+        }
+
+        if !constrained && !InvocationFacts.CanUseReceiverAddress(actual, owner) {
+            il.Emit(OpCodes.Box, Generator.InstantiateType(host.ResolveClrType(actual)))
+        } else if !addressLoaded {
+            let temporary = il.DeclareLocal(Generator.InstantiateType(host.ResolveClrType(actual)))
+            il.Emit(OpCodes.Stloc, temporary)
+            il.Emit(OpCodes.Ldloca, temporary)
+        }
+    }
+
+    private static func TryLoadAddress(host: ExpressionGenerator, receiver: BoundExpression?, type: TypeSymbol?,
+        owner: TypeSymbol?, constrained: bool) -> bool {
+        if constrained && type is TypeParameterSymbol {
+            return ReceiverAddressEmission.TryEmitConstrained(host, receiver)
+        }
+
+        return ReceiverAddressEmission.TryEmitValue(host, receiver, receiver?.Type, owner)
+    }
+
+    private static func Dispatch(host: ExpressionGenerator, target: MethodSymbol, closure: LambdaClosure?,
+        receiver: BoundExpression?, receiverType: TypeSymbol?, constrained: bool) {
+        var method = MethodGroupEmission.GetCallableMethod(host, target, closure)
+        let il = host.ILGenerator
+        if target.IsStatic {
+            if target.IsAbstract && target.ContainingType?.TypeKind == TypeKind.Interface &&
+                receiverType is TypeParameterSymbol parameter {
+                il.Emit(OpCodes.Constrained, host.ResolveClrType(parameter))
+            }
+
+            il.Emit(OpCodes.Call, method)
+        } else if constrained && receiverType is TypeSymbol constrainedType {
+            il.Emit(OpCodes.Constrained, host.ResolveClrType(constrainedType))
+            il.Emit(OpCodes.Callvirt, method)
+        } else {
+            let baseCall = BoundReceiverFacts.IsBaseReceiver(receiver)
+            if baseCall {
+                method = host.ResolveBaseCall(target, method)
+            }
+
+            il.Emit(if baseCall || target.ContainingType?.IsValueType == true then OpCodes.Call else OpCodes.Callvirt, method)
+        }
+    }
+}

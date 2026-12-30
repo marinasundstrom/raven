@@ -1,0 +1,24 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public open class SyntaxTreeProvider {
+    var ParseOptions: ParseOptions { get; set; } = Raven.CodeAnalysis.ParseOptions()
+
+    virtual func SupportsSyntaxTree(name: string, filePath: string? = null) -> bool =>
+        RavenFileExtensions.HasRavenExtension(filePath ?? name)
+
+    virtual func SupportsSemanticModel(name: string, filePath: string? = null) -> bool =>
+        SupportsSyntaxTree(name, filePath)
+
+    virtual func TryParse(name: string, text: SourceText, filePath: string? = null,
+        parseOptions: ParseOptions? = null) -> SyntaxTree? {
+        if !SupportsSyntaxTree(name, filePath) {
+            return null
+        }
+
+        let path = filePath ?? name
+        return SyntaxTree.ParseText(text, parseOptions ?? ParseOptions, path: path)
+    }
+}

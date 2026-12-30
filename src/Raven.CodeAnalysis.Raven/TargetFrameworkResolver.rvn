@@ -1,0 +1,101 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.IO.*
+import System.Linq.*
+import System.Text.RegularExpressions.*
+
+public static class TargetFrameworkResolver {
+    static func ResolveVersion(tfmOrFull: string? = null) -> TargetFrameworkVersion {
+        if string.IsNullOrWhiteSpace(tfmOrFull) {
+            return ResolveLatestInstalledVersion()
+        }
+
+        let parsed = TargetFrameworkMoniker.Parse(tfmOrFull!)
+        EnsureInstalled(parsed)
+        return TargetFrameworkVersion(parsed)
+    }
+
+    static func ResolveLatestInstalledVersion(sdkVersion: string? = null, targetFramework: string? = null, packId: string = "Microsoft.NETCore.App.Ref") -> TargetFrameworkVersion {
+        let versions = GetInstalledVersions(sdkVersion, targetFramework, packId)
+        let latest = versions
+            .OrderByDescending(v => v.Moniker.Version)
+            .ThenByDescending(v => v.Moniker.ToTfm(), StringComparer.OrdinalIgnoreCase)
+            .FirstOrDefault()
+
+        return latest ?? TargetFrameworkVersion(TargetFrameworkMoniker(FrameworkId.NetCoreApp, Version(9, 0)))
+    }
+
+    static func GetInstalledVersions(sdkVersion: string? = null, targetFramework: string? = null, packId: string = "Microsoft.NETCore.App.Ref") -> TargetFrameworkVersion[] {
+        let list = List<TargetFrameworkVersion>()
+        let sdkFilter = CreateFilter(sdkVersion)
+        let frameworkFilter = CreateFilter(targetFramework)
+        for root in ReferenceAssemblyPaths.GetDotNetRoots().Distinct(StringComparer.Ordinal) {
+            let packRoot = Path.Combine(root, "packs", packId)
+            if !Directory.Exists(packRoot) {
+                continue
+            }
+
+            for versionDir in Directory.EnumerateDirectories(packRoot) {
+                let versionName = Path.GetFileName(versionDir)!
+                if let filter: Regex = sdkFilter {
+                    if !filter.IsMatch(versionName) {
+                        continue
+                    }
+                }
+
+                let refRoot = Path.Combine(versionDir, "ref")
+                if !Directory.Exists(refRoot) {
+                    continue
+                }
+
+                for tfmDir in Directory.EnumerateDirectories(refRoot) {
+                    let tfmName = Path.GetFileName(tfmDir)!
+                    if let filter: Regex = frameworkFilter {
+                        if !filter.IsMatch(tfmName) {
+                            continue
+                        }
+                    }
+
+                    if TargetFrameworkMoniker.TryParse(tfmName, out let tfm) {
+                        list.Add(TargetFrameworkVersion(tfm!))
+                    }
+                }
+            }
+        }
+
+        return list.ToArray()
+    }
+
+    private static func CreateFilter(pattern: string?) -> Regex? {
+        if string.IsNullOrWhiteSpace(pattern) || pattern == "*" {
+            return null
+        }
+        return Regex(ReferenceAssemblyPaths.WildcardToRegex(pattern!), RegexOptions.IgnoreCase)
+    }
+
+    static func EnsureInstalled(tfm: TargetFrameworkMoniker) {
+        let name = tfm.ToTfm()
+        if ReferenceAssemblyPaths.GetReferenceAssemblyDir(targetFramework: name) is null {
+            throw InvalidOperationException("The target framework '${name}' is not installed.")
+        }
+
+        // TODO: probe platform targeting packs and workloads when needed.
+    }
+
+    static func GetReferenceAssemblies(version: TargetFrameworkVersion, sdkVersion: string? = null, packId: string = "Microsoft.NETCore.App.Ref") -> string[] {
+        EnsureInstalled(version.Moniker)
+        return ReferenceAssemblyPaths.GetReferenceAssemblyPaths(sdkVersion, version.Moniker.ToTfm(), packId)
+    }
+
+    static func GetDirectoryPath(version: TargetFrameworkVersion, sdkVersion: string? = null, packId: string = "Microsoft.NETCore.App.Ref") -> string? {
+        EnsureInstalled(version.Moniker)
+        return ReferenceAssemblyPaths.GetReferenceAssemblyDir(sdkVersion, version.Moniker.ToTfm(), packId)
+    }
+
+    static func GetRuntimeDll(version: TargetFrameworkVersion, sdkVersion: string? = null, packId: string = "Microsoft.NETCore.App.Ref") -> string {
+        let dir = GetDirectoryPath(version, sdkVersion, packId)
+        return Path.Combine(dir!, "System.Runtime.dll")
+    }
+}

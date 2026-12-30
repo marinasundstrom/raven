@@ -1,0 +1,12 @@
+namespace Raven.CodeAnalysis.Macros
+
+import System.Collections.Immutable.*
+import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal interface MacroTokenInfoServices : MacroToolingServices {
+    func GetFragmentRegions(syntax: SyntaxNode, cancellationToken: CancellationToken) -> ImmutableArray<MacroFragmentRegion>
+
+    func CreateFragmentLocalSymbol(syntax: SyntaxNode, local: MacroFragmentLocal, span: TextSpan) -> Symbol
+}

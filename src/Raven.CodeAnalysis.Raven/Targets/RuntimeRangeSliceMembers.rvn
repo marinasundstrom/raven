@@ -1,0 +1,4 @@
+namespace Raven.CodeAnalysis.Targets
+
+internal record RuntimeRangeSliceMembers(GetLength: MethodSymbol, GetOffsetAndLength: MethodSymbol,
+Offset: FieldSymbol, Length: FieldSymbol, Slice: MethodSymbol)

@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Collections.Immutable;
 
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
@@ -8,7 +7,6 @@ namespace Raven.CodeAnalysis.Diagnostics;
 
 /// <summary>
 /// Reports 'var' locals that are never reassigned and suggests using 'let' instead.
-/// Also determines whether a local is rebound (written after declaration).
 /// </summary>
 public sealed class VarCanBeLetAnalyzer : DiagnosticAnalyzer
 {
@@ -26,170 +24,77 @@ public sealed class VarCanBeLetAnalyzer : DiagnosticAnalyzer
     public override void Initialize(AnalysisContext context)
     {
         context.EnableConcurrentExecution();
-
-        context.RegisterSyntaxNodeAction(
-            AnalyzeBodyOwner,
+        context.RegisterSyntaxNodeAction(AnalyzeBodyOwner,
             SyntaxKind.MethodDeclaration,
-            SyntaxKind.FunctionStatement);
-        context.RegisterSyntaxNodeAction(
-            AnalyzeCompilationUnit,
-            SyntaxKind.CompilationUnit);
+            SyntaxKind.ConstructorDeclaration,
+            SyntaxKind.OperatorDeclaration,
+            SyntaxKind.ConversionOperatorDeclaration,
+            SyntaxKind.FunctionStatement,
+            SyntaxKind.SimpleFunctionExpression,
+            SyntaxKind.ParenthesizedFunctionExpression);
+        context.RegisterSyntaxNodeAction(AnalyzeCompilationUnit, SyntaxKind.CompilationUnit);
     }
 
     private static void AnalyzeBodyOwner(SyntaxNodeAnalysisContext context)
     {
         var body = context.Node switch
         {
-            MethodDeclarationSyntax m => (SyntaxNode?)m.Body ?? m.ExpressionBody,
-            FunctionStatementSyntax f => (SyntaxNode?)f.Body ?? f.ExpressionBody,
+            BaseMethodDeclarationSyntax method => (SyntaxNode?)method.Body ?? method.ExpressionBody,
+            FunctionStatementSyntax function => (SyntaxNode?)function.Body ?? function.ExpressionBody,
+            FunctionExpressionSyntax lambda => (SyntaxNode?)lambda.Body ?? lambda.ExpressionBody,
             _ => null
         };
-
-        if (body is null)
+        if (body is null || !ContainsVarDeclaration(body))
             return;
 
-        if (!ContainsVarDeclaration(body))
-            return;
-
-        ReportCandidates(context, body);
+        var collector = new VarRebindingCollector(context.SemanticModel);
+        collector.Visit(body);
+        collector.Report(context);
     }
 
     private static void AnalyzeCompilationUnit(SyntaxNodeAnalysisContext context)
     {
-        if (context.Node is not CompilationUnitSyntax compilationUnit)
+        if (context.Node is not CompilationUnitSyntax unit)
             return;
 
-        if (!compilationUnit.Members
-                .OfType<GlobalStatementSyntax>()
-                .Any(static global => ContainsVarDeclaration(global.Statement)))
+        VarRebindingCollector? collector = null;
+        foreach (var member in unit.Members)
         {
-            return;
-        }
-
-        var collector = new VarRebindingCollector(context.SemanticModel);
-
-        foreach (var member in compilationUnit.Members)
-        {
-            if (member is not GlobalStatementSyntax globalStatement)
+            if (member is not GlobalStatementSyntax global)
                 continue;
-
-            collector.Visit(globalStatement.Statement);
+            if (collector is null && ContainsVarDeclaration(global.Statement))
+                collector = new VarRebindingCollector(context.SemanticModel);
+            collector?.Visit(global.Statement);
         }
-
-        ReportCandidates(context, collector);
-    }
-
-    private static void ReportCandidates(SyntaxNodeAnalysisContext context, SyntaxNode node)
-    {
-        var collector = new VarRebindingCollector(context.SemanticModel);
-        collector.Visit(node);
-        ReportCandidates(context, collector);
-    }
-
-    private static void ReportCandidates(SyntaxNodeAnalysisContext context, VarRebindingCollector collector)
-    {
-        foreach (var candidate in collector.GetVarThatCanBeVal())
-        {
-            var diagnostic = Diagnostic.Create(
-                Descriptor,
-                candidate.BindingKeywordToken.GetLocation(),
-                candidate.Name);
-
-            context.ReportDiagnostic(diagnostic);
-        }
-    }
-
-    private readonly struct VarCandidate
-    {
-        public readonly ILocalSymbol Local;
-        public readonly string Name;
-        public readonly SyntaxToken BindingKeywordToken;
-
-        public VarCandidate(ILocalSymbol local, string name, SyntaxToken bindingKeywordToken)
-        {
-            Local = local;
-            Name = name;
-            BindingKeywordToken = bindingKeywordToken;
-        }
+        collector?.Report(context);
     }
 
     private static bool ContainsVarDeclaration(SyntaxNode node)
-        => node.DescendantNodesAndSelf()
-            .OfType<LocalDeclarationStatementSyntax>()
-            .Any(IsVarDeclaration);
-
-    private static bool IsVarDeclaration(LocalDeclarationStatementSyntax node)
-        => node.Declaration.BindingKeyword.Kind == SyntaxKind.VarKeyword;
-
-    private sealed class VarRebindingCollector : SyntaxWalker
     {
-        private readonly SemanticModel _semanticModel;
+        foreach (var child in node.DescendantNodesAndSelf())
+        {
+            if (child is LocalDeclarationStatementSyntax local && local.Declaration.BindingKeyword.Kind == SyntaxKind.VarKeyword)
+                return true;
+        }
 
-        private readonly Dictionary<ILocalSymbol, VarCandidate> _varLocals =
-            new(SymbolEqualityComparer.Default);
+        return false;
+    }
 
-        private readonly HashSet<ILocalSymbol> _writtenAfterDeclaration =
-            new(SymbolEqualityComparer.Default);
-
-        private readonly HashSet<ILocalSymbol> _capturedByClosure =
-            new(SymbolEqualityComparer.Default);
-
-        private readonly HashSet<string> _candidateNames = new(StringComparer.Ordinal);
-
-        private readonly Stack<HashSet<string>> _closureLocalNames = new();
-
+    private sealed class VarRebindingCollector(SemanticModel model) : SyntaxWalker
+    {
+        private readonly Dictionary<LocalSymbol, SyntaxToken> _candidates = new(SymbolEqualityComparer.Default);
+        private readonly HashSet<string> _names = new(StringComparer.Ordinal);
+        // The fix replaces one keyword for the entire declaration.
+        private readonly HashSet<int> _excludedBindings = [];
         private int _closureDepth;
 
-        public VarRebindingCollector(SemanticModel semanticModel)
+        public void Report(SyntaxNodeAnalysisContext context)
         {
-            _semanticModel = semanticModel;
-        }
-
-        public IEnumerable<VarCandidate> GetVarThatCanBeVal()
-        {
-            foreach (var kvp in _varLocals)
+            foreach (var (local, keyword) in _candidates)
             {
-                var local = kvp.Key;
-                var candidate = kvp.Value;
-
-                if (!_writtenAfterDeclaration.Contains(local) && !_capturedByClosure.Contains(local))
-                    yield return candidate;
+                if (!_excludedBindings.Contains(keyword.Span.Start))
+                    context.ReportDiagnostic(Diagnostic.Create(Descriptor, keyword.GetLocation(), local.Name));
             }
-        }
-
-        private void EnterClosure(IEnumerable<string>? parameterNames = null)
-        {
-            _closureDepth++;
-            var scope = new HashSet<string>();
-
-            if (parameterNames is not null)
-            {
-                foreach (var parameterName in parameterNames)
-                    scope.Add(parameterName);
-            }
-
-            _closureLocalNames.Push(scope);
-        }
-
-        private void ExitClosure()
-        {
-            _closureDepth--;
-
-            if (_closureLocalNames.Count > 0)
-                _closureLocalNames.Pop();
-        }
-
-        private bool IsInClosure => _closureDepth > 0;
-
-        private bool IsClosureLocal(string name)
-        {
-            foreach (var scope in _closureLocalNames)
-            {
-                if (scope.Contains(name))
-                    return true;
-            }
-
-            return false;
         }
 
         public override void DefaultVisit(SyntaxNode node)
@@ -198,347 +103,119 @@ public sealed class VarCanBeLetAnalyzer : DiagnosticAnalyzer
                 Visit(child);
         }
 
-        // --- Core traversal helpers ---------------------------------------------
+        public override void VisitFunctionStatement(FunctionStatementSyntax node) => VisitClosure(node);
+        public override void VisitSimpleFunctionExpression(SimpleFunctionExpressionSyntax node) => VisitClosure(node);
+        public override void VisitParenthesizedFunctionExpression(ParenthesizedFunctionExpressionSyntax node) => VisitClosure(node);
 
-        private void VisitMaybe(SyntaxNode? node)
+        private void VisitClosure(SyntaxNode node)
         {
-            if (node is not null)
-                node.Accept(this);
+            // Nested owners analyze their own declarations. Only look for captures here.
+            if (_candidates.Count == 0)
+                return;
+
+            _closureDepth++;
+            DefaultVisit(node);
+            _closureDepth--;
         }
-
-        private void VisitMaybe(ExpressionSyntax? expr)
-        {
-            if (expr is not null)
-                Visit(expr);
-        }
-
-        private void VisitMaybe(StatementSyntax? stmt)
-        {
-            if (stmt is not null)
-                stmt.Accept(this);
-        }
-
-        // --- Blocks --------------------------------------------------------------
-
-        public override void VisitBlockStatement(BlockStatementSyntax node)
-        {
-            foreach (var statement in node.Statements)
-                statement.Accept(this);
-        }
-
-        // --- Closures ------------------------------------------------------------
-
-        public override void VisitFunctionStatement(FunctionStatementSyntax node)
-        {
-            // A nested function forms a closure boundary.
-            EnterClosure(node.ParameterList?.Parameters.Select(static parameter => parameter.Identifier.ValueText));
-
-            // Visit body/expression body explicitly to ensure we walk in closure mode.
-            VisitMaybe(node.Body);
-            VisitMaybe(node.ExpressionBody);
-
-            ExitClosure();
-        }
-
-        public override void VisitSimpleFunctionExpression(SimpleFunctionExpressionSyntax node)
-        {
-            VisitFunctionExpressionCore(node);
-        }
-
-        public override void VisitParenthesizedFunctionExpression(ParenthesizedFunctionExpressionSyntax node)
-        {
-            VisitFunctionExpressionCore(node);
-        }
-
-        private void VisitFunctionExpressionCore(FunctionExpressionSyntax node)
-        {
-            // Lambda forms a closure boundary.
-            EnterClosure(GetFunctionExpressionParameterNames(node));
-
-            VisitMaybe(node.Body);
-            VisitMaybe(node.ExpressionBody);
-
-            ExitClosure();
-        }
-
-        // --- Decls / writes ------------------------------------------------------
 
         public override void VisitLocalDeclarationStatement(LocalDeclarationStatementSyntax node)
         {
-            var isVar = IsVarDeclaration(node);
-
-            if (isVar)
+            var keyword = node.Declaration.BindingKeyword;
+            if (_closureDepth == 0 && keyword.Kind == SyntaxKind.VarKeyword)
             {
                 foreach (var declarator in node.Declaration.Declarators)
                 {
-                    if (_semanticModel.GetDeclaredSymbol(declarator) is ILocalSymbol local)
+                    if (model.GetDeclaredSymbol(declarator) is not LocalSymbol local)
                     {
-                        var name = local.Name;
-                        _varLocals[local] = new VarCandidate(local, name, node.Declaration.BindingKeyword);
-                        _candidateNames.Add(name);
+                        _excludedBindings.Add(keyword.Span.Start);
+                        break;
                     }
+                    _candidates[local] = keyword;
+                    _names.Add(local.Name);
                 }
             }
 
-            if (IsInClosure && _closureLocalNames.TryPeek(out var scope))
-            {
-                foreach (var declarator in node.Declaration.Declarators)
-                    scope.Add(declarator.Identifier.ValueText);
-            }
-
-            // Keep walking initializer expressions etc (if your base walker does it).
-            // If it doesn't, you should explicitly visit them here.
             base.VisitLocalDeclarationStatement(node);
+        }
+
+        public override void VisitIdentifierName(IdentifierNameSyntax node)
+        {
+            if (_closureDepth == 0 || !_names.Contains(node.Identifier.ValueText) ||
+                node.Parent is MemberBindingExpressionSyntax ||
+                node.Parent is MemberAccessExpressionSyntax access && access.Name.Span == node.Span)
+                return;
+
+            ExcludeReference(node);
         }
 
         public override void VisitAssignmentStatement(AssignmentStatementSyntax node)
         {
             MarkWritten(node.Left);
-            Visit(node.Right);
+            base.VisitAssignmentStatement(node);
         }
 
         public override void VisitAssignmentExpression(AssignmentExpressionSyntax node)
         {
             MarkWritten(node.Left);
-            Visit(node.Right);
+            base.VisitAssignmentExpression(node);
         }
 
         public override void VisitPrefixOperatorExpression(PrefixOperatorExpressionSyntax node)
         {
-            if (IsIncrementOrDecrement(node.OperatorToken))
-                MarkWrittenFromExpression(node.Expression);
-
-            // If your base walker does nothing, replace with explicit Visit(...) calls.
+            if (node.OperatorToken.Kind is SyntaxKind.PlusPlusToken or SyntaxKind.MinusMinusToken)
+                MarkWritten(node.Expression);
             base.VisitPrefixOperatorExpression(node);
         }
 
         public override void VisitPostfixOperatorExpression(PostfixOperatorExpressionSyntax node)
         {
-            if (IsIncrementOrDecrement(node.OperatorToken))
-                MarkWrittenFromExpression(node.Expression);
-
+            if (node.OperatorToken.Kind is SyntaxKind.PlusPlusToken or SyntaxKind.MinusMinusToken)
+                MarkWritten(node.Expression);
             base.VisitPostfixOperatorExpression(node);
         }
 
-        public override void VisitInvocationExpression(InvocationExpressionSyntax node)
+        public override void VisitArgument(ArgumentSyntax node)
         {
-            Visit(node.Expression);
-
-            var needsParameterResolution = false;
-            for (var i = 0; i < node.ArgumentList.Arguments.Count; i++)
-            {
-                var argumentRefKind = node.ArgumentList.Arguments[i].RefKindKeyword.Kind;
-                if (argumentRefKind is SyntaxKind.RefKeyword or SyntaxKind.OutKeyword or SyntaxKind.InKeyword)
-                {
-                    needsParameterResolution = true;
-                    break;
-                }
-            }
-
-            IMethodSymbol? method = null;
-            if (needsParameterResolution)
-            {
-                var symbolInfo = _semanticModel.GetSymbolInfo(node);
-                method = symbolInfo.Symbol as IMethodSymbol
-                    ?? symbolInfo.CandidateSymbols.OfType<IMethodSymbol>().FirstOrDefault();
-            }
-
-            for (var i = 0; i < node.ArgumentList.Arguments.Count; i++)
-            {
-                var argument = node.ArgumentList.Arguments[i];
-                var parameter = TryGetParameterForArgument(method, argument, i);
-
-                if (parameter is not null &&
-                    parameter.RefKind is RefKind.Out or RefKind.Ref or RefKind.RefReadOnlyParameter)
-                {
-                    MarkWrittenFromExpression(argument.Expression);
-                }
-
-                Visit(argument.Expression);
-            }
+            if (node.RefKindKeyword.Kind is SyntaxKind.RefKeyword or SyntaxKind.OutKeyword)
+                MarkWritten(node.Expression);
+            base.VisitArgument(node);
         }
 
-        // --- CONTROL FLOW: add these --------------------------------------------
-
-        public override void VisitIfStatement(IfStatementSyntax node)
+        private void MarkWritten(ExpressionOrPatternSyntax target)
         {
-            Visit(node.Condition);
-
-            // adjust names: ThenStatement/Then, ElseClause/Else, etc.
-            VisitMaybe(node.ThenStatement);
-
-            if (node.ElseClause is not null)
-                VisitMaybe(node.ElseClause.Statement);
-        }
-
-        public override void VisitWhileStatement(WhileStatementSyntax node)
-        {
-            Visit(node.Condition);
-            VisitMaybe(node.Statement);
-        }
-
-        public override void VisitForStatement(ForStatementSyntax node)
-        {
-            VisitMaybe(node.Target);
-            VisitMaybe(node.Expression);
-            VisitMaybe(node.StepExpression);
-
-            VisitMaybe(node.Body);
-        }
-
-        public override void VisitReturnStatement(ReturnStatementSyntax node)
-        {
-            VisitMaybe(node.Expression);
-        }
-
-        public override void VisitExpressionStatement(ExpressionStatementSyntax node)
-        {
-            Visit(node.Expression);
-        }
-
-        // If you have match/switch-like constructs, add them too:
-        public override void VisitMatchExpression(MatchExpressionSyntax node)
-        {
-            Visit(node.Expression);
-            foreach (var arm in node.Arms)
-                arm.Accept(this);
-        }
-
-        public override void VisitPostfixMatchExpression(PostfixMatchExpressionSyntax node)
-        {
-            Visit(node.Expression);
-            foreach (var arm in node.Arms)
-                arm.Accept(this);
-        }
-
-        public override void VisitMatchArm(MatchArmSyntax node)
-        {
-            // arm pattern + optional guard + expression/body
-            // adjust names
-            VisitMaybe(node.Pattern);
-            VisitMaybe(node.Expression);
-        }
-
-        // --- Capture detection ----------------------------------------------------
-
-        public override void VisitIdentifierName(IdentifierNameSyntax node)
-        {
-            // Only treat name references inside closures as captures.
-            if (IsInClosure)
-            {
-                if (node.Parent is MemberAccessExpressionSyntax memberAccess &&
-                    ReferenceEquals(memberAccess.Name, node))
-                {
-                    return;
-                }
-
-                if (node.Parent is MemberBindingExpressionSyntax memberBinding &&
-                    ReferenceEquals(memberBinding.Name, node))
-                {
-                    return;
-                }
-
-                if (IsClosureLocal(node.Identifier.ValueText))
-                    return;
-
-                if (!_candidateNames.Contains(node.Identifier.ValueText))
-                    return;
-
-                if (TryGetLocalSymbol(node) is { } local)
-                    _capturedByClosure.Add(local);
-            }
-
-            base.VisitIdentifierName(node);
-        }
-
-        private ILocalSymbol? TryGetLocalSymbol(IdentifierNameSyntax node)
-        {
-            if (_semanticModel.TryLookupVisibleValueSymbol(node) is { } visibleSymbol &&
-                visibleSymbol.UnderlyingSymbol is ILocalSymbol visibleLocal)
-            {
-                return visibleLocal;
-            }
-
-            return _semanticModel.GetSymbolInfo(node).Symbol?.UnderlyingSymbol as ILocalSymbol;
-        }
-
-        // --- write marking -------------------------------------------------------
-
-        private void MarkWritten(ExpressionOrPatternSyntax left)
-        {
-            if (!ContainsCandidateName(left))
+            if (_names.Count == 0)
                 return;
 
-            foreach (var assignedLocal in DataFlowAnalysisHelpers.GetAssignedLocals(_semanticModel, left))
-                _writtenAfterDeclaration.Add(assignedLocal);
-        }
-
-        private void MarkWrittenFromExpression(ExpressionSyntax expression)
-        {
-            if (!ContainsCandidateName(expression))
+            if (target is IdentifierNameSyntax identifier)
+            {
+                if (_names.Contains(identifier.Identifier.ValueText))
+                    ExcludeReference(identifier);
                 return;
-
-            foreach (var assignedLocal in DataFlowAnalysisHelpers.GetAssignedLocals(_semanticModel, expression))
-                _writtenAfterDeclaration.Add(assignedLocal);
-        }
-
-        private bool ContainsCandidateName(SyntaxNode node)
-        {
-            if (_candidateNames.Count == 0)
-                return false;
-
-            foreach (var identifier in node.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>())
-            {
-                if (_candidateNames.Contains(identifier.Identifier.ValueText))
-                    return true;
             }
 
-            foreach (var designation in node.DescendantNodesAndSelf().OfType<SingleVariableDesignationSyntax>())
+            foreach (var node in target.DescendantNodesAndSelf())
             {
-                if (_candidateNames.Contains(designation.Identifier.ValueText))
-                    return true;
-            }
-
-            return false;
-        }
-
-        private static bool IsIncrementOrDecrement(SyntaxToken operatorToken)
-            => operatorToken.Kind is SyntaxKind.PlusPlusToken or SyntaxKind.MinusMinusToken;
-
-        private static IParameterSymbol? TryGetParameterForArgument(
-            IMethodSymbol? method,
-            ArgumentSyntax argument,
-            int position)
-        {
-            if (method is null || method.Parameters.IsDefaultOrEmpty)
-                return null;
-
-            if (argument.NameColon?.Name is IdentifierNameSyntax namedArgument)
-            {
-                var parameterName = namedArgument.Identifier.ValueText;
-                foreach (var parameter in method.Parameters)
+                if (node is IdentifierNameSyntax name && _names.Contains(name.Identifier.ValueText) ||
+                    node is SingleVariableDesignationSyntax variable && _names.Contains(variable.Identifier.ValueText))
                 {
-                    if (parameter.Name == parameterName)
-                        return parameter;
+                    foreach (var local in DataFlowAnalysisHelpers.GetAssignedLocals(model, target))
+                        Exclude(local);
+                    return;
                 }
-
-                return null;
             }
-
-            return position < method.Parameters.Length
-                ? method.Parameters[position]
-                : null;
         }
 
-        private static bool IsVarDeclaration(LocalDeclarationStatementSyntax node)
-            => VarCanBeLetAnalyzer.IsVarDeclaration(node);
+        private void ExcludeReference(IdentifierNameSyntax node)
+        {
+            var symbol = model.TryLookupVisibleValueSymbol(node) ?? model.GetSymbolInfo(node).Symbol;
+            if (symbol?.UnderlyingSymbol is LocalSymbol local)
+                Exclude(local);
+        }
 
-        private static IEnumerable<string> GetFunctionExpressionParameterNames(FunctionExpressionSyntax node)
-            => node switch
-            {
-                SimpleFunctionExpressionSyntax simple => [simple.Parameter.Identifier.ValueText],
-                ParenthesizedFunctionExpressionSyntax parenthesized => parenthesized.ParameterList.Parameters.Select(static parameter => parameter.Identifier.ValueText),
-                _ => []
-            };
+        private void Exclude(LocalSymbol local)
+        {
+            if (_candidates.TryGetValue(local, out var keyword))
+                _excludedBindings.Add(keyword.Span.Start);
+        }
     }
 }

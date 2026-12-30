@@ -26,13 +26,13 @@ public sealed class UnawaitedTaskAnalyzer : DiagnosticAnalyzer
 
     private static void AnalyzeExpressionStatement(OperationAnalysisContext context)
     {
-        if (context.Operation is not IExpressionStatementOperation
+        if (context.Operation is not ExpressionStatementOperation
             {
                 Syntax: ExpressionStatementSyntax statement,
                 Operation: { } operation
             } ||
-            !IsTaskType(operation.Type) ||
             !IsInvocation(operation) ||
+            !IsTaskType(operation.Type) ||
             UnusedExpressionResultAnalyzer.IsImplicitValueReturnTarget(
                 statement, context.SemanticModel, useAsyncResultType: true))
         {
@@ -42,17 +42,17 @@ public sealed class UnawaitedTaskAnalyzer : DiagnosticAnalyzer
         context.ReportDiagnostic(Diagnostic.Create(Descriptor, operation.Syntax.GetLocation()));
     }
 
-    private static bool IsInvocation(IOperation operation)
+    private static bool IsInvocation(Operation operation)
         => operation switch
         {
-            IInvocationOperation => true,
-            IParenthesizedOperation { Operand: { } operand } => IsInvocation(operand),
-            IConversionOperation { Operand: { } operand } => IsInvocation(operand),
-            IConditionalAccessOperation { WhenNotNull: { } whenNotNull } => IsInvocation(whenNotNull),
+            InvocationOperation => true,
+            ParenthesizedOperation { Operand: { } operand } => IsInvocation(operand),
+            ConversionOperation { Operand: { } operand } => IsInvocation(operand),
+            ConditionalAccessOperation { WhenNotNull: { } whenNotNull } => IsInvocation(whenNotNull),
             _ => false,
         };
 
-    private static bool IsTaskType(ITypeSymbol? type)
+    private static bool IsTaskType(TypeSymbol? type)
     {
         type = type?.GetNonNullableType();
         if (type is null || type.TypeKind == TypeKind.Error)
@@ -64,9 +64,9 @@ public sealed class UnawaitedTaskAnalyzer : DiagnosticAnalyzer
             return true;
         }
 
-        for (var current = type as INamedTypeSymbol; current is not null; current = current.BaseType)
+        for (var current = type as NamedTypeSymbol; current is not null; current = current.BaseType)
         {
-            if (current.OriginalDefinition.SpecialType is
+            if (current.OriginalDefinition?.SpecialType is
                 SpecialType.System_Threading_Tasks_Task or SpecialType.System_Threading_Tasks_Task_T)
             {
                 return true;

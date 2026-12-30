@@ -1,0 +1,127 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    func LookupApplicableExtensionMembers(
+        receiverType: TypeSymbol,
+        contextNode: SyntaxNode? = null,
+        name: string? = null,
+        includePartialMatches: bool = false,
+        kinds: ExtensionMemberKinds = ExtensionMemberKinds.All
+    ) -> ExtensionMemberLookupResult {
+        use semanticAccess = EnterSemanticAccess(CancellationToken.None)
+        if receiverType is null || receiverType.TypeKind == TypeKind.Error {
+            return ExtensionMemberLookupResult.Empty
+        }
+
+        let scope = if let context: SyntaxNode = contextNode {
+            GetExtensionMemberLookupContext(context)
+        } else {
+            SyntaxTree.GetRoot()
+        }
+        let binder = GetBinderForIncrementalSemanticQuery(scope)
+        return ExtensionMemberLookup.Lookup(binder, receiverType, name, includePartialMatches, kinds)
+    }
+
+    internal func TryGetAvailableExtensionInvocationCandidates(invocation: InvocationExpressionSyntax,
+        out methods: ImmutableArray<MethodSymbol>) -> bool {
+        methods = ImmutableArray<MethodSymbol>.Empty
+        let memberAccess: MemberAccessExpressionSyntax = invocation.Expression else {
+            return false
+        }
+
+        let memberName: SimpleNameSyntax = memberAccess.Name else {
+            return false
+        }
+
+        let binder = GetBinderForIncrementalSemanticQuery(GetExtensionMemberLookupContext(invocation))
+        let extensionName = memberName.Identifier.ValueText
+        let receiverType: TypeSymbol = TryGetAvailableReceiverType(memberAccess.Expression)
+            ?? TryGetCachedReceiverType(memberAccess.Expression) else {
+            return false
+        }
+
+        if receiverType.TypeKind == TypeKind.Error {
+            return false
+        }
+
+        use suppression = Compilation.SuppressSourceNamespaceLookupDeclarationCompletion()
+        let minimumCount = invocation.ArgumentList.Arguments.Count + 1
+
+        func BuildAvailableExtensionMethods(candidates: IEnumerable<MethodSymbol>) -> ImmutableArray<MethodSymbol> {
+            var builder: ImmutableArray<MethodSymbol>.Builder? = null
+            for method in candidates {
+                if !string.Equals(method.Name, extensionName, StringComparison.Ordinal) ||
+                    !TryGetFastParameterCount(method, out let count) || count < minimumCount {
+                    continue
+                }
+
+                let candidate = MaterializeAvailableInvocationCandidate(
+                    ConstructAvailableExtensionCandidate(method, receiverType, invocation))
+                if IsAvailableExtensionReceiverCandidate(candidate, receiverType) {
+                    builder ??= ImmutableArray.CreateBuilder<MethodSymbol>()
+                    builder?.Add(candidate)
+                }
+            }
+
+            return builder?.ToImmutable() ?? ImmutableArray<MethodSymbol>.Empty
+        }
+
+        if ExtensionMemberLookup.TryGetCached(binder, receiverType, out let cached, extensionName,
+            includePartialMatches: false, kinds: ExtensionMemberKinds.InstanceMethods) && !cached.InstanceMethods.IsEmpty {
+            methods = BuildAvailableExtensionMethods(cached.InstanceMethods)
+        }
+
+        if methods.IsDefaultOrEmpty {
+            let extensions = ExtensionMemberLookup.Lookup(binder, receiverType, extensionName,
+                includePartialMatches: false, kinds: ExtensionMemberKinds.InstanceMethods)
+            methods = BuildAvailableExtensionMethods(extensions.InstanceMethods)
+        }
+
+        if methods.IsDefaultOrEmpty {
+            methods = BuildAvailableExtensionMethods(binder.LookupExtensionMethodsByName(extensionName))
+        }
+
+        if methods.Length > 1 {
+            methods = methods
+                .OrderByDescending(func(method) =>
+                    TryGetFastParameterType(method, 0, out let parameterType) &&
+                    SymbolEqualityComparer.Default.Equals(parameterType, receiverType))
+                .ThenByDescending(func(method) =>
+                    TryGetFastParameterType(method, 0, out let parameterType) &&
+                    parameterType is TypeSymbol target && target.TypeKind != TypeKind.Error &&
+                    Compilation.ClassifyConversion(receiverType, target, includeUserDefined: false).Exists)
+                .ToImmutableArray<MethodSymbol>()
+        }
+
+        return methods.Length > 0
+    }
+
+    private static func MaterializeAvailableInvocationCandidate(method: MethodSymbol) -> MethodSymbol {
+        _ = method.ReturnType
+        if TryGetFastParameterCount(method, out let count) {
+            for i in 0..count {
+                _ = TryGetFastParameterType(method, i, out _)
+            }
+        }
+
+        return method
+    }
+
+    private func GetExtensionMemberLookupContext(contextNode: SyntaxNode) -> SyntaxNode {
+        for ancestor in contextNode.AncestorsAndSelf() {
+            if ancestor is BaseNamespaceDeclarationSyntax or CompilationUnitSyntax {
+                return ancestor
+            }
+        }
+
+        return SyntaxTree.GetRoot()
+    }
+}

@@ -1,0 +1,103 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal interface LambdaTargetServices : LambdaCandidateServices {
+    func ProbeMember(expression: ExpressionSyntax) -> BoundExpression
+
+    func LookupAccessible(identifier: IdentifierNameSyntax) -> ImmutableArray<MethodSymbol>
+}
+
+internal class LambdaTargets(private val host: LambdaTargetServices) {
+    // Replayed syntax can have a different red node for the same source location.
+    private readonly record struct Key(Tree: SyntaxTree?, Kind: SyntaxKind, Span: TextSpan) {
+        internal static func From(syntax: FunctionExpressionSyntax) -> Key =>
+            Key(syntax.SyntaxTree, syntax.Kind, syntax.Span)
+    }
+
+    private val _targets = Dictionary<Key, ImmutableArray<NamedTypeSymbol>>()
+
+    internal func Set(syntax: FunctionExpressionSyntax, targets: ImmutableArray<NamedTypeSymbol>) {
+        Store(Key.From(syntax), targets)
+    }
+
+    private func Store(key: Key, targets: ImmutableArray<NamedTypeSymbol>) {
+        if targets.IsDefaultOrEmpty {
+            _targets.Remove(key)
+        } else {
+            _targets[key] = targets
+        }
+    }
+
+    internal func Record(syntax: FunctionExpressionSyntax, methods: ImmutableArray<MethodSymbol>,
+        index: int, extension: bool, receiver: TypeSymbol?, pipe: bool, inferred: Dictionary<TypeParameterSymbol, TypeSymbol>?) {
+        let key = Key.From(syntax)
+        let existing = if _targets.TryGetValue(key, out let cached) then cached else ImmutableArray<NamedTypeSymbol>.Empty
+        Store(key, LambdaCandidates.Collect(host, methods, index, extension, receiver, pipe, inferred, existing))
+    }
+
+    internal func Candidates(syntax: FunctionExpressionSyntax) -> ImmutableArray<NamedTypeSymbol> {
+        let key = Key.From(syntax)
+        if _targets.TryGetValue(key, out let existing) {
+            return existing
+        }
+
+        let argument: ArgumentSyntax = syntax.Parent else {
+            return ImmutableArray<NamedTypeSymbol>.Empty
+        }
+        let list: ArgumentListSyntax = argument.Parent else {
+            return ImmutableArray<NamedTypeSymbol>.Empty
+        }
+        let invocation: InvocationExpressionSyntax = list.Parent else {
+            return ImmutableArray<NamedTypeSymbol>.Empty
+        }
+
+        let arguments = list.Arguments
+        let count = arguments.Count
+        var index = 0
+        while index < count && arguments[index] != argument {
+            index += 1
+        }
+
+        var methods: ImmutableArray<MethodSymbol> = default
+        var extension = false
+        var receiver: TypeSymbol? = null
+        match invocation.Expression {
+            IdentifierNameSyntax identifier => {
+                methods = LambdaCandidates.Filter(host, host.LookupAccessible(identifier), index, syntax, false, count)
+            }
+            MemberAccessExpressionSyntax or MemberBindingExpressionSyntax => {
+                match host.ProbeMember(invocation.Expression) {
+                    BoundMethodGroupExpression group => {
+                        extension = group.Receiver != null && group.Methods.All(static func(method) => method.IsExtensionMethod)
+                        if extension {
+                            receiver = group.Receiver?.Type
+                        }
+                        methods = LambdaCandidates.Filter(host, group.Methods, index, syntax, extension, count)
+                    }
+                    BoundMemberAccessExpression { Member: MethodSymbol method } member => {
+                        let instance = member.Receiver
+                        extension = instance != null && OverloadArgumentMapper.IsExtensionReceiver(instance)
+                        if extension {
+                            receiver = instance?.Type
+                        }
+                        methods = ImmutableArray.Create<MethodSymbol>(method)
+                    }
+                    _ => return ImmutableArray<NamedTypeSymbol>.Empty
+                }
+            }
+            _ => return ImmutableArray<NamedTypeSymbol>.Empty
+        }
+
+        let targets = LambdaCandidates.Collect(host, methods, index, extension, receiver, false, null, ImmutableArray<NamedTypeSymbol>.Empty)
+        if !targets.IsDefaultOrEmpty {
+            _targets[key] = targets
+        }
+        return targets
+    }
+}

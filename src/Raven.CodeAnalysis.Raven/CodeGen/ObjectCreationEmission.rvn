@@ -1,0 +1,108 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class ObjectCreationEmission {
+    internal static func Emit(host: ExpressionGenerator, node: BoundObjectCreationExpression) {
+        let constructor = node.Constructor
+        let receiver = node.Receiver
+        if constructor.OriginalDefinition?.UnderlyingSymbol is SynthesizedDefaultValueTypeConstructorSymbol {
+            if let storage: BoundExpression = receiver {
+                host.EmitExpression(storage, emitAddress: true)
+                host.ILGenerator.Emit(OpCodes.Initobj, host.ResolveClrType(node.Type!))
+            } else {
+                host.EmitDefaultValue(node.Type!)
+            }
+            return
+        }
+
+        let parameters = constructor.Parameters
+        var index = 0
+        if let instance: BoundSelfExpression = receiver {
+            index = EmitInitializerArguments(host, node, instance)
+        } else {
+            if let target: BoundExpression = receiver {
+                host.EmitExpression(target, emitAddress: constructor.ContainingType?.IsValueType == true)
+            }
+
+            for argument in node.Arguments {
+                InvocationArgumentEmission.Emit(host, argument, parameters[index])
+                index += 1
+            }
+        }
+
+        if index == 0 && parameters.Length == 1 && parameters[0].RefKind == RefKind.None &&
+            parameters[0].Type.SpecialType == SpecialType.System_Unit {
+            host.EmitUnitValue()
+        }
+
+        let info = Resolve(host, constructor, node.Type)
+        if CodeGenFlags.PrintDebug {
+            DebugUtils.PrintDebug("[CodeGen:CtorEmit] ${constructor} target=${node.Type} -> ${info.DeclaringType?.FullName}::.ctor")
+        }
+
+        host.ILGenerator.Emit(if receiver is null then OpCodes.Newobj else OpCodes.Call, info)
+    }
+
+    private static func EmitInitializerArguments(host: ExpressionGenerator, node: BoundObjectCreationExpression, instance: BoundSelfExpression) -> int {
+        let arguments: IReadOnlyList<BoundExpression> = node.Arguments as IReadOnlyList<BoundExpression> ?? node.Arguments.ToArray()
+        let parameters = node.Constructor.Parameters
+        var count = arguments.Count
+        while count > 0 && !BoundNodeFacts.RequiresEmptyStack(arguments[count - 1]) {
+            count -= 1
+        }
+
+        // Loading self has no side effects. Keep it off the stack until the last protected argument.
+        let slots = if count == 0 then Array.Empty<IILocal>() else IILocal[](count)
+        var i = 0
+        while i < count {
+            let parameter = parameters[i]
+            InvocationArgumentEmission.Emit(host, arguments[i], parameter)
+            let type = host.ResolveClrType(parameter.Type)
+            let byRef = RefKindFacts.IsByRef(parameter.RefKind) && !type.IsByRef
+            slots[i] = AssignmentEmission.Save(host, if byRef then type.MakeByRefType() else type)
+            i += 1
+        }
+
+        host.EmitExpression(instance, emitAddress: node.Constructor.ContainingType?.IsValueType == true)
+        for slot in slots {
+            host.ILGenerator.Emit(OpCodes.Ldloc, slot)
+        }
+        while i < arguments.Count {
+            InvocationArgumentEmission.Emit(host, arguments[i], parameters[i])
+            i += 1
+        }
+
+        return arguments.Count
+    }
+
+    private static func Resolve(host: ExpressionGenerator, symbol: MethodSymbol, target: TypeSymbol?) -> ConstructorInfo {
+        let info = host.GetConstructorInfo(symbol)
+        let codeGen = host.MethodGenerator.TypeGenerator.CodeGen
+        if target is null || codeGen.IsMetadataConstructorProxy(info) || info.DeclaringType is null {
+            return info
+        }
+
+        let owner = Generator.InstantiateType(host.ResolveClrType(target!))
+        if owner == info.DeclaringType {
+            return info
+        }
+
+        // Preserve the selected overload even when substitution makes signatures identical.
+        let original = if symbol.OriginalDefinition is SourceMethodSymbol source &&
+            host.GetMemberBuilder(source) is ConstructorInfo definition {
+            definition
+        } else {
+            info
+        }
+        return RuntimeMemberMapping.TryMapConstructor(owner, original) ??
+            RuntimeMemberLookup.TryResolveConstructor(symbol, owner, codeGen) ??
+            RuntimeMemberLookup.FindConstructorByParameters(symbol, owner, codeGen) ?? info
+    }
+}

@@ -98,6 +98,43 @@ catch FormatException {
         verifier.Verify();
     }
 
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("catch when count { }")]
+    [InlineData("catch (System.Exception ex) when count { }")]
+    public void DotNet_CatchFilter_RequiresBooleanCondition(string handler)
+    {
+        var code = "let count = 1\ntry { } " + handler;
+        var compilation = CreateVerifier(code).GetResult().Compilation;
+        var error = Assert.Single(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Equal("RAV1503", error.Id);
+        Assert.Equal(code.LastIndexOf("count", System.StringComparison.Ordinal), error.Location.SourceSpan.Start);
+        Assert.Equal("count".Length, error.Location.SourceSpan.Length);
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_CatchTypeRequiresInheritanceEvenWhenThrowCanUseAnImplicitConversion()
+    {
+        const string code = """
+            import System.*
+
+            class Wrapper {
+                static func implicit(value: Wrapper) -> Exception => Exception()
+            }
+
+            func Main() {
+                try { throw Wrapper() }
+                catch (Wrapper item) { }
+            }
+            """;
+
+        var compilation = CreateVerifier(code).GetResult().Compilation;
+        var error = Assert.Single(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Equal("RAV1016", error.Id);
+        Assert.Equal(code.LastIndexOf("Wrapper", System.StringComparison.Ordinal), error.Location.SourceSpan.Start);
+    }
+
     [Fact]
     public void CatchClause_WithGuardedPattern_Binds()
     {
@@ -149,8 +186,8 @@ let value = try int.Parse("foo")
         var tree = result.Compilation.SyntaxTrees.Single();
         var model = result.Compilation.GetSemanticModel(tree);
         var variable = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().Single(v => v.Identifier.Text == "value");
-        var local = (ILocalSymbol)model.GetDeclaredSymbol(variable)!;
-        Assert.IsType<ErrorTypeSymbol>(local.Type);
+        var local = (LocalSymbol)model.GetDeclaredSymbol(variable)!;
+        Assert.IsType<ErrorTypeSymbolImplementation>(local.Type);
     }
 
     [Fact]
@@ -190,7 +227,7 @@ func ParseFlag(text: string) -> Result<bool, Exception> {
             .OfType<VariableDeclaratorSyntax>()
             .Single(node => node.Identifier.Text == "flag");
 
-        var localSymbol = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(local));
+        var localSymbol = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(local));
         Assert.Equal(SpecialType.System_Boolean, localSymbol.Type.SpecialType);
     }
 
@@ -229,8 +266,8 @@ class C {
             .OfType<VariableDeclaratorSyntax>()
             .Single(node => node.Identifier.Text == "attempt");
 
-        var local = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(declarator));
-        Assert.IsType<ErrorTypeSymbol>(local.Type);
+        var local = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(declarator));
+        Assert.IsType<ErrorTypeSymbolImplementation>(local.Type);
     }
 
     [Fact]
@@ -262,7 +299,7 @@ class C {
             .OfType<TryExpressionSyntax>()
             .Single();
 
-        Assert.IsType<ErrorTypeSymbol>(model.GetTypeInfo(tryExpression).Type);
+        Assert.IsType<ErrorTypeSymbolImplementation>(model.GetTypeInfo(tryExpression).Type);
 
         var matchExpression = root
             .DescendantNodes()
@@ -299,7 +336,7 @@ class C {
             .OfType<VariableDeclaratorSyntax>()
             .Single(node => node.Identifier.Text == "value");
 
-        var local = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(declarator));
+        var local = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(declarator));
         Assert.Equal(SpecialType.System_Int32, local.Type.SpecialType);
     }
 

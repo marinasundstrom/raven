@@ -1,0 +1,125 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Threading.*
+
+internal interface SourceDeclarationModel {
+    func EnsureDeclarations()
+
+    func EnsureSourceCoreNamespaceValuesDeclared()
+
+    func EnsureMemberSignaturesDeclared()
+
+    func EnsureCompilationUnitDeclarationBindersCreated()
+
+    func CompleteSealedHierarchyDeclarations()
+}
+
+internal interface DeclarationPhaseServices {
+    func EnsureSetup()
+
+    func GetDeclarationModels() -> IEnumerable<SourceDeclarationModel>
+
+    func SelectSourceObjectRoot()
+
+    func EnsureDefaultConstructorsDeclared()
+}
+
+internal enum SourceDeclarationPhase {
+    Types,
+    Signatures,
+    Complete
+}
+
+public open partial class Compilation {
+    private readonly field _declarationGate: object = object()
+
+    private field _sourceTypeDeclarationsDeclared: bool
+
+    private field _sourceDeclarationsDeclared: bool
+
+    private field _isDeclaringSourceTypes: bool
+
+    private field _sourceDeclarationThreadId: int
+
+    internal val SourceDeclarationsDeclared: bool => _sourceDeclarationsDeclared
+
+    internal func EnsureDeclarationPhase(services: DeclarationPhaseServices, phase: SourceDeclarationPhase) {
+        use access = EnterSourceDeclarationAccess(CancellationToken.None)!
+        services.EnsureSetup()
+
+        if HasDeclarationPhase(phase) {
+            return
+        }
+
+        let thread = Environment.CurrentManagedThreadId
+        if _isDeclaringSourceTypes && _sourceDeclarationThreadId == thread {
+            return
+        }
+
+        if phase == SourceDeclarationPhase.Complete {
+            Options.PerformanceInstrumentation.Setup.RecordEnsureSourceDeclarationsCompleteCall()
+            EnsureDeclarationPhase(services, SourceDeclarationPhase.Signatures)
+        } else if phase == SourceDeclarationPhase.Signatures {
+            Options.PerformanceInstrumentation.Setup.RecordEnsureSourceDeclarationsDeclaredCall()
+        }
+
+        lock _declarationGate {
+            while _isDeclaringSourceTypes && _sourceDeclarationThreadId != thread {
+                Monitor.Wait(_declarationGate)
+            }
+
+            if HasDeclarationPhase(phase) || _isDeclaringSourceTypes {
+                return
+            }
+
+            _isDeclaringSourceTypes = true
+            _sourceDeclarationThreadId = thread
+            try {
+                let models = services.GetDeclarationModels()
+                if phase == SourceDeclarationPhase.Complete {
+                    for model in models {
+                        model.EnsureCompilationUnitDeclarationBindersCreated()
+                    }
+                    for model in models {
+                        model.CompleteSealedHierarchyDeclarations()
+                    }
+
+                    MarkSourceDeclarationsComplete()
+                    return
+                }
+
+                // Source-core values need every type shell and the selected Object root.
+                for model in models {
+                    model.EnsureDeclarations()
+                }
+                services.SelectSourceObjectRoot()
+                _sourceTypeDeclarationsDeclared = true
+                for model in models {
+                    model.EnsureSourceCoreNamespaceValuesDeclared()
+                }
+
+                if phase == SourceDeclarationPhase.Signatures {
+                    for model in models {
+                        model.EnsureMemberSignaturesDeclared()
+                    }
+                    services.EnsureDefaultConstructorsDeclared()
+                    _sourceDeclarationsDeclared = true
+                }
+            } finally {
+                _sourceDeclarationThreadId = 0
+                _isDeclaringSourceTypes = false
+                Monitor.PulseAll(_declarationGate)
+            }
+        }
+    }
+
+    private func HasDeclarationPhase(phase: SourceDeclarationPhase) -> bool {
+        return phase match {
+            SourceDeclarationPhase.Types => _sourceTypeDeclarationsDeclared || _sourceDeclarationsDeclared
+            SourceDeclarationPhase.Signatures => _sourceDeclarationsDeclared
+            SourceDeclarationPhase.Complete => SourceDeclarationsComplete
+        }
+    }
+}

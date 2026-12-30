@@ -2,6 +2,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Tests;
 
+[Trait("Target", "DotNet")]
 public class ImportedInterfaceIndexerTests
 {
     [Theory]
@@ -30,17 +31,65 @@ public class ImportedInterfaceIndexerTests
         });
     }
 
-    [Fact]
-    public void UnrelatedInheritedIndexersDoNotChooseAnArbitraryInterface()
+    [Theory]
+    [InlineData("DerivedWrite", false)]
+    [InlineData("ReadAgain", true)]
+    public void ConstrainedIndexersRespectInheritedAccessorVisibility(string receiver, bool readOnly)
     {
         WithContracts(references =>
         {
-            var compilation = Compilation.Create("AmbiguousIndexer", [SyntaxTree.ParseText("""
+            var tree = SyntaxTree.ParseText($$"""
                 import Contracts.*
-                func Read(values: AmbiguousRead<int>) -> int { return values[0] }
+                func Read<T>(items: T) -> int where T: {{receiver}}<int> => items[0]
+                func Write<T>(items: T) where T: {{receiver}}<int> {
+                    items[0] = 42
+                }
+                """);
+            var compilation = Compilation.Create("ConstrainedIndexers", [tree], references,
+                new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+            var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error);
+            if (readOnly)
+                Assert.Equal("RAV0131", Assert.Single(errors).Id);
+            else
+                Assert.Empty(errors);
+        });
+    }
+
+    [Theory]
+    [InlineData("let result = values[0]")]
+    [InlineData("values[0] = 1")]
+    [InlineData("values[0] += 1")]
+    public void UnrelatedInheritedIndexersReportOnlyAmbiguity(string statement)
+    {
+        WithContracts(references =>
+        {
+            var compilation = Compilation.Create("AmbiguousIndexer", [SyntaxTree.ParseText($$"""
+                import Contracts.*
+                func Test(values: AmbiguousRead<int>) { {{statement}} }
                 """)], references, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-            Assert.Contains(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error &&
-                d.GetMessage().Contains("ambiguous", StringComparison.OrdinalIgnoreCase));
+            var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error);
+            Assert.Equal("RAV0121", Assert.Single(errors).Id);
+        });
+    }
+
+    [Theory]
+    [InlineData("AmbiguousRead<int>")]
+    [InlineData("Read<int> & AlternativeRead<int>")]
+    public void ConstrainedReadRejectsUnrelatedInheritedIndexers(string constraint)
+    {
+        WithContracts(references =>
+        {
+            var tree = SyntaxTree.ParseText($$"""
+                import Contracts.*
+                func Read<T>(items: T) -> int where T: {{constraint}} => items[0]
+                """);
+            var compilation = Compilation.Create("AmbiguousConstrainedIndexer", [tree], references,
+                new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+            var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+            var error = Assert.Single(errors);
+            Assert.Equal("RAV0121", error.Id);
+            Assert.Contains("'Read<int>.self[int]'", error.GetMessage());
+            Assert.Contains("'AlternativeRead<int>.self[int]'", error.GetMessage());
         });
     }
 

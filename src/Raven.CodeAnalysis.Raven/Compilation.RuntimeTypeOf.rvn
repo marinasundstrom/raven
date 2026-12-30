@@ -1,0 +1,41 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Targets.*
+
+public open partial class Compilation {
+    private readonly field _functionContractMembers: Dictionary<TypeSymbol, ImmutableArray<Symbol>> =
+        Dictionary<TypeSymbol, ImmutableArray<Symbol>>(ReferenceEqualityComparer.Instance)
+
+    internal func ResolveRuntimeTypeOfContract() -> RuntimeTypeOfBinding? =>
+        _target.RuntimeContract.ResolveTypeOf(self)
+
+    internal func GetFunctionContractMembers(owner: TypeSymbol) -> ImmutableArray<Symbol> {
+        if !UsesStructuralFunctions || !SemanticFacts.SatisfiesFunctionTypeConstraint(owner) {
+            return []
+        }
+
+        lock _functionContractMembers {
+            if _functionContractMembers.TryGetValue(owner, out let cached) {
+                return cached
+            }
+        }
+
+        // Metadata lookup can reenter declaration binding. Keep it outside the lock and retry misses.
+        let binding: RuntimeTypeOfBinding = _target.RuntimeContract.ResolveFunctionInfo(self) else {
+            return []
+        }
+
+        lock _functionContractMembers {
+            if _functionContractMembers.TryGetValue(owner, out let members) {
+                return members
+            }
+
+            let created: ImmutableArray<Symbol> = [StructuralFunctionPropertySymbol(owner, binding)]
+            _functionContractMembers.Add(owner, created)
+            return created
+        }
+    }
+}

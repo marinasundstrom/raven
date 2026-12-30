@@ -1,0 +1,118 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class TopLevelEmission {
+    internal static func Emit(host: MethodBodyGenerator, scope: Scope, model: SemanticModel, root: CompilationUnitSyntax) {
+        if let source: SourceMethodSymbol = host.MethodSymbol {
+            if let lowered: BoundBlockStatement = model.GetBoundNode(root, BoundTreeView.Lowered) {
+                host.EmitLoweredBody(lowered)
+                return
+            }
+
+            if source.IsAsync {
+                let original = model.GetBoundNode(root, BoundTreeView.Original) as BoundBlockStatement ?? BuildAsyncBlock(model, root)
+                let body = if AsyncLowerer.ShouldRewrite(source, original) {
+                    AsyncLowerer.Rewrite(source, original)
+                } else {
+                    original
+                }
+                host.EmitLoweredBody(body)
+                return
+            }
+        }
+
+        // Preserve slot order (ordinary locals, then resources) and define functions
+        // only after their captures have slots. Walk the syntax tree just once.
+        var resources: List<UseDeclarationStatementSyntax>? = null
+        var functions: List<FunctionStatementSyntax>? = null
+        for node in root.DescendantNodes() {
+            node match {
+                LocalDeclarationStatementSyntax local => Declare(host, scope, model, local.Declaration, null)
+                UseDeclarationStatementSyntax resource => {
+                    let pending = resources ?? List<UseDeclarationStatementSyntax>()
+                    pending.Add(resource)
+                    resources = pending
+                }
+                FunctionStatementSyntax function => {
+                    let pending = functions ?? List<FunctionStatementSyntax>()
+                    pending.Add(function)
+                    functions = pending
+                }
+                _ => {}
+            }
+        }
+
+        let disposables = ImmutableArray.CreateBuilder<LocalSymbol>()
+        if let uses: List<UseDeclarationStatementSyntax> = resources {
+            for resource in uses {
+                let owned: ImmutableArray<LocalSymbol>.Builder? = if resource.Parent is GlobalStatementSyntax { disposables } else { null }
+                Declare(host, scope, model, resource.Declaration, owned)
+            }
+        }
+
+        if let declarations: List<FunctionStatementSyntax> = functions {
+            for function in declarations {
+                FunctionBodyEmission.DefineLocalFunction(host, model, function)
+            }
+        }
+
+        MethodBlockEmission.EmitTopLevel(host, scope, model, Statements(root), disposables.ToImmutable())
+    }
+
+    private static func Declare(host: MethodBodyGenerator, scope: Scope, model: SemanticModel,
+        declaration: VariableDeclarationSyntax, disposables: ImmutableArray<LocalSymbol>.Builder?) {
+        for declarator in declaration.Declarators {
+            let local: LocalSymbol = model.GetDeclaredSymbol(declarator) else {
+                continue
+            }
+            let localType: TypeSymbol = local.Type else {
+                continue
+            }
+
+            let builder = host.ILGenerator.DeclareLocal(host.ResolveClrType(localType))
+            builder.SetLocalSymInfo(local.Name)
+            scope.AddLocal(local, builder)
+            disposables?.Add(local)
+        }
+    }
+
+    private static func BuildAsyncBlock(model: SemanticModel, root: CompilationUnitSyntax) -> BoundBlockStatement {
+        let statements = ImmutableArray.CreateBuilder<BoundStatement>()
+        let disposables = ImmutableArray.CreateBuilder<LocalSymbol>()
+        for syntax in Statements(root) {
+            if let statement: BoundStatement = model.GetBoundNode(syntax, BoundTreeView.Original) {
+                statements.Add(statement)
+            }
+
+            let resource: UseDeclarationStatementSyntax = syntax else {
+                continue
+            }
+            for declarator in resource.Declaration.Declarators {
+                if let local: LocalSymbol = model.GetDeclaredSymbol(declarator) {
+                    disposables.Add(local)
+                }
+            }
+        }
+
+        return BoundBlockStatement(statements.ToImmutable(), disposables.ToImmutable())
+    }
+
+    internal static func Statements(root: CompilationUnitSyntax) -> IEnumerable<StatementSyntax> {
+        for member in root.Members {
+            if member is GlobalStatementSyntax global && global.Statement is not FunctionStatementSyntax {
+                yield global.Statement
+            } else if let file: FileScopedNamespaceDeclarationSyntax = member {
+                for nested in file.Members {
+                    if nested is GlobalStatementSyntax item && item.Statement is not FunctionStatementSyntax {
+                        yield item.Statement
+                    }
+                }
+            }
+        }
+    }
+}

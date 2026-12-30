@@ -178,8 +178,8 @@
     <Slot Name="OperatorToken" Type="Token" />
   </Node>
   <Node Name="ArrowTypeClause" Inherits="Node">
-    <Slot Name="AttributeLists" Type="List" ElementType="AttributeList" />
     <Slot Name="ArrowToken" Type="Token" DefaultToken="ArrowToken" />
+    <Slot Name="AttributeLists" Type="List" ElementType="AttributeList" />
     <Slot Name="Type" Type="Type" />
   </Node>
   <Node Name="SelfExpression" Inherits="Expression">
@@ -447,7 +447,7 @@
   </Node>
   <Node Name="ThrowStatement" Inherits="Statement">
     <Slot Name="ThrowKeyword" Type="Token" DefaultToken="ThrowKeyword" />
-    <Slot Name="Expression" Type="Expression" />
+    <Slot Name="Expression" Type="Expression" IsNullable="true" />
     <Slot Name="TerminatorToken" Type="Token" IsOptionalToken="true" DefaultToken="None" />
   </Node>
   <Node Name="ForStatement" Inherits="Statement">
@@ -526,7 +526,6 @@
     <Slot Name="RankSpecifiers" Type="List" ElementType="ArrayRankSpecifier" />
   </Node>
   <Node Name="CollectionExpression" Inherits="Expression">
-    <Slot Name="ExclamationToken" Type="Token" IsOptionalToken="true" />
     <Slot Name="OpenBracketToken" Type="Token" DefaultToken="OpenBracketToken" />
     <Slot Name="Elements" Type="SeparatedList" ElementType="CollectionElement" />
     <Slot Name="CloseBracketToken" Type="Token" DefaultToken="CloseBracketToken" />
@@ -577,6 +576,11 @@
     <Slot Name="ArgumentList" Type="ArgumentList" IsAbstract="true" />
   </Node>
   <Node Name="BaseConstructorInitializer" Inherits="ConstructorInitializer">
+    <Slot Name="ColonToken" Type="Token" IsInherited="true" DefaultToken="ColonToken" />
+    <Slot Name="Keyword" Type="Token" IsInherited="true" />
+    <Slot Name="ArgumentList" Type="ArgumentList" IsInherited="true" />
+  </Node>
+  <Node Name="SelfConstructorInitializer" Inherits="ConstructorInitializer">
     <Slot Name="ColonToken" Type="Token" IsInherited="true" DefaultToken="ColonToken" />
     <Slot Name="Keyword" Type="Token" IsInherited="true" />
     <Slot Name="ArgumentList" Type="ArgumentList" IsInherited="true" />
@@ -1036,6 +1040,11 @@
   <Node Name="ConstantPattern" Inherits="Pattern">
     <Slot Name="Expression" Type="Expression" />
   </Node>
+  <Node Name="ParenthesizedPattern" Inherits="Pattern">
+    <Slot Name="OpenParenToken" Type="Token" DefaultToken="OpenParenToken" />
+    <Slot Name="Pattern" Type="Pattern" />
+    <Slot Name="CloseParenToken" Type="Token" DefaultToken="CloseParenToken" />
+  </Node>
   <Node Name="UnaryPattern" Inherits="Pattern" HasExplicitKind="true">
     <Slot Name="OperatorToken" Type="Token" />
     <Slot Name="Pattern" Type="Pattern" />
@@ -1212,6 +1221,7 @@
     <Slot Name="CloseParenToken" Type="Token" DefaultToken="CloseParenToken" />
   </Node>
   <Node Name="AttributeList" Inherits="Node">
+    <Slot Name="HashToken" Type="Token" IsOptionalToken="true" />
     <Slot Name="OpenBracketToken" Type="Token" DefaultToken="OpenBracketToken" />
     <Slot Name="Target" Type="AttributeTargetSpecifier" IsNullable="true" />
     <Slot Name="Attributes" Type="SeparatedList" ElementType="Attribute" />
@@ -1226,7 +1236,6 @@
     <Slot Name="Carrier" Type="ExpressionHeaderMacroCarrier" />
   </Node>
   <Node Name="Attribute" Inherits="DeclarationAttachment">
-    <Slot Name="HashToken" Type="Token" IsOptionalToken="true" />
     <Slot Name="Name" Type="Name" IsInherited="true" />
     <Slot Name="ArgumentList" Type="ArgumentList" IsNullable="true" />
   </Node>

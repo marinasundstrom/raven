@@ -12,20 +12,20 @@ public enum TypedConstantKind
     Error
 }
 
-public readonly struct TypedConstant
+public readonly record struct TypedConstant
 {
-    internal TypedConstant(ITypeSymbol? type, object? value, TypedConstantKind kind)
+    internal TypedConstant(TypeSymbol? type, object? value, TypedConstantKind kind)
     {
         Type = type;
         Value = value;
         Kind = kind;
     }
 
-    public ITypeSymbol? Type { get; }
+    public TypeSymbol? Type { get; init; }
 
-    public object? Value { get; }
+    public object? Value { get; init; }
 
-    public TypedConstantKind Kind { get; }
+    public TypedConstantKind Kind { get; init; }
 
     public bool IsNull => Kind == TypedConstantKind.Null;
 
@@ -34,7 +34,7 @@ public readonly struct TypedConstant
             ? array
             : ImmutableArray<TypedConstant>.Empty;
 
-    internal static TypedConstant CreatePrimitive(ITypeSymbol? type, object? value)
+    internal static TypedConstant CreatePrimitive(TypeSymbol? type, object? value)
     {
         if (value is null)
             return CreateNull(type);
@@ -42,7 +42,7 @@ public readonly struct TypedConstant
         return new TypedConstant(type, value, TypedConstantKind.Primitive);
     }
 
-    internal static TypedConstant CreateEnum(ITypeSymbol? type, object? value)
+    internal static TypedConstant CreateEnum(TypeSymbol? type, object? value)
     {
         if (value is null)
             return CreateNull(type);
@@ -50,23 +50,27 @@ public readonly struct TypedConstant
         return new TypedConstant(type, value, TypedConstantKind.Enum);
     }
 
-    internal static TypedConstant CreateNull(ITypeSymbol? type)
+    internal static TypedConstant CreateNull(TypeSymbol? type)
         => new(type, null, TypedConstantKind.Null);
 
-    internal static TypedConstant CreateType(ITypeSymbol? type, ITypeSymbol value)
+    internal static TypedConstant CreateType(TypeSymbol? type, TypeSymbol value)
         => new(type, value, TypedConstantKind.Type);
 
-    internal static TypedConstant CreateArray(ITypeSymbol? type, ImmutableArray<TypedConstant> values)
+    internal static TypedConstant CreateArray(TypeSymbol? type, ImmutableArray<TypedConstant> values)
         => new(type, values, TypedConstantKind.Array);
 
-    internal static TypedConstant CreateError(ITypeSymbol? type)
+    internal static TypedConstant CreateError(TypeSymbol? type)
         => new(type, null, TypedConstantKind.Error);
 
-    internal TypedConstant WithType(ITypeSymbol? type)
+    public void Deconstruct(out TypeSymbol? type, out object? value, out TypedConstantKind kind)
     {
-        if (Kind == TypedConstantKind.Array && Value is ImmutableArray<TypedConstant> array)
-            return new TypedConstant(type, array, Kind);
-
-        return new TypedConstant(type, Value, Kind);
+        type = Type;
+        value = Value;
+        kind = Kind;
     }
+
+    public override string ToString() => "Raven.CodeAnalysis.TypedConstant";
+
+    internal TypedConstant WithType(TypeSymbol? type)
+        => new(type, Value, Kind);
 }

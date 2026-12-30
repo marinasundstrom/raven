@@ -1,0 +1,16 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Metadata.*
+
+internal enum EmissionOverrideKind {
+    None
+    ObjectToString
+    ObjectHashCode
+    ObjectEquals
+}

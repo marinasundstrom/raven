@@ -1,0 +1,201 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal readonly record struct MemberAccessCompletion(Receiver: ExpressionSyntax,
+    OrdinaryAccess: MemberAccessExpressionSyntax?, Prefix: string, ReplacementSpan: TextSpan) {
+    static func Create(token: SyntaxToken, position: int, forceInsertion: bool) -> MemberAccessCompletion? {
+        if token.GetAncestor<MemberBindingExpressionSyntax>() is MemberBindingExpressionSyntax binding &&
+            (!forceInsertion || binding.Name.Identifier.IsMissing) &&
+            binding.Parent is ConditionalAccessExpressionSyntax conditional &&
+            position >= binding.OperatorToken.Span.End {
+            return At(conditional.Expression, null, binding.Name.Identifier, position)
+        }
+
+        let access: MemberAccessExpressionSyntax = token.GetAncestor<MemberAccessExpressionSyntax>() else {
+            return null
+        }
+        if (forceInsertion && !access.Name.Identifier.IsMissing) || position < access.OperatorToken.Span.End {
+            return null
+        }
+        return At(access.Expression, access, access.Name.Identifier, position)
+    }
+
+    private static func At(receiver: ExpressionSyntax, access: MemberAccessExpressionSyntax?,
+        name: SyntaxToken, position: int) -> MemberAccessCompletion {
+        return if !name.IsMissing && position > name.Span.Start {
+            MemberAccessCompletion(receiver, access, CompletionText.GetPrefix(name, position), name.Span)
+        } else {
+            MemberAccessCompletion(receiver, access, string.Empty, TextSpan(position, 0))
+        }
+    }
+
+    static func IsAccessible(binder: Binder, symbol: Symbol?) -> bool {
+        let candidate: Symbol = symbol else {
+            return false
+        }
+        return candidate.DeclaredAccessibility == Accessibility.NotApplicable || binder.IsSymbolAccessible(candidate)
+    }
+
+    private static func CanAccessPrivateSelfMembers(binder: Binder, token: SyntaxToken) -> bool {
+        var cursor: Binder? = binder
+        while let current: Binder = cursor {
+            if let method: MethodSymbol = current.ContainingSymbol {
+                if method.IsExtensionMethod {
+                    return false
+                }
+                if !method.IsStatic {
+                    return true
+                }
+                if method is not LambdaSymbol {
+                    return false
+                }
+            }
+            cursor = current.ParentBinder
+        }
+        return token.GetAncestor<BaseMethodDeclarationSyntax>() is not null ||
+            token.GetAncestor<ConstructorDeclarationSyntax>() is not null
+    }
+
+    static func NamespaceMembers(compilation: Compilation, binder: Binder, scope: NamespaceSymbol) -> IEnumerable<Symbol> {
+        let options = compilation.Options
+        let include = options.AllowNamespaceMembers && options.AllowNamespaceMemberImports
+        for member in scope.GetMembers().Concat(compilation.GetNamespaceMembers(scope, include)) {
+            if IsAccessible(binder, member) {
+                yield member
+            }
+        }
+    }
+
+    private static func AddConstraints(parameter: TypeParameterSymbol, binder: Binder,
+        seen: HashSet<Symbol>, visited: HashSet<TypeParameterSymbol>, members: List<Symbol>) -> () {
+        if !visited.Add(parameter) {
+            return
+        }
+        for constraint in parameter.ConstraintTypes {
+            match constraint {
+                NamedTypeSymbol named => {
+                    for member in named.GetMembers() {
+                        if member.IsStatic && IsAccessible(binder, member) && seen.Add(member) {
+                            members.Add(member)
+                        }
+                    }
+                }
+                TypeParameterSymbol nested => AddConstraints(nested, binder, seen, visited, members)
+                _ => ()
+            }
+        }
+    }
+
+    static func TypeMembers(compilation: Compilation, binder: Binder, type: TypeSymbol) -> IEnumerable<Symbol> {
+        if let named: NamedTypeSymbol = type {
+            let standard = compilation.Options.FrameworkProjectionMode == FrameworkProjectionMode.Standard
+            for member in named.GetMembers() {
+                if !CompletionMembers.IsTypeCompletionMember(member) || !IsAccessible(binder, member) {
+                    continue
+                }
+                if standard && FrameworkProjectionCatalog.TryGetStandard(named, member.Name, out let projection) &&
+                    projection is FrameworkProjectionDescriptor descriptor &&
+                    compilation.GetTypeByMetadataName(descriptor.ProjectedContainer) is NamedTypeSymbol container &&
+                    container.GetMembers(member.Name).OfType<MethodSymbol>().Any() {
+                    continue
+                }
+                yield member
+            }
+
+            if standard {
+                for method in FrameworkProjectionCatalog.GetStandardMethods(compilation, named) {
+                    yield method
+                }
+            }
+
+            if let unionType: UnionSymbol = named {
+                for variant in unionType.Variants {
+                    if IsAccessible(binder, variant) {
+                        yield variant
+                    }
+                }
+            }
+        } else if let parameter: TypeParameterSymbol = type {
+            binder.EnsureTypeParameterConstraintTypesResolved(ImmutableArray.Create<TypeParameterSymbol>(parameter))
+            let members = List<Symbol>()
+            AddConstraints(parameter, binder, HashSet<Symbol>(SymbolEqualityComparer.Default),
+                HashSet<TypeParameterSymbol>(SymbolEqualityComparer.Default), members)
+            for member in members {
+                yield member
+            }
+        }
+    }
+
+    func AddItems(model: SemanticModel, binder: Binder, token: SyntaxToken, symbol: Symbol?,
+        type: TypeSymbol?, selfType: TypeSymbol?, hasArgumentList: bool,
+        seen: HashSet<string>, items: List<CompletionItem>) -> () {
+        var target = type
+        if Receiver is InvocationExpressionSyntax {
+            if let method: MethodSymbol = symbol {
+                target = method.ReturnType
+            }
+            if target?.SpecialType is SpecialType.System_Unit or SpecialType.System_Void {
+                return
+            }
+        }
+
+        let site = ValueCompletion(Prefix, ReplacementSpan, model.SyntaxTree.Options.EnableCharKeyword, hasArgumentList)
+        var extensionType: TypeSymbol? = null
+        var kinds = ExtensionMemberKinds.None
+        var members: IEnumerable<Symbol> = Enumerable.Empty<Symbol>()
+        var instance: TypeSymbol? = null
+        if let scope: NamespaceSymbol = symbol {
+            members = NamespaceMembers(model.Compilation, binder, scope)
+        } else if selfType is null && CompletionMembers.TryGetTypeAccessSymbol(symbol, target) is TypeSymbol owner {
+            members = TypeMembers(model.Compilation, binder, owner)
+            extensionType = owner
+            kinds = ExtensionMemberKinds.StaticMethods | ExtensionMemberKinds.StaticProperties
+        } else {
+            let receiverType: TypeSymbol = selfType ?? target else {
+                return
+            }
+            let lookup = if OrdinaryAccess is null {
+                ConditionalAccessBinding.LookupType(receiverType) ?? receiverType.GetNonNullableType()
+            } else {
+                receiverType.GetNonNullableType()
+            }
+            instance = lookup
+            members = CompletionMembers.GetInstanceMembersIncludingBase(lookup)
+            extensionType = match lookup {
+                NamedTypeSymbol named => named
+                ArrayTypeSymbol array => array
+                LiteralTypeSymbol literal => literal.UnderlyingType as TypeSymbol
+                _ => null
+            }
+            kinds = ExtensionMemberKinds.InstanceMethods | ExtensionMemberKinds.InstanceProperties
+        }
+
+        let allowPrivate = selfType is not null && CanAccessPrivateSelfMembers(binder, token)
+        for member in members {
+            if !CompletionText.NameMatchesPrefix(member.Name, Prefix) {
+                continue
+            }
+            if instance is not null && !IsAccessible(binder, member) &&
+                !(allowPrivate && member.DeclaredAccessibility == Accessibility.Private &&
+                  member.ContainingType is NamedTypeSymbol containing &&
+                  SymbolEqualityComparer.Default.Equals(containing, instance)) {
+                continue
+            }
+            if member is MethodSymbol method && CompletionMembers.IsSuppressedCompletionMethod(method) {
+                continue
+            }
+            site.AddMatchedSymbol(member, seen, items)
+        }
+
+        if let receiver: TypeSymbol = extensionType {
+            let extensions = ExtensionCompletion.Lookup(model, token.Parent, receiver, Prefix, kinds)
+            ExtensionCompletion.AddItems(extensions, binder, site, seen, items)
+        }
+    }
+}

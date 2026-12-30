@@ -1,0 +1,17 @@
+namespace Raven.CodeAnalysis
+
+public open partial class Compilation : BoundNodeTypeProvider {
+    private field _boundNodeFactory: BoundNodeFactory?
+
+    internal val BoundNodeFactory: BoundNodeFactory {
+        get {
+            if let factory: BoundNodeFactory = _boundNodeFactory {
+                return factory
+            }
+
+            let created = Raven.CodeAnalysis.BoundNodeFactory(self)
+            _boundNodeFactory = created
+            return created
+        }
+    }
+}

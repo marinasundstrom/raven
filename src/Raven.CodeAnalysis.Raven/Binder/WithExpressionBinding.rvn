@@ -1,0 +1,273 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface WithExpressionServices : ObjectInitializerServices {
+    val RecordCloneName: string { get; }
+
+    func Methods(owner: NamedTypeSymbol, name: string) -> ImmutableArray<MethodSymbol>
+
+    func Visible(member: Symbol) -> bool
+
+    func Assignable(target: TypeSymbol, source: TypeSymbol) -> bool
+
+    func Resolve(methods: ImmutableArray<MethodSymbol>, value: BoundExpression,
+        receiver: BoundExpression, syntax: WithExpressionSyntax) -> OverloadResolutionResult
+}
+
+internal readonly struct WithExpressionBinding(host: WithExpressionServices, diagnostics: DiagnosticBag,
+    syntax: WithExpressionSyntax, receiver: BoundExpression, updates: ImmutableArray<WithUpdate>) {
+    internal func Bind(type: TypeSymbol) -> BoundWithExpression {
+        if type.TypeKind == TypeKind.Error {
+            return Error(BoundExpressionReason.OtherError)
+        }
+        let owner: NamedTypeSymbol = type else {
+            return Unsupported(type)
+        }
+
+        if owner.IsValueType {
+            return Copy(owner, BoundWithStrategyKind.Clone, null, null)
+        }
+
+        for member in owner.GetMembers(host.RecordCloneName) {
+            if member is MethodSymbol { IsStatic: false, Parameters.IsEmpty: true, DeclaredAccessibility: Accessibility.Public } clone {
+                return Copy(owner, BoundWithStrategyKind.RecordClone, clone, null)
+            }
+        }
+
+        if owner is SourceNamedTypeSymbol { IsRecord: true } or
+            ConstructedNamedTypeSymbol { OriginalDefinition: SourceNamedTypeSymbol { IsRecord: true } } {
+            if let constructor: MethodSymbol = CopyConstructor(owner) {
+                return Copy(owner, BoundWithStrategyKind.RecordClone, null, constructor)
+            }
+        }
+
+        let convention = Convention(owner, "Update", BoundWithStrategyKind.UpdateMethod) ??
+            Convention(owner, "With", BoundWithStrategyKind.WithMethod)
+        if let result: BoundWithExpression = convention {
+            return result
+        }
+
+        let calls = MemberCalls(owner, out let failure)
+        if let result: BoundWithExpression = calls {
+            return result
+        }
+
+        if let method: MethodSymbol = CloneMethod(owner) {
+            return Copy(method.ReturnType, BoundWithStrategyKind.Clone, method, null)
+        }
+        if let copy: MethodSymbol = CopyConstructor(owner) {
+            return Copy(owner, BoundWithStrategyKind.Clone, null, copy)
+        }
+
+        if let error: Diagnostic = failure {
+            diagnostics.Report(error)
+        }
+        return Unsupported(owner)
+    }
+
+    private func Assignments() -> ImmutableArray<BoundWithAssignment> {
+        if updates.IsEmpty {
+            return ImmutableArray<BoundWithAssignment>.Empty
+        }
+        let result = ImmutableArray.CreateBuilder<BoundWithAssignment>(updates.Length)
+        for update in updates {
+            result.Add(update.BoundNode)
+        }
+        return result.MoveToImmutable()
+    }
+
+    private func Unsupported(type: TypeSymbol) -> BoundWithExpression {
+        DiagnosticBagExtensions.ReportTypeDoesNotSupportWithExpression(diagnostics,
+            type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat), syntax.WithKeyword.GetLocation())
+        return Error(BoundExpressionReason.UnsupportedOperation)
+    }
+
+    private func Error(reason: BoundExpressionReason) -> BoundWithExpression =>
+        BoundWithExpression(receiver, Assignments(), BoundWithStrategyKind.UpdateMethod, null, [], [], null, null, host.ErrorType, reason)
+
+    private func Copy(type: TypeSymbol, strategy: BoundWithStrategyKind, clone: MethodSymbol?, constructor: MethodSymbol?) -> BoundWithExpression {
+        WithAssignmentBinding.CheckCopy(host, diagnostics, updates)
+        return BoundWithExpression(receiver, Assignments(), strategy, null, [], [], clone, constructor, type)
+    }
+
+    private func CopyConstructor(owner: NamedTypeSymbol) -> MethodSymbol? {
+        for ctor in owner.InstanceConstructors {
+            if !ctor.IsStatic && ctor.Parameters.Length == 1 && ctor.Parameters[0].RefKind == RefKind.None &&
+                SymbolEqualityComparer.Default.Equals(ctor.Parameters[0].Type, owner) && host.CanAccess(ctor) {
+                return ctor
+            }
+        }
+        return null
+    }
+
+    private func CloneMethod(owner: NamedTypeSymbol) -> MethodSymbol? {
+        var selected: MethodSymbol? = null
+        for method in host.Methods(owner, "Clone") {
+            if !method.Parameters.IsEmpty || method.IsGenericMethod || !host.CanAccess(method) ||
+                !host.Assignable(owner, method.ReturnType) {
+                continue
+            }
+            if let first: MethodSymbol = selected {
+                DiagnosticBagExtensions.ReportCallIsAmbiguous(diagnostics, "Clone",
+                    ImmutableArray.Create<MethodSymbol>(first, method), syntax.WithKeyword.GetLocation())
+                return null
+            }
+            selected = method
+        }
+        return selected
+    }
+
+    private func Convention(owner: NamedTypeSymbol, name: string, strategy: BoundWithStrategyKind) -> BoundWithExpression? {
+        var selected: MethodSymbol? = null
+        var members = ImmutableArray<Symbol>.Empty
+        for method in host.Methods(owner, name) {
+            if method.IsGenericMethod || method.Parameters.Length < updates.Length ||
+                !host.CanAccess(method) || !host.Assignable(owner, method.ReturnType) {
+                continue
+            }
+
+            let mapped = MapParameters(owner, method)
+            if mapped.IsDefault {
+                continue
+            }
+            if let first: MethodSymbol = selected {
+                DiagnosticBagExtensions.ReportCallIsAmbiguous(diagnostics, name,
+                    ImmutableArray.Create<MethodSymbol>(first, method), syntax.WithKeyword.GetLocation())
+                return BoundWithExpression(receiver, Assignments(), strategy, null, [], [], null, null,
+                    owner, BoundExpressionReason.Ambiguous)
+            }
+            selected = method
+            members = mapped
+        }
+        let chosen: MethodSymbol = selected else {
+            return null
+        }
+        return BoundWithExpression(receiver, Assignments(), strategy, chosen, [], members, null, null, chosen.ReturnType)
+    }
+
+    private func MapParameters(owner: NamedTypeSymbol, method: MethodSymbol) -> ImmutableArray<Symbol> {
+        let members = ImmutableArray.CreateBuilder<Symbol>(method.Parameters.Length)
+        let seen: HashSet<Symbol>? = if method.Parameters.Length > 1 then HashSet<Symbol>(SymbolEqualityComparer.Default) else null
+        // Lowering also keys replacements by symbol, independent of parameter spelling.
+        let replacements: Dictionary<Symbol, BoundWithAssignment>? = if updates.Length > 1 {
+            let map = Dictionary<Symbol, BoundWithAssignment>(updates.Length, SymbolEqualityComparer.Default)
+            for update in updates {
+                map[update.BoundNode.Member] = update.BoundNode
+            }
+            map
+        } else {
+            null
+        }
+
+        var matched = 0
+        for parameter in method.Parameters {
+            if parameter.RefKind != RefKind.None || string.IsNullOrEmpty(parameter.Name) {
+                return default
+            }
+            let name = parameter.Name
+            let initial = char.ToUpperInvariant(name[0])
+            let pascal: Symbol? = if initial == name[0] then null else Readable(owner, initial + name[1..])
+            let member: Symbol = pascal ?? Readable(owner, name) else {
+                return default
+            }
+            if seen is HashSet<Symbol> mapped && !mapped.Add(member) {
+                return default
+            }
+
+            members.Add(member)
+            var replacement: BoundWithAssignment? = null
+            if let map: Dictionary<Symbol, BoundWithAssignment> = replacements {
+                if map.TryGetValue(member, out let value) {
+                    replacement = value
+                }
+            } else if updates.Length == 1 && SymbolEqualityComparer.Default.Equals(updates[0].BoundNode.Member, member) {
+                replacement = updates[0].BoundNode
+            }
+
+            let source: TypeSymbol = if let update: BoundWithAssignment = replacement {
+                matched += 1
+                update.Value.Type ?? host.ErrorType
+            } else if let storage: FieldSymbol = member {
+                storage.Type
+            } else {
+                ((PropertySymbol)member).Type
+            }
+            if !host.Assignable(parameter.Type, source) {
+                return default
+            }
+        }
+        return if matched == updates.Length then members.MoveToImmutable() else default(ImmutableArray<Symbol>)
+    }
+
+    private func Readable(owner: NamedTypeSymbol, name: string) -> Symbol? {
+        let member: Symbol = ObjectInitializerBinding.Select(host.Members(owner, name)) else {
+            return null
+        }
+        if !host.Visible(member) {
+            return null
+        }
+        if let property: PropertySymbol = member {
+            return if property.GetMethod is MethodSymbol getter && host.CanAccess(getter) then property else null
+        }
+        return if member is FieldSymbol then member else null
+    }
+
+    private func MemberCalls(owner: NamedTypeSymbol, out failure: Diagnostic?) -> BoundWithExpression? {
+        failure = null
+        if updates.IsEmpty {
+            return null
+        }
+
+        let methods = ImmutableArray.CreateBuilder<MethodSymbol>(updates.Length)
+        for update in updates {
+            let assignment = update.BoundNode
+            let name = "With" + assignment.Member.Name
+            let candidates = host.Methods(owner, name)
+            let applicable = ImmutableArray.CreateBuilder<MethodSymbol>(candidates.Length)
+            var visible = false
+            for candidate in candidates {
+                if !host.CanAccess(candidate) {
+                    continue
+                }
+                visible = true
+                if candidate.Parameters.Length == 1 && host.Assignable(owner, candidate.ReturnType) {
+                    applicable.Add(candidate)
+                }
+            }
+
+            if applicable.Count == 0 {
+                if visible || candidates.IsEmpty {
+                    failure = Diagnostic.Create(CompilerDiagnostics.TheNameDoesNotExistInTheCurrentContext,
+                        update.Syntax.Name.GetLocation(), name)
+                }
+                return null
+            }
+
+            let matches = applicable.DrainToImmutable()
+            let resolution = host.Resolve(matches, assignment.Value, receiver, syntax)
+            if resolution.IsAmbiguous {
+                DiagnosticBagExtensions.ReportCallIsAmbiguous(diagnostics, name, resolution.AmbiguousCandidates, syntax.WithKeyword.GetLocation())
+                return null
+            }
+            let method: MethodSymbol = resolution.Method else {
+                let expected = matches[0].Parameters[0].Type
+                let actual = assignment.Value.Type ?? host.ErrorType
+                if actual.TypeKind != TypeKind.Error && expected.TypeKind != TypeKind.Error {
+                    failure = Diagnostic.Create(CompilerDiagnostics.CannotConvertFromTypeToType,
+                        update.Syntax.Expression.GetLocation(), actual, expected)
+                }
+                return null
+            }
+            methods.Add(method)
+        }
+
+        let result = methods.MoveToImmutable()
+        return BoundWithExpression(receiver, Assignments(), BoundWithStrategyKind.WithMemberMethods,
+            null, result, [], null, null, result[result.Length - 1].ReturnType)
+    }
+}

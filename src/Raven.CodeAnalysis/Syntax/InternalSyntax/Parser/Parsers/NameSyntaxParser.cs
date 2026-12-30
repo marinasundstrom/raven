@@ -96,6 +96,7 @@ internal class NameSyntaxParser : SyntaxParser
             return PointerType(starToken, elementType);
         }
 
+        var parameterStart = Position;
         TypeSyntax name;
 
         if (PeekToken().IsKind(SyntaxKind.OpenParenToken))
@@ -150,13 +151,13 @@ internal class NameSyntaxParser : SyntaxParser
         if (allowImplicitFunctionTypeRecovery && ConsumeToken(SyntaxKind.ArrowToken, out var arrowToken))
         {
             var returnType = new NameSyntaxParser(this).ParseTypeName();
-            name = CreateImplicitFunctionType(name, arrowToken, returnType);
+            name = CreateImplicitFunctionType(name, arrowToken, returnType, parameterStart);
         }
 
         return name;
     }
 
-    private FunctionTypeSyntax CreateImplicitFunctionType(TypeSyntax candidateParameter, SyntaxToken arrowToken, TypeSyntax returnType)
+    private FunctionTypeSyntax CreateImplicitFunctionType(TypeSyntax candidateParameter, SyntaxToken arrowToken, TypeSyntax returnType, int parameterStart)
     {
         if (candidateParameter is UnitTypeSyntax unitType)
         {
@@ -167,6 +168,8 @@ internal class NameSyntaxParser : SyntaxParser
         if (candidateParameter is TupleTypeSyntax tupleType)
         {
             var parameters = new List<GreenNode>();
+            var openParen = tupleType.OpenParenToken;
+            var elementStart = parameterStart + openParen.FullWidth;
 
             for (var i = 0; i < tupleType.Elements.SlotCount; i++)
             {
@@ -174,15 +177,27 @@ internal class NameSyntaxParser : SyntaxParser
                 switch (element)
                 {
                     case TupleElementSyntax tupleElement:
+                        if (tupleElement.NameColon is { } nameColon)
+                        {
+                            var identifier = nameColon.Name.GetFirstToken()!;
+                            AddDiagnostic(DiagnosticInfo.Create(CompilerDiagnostics.UnexpectedTokenInIncompleteSyntax,
+                                GetActualTextSpan(elementStart, nameColon), identifier.Text));
+                            var skipped = new SyntaxTrivia(new SkippedTokensTrivia(new SyntaxList([identifier, nameColon.ColonToken])));
+                            if (parameters.Count == 0)
+                                openParen = openParen.WithTrailingTrivia(openParen.TrailingTrivia.Add(skipped));
+                            else if (parameters[^1] is SyntaxToken separator)
+                                parameters[^1] = separator.WithTrailingTrivia(separator.TrailingTrivia.Add(skipped));
+                        }
                         parameters.Add(tupleElement.Type);
                         break;
                     case SyntaxToken commaToken when commaToken.Kind == SyntaxKind.CommaToken:
                         parameters.Add(commaToken);
                         break;
                 }
+                elementStart += element?.FullWidth ?? 0;
             }
 
-            var parameterList = FunctionTypeParameterList(tupleType.OpenParenToken, List(parameters.ToArray()), tupleType.CloseParenToken);
+            var parameterList = FunctionTypeParameterList(openParen, List(parameters.ToArray()), tupleType.CloseParenToken);
             return FunctionType(null, parameterList, arrowToken, returnType);
         }
 
@@ -574,6 +589,14 @@ internal class NameSyntaxParser : SyntaxParser
                 elements.Add(commaToken);
                 hasTrailingComma = PeekToken().IsKind(SyntaxKind.CloseParenToken);
             }
+            else if (!commaToken.IsKind(SyntaxKind.CloseParenToken))
+            {
+                // Keep separated-list slots alternating even when a separator is missing.
+                ConsumeTokenOrMissing(SyntaxKind.CommaToken, out var missingComma);
+                elements.Add(missingComma);
+                AddDiagnostic(DiagnosticInfo.Create(CompilerDiagnostics.CharacterExpected,
+                    GetSpanOfPeekedToken(), ","));
+            }
         }
 
         ConsumeTokenOrMissing(SyntaxKind.CloseParenToken, out var closeParenToken);
@@ -584,7 +607,7 @@ internal class NameSyntaxParser : SyntaxParser
             return ParenthesizedType(openParenToken, singleElementType, closeParenToken);
         }
 
-        if (tupleElementCount == 1)
+        if (tupleElementCount == 1 && !PeekToken().IsKind(SyntaxKind.ArrowToken))
         {
             AddDiagnostic(
                 DiagnosticInfo.Create(
@@ -638,9 +661,6 @@ internal class NameSyntaxParser : SyntaxParser
             {
                 return false; // Not inside <...>
             }
-
-            if (i > 20)
-                return false; // bail out
         }
     }
 

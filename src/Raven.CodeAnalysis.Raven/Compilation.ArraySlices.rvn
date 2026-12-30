@@ -1,0 +1,14 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Targets.*
+
+public open partial class Compilation {
+    internal func ResolveStringSliceMembers(rangeType: TypeSymbol) -> RuntimeRangeSliceMembers? =>
+        _target.RuntimeContract.ResolveStringSliceMembers(self, rangeType)
+
+    internal func ResolveSpanSliceMembers(receiverType: TypeSymbol, rangeType: TypeSymbol) -> RuntimeRangeSliceMembers? =>
+        _target.RuntimeContract.ResolveSpanSliceMembers(self, receiverType, rangeType)
+
+    internal func ResolveArraySliceMethod(arrayType: ArrayTypeSymbol, rangeType: TypeSymbol) -> MethodSymbol? =>
+        _target.RuntimeContract.ResolveArraySliceMethod(self, arrayType, rangeType)
+}

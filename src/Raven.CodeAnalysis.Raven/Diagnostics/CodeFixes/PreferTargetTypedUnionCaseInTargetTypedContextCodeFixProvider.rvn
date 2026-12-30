@@ -1,0 +1,42 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public class PreferTargetTypedUnionCaseInTargetTypedContextCodeFixProvider : CodeFixProvider {
+    private static readonly field FixableIds: ImmutableArray<string> =
+        ImmutableArray.Create<string>(PreferTargetTypedUnionCaseInTargetTypedContextAnalyzer.DiagnosticId)
+
+    override val FixableDiagnosticIds: IEnumerable<string> => FixableIds
+
+    override func GetFixAllProvider() -> FixAllProvider => WellKnownFixAllProviders.BatchFixer
+
+    override func RegisterCodeFixes(context: CodeFixContext) {
+        let diagnostic = context.Diagnostic
+        if !string.Equals(diagnostic.Id, PreferTargetTypedUnionCaseInTargetTypedContextAnalyzer.DiagnosticId, StringComparison.OrdinalIgnoreCase) ||
+            !diagnostic.Location.IsInSource {
+            return
+        }
+        if !SuggestionsDiagnosticProperties.TryGetRewriteSuggestion(diagnostic, out let original, out let rewritten) {
+            return
+        }
+
+        let span = diagnostic.Location.SourceSpan
+        let text = context.Document.Text
+        if span.End > text.Length {
+            return
+        }
+
+        if span.Length != original.Length || string.CompareOrdinal(text.ToString(), span.Start, original, 0, span.Length) != 0 {
+            return
+        }
+
+        let change = TextChange(span, rewritten)
+        context.RegisterCodeFix(CodeAction.CreateTextChange(
+            "Rewrite to target-typed union case syntax", context.Document.Id, change, nameof(PreferTargetTypedUnionCaseInTargetTypedContextCodeFixProvider)))
+    }
+}

@@ -1,7 +1,10 @@
 using System;
 
+using Raven.CodeAnalysis.Metadata;
+
 namespace Raven.CodeAnalysis.Tests.Semantics.Metadata;
 
+[Trait("Target", "DotNet")]
 public sealed class WebAssemblyCompatibilityTests
 {
     [Fact]
@@ -9,7 +12,7 @@ public sealed class WebAssemblyCompatibilityTests
     {
         var expected = typeof(object).Assembly.GetName();
 
-        var actual = Compilation.ReadAssemblyNameFromMetadata(typeof(object).Assembly.Location);
+        var actual = DotNetMetadataContextFactory.ReadAssemblyNameFromMetadata(typeof(object).Assembly.Location);
 
         Assert.Equal(expected.Name, actual.Name);
         Assert.Equal(expected.Version, actual.Version);

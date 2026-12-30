@@ -93,6 +93,13 @@ dotnet build <project path> --property WarningLevel=0
 
 ## Contribution Requirements
 
+- Raven source uses same-line opening braces and a blank line between declarations.
+  Non-empty control-flow blocks use an indented multiline body, even when they
+  contain only one statement. This includes `if let`, `if/else` and loops.
+  Consecutive enum members may omit blank lines; retain spacing where comments
+  or logical groups benefit from separation. Preserve standalone scope blocks
+  on their own lines. Apply this layout to Raven generator output as well; C#
+  keeps its existing formatting convention.
 - Format touched files with `dotnet format whitespace <solution|project> --include <files> --no-restore`.
   Use `dotnet format style` or `dotnet format analyzers` only when intentionally applying those fixes; analyzer/style formatters can rewrite code beyond whitespace.
 - Run relevant build and test steps unless the change is docs-only.
@@ -165,3 +172,80 @@ No external type-union analyzer project is part of this repository.
   native semantic intent, temporary CLI encoding, losses/restrictions, owning layers,
   validation evidence and the native metadata/codegen capability that replaces it.
   Bridge limitations must not silently become permanent neoCLR language rules.
+
+## Compiler porting: cleanup and stabilization
+
+- In Raven translations, use `let` for locals that are never reassigned and
+  `var` only for mutable locals. Use `out let` for single-assignment out
+  declarations when the binding is not assigned again. Unconditional
+  `while (true)` loops may be translated to `loop`, preserving control flow.
+
+- Porting includes bounded cleanup and modernization when the change suits both
+  C# and Raven syntax and semantics. Apply applicable changes to both codebases.
+  Keep the port primarily direct: do not introduce Raven-specific idioms or a
+  stylistic rewrite. Each adjustment must add concrete stabilization or cleanup
+  value; do not defer suitable improvements merely for textual similarity.
+- Improve unclear expressions and small performance issues encountered during
+  porting when there is concrete value. Keep the impact local to a class or
+  function; this does not authorize broad redesign or Raven-specific restyling.
+- Use foundational C#/.NET semantics as the baseline for shared behavior. Raven
+  remains a .NET language foremost; divergences must be intentional Raven-specific
+  features. Reassess existing divergent rules when porting exposes weak rationale;
+  documentation alone is not proof that a restriction is intentional or desirable. Apply the same foundational behavior to neoCLR unless that target
+  deliberately specifies different semantics. Inspect both implementations, including
+  duplicated target paths, and transfer applicable corrections; a shared fix or
+  passing .NET tests alone does not prove neoCLR parity. Inform the author when a discovered
+  language quirk cannot be aligned
+  with C# behavior and needs a language-design decision.
+- When a translation or cleanup exposes missing or incorrect language support,
+  decide whether it is a compiler gap, reduce it, implement the correction and
+  retain focused regressions plus adjacent coverage. Treat porting as compiler
+  stabilization, not as a reason to work around bugs in Raven source.
+- Update compiler docs and the changelog for compiler-affecting changes. When
+  language rules change, update the language specification and website too,
+  and evaluate grammar and language-service implications.
+- Preserve generator tools during porting. Maintain working C# and Raven output
+  modes from shared models; when a generator supports both, validate both outputs
+  after changes. Adding Raven output must not replace or break C# generation.
+- Do not run RavenDoc/site generation during compiler porting. Update the
+  documentation and website sources and use focused source/link checks instead.
+
+### Symbol interface naming
+
+- When porting compiler symbol interfaces, remove the `I` prefix in both C# and
+  Raven (author direction, 2026-11-02): `ISymbol` becomes `Symbol`, `ITypeSymbol`
+  becomes `TypeSymbol`, and corresponding symbol interfaces follow the same rule.
+- This is an intentional exception to Roslyn-like API naming. Keep the types as
+  interfaces and preserve symbol semantics. Coordinate callers, both targets,
+  generators/models, tests and docs; resolve concrete-class name collisions with
+  explicit implementation-role names. Keep the naming migration in its own
+  validated pass and commit before porting symbol implementations. Mark the source
+  and binary API break in `CHANGELOG.md`; do not rename unrelated interfaces or
+  leave mixed APIs.
+
+### Bound-node hierarchy closure
+
+- Bound-node families must be closed in both implementations. Use Raven sealed
+  roots with explicit generated `permits` lists and final concrete leaves;
+  preserve required intermediate families. Keep visitors and walkers extensible.
+- Align the C# model with closed families and sealed leaves, retaining both
+  bootstrap target frameworks. Keep generator models and metadata contracts
+  consistent with the source hierarchy, and test permitted direct children and
+  rejected extensions. Fix compiler gaps exposed by this structure before adopting it.
+
+### Equality contracts
+
+- During each porting slice, decide whether each type has reference identity or
+  value equality; make that contract deliberate in C# and Raven.
+- Prefer record classes or record structs for data objects when record equality
+  matches the intended semantics, preserving reference-type versus value-type
+  representation. Otherwise implement the appropriate `IEquatable<T>`,
+  `Equals(object)`, `GetHashCode`, `==` and `!=` contract explicitly for value
+  equality. Preserve reference identity for identity-bearing objects.
+- Test equality, inequality, null handling and hash consistency against both
+  implementations. Consider inheritance, mutable state and collection members;
+  a record does not automatically give collections structural equality.
+- Do not redesign widely used constructors or factories just to enable a record.
+  In particular, keep `Token` unchanged for this purpose. Keep each adjustment
+  bounded and preserve or intentionally improve semantics with shared tests.
+- See `docs/compiler/architecture/bootstrap-procedure.md` for the porting policy.

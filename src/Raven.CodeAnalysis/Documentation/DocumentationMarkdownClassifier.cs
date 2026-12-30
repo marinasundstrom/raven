@@ -169,7 +169,7 @@ public static class DocumentationMarkdownClassifier
         var index = start;
         while (index < end)
         {
-            var openBracket = text.IndexOf('[', index, end - index);
+            var openBracket = FindLinkStart(text, index, end);
             if (openBracket < 0)
                 return;
 
@@ -195,6 +195,29 @@ public static class DocumentationMarkdownClassifier
         }
     }
 
+    private static int FindLinkStart(string text, int start, int end)
+    {
+        var index = start;
+        while (index < end)
+        {
+            if (text[index] == '[')
+                return index;
+
+            if (text[index] == '`')
+            {
+                var delimiterLength = CountRun(text, index, end, '`');
+                var closing = FindRun(text, index + delimiterLength, end, '`', delimiterLength);
+                index = closing < 0 ? index + delimiterLength : closing + delimiterLength;
+            }
+            else
+            {
+                index++;
+            }
+        }
+
+        return -1;
+    }
+
     private static int GetContentStart(string text, int lineStart, int lineEnd)
     {
         var index = SkipWhitespace(text, lineStart, lineEnd);
@@ -209,10 +232,11 @@ public static class DocumentationMarkdownClassifier
 
     private static int SkipWhitespace(string text, int start, int end)
     {
-        while (start < end && text[start] is ' ' or '\t')
-            start++;
+        var index = start;
+        while (index < end && text[index] is ' ' or '\t')
+            index++;
 
-        return start;
+        return index;
     }
 
     private static int GetFenceMarkerLength(string text, int start, int end)

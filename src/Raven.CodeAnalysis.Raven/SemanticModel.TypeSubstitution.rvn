@@ -1,0 +1,9 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Symbols.*
+
+public open partial class SemanticModel {
+    private static func SubstituteTypeParameters(type: TypeSymbol, substitutions: Dictionary<TypeParameterSymbol, TypeSymbol>) -> TypeSymbol =>
+        InvocationTypeInference.Substitute(type, substitutions)
+}

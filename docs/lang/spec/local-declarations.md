@@ -10,6 +10,12 @@ annotations; write one when inference is ambiguous, when an empty or otherwise
 targetless expression needs a type, or when the binding must have a specific
 supertype or converted type.
 
+Comma-separated bindings take effect from left to right. In
+`let item = 41, next = item + 1`, the initializer for `next` reads the
+first binding, even if an enclosing block declares another `item` later.
+Reversing the declarations to `let next = item + 1, item = 41` reports
+RAV0174 when `item` has no earlier binding.
+
 ### Read-only lexical binding (`let`)
 
 A `let` binding is **immutable** (not reassignable). Types are inferred
@@ -24,6 +30,19 @@ let a: int = 2, b: string = ""
 ```
 
 Raven also accepts `val` as an alternative spelling for an immutable local.
+
+In a `let` or `val` declaration, each unescaped `_` discards one value.
+Initializers run once from left to right. A discard introduces no name,
+so it can appear more than once. An annotation on a discard supplies
+the same target type and conversion rules as on a named binding.
+
+```raven
+let _ = ReadHeader(), item = ReadItem(), _ = ReadTrailer()
+val _: int[] = []
+let _: byte = 42
+```
+
+A `use` declaration requires a named resource. It rejects `_` with RAV0134.
 
 ### Variable binding (`var`)
 
@@ -57,6 +76,11 @@ character literals (including the appropriate suffixes), `true`/`false`, strings
 `null` for reference types. Type inference works the same way as `val`; the initializer
 must still be a compile-time constant.
 
+String constants can reference other string constants through `+` and
+[interpolation](fundamental-expressions.md#string-interpolation). For example,
+`const path = "System." + typeName` is constant when `typeName` is a constant
+string. A call to a function returning a string still requires runtime evaluation.
+
 Const applies to local bindings, type fields, and top-level constant members.
 Member declarations treat `const` fields as implicitly `static`; the value is
 emitted as metadata so other assemblies can import it without running an
@@ -64,18 +88,45 @@ initializer.
 
 ### Shadowing
 
-A later declaration in the same scope may reuse, or shadow, an earlier local or
-parameter name. Following code refers to the newer declaration:
+Declaring the same local name twice in one scope is an error (`RAV0167`).
+An inner block can introduce a distinct local with the same name as an
+outer local or parameter. Raven warns about this shadowing with `RAV0168`.
 
 ```raven
 let answer = 41
-let answer = answer + 1 // RAV0168 (warning)
+if answer > 0 {
+    let answer = 42 // RAV0168
+    System.Console.WriteLine(answer) // 42
+}
+System.Console.WriteLine(answer) // 41
 ```
 
-Each declaration introduces a distinct symbol. Shadowing is allowed for both
-immutable and mutable bindings, but warning `RAV0168` helps catch accidental
-redeclarations. Parameters of the enclosing function count as earlier
-declarations and produce the same warning when shadowed.
+An already-declared local in a nested block remains visible there even if an
+enclosing block declares the same name later. A use before a declaration in its
+own scope still receives the use-before-declaration diagnostic.
+
+Both mutable and immutable locals can shadow an outer binding. The same
+warning applies when a function body declares a local with a parameter's name.
+This includes lambdas. In the example below, `offset.Length` reads the
+string parameter and `return offset` returns the integer local.
+
+```raven
+let f = (offset: string) -> int => {
+    let n = offset.Length
+    let offset = 42 // RAV0168
+    return offset
+}
+```
+
+In a top-level program, the implicit command-line parameter `args` follows
+the same rule. References before the local declaration still read the
+command-line arguments.
+
+```raven
+let count = args.Length
+let args = 42 // RAV0168
+let result: int = args // 42
+```
 
 Positional deconstruction lets you bind or assign multiple values at once. The outer
 `val`/`var` controls the default mutability for shorthand forms, while each element
@@ -314,6 +365,15 @@ conversions.
 
 Resources created with `use` behave like ordinary locals: they remain in scope for the enclosing block and participate in definite-assignment rules. When control leaves the block, the resource is **automatically disposed**. Disposal occurs in **reverse declaration order**, ensuring that later resources observe earlier ones still alive.
 
+For a reference resource, cleanup tests whether the reference is null.
+It skips a null reference and never invokes an overloaded `==` or `!=`
+to decide whether to dispose. This also applies after an `await`.
+
+Each resource starts its lifetime after its initializer succeeds, including
+when a single `use` declaration contains multiple bindings. On targets with
+exception unwinding, earlier resources are still disposed if a later
+initializer or disposal throws.
+
 Suspending at `await` does not exit the resource scope. Resources remain alive
 until the scope exits, including by return, exception, or cancellation. An async
 function completes its task only after the required cleanup has finished. These
@@ -338,8 +398,10 @@ use stream = OpenRead(path) in {
 }
 ```
 
-The `in { ... }` form is equivalent to introducing a nested block whose first
-statement is the `use` declaration:
+The resource belongs to the `in` block, just as if the `use` declaration
+were its first statement. It can shadow an outer binding. Declaring the
+same name again directly inside the block reports `RAV0167`. After the
+block ends, the outer binding is visible again.
 
 ```raven
 use obj = Foo { Value = 2 } in {

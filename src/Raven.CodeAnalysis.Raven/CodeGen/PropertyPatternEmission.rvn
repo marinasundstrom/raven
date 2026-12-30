@@ -1,0 +1,91 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class PropertyPatternEmission {
+    internal static func Match(host: ExpressionGenerator, pattern: BoundPropertyPattern, input: TypeSymbol,
+        scope: Generator, failure: ILLabel?) {
+        let il = host.ILGenerator
+        let failed = failure ?? il.DefineLabel()
+        let type = pattern.ReceiverType
+        let preserve = !pattern.Properties.IsEmpty && pattern.Designator is not null and not BoundDiscardDesignator
+        let receiver = PatternReceiverEmission.Prepare(host, input, type, failed, preserve, out let capture)
+
+        for item in pattern.Properties {
+            if !Read(host, type, receiver, item.Member) {
+                il.Emit(OpCodes.Br, failed)
+                break
+            }
+            host.EmitPattern(item.Pattern, item.Type, scope)
+            il.Emit(OpCodes.Brfalse, failed)
+        }
+
+        if pattern.Designator is not null {
+            PatternCaptureEmission.FromLocal(host, pattern.Designator, capture, scope)
+        }
+        if failure is not null {
+            return
+        }
+
+        let done = il.DefineLabel()
+        il.Emit(OpCodes.Ldc_I4_1)
+        il.Emit(OpCodes.Br, done)
+        il.MarkLabel(failed)
+        il.Emit(OpCodes.Ldc_I4_0)
+        il.MarkLabel(done)
+    }
+
+    internal static func Assign(host: ExpressionGenerator, pattern: BoundPropertyPattern, source: IILocal, input: TypeSymbol) {
+        let il = host.ILGenerator
+        let type = pattern.ReceiverType
+        let receiver = il.DeclareLocal(host.ResolveClrType(type))
+        il.Emit(OpCodes.Ldloc, source)
+        host.EmitConversion(input, type, host.Compilation.ClassifyConversion(input, type))
+        il.Emit(OpCodes.Stloc, receiver)
+        if pattern.Designator is not null {
+            PatternCaptureEmission.FromLocal(host, pattern.Designator, receiver, host)
+        }
+
+        for item in pattern.Properties {
+            if !Read(host, type, receiver, item.Member) {
+                throw InvalidOperationException("Property deconstruction requires a readable property or field.")
+            }
+
+            if item.Pattern is BoundDiscardPattern {
+                il.Emit(OpCodes.Pop)
+                continue
+            }
+
+            let value = il.DeclareLocal(host.ResolveClrType(item.Type))
+            il.Emit(OpCodes.Stloc, value)
+            host.EmitPatternAssignment(item.Pattern, value, item.Type)
+        }
+    }
+
+    private static func Read(host: ExpressionGenerator, type: TypeSymbol, receiver: IILocal, member: Symbol) -> bool {
+        let il = host.ILGenerator
+        let parameter = type is TypeParameterSymbol
+        il.Emit(if type.IsValueType || parameter then OpCodes.Ldloca else OpCodes.Ldloc, receiver)
+        match member {
+            PropertySymbol { ContainingType.SpecialType: SpecialType.System_Array, Name: "Length" } when type is ArrayTypeSymbol => {
+                il.Emit(OpCodes.Ldlen)
+                il.Emit(OpCodes.Conv_I4)
+            }
+            PropertySymbol { GetMethod: { } getter } => {
+                if parameter {
+                    il.Emit(OpCodes.Constrained, host.ResolveClrType(type))
+                }
+                il.Emit(if type.IsValueType && !parameter then OpCodes.Call else OpCodes.Callvirt, host.GetMethodInfo(getter))
+            }
+            FieldSymbol storage => il.Emit(OpCodes.Ldfld, host.GetField(storage))
+            _ => {
+                il.Emit(OpCodes.Pop)
+                return false
+            }
+        }
+        return true
+    }
+}

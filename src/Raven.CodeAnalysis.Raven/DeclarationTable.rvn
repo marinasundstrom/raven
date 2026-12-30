@@ -1,0 +1,77 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal class DeclarationTable {
+    // Each map is complete before publication and never mutated by a later snapshot.
+    private readonly field _trees: Dictionary<SyntaxTree, Dictionary<SyntaxNodeMapKey, DeclKey>> =
+        Dictionary<SyntaxTree, Dictionary<SyntaxNodeMapKey, DeclKey>>()
+
+    init(syntaxTrees: IEnumerable<SyntaxTree>, previous: DeclarationTable? = null) {
+        for tree in syntaxTrees {
+            if _trees.ContainsKey(tree) {
+                continue
+            }
+
+            if let table: DeclarationTable = previous {
+                if table._trees.TryGetValue(tree, out let reused) {
+                    _trees.Add(tree, reused)
+                    continue
+                }
+            }
+
+            let declarations = Dictionary<SyntaxNodeMapKey, DeclKey>()
+            Build(tree.GetRoot(), null, declarations)
+            _trees.Add(tree, declarations)
+        }
+    }
+
+    private static func Build(node: SyntaxNode, containing: DeclKey?, declarations: Dictionary<SyntaxNodeMapKey, DeclKey>) {
+        let key = CreateDeclarationKey(node, containing)
+        if let current: DeclKey = key {
+            declarations[SyntaxNodeMapKey(node.Span, node.Kind)] = current
+        }
+        for child in node.ChildNodes() {
+            Build(child, key ?? containing, declarations)
+        }
+    }
+
+    func TryGetDeclKey(node: SyntaxNode, [NotNullWhen(true)] out key: DeclKey?) -> bool {
+        if let tree: SyntaxTree = node.SyntaxTree {
+            if _trees.TryGetValue(tree, out let declarations) {
+                return declarations.TryGetValue(SyntaxNodeMapKey(node.Span, node.Kind), out key)
+            }
+        }
+
+        key = null
+        return false
+    }
+
+    private static func CreateDeclarationKey(node: SyntaxNode, containing: DeclKey?) -> DeclKey? {
+        func Create(kind: SymbolKind, identifier: SyntaxToken, arity: int) -> DeclKey
+            => DeclKey(kind, identifier.ValueText, arity, containing, ImmutableArray.Create(node.GetLocation()))
+
+        func CreateType(identifier: SyntaxToken, parameters: TypeParameterListSyntax?) -> DeclKey
+            => Create(SymbolKind.Type, identifier, parameters?.Parameters.Count ?? 0)
+
+        return match node {
+            ClassDeclarationSyntax cls => CreateType(cls.Identifier, cls.TypeParameterList)
+            RecordDeclarationSyntax rec => CreateType(rec.Identifier, rec.TypeParameterList)
+            StructDeclarationSyntax st => CreateType(st.Identifier, st.TypeParameterList)
+            UnionDeclarationSyntax u => CreateType(u.Identifier, u.TypeParameterList)
+            ExtensionDeclarationSyntax ext => CreateType(ext.Identifier, ext.TypeParameterList)
+            MethodDeclarationSyntax method => Create(SymbolKind.Method, method.Identifier, method.TypeParameterList?.Parameters.Count ?? 0)
+            VariableDeclaratorSyntax variable when variable.Identifier.Text == "_" && variable.Parent is VariableDeclarationSyntax declaration &&
+                declaration.BindingKeyword.Kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword => null
+            VariableDeclaratorSyntax local when local.Parent?.Parent is LocalDeclarationStatementSyntax => Create(SymbolKind.Local, local.Identifier, 0)
+            _ => null
+        }
+    }
+
+    private readonly record struct SyntaxNodeMapKey(Span: TextSpan, Kind: SyntaxKind)
+}

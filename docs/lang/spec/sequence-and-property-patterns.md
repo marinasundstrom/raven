@@ -9,8 +9,13 @@ about without unpacking the value step by step.
   pattern matches the corresponding element or segment.
 
   * Sequence patterns are supported for arrays (`T[]`), `string`, and indexable
-    collection types (`Count` + integer indexer, for example `IList<T>` /
-    `IReadOnlyList<T>`).
+    collection types. An indexable collection needs public instance getters
+    for an `int` property named `Length` or `Count` and an indexer taking
+    one `int`. A complete set of members on the input type takes precedence
+    over an implemented interface. Within each type, `Length` takes
+    precedence over `Count`. An interface can inherit these members from
+    different interfaces. For example, `IList<T>` inherits `Count` from
+    `ICollection<T>`.
   * The same bracketed shape is also used for collection deconstruction
     assignments and declarations (`[let a, let b] = values`), which support
     arrays, `string`, and indexable collection types.
@@ -23,8 +28,11 @@ about without unpacking the value step by step.
     ignores the unmatched subsequence. Likewise, a fixed-size segment may omit
     its designation as `..N` to skip exactly `N` elements without creating a
     binding. At most one open rest segment is permitted.
-  * Fixed-size segments may appear multiple times because their widths are fully
-    determined by the syntax.
+  * A pattern may contain several fixed-size segments. Each width must
+    be a non-negative `int` literal. For example, `..0x2` consumes two
+    elements. The total width of all fixed segments and plain elements
+    must fit in an `int`. An out-of-range width reports `RAV2001` on
+    the element that exceeds the limit.
   * In freestanding and inline sequence
     patterns, captures must use `let`/`var`/`val`; comparisons against existing
     values use `== value`. Type-constrained captures may be
@@ -35,6 +43,11 @@ about without unpacking the value step by step.
     match the total fixed width exactly.
   * If a sequence pattern contains an open rest segment, the input length must
     be at least the total fixed width of the non-rest elements.
+  * Matching checks the length before reading elements. It tests positions
+    from left to right and stops at the first mismatch. A discard (`_`), a
+    bare fixed segment (`..N`) and a bare rest (`...`) advance the pattern
+    without invoking the indexer for the skipped positions. A captured
+    segment reads its selected positions in order.
   * For arrays and indexable collections, single-element captures bind the element
     type. Segment captures preserve `List<T>`, `ImmutableList<T>`, and
     `ImmutableArray<T>` when the input has one of those types; other indexable
@@ -50,6 +63,19 @@ about without unpacking the value step by step.
     `string`, even for `..1`.
 
 ## Property patterns
+
+Qualified type heads work in control-flow headers, including under `not`:
+
+```raven
+if value is not Models.Item { Value: not null } {
+    return false
+}
+```
+
+The member clause belongs to the pattern and the following block is the statement
+body. This also applies to qualified generic types such as `Models.Item<int>`.
+An empty or identifier-only block after a bare type test remains the statement
+body, rather than being consumed as a property pattern.
 
 Use a property pattern when a match depends on named members rather than the
 entire object.
@@ -69,6 +95,9 @@ entire matched value in binding-enabled pattern contexts:
 * property patterns: `Type { ... } designation`
 
 The trailing designation is introduced only if the full pattern succeeds.
+For a property pattern, its inferred type is non-nullable because a successful
+match excludes null. This also applies to the empty `{ }` pattern and unwraps
+nullable value types for the captured local; the original input keeps its type.
 It is not valid in an `expr is pattern` expression. Use a dedicated pattern
 statement when the whole matched value must be named.
 
@@ -104,11 +133,15 @@ Rules:
   member.
 
   * Each `member: pattern` targets an accessible instance field or readable
-    instance property.
+    instance property. Member lookup includes inherited members, as for ordinary
+    member access. Arrays also support property patterns, including `Length`;
+    an inferred pattern uses the non-null array type of the scrutinee.
   * A dotted member path such as `Item.Size: 2` is shorthand for nested
     property patterns such as `Item: { Size: 2 }`. Every intermediate member
     must also be an accessible instance field or readable instance property,
-    and a `null` intermediate value fails the pattern.
+    and a `null` intermediate value fails the pattern. The getter itself must
+    be accessible. If `Item` has type `Detail?` and `Detail` is a struct,
+    the pattern looks up `Size` on the unwrapped `Detail` value.
   * Distinct dotted paths may share a prefix (`Item.Size` and `Item.Name`).
     Repeating the same complete path is diagnosed as a duplicate.
   * Nested patterns are type-checked against the member’s type.

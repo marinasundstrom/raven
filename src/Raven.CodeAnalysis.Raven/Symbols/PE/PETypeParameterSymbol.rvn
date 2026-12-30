@@ -1,0 +1,243 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Reflection.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Metadata.*
+
+internal partial open class PETypeParameterSymbol : SymbolBase, TypeParameterSymbol {
+    private readonly field _runtimeType: Type
+
+    private readonly field _declaringMethod: MethodBase?
+
+    private readonly field _constraintRuntimeTypes: Type[]
+
+    private readonly field _name: string
+
+    private readonly field _ordinal: int
+
+    private readonly field _ownerKind: TypeParameterOwnerKind
+
+    private readonly field _variance: VarianceKind
+
+    private readonly field _genericParameterAttributes: GenericParameterAttributes
+
+    private readonly field _metadataIdentity: PETypeParameterIdentity
+
+    private readonly field _reflectionTypeLoader: ReflectionGenericParameterTypeProvider
+
+    private field _attributes: ImmutableArray<AttributeData>? = null
+
+    private field _lazyConstraintKind: TypeParameterConstraintKind? = null
+
+    private field _lazyConstraintTypes: ImmutableArray<TypeSymbol>? = null
+
+    init(type: Type, containingSymbol: Symbol, containingType: NamedTypeSymbol?, containingNamespace: NamespaceSymbol?, locations: Location[], reflectionTypeLoader: ReflectionGenericParameterTypeProvider) : base(containingSymbol, containingType, containingNamespace, locations, [], addAsMember: false) {
+        if !type.IsGenericParameter {
+            throw ArgumentException("Type must be a generic parameter", nameof(type))
+        }
+        _runtimeType = type
+        _declaringMethod = type.DeclaringMethod
+        _constraintRuntimeTypes = type.GetGenericParameterConstraints()
+        _name = type.Name
+        _ordinal = type.GenericParameterPosition
+        _ownerKind = if _declaringMethod is null {
+            TypeParameterOwnerKind.Type
+        } else {
+            TypeParameterOwnerKind.Method
+        }
+        _genericParameterAttributes = type.GenericParameterAttributes
+        _variance = match (_genericParameterAttributes & GenericParameterAttributes.VarianceMask) {
+            GenericParameterAttributes.Covariant => VarianceKind.Out
+            GenericParameterAttributes.Contravariant => VarianceKind.In
+            _ => VarianceKind.None
+        }
+        _metadataIdentity = PETypeParameterIdentity(_ownerKind, _ordinal, GetOwnerIdentity(containingSymbol), _name)
+        _reflectionTypeLoader = reflectionTypeLoader
+    }
+
+    override func GetAttributes() -> ImmutableArray<AttributeData> {
+        if _attributes.HasValue {
+            return _attributes.Value
+        }
+        try {
+            _attributes = ImmutableArray.CreateRange(_runtimeType.GetCustomAttributesData().Select(func(attribute) => PEAttributeDataFactory.Create(_reflectionTypeLoader, attribute)).OfType<AttributeData>())
+        } catch {
+            _attributes = ImmutableArray<AttributeData>.Empty
+        }
+        return _attributes.Value
+    }
+
+    override val Name: string => _name
+
+    override val Kind: SymbolKind => SymbolKind.TypeParameter
+
+    override val ContainingAssembly: AssemblySymbol? => ContainingNamespace?.ContainingAssembly
+
+    override val ContainingModule: ModuleSymbol? => ContainingNamespace?.ContainingModule
+
+    val Ordinal: int => _ordinal
+
+    val OwnerKind: TypeParameterOwnerKind => _ownerKind
+
+    internal val MetadataIdentity: PETypeParameterIdentity => _metadataIdentity
+
+    val DeclaringTypeParameterOwner: NamedTypeSymbol? => if OwnerKind == TypeParameterOwnerKind.Type {
+        (ContainingSymbol as NamedTypeSymbol)
+    } else {
+        null
+    }
+
+    val DeclaringMethodParameterOwner: MethodSymbol? => if OwnerKind == TypeParameterOwnerKind.Method {
+        (ContainingSymbol as MethodSymbol)
+    } else {
+        null
+    }
+
+    val ConstraintKind: TypeParameterConstraintKind {
+        get {
+            if _lazyConstraintKind is not null {
+                return _lazyConstraintKind.Value
+            }
+            let attributes = _genericParameterAttributes
+            var kind = TypeParameterConstraintKind.None
+            if (attributes & GenericParameterAttributes.ReferenceTypeConstraint) != 0 {
+                kind |= TypeParameterConstraintKind.ReferenceType
+            }
+            if (attributes & GenericParameterAttributes.DefaultConstructorConstraint) != 0 {
+                kind |= TypeParameterConstraintKind.Constructor
+            }
+            if (attributes & GenericParameterAttributes.NotNullableValueTypeConstraint) != 0 {
+                kind |= TypeParameterConstraintKind.ValueType
+            }
+            if (attributes & GenericParameterAttributes.AllowByRefLike) != 0 {
+                kind |= TypeParameterConstraintKind.AllowByRefLike
+            }
+            if _constraintRuntimeTypes.Length > 0 {
+                kind |= TypeParameterConstraintKind.TypeConstraint
+            }
+            if (kind & (TypeParameterConstraintKind.ReferenceType | TypeParameterConstraintKind.ValueType)) == 0 && HasNotNullConstraint(_runtimeType.GetCustomAttributesData()) {
+                kind |= TypeParameterConstraintKind.NotNull
+            }
+            _lazyConstraintKind = kind
+            return kind
+        }
+    }
+
+    val IsReferenceType: bool => TypeParameterFacts.IsKnownReferenceType(self)
+
+    val IsValueType: bool => (ConstraintKind & TypeParameterConstraintKind.ValueType) != 0
+
+    val Variance: VarianceKind => _variance
+
+    val ConstraintTypes: ImmutableArray<TypeSymbol> {
+        get {
+            if _lazyConstraintTypes.HasValue {
+                return _lazyConstraintTypes.Value
+            }
+            let constraints = _constraintRuntimeTypes
+            if constraints.Length == 0 {
+                _lazyConstraintTypes = ImmutableArray<TypeSymbol>.Empty
+                return _lazyConstraintTypes.Value
+            }
+            let builder = ImmutableArray.CreateBuilder<TypeSymbol>(constraints.Length)
+            for constraint in constraints {
+                if let resolved: TypeSymbol = _reflectionTypeLoader.ResolveType(constraint, _declaringMethod) {
+                    builder.Add(resolved)
+                }
+            }
+            _lazyConstraintTypes = builder.ToImmutable()
+            return _lazyConstraintTypes.Value
+        }
+    }
+
+    val BaseType: NamedTypeSymbol? => null
+
+    val OriginalDefinition: TypeSymbol? => self
+
+    val SpecialType: SpecialType => SpecialType.None
+
+    val TypeKind: TypeKind => TypeKind.TypeParameter
+
+    val IsNamespace: bool => false
+
+    val IsType: bool => true
+
+    val Interfaces: ImmutableArray<NamedTypeSymbol> => GetConstraintInterfaces(includeInherited: false)
+
+    val AllInterfaces: ImmutableArray<NamedTypeSymbol> => GetConstraintInterfaces(includeInherited: true)
+
+    func GetMembers() -> ImmutableArray<Symbol> => ImmutableArray<Symbol>.Empty
+
+    func GetMembers(name: string) -> ImmutableArray<Symbol> => ImmutableArray<Symbol>.Empty
+
+    func LookupType(name: string) -> TypeSymbol? => null
+
+    func IsMemberDefined(name: string, out symbol: Symbol?) -> bool {
+        symbol = null
+        return false
+    }
+
+    internal func GetTypeInfo() -> Type => _runtimeType
+
+    private func GetConstraintInterfaces(includeInherited: bool) -> ImmutableArray<NamedTypeSymbol> {
+        let builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>()
+        let seen = HashSet<NamedTypeSymbol>(SymbolEqualityComparer.Default)
+        for constraint in ConstraintTypes {
+            let named: NamedTypeSymbol = constraint else {
+                continue
+            }
+            if named.TypeKind != TypeKind.Interface {
+                continue
+            }
+            AddInterface(named, includeInherited, builder, seen)
+        }
+        return builder.ToImmutable()
+    }
+
+    private static func AddInterface(interfaceSymbol: NamedTypeSymbol, includeInherited: bool, builder: ImmutableArray<NamedTypeSymbol>.Builder, seen: HashSet<NamedTypeSymbol>) {
+        if !seen.Add(interfaceSymbol) {
+            return
+        }
+        builder.Add(interfaceSymbol)
+        if !includeInherited {
+            return
+        }
+        for inherited in interfaceSymbol.AllInterfaces {
+            if seen.Add(inherited) {
+                builder.Add(inherited)
+            }
+        }
+    }
+
+    private static func HasNotNullConstraint(attributes: IList<CustomAttributeData>) -> bool {
+        for attribute in attributes {
+            if attribute.AttributeType.FullName != "System.Runtime.CompilerServices.NullableAttribute" || attribute.ConstructorArguments.Count != 1 {
+                continue
+            }
+            if let flag: byte = attribute.ConstructorArguments[0].Value {
+                if flag == 1 {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private static func GetOwnerIdentity(containingSymbol: Symbol) -> string {
+        return match containingSymbol {
+            ReflectionMethodSymbol peMethod => BuildMethodOwnerIdentity(peMethod.ReflectionMethodBase)
+            MethodSymbol method => "${method.ContainingType?.ToFullyQualifiedMetadataName()}::${method.MetadataName}"
+            NamedTypeSymbol type => type.ToFullyQualifiedMetadataName()
+            _ => containingSymbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
+        }
+    }
+
+    private static func BuildMethodOwnerIdentity(methodBase: MethodBase) -> string {
+        let declaringTypeName = methodBase.DeclaringType?.FullName ?? string.Empty
+        return "${declaringTypeName}::${methodBase.Name}"
+    }
+}

@@ -1,0 +1,177 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func TryGetWithAssignmentMemberSymbolInfo(assignment: WithAssignmentSyntax, out info: SymbolInfo) -> bool {
+        info = SymbolInfo.None
+        let withExpression: WithExpressionSyntax = (assignment.Parent as WithExpressionSyntax)
+            ?? assignment.Ancestors().OfType<WithExpressionSyntax>().FirstOrDefault() else {
+            return false
+        }
+
+        if !TryGetWithReceiverType(withExpression.Expression, out let receiver) ||
+            receiver is not NamedTypeSymbol receiverType || receiverType.TypeKind == TypeKind.Error {
+            return false
+        }
+
+        let memberName = assignment.Name.Identifier.ValueText
+        if string.IsNullOrEmpty(memberName) {
+            return false
+        }
+
+        let members = receiverType.GetMembers(memberName)
+            .Where(static func(member) => !member.IsStatic && member is PropertySymbol or FieldSymbol)
+            .ToImmutableArray<Symbol>()
+        if members.IsDefaultOrEmpty {
+            return false
+        }
+
+        let preferred = members.FirstOrDefault(static func(member) => member is PropertySymbol) ?? members[0]
+        info = if members.Length == 1 {
+            SymbolInfo(preferred)
+        } else {
+            SymbolInfo(preferred, members, CandidateReason.MemberGroup)
+        }
+        return true
+    }
+
+    private func TryGetContextualConvertedType(expression: ExpressionSyntax, naturalType: TypeSymbol?,
+        [NotNullWhen(true)] out convertedType: TypeSymbol?) -> bool {
+        convertedType = null
+        if naturalType is not TypeSymbol natural || natural.TypeKind == TypeKind.Error {
+            return false
+        }
+
+        if !TryGetTargetTypeForExpression(expression, out let target) ||
+            target is not TypeSymbol targetType || targetType.TypeKind == TypeKind.Error {
+            return false
+        }
+
+        convertedType = ProjectContextualConvertedType(targetType, natural)
+        return true
+    }
+
+    private func TryGetArgumentParameterSymbolInfo(argument: ArgumentSyntax, out info: SymbolInfo) -> bool {
+        info = SymbolInfo.None
+        if argument.Parent is not ArgumentListSyntax argumentList ||
+            argumentList.Parent is not InvocationExpressionSyntax invocation ||
+            !TryGetInvocationMethodSymbol(invocation, out let candidate) ||
+            candidate is not MethodSymbol method {
+            return false
+        }
+
+        let parameter: ParameterSymbol = GetParameterForArgument(method, argumentList.Arguments, argument) else {
+            return false
+        }
+
+        info = SymbolInfo(parameter)
+        return true
+    }
+
+    private static func GetInvocationMethodCandidate(info: SymbolInfo) -> MethodSymbol? {
+        if let method: MethodSymbol = info.Symbol {
+            return method
+        }
+
+        if !info.CandidateSymbols.IsDefaultOrEmpty {
+            for candidate in info.CandidateSymbols {
+                if let alternative: MethodSymbol = candidate {
+                    return alternative
+                }
+            }
+        }
+
+        return null
+    }
+
+    private func TryGetInvocationMethodSymbol(invocation: InvocationExpressionSyntax,
+        [NotNullWhen(true)] out method: MethodSymbol?) -> bool {
+        if TryGetCachedSymbolInfo(invocation, out let cachedInvocationInfo) {
+            method = GetInvocationMethodCandidate(cachedInvocationInfo)
+            if method is not null {
+                return true
+            }
+        }
+
+        if _availableInvocationSymbolInfoInProgress.ContainsKey(invocation) {
+            method = null
+            return false
+        }
+
+        method = GetInvocationMethodCandidate(GetSymbolInfo(invocation))
+        if method is not null {
+            return true
+        }
+
+        method = GetBoundNode(invocation) match {
+            BoundInvocationExpression call => call.Method
+            BoundObjectCreationExpression creation => creation.Constructor
+            _ => null
+        }
+        if method is not null {
+            return true
+        }
+
+        if invocation.Expression is TypeSyntax typeSyntax &&
+            GetTypeInfo(typeSyntax).Type is NamedTypeSymbol namedType {
+            method = namedType.Constructors.FirstOrDefault()
+            if method is not null {
+                return true
+            }
+        }
+
+        if let expressionType: NamedTypeSymbol = GetSymbolInfo(invocation.Expression).Symbol {
+            method = expressionType.Constructors.FirstOrDefault()
+        }
+
+        return method is not null
+    }
+
+    private static func ProjectContextualConvertedType(parameterType: TypeSymbol, naturalType: TypeSymbol) -> TypeSymbol {
+        if parameterType is not NamedTypeSymbol parameterNamed ||
+            naturalType is not NamedTypeSymbol naturalNamed ||
+            naturalNamed.TryGetUnionCase() is not UnionCaseTypeSymbol naturalCase ||
+            UnionCarrierInference.Project(naturalNamed, naturalCase) is not NamedTypeSymbol projectedUnion {
+            return parameterType
+        }
+
+        let parameterDefinition = parameterNamed.OriginalDefinition as NamedTypeSymbol ?? parameterNamed
+        let projectedDefinition = projectedUnion.OriginalDefinition as NamedTypeSymbol ?? projectedUnion
+        if SymbolEqualityComparer.Default.Equals(parameterDefinition, projectedDefinition) {
+            return projectedUnion
+        }
+
+        let unionDefinition = parameterNamed.TryGetUnion()?.OriginalDefinition as NamedTypeSymbol
+        if unionDefinition is not null && SymbolEqualityComparer.Default.Equals(unionDefinition, projectedDefinition) {
+            return projectedUnion
+        }
+
+        return parameterType
+    }
+
+    private func TryGetEnclosingSourceMethod(syntaxNode: SyntaxNode) -> SourceMethodSymbol? {
+        var current: SyntaxNode? = syntaxNode
+        while let node: SyntaxNode = current {
+            node match {
+                FunctionStatementSyntax function => {
+                    if TryResolveAvailableFunctionStatementSymbol(function, out let symbol) {
+                        return symbol as SourceMethodSymbol
+                    }
+
+                    return null
+                }
+                BaseMethodDeclarationSyntax declaration => return ResolveCanonicalSourceMethod(declaration)
+                _ => {}
+            }
+            current = node.Parent
+        }
+
+        return null
+    }
+}

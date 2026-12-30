@@ -1,0 +1,251 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.SymbolStore.*
+import System.IO.*
+import System.Linq.*
+import System.Reflection.Emit.*
+import System.Runtime.CompilerServices.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal class SequencePointEmission(private val host: MethodBodyGenerator) {
+    private static readonly field DocumentsByModule: ConditionalWeakTable<ModuleBuilder, Dictionary<string, ISymbolDocumentWriter>> =
+        ConditionalWeakTable<ModuleBuilder, Dictionary<string, ISymbolDocumentWriter>>()
+
+    private readonly field _points: List<SequencePointRange> = []
+
+    private field _lastTree: SyntaxTree? = null
+
+    private field _lastDocument: ISymbolDocumentWriter? = null
+
+    private field _emittedMethodEntrySequencePoint: bool = false
+
+    private static readonly field CSharpLanguageId: Guid = Guid("3f5162f8-07c6-11d3-9053-00c04fa302a1")
+
+    private static readonly field DocumentTypeId: Guid = Guid("5a869d0b-6611-11d3-bd2a-0000f80849bd")
+
+    private static readonly field DocumentVendorId: Guid = Guid("994b45c4-e6e9-11d2-903f-00c04fa302a1")
+
+    private static readonly field Sha256AlgorithmId: Guid = Guid("8829d00f-11b8-4213-878b-770e8597ac16")
+
+    private const HiddenSequencePointLine: int = 0xFEEFEE
+
+    private func GetOrAddDocument(tree: SyntaxTree) -> ISymbolDocumentWriter {
+        if Object.ReferenceEquals(tree, _lastTree) {
+            if let cached: ISymbolDocumentWriter = _lastDocument {
+                return cached
+            }
+        }
+
+        let document = GetDocument(tree)
+        _lastTree = tree
+        _lastDocument = document
+        return document
+    }
+
+    private func GetDocument(tree: SyntaxTree) -> ISymbolDocumentWriter {
+        let key = GetDocumentKey(tree)
+        let builder = host.MethodGenerator.TypeGenerator.CodeGen.ModuleBuilder
+        let documents = DocumentsByModule.GetValue(builder, func(_) => Dictionary<string, ISymbolDocumentWriter>(StringComparer.OrdinalIgnoreCase))
+        lock documents {
+            if documents.TryGetValue(key, out let cached) {
+                return cached
+            }
+
+            let document = builder.DefineDocument(tree.FilePath, CSharpLanguageId, DocumentVendorId, DocumentTypeId)
+            let checksum = tree.GetText().GetChecksum()
+            if !checksum.IsDefaultOrEmpty {
+                document.SetCheckSum(Sha256AlgorithmId, checksum.ToArray())
+            }
+
+            documents[key] = document
+            return document
+        }
+    }
+
+    private static func GetDocumentKey(tree: SyntaxTree) -> string {
+        if !String.IsNullOrWhiteSpace(tree.FilePath) {
+            return Path.GetFullPath(tree.FilePath)
+        }
+
+        // Synthetic trees have no stable file path.
+        return "<tree:${RuntimeHelpers.GetHashCode(tree)}>"
+    }
+
+    internal func Emit(node: SyntaxNode) {
+        if node is BlockStatementSyntax or BlockSyntax {
+            return
+        }
+
+        let syntax = SequencePointSource.ForEmission(ResolveMacroSequencePointSyntax(node))
+        if syntax is BlockStatementSyntax or BlockSyntax {
+            return
+        }
+        if ShouldSuppressStateMachineContainerSequencePoint(syntax) {
+            return
+        }
+
+        if MacroSyntaxOrigin.TryGetSourceSpan(syntax, host.Compilation, out let mapped, out let span) &&
+            mapped is SyntaxTree origin {
+            EmitVisible(syntax, origin, origin.GetLocation(span))
+            return
+        }
+
+        if MacroSyntaxOrigin.IsHidden(syntax) {
+            if MacroSyntaxOrigin.TryGetFirstAuthoredSourceSpan(syntax, host.Compilation, out let authored, out let authoredSpan) &&
+                authored is SyntaxTree source {
+                EmitVisible(syntax, source, source.GetLocation(authoredSpan))
+            }
+            return
+        }
+
+        let tree: SyntaxTree = syntax.SyntaxTree else {
+            return
+        }
+        let location = syntax match {
+            MatchExpressionSyntax expression => expression.MatchKeyword.GetLocation()
+            PostfixMatchExpressionSyntax postfix => postfix.MatchKeyword.GetLocation()
+            MatchStatementSyntax statement => statement.MatchKeyword.GetLocation()
+            _ => syntax.GetLocation()
+        }
+        EmitVisible(syntax, tree, location)
+    }
+
+    private func EmitVisible(syntax: SyntaxNode, sourceTree: SyntaxTree, location: Location) {
+        if location.SourceSpan.Length == 0 || !location.IsInSource {
+            return
+        }
+
+        let lineSpan = location.GetLineSpan()
+        let point = SequencePointRange.Create(lineSpan, sourceTree)
+        let index = point.FindInsertionIndex(_points)
+        if index < 0 {
+            return
+        }
+
+        let document = GetOrAddDocument(sourceTree)
+        if Environment.GetEnvironmentVariable("RAVEN_SEQ_LOG") == "1" &&
+            lineSpan.EndLinePosition.Line - lineSpan.StartLinePosition.Line >= 8 {
+            Console.Error.WriteLine("[SEQ-WIDE] method=${host.MethodSymbol.Name} syntax=${syntax.GetType().Name} span=${point.StartLine}:${point.StartColumn}-${point.EndLine}:${point.EndColumn} file=${sourceTree.FilePath}")
+        }
+
+        // Distinct offsets allow portable PDB rewriters to round-trip adjacent points even in Release.
+        host.ILGenerator.Emit(OpCodes.Nop)
+        try {
+            host.ILGenerator.MarkSequencePoint(document, point.StartLine, point.StartColumn, point.EndLine, point.EndColumn)
+        } catch (ArgumentOutOfRangeException ex) when ex.ParamName == "endColumn" {
+            throw InvalidOperationException(
+                "Invalid sequence point for ${syntax.GetType().Name} in ${sourceTree.FilePath}: ${point.StartLine}:${point.StartColumn}-${point.EndLine}:${point.EndColumn} (text length: ${sourceTree.GetText().Length})",
+                ex)
+        }
+        _points.Insert(index, point)
+    }
+
+    private func ResolveMacroSequencePointSyntax(syntax: SyntaxNode) -> SyntaxNode {
+        if syntax is not FreestandingMacroExpressionSyntax {
+            return syntax
+        }
+        let tree: SyntaxTree = syntax.SyntaxTree else {
+            return syntax
+        }
+
+        let model = host.Compilation.GetSemanticModel(tree)
+        if model.TryGetMacroReplacementSyntax(syntax, out let candidate) &&
+            candidate is SyntaxNode replacement && MacroSyntaxOrigin.ContainsAuthoredOrigin(replacement) {
+            return replacement
+        }
+        return syntax
+    }
+
+    private func ShouldSuppressStateMachineContainerSequencePoint(syntax: SyntaxNode) -> bool {
+        let owner = host.MethodSymbol.ContainingType
+        if owner is not SynthesizedAsyncStateMachineTypeSymbol && owner is not SynthesizedIteratorTypeSymbol {
+            return false
+        }
+        if syntax is not ExpressionStatementSyntax && syntax is not InvocationExpressionSyntax {
+            return false
+        }
+
+        return syntax.DescendantNodes().OfType<FunctionExpressionSyntax>()
+            .Any(func(lambda) => lambda.Body is not null || lambda.ExpressionBody is not null)
+    }
+
+    internal func EmitEntry() {
+        if _emittedMethodEntrySequencePoint {
+            return
+        }
+        let tree: SyntaxTree = GetEntryTree() else {
+            return
+        }
+
+        _emittedMethodEntrySequencePoint = true
+        let document = GetOrAddDocument(tree)
+        host.EmitDebugNop()
+        host.ILGenerator.MarkSequencePoint(document, HiddenSequencePointLine, 0, HiddenSequencePointLine, 0)
+    }
+
+    private func GetEntryTree() -> SyntaxTree? {
+        // Hidden entries need only the document, never a body position.
+        let method = host.MethodSymbol
+        if let reference: SyntaxReference = method.DeclaringSyntaxReferences.FirstOrDefault() {
+            return reference.SyntaxTree
+        }
+
+        let comparer = SymbolEqualityComparer.Default
+        return method.ContainingType match {
+            SynthesizedAsyncStateMachineTypeSymbol machine when comparer.Equals(method, machine.MoveNextMethod)
+                => machine.AsyncMethod.DeclaringSyntaxReferences.FirstOrDefault()?.SyntaxTree
+            SynthesizedIteratorTypeSymbol iterator when comparer.Equals(method, iterator.MoveNextMethod) || comparer.Equals(method, iterator.AsyncMoveNextMethod)
+                => iterator.IteratorMethod.DeclaringSyntaxReferences.FirstOrDefault()?.SyntaxTree
+            _ => null
+        }
+    }
+}
+
+internal readonly record struct SequencePointRange(val FilePath: string, val StartLine: int, val StartColumn: int,
+    val EndLine: int, val EndColumn: int) {
+    // Accepted ranges are disjoint and sorted by document and position. Touching endpoints are legal.
+    internal func FindInsertionIndex(points: List<SequencePointRange>) -> int {
+        var low = 0
+        var high = points.Count
+        while low < high {
+            let mid = low + (high - low) / 2
+            let other = points[mid]
+            let path = String.CompareOrdinal(FilePath, other.FilePath)
+            if path < 0 || (path == 0 && Before(EndLine, EndColumn, other.StartLine, other.StartColumn)) {
+                high = mid
+            } else if path > 0 || Before(other.EndLine, other.EndColumn, StartLine, StartColumn) {
+                low = mid + 1
+            } else {
+                return -1
+            }
+        }
+        return low
+    }
+
+    private static func Before(endLine: int, endColumn: int, startLine: int, startColumn: int) -> bool =>
+        endLine < startLine || (endLine == startLine && endColumn <= startColumn)
+
+    internal static func Create(span: FileLinePositionSpan, tree: SyntaxTree) -> SequencePointRange {
+        let text = tree.GetText()
+        let count = Math.Max(1, text.GetLineCount())
+        let startLine = Math.Clamp(span.StartLinePosition.Line + 1, 1, count)
+        let endLine = Math.Clamp(span.EndLinePosition.Line + 1, startLine, count)
+        let startLength = text.GetLineLength(startLine - 1)
+        let endLength = if endLine == startLine { startLength } else { text.GetLineLength(endLine - 1) }
+        var startColumn = Math.Clamp(span.StartLinePosition.Character + 1, 1, startLength + 1)
+        var endColumn = Math.Clamp(span.EndLinePosition.Character + 1, 1, endLength + 1)
+        if endLine == startLine && endColumn <= startColumn {
+            startColumn = Math.Min(startColumn, Math.Max(1, endLength))
+            endColumn = startColumn + 1
+        }
+
+        return SequencePointRange(tree.FilePath, startLine, startColumn, endLine, endColumn)
+    }
+}

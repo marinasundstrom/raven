@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <BootstrapCompilerDirectory Condition="'$(BootstrapCompilerDirectory)' == ''">$(MSBuildThisFileDirectory)../Raven/bin/$(Configuration)/$(TargetFramework)</BootstrapCompilerDirectory>
+  </PropertyGroup>
+  <!-- Use the exact binaries exercised by the first parity run. -->
+  <ItemGroup>
+    <Reference Include="Raven.CodeAnalysis.Raven" HintPath="$(BootstrapCompilerDirectory)/Raven.CodeAnalysis.Raven.dll" />
+    <Reference Include="Mono.Cecil" HintPath="$(BootstrapCompilerDirectory)/Mono.Cecil.dll" />
+    <Reference Include="System.Reflection.MetadataLoadContext" HintPath="$(BootstrapCompilerDirectory)/System.Reflection.MetadataLoadContext.dll" />
+  </ItemGroup>
+</Project>

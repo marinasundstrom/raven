@@ -24,11 +24,17 @@ compiler, eventually running natively on neoCLR.
    against the Raven implementation, preserving their assertions and coverage.
 4. Establish behavioral parity, reproducible builds and reliable self-hosting
    before freezing C# development. Self-compilation alone does not qualify parity.
-5. Retain frozen C# source/artifacts as the trusted seed and reference. Continue
-   normal development in Raven, progressively adopting idiomatic patterns.
-6. Later move the compiler host to neoCLR by implementing the required APIs and
-   host services there. Keep compiler host and output target independent; .NET
-   remains the primary/default output target throughout.
+5. After .NET bootstrap, build the neoCLR compatibility package for .NET and
+   implement the .NET rewriter in C# and Raven. Qualify parity and self-hosting
+   with the package before locking C# as the trusted seed and reference.
+6. Migrate shared Raven code to idiomatic neoCLR library contracts with
+   `Optional` and `Result` and no exceptions. Implement missing neoCLR APIs.
+   Build and run the same Raven compiler for both platforms, then benchmark
+   both. Keep host and output target independent. .NET remains the default
+   output target.
+
+The [five-stage roadmap](../bootstrap-procedure.md#long-term-goal) records the
+2026-12-20 clarification of freeze timing and compatibility requirements.
 
 Adopting Raven-native result types inside C# is optional, not a mandatory stage
 before the source port. Immutable seed artifacts may be recorded during active

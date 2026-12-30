@@ -1,0 +1,37 @@
+namespace Raven.CodeAnalysis
+
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : OptionalArgumentServices {
+    protected func CreateOptionalArgument(parameter: ParameterSymbol, callSyntax: SyntaxNode?) -> BoundExpression {
+        let expression = CreateOptionalArgument(parameter)
+        if ReportStructUnionArgumentMayBeDefault(parameter, parameter.Type, expression, callSyntax) {
+            return BoundErrorExpression(parameter.Type, null, BoundExpressionReason.ArgumentBindingFailed)
+        }
+        return expression
+    }
+
+    protected override func CreateOptionalArgument(parameter: ParameterSymbol) -> BoundExpression =>
+        OptionalArgumentBinding.Create(self, parameter)
+
+    func OptionalArgumentServices.GetSpecialType(type: SpecialType) -> NamedTypeSymbol =>
+        Compilation.GetSpecialType(type)
+
+    func OptionalArgumentServices.NullLiteral(type: TypeSymbol) -> BoundExpression => BoundFactory.NullLiteral(type)
+
+    func OptionalArgumentServices.BindNone(type: TypeSymbol, location: Location) -> BoundExpression? =>
+        TryBindDiscriminatedUnionCase(type, OptionalFacts.NoneCaseName, location)
+
+    func OptionalArgumentServices.ConvertLiteral(literal: BoundLiteralExpression, type: TypeSymbol) -> BoundExpression? {
+        let conversion = Compilation.ClassifyConversion(literal.Type!, type)
+        return if conversion.Exists && conversion.IsImplicit then ApplyConversion(literal, type, conversion) else null
+    }
+
+    func OptionalArgumentServices.ReportInvalidDefault(parameter: ParameterSymbol, parameterType: TypeSymbol) {
+        let display = parameterType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+        let location = parameter.Locations.FirstOrDefault() ?? Location.None
+        _diagnostics.ReportOptionalParameterDefaultValueCannotConvert(parameter.Name ?? "", display, location)
+    }
+}

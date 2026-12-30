@@ -4,6 +4,18 @@ Author-directed design, 2026-10-02. This is the intended contract; the current
 native implementation still has the coupling listed below. It does not claim
 that the importer/emitter separation is complete.
 
+## Generated closure names on .NET
+
+Lambda ordinals are local to a method. Two overloads can each have a first
+capturing lambda. Both frames live under the same enclosing type, so the .NET
+emitter inserts an ordinal from that type's closure counter into each named
+frame before the method-specific part. The generic arity suffix stays last.
+The ordinal belongs to emission and does not change symbol lookup or capture
+analysis. Consumers should treat the generated names as private details.
+
+The native neoCLR emitter assigns its own frame names using the closure field
+table. Its naming scheme already distinguishes frames across overloads.
+
 ## Ownership
 
 Metadata source → importer → Raven symbols → semantic analysis/lowering → emitter
@@ -21,6 +33,21 @@ Import failures and incomplete semantic contracts must diagnose before output is
 published. Metadata visibility, overload selection, conversions and generic constraint
 semantics belong in the semantic layers; backend representation and unsupported
 instruction/metadata capability checks belong in emission contracts.
+
+### .NET type definitions
+
+`TypeDefinitionEmission` maps the bound type kind to CLI flags and creates
+the top-level or nested builder for source and synthesized types. It uses
+the portable source plan for eligible module definitions. Hoisted cases
+use top-level visibility and retain the original owner path in their names.
+`TypeGenerator` registers enclosing and local generic parameters before
+resolving class bases and inherited interfaces.
+
+Both builder creation and member emission identify enums by `TypeKind.Enum`.
+Only enums receive the special `value__` field and the enum-specific member
+pass. A base class named `Example.System.Enum` leaves ordinary members intact.
+The portable source plan also classifies enums by symbol kind. Layout flags
+and backing-field encoding belong to the .NET emitter.
 
 ## Two independent authoring boundaries
 
@@ -117,7 +144,7 @@ remains applicable; this is a project ownership decision, not a new format chang
 ### First symbol-only emission slice (2026-10-02)
 
 Native namespace functions with primitive, method-parameter and single-vector signatures
-now reconstruct output references using IMethodSymbol and a compiler-owned
+now reconstruct output references using MethodSymbol and a compiler-owned
 ResolvedAssemblyArtifact value. The latter contains exact assembly identity and the
 selected input image's SHA-256, not a reader handle. The importer copies method flags
 into symbol state. The backend maps the signature from symbols, compares the host
@@ -143,7 +170,7 @@ Next remove nominal type-reference reconstruction's dependency on input definiti
 ### Symbol-only root-class references (2026-10-02)
 
 ImportExternalType now authors native public top-level root-class references from
-INamedTypeSymbol and ResolvedAssemblyArtifact values. It preserves namespace, metadata
+NamedTypeSymbol and ResolvedAssemblyArtifact values. It preserves namespace, metadata
 name, arity, exact dependency and artifact identity; generic construction maps symbol
 arguments recursively. The selected profile is invariant/unconstrained, has no declared
 interfaces, and has no non-Object base. It performs no type-row search or definition
@@ -197,7 +224,7 @@ on CLR and both native containers (42). Next migrate fields and dispatch facts.
 
 ### Explicit native field layout (2026-10-02)
 
-The optional compiler-owned IInstanceFieldLayoutSymbol carries the zero-based instance
+The optional compiler-owned InstanceFieldLayoutSymbol carries the zero-based instance
 slot, scoped by its containing type and ResolvedAssemblyArtifact. The native importer
 copies it in one field enumeration (including private fields); readonly status is also
 copied into symbol state. The emitter authors public nongeneric root-class field

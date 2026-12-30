@@ -1,0 +1,29 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Syntax.*
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+
+internal interface SourceDeclarationServices : AttributeValidationServices {
+    func GetFunctionContractMembers(owner: TypeSymbol) -> ImmutableArray<Symbol>
+
+    val SyntaxTrees: SyntaxTree[] { get; }
+
+    val UsesDeferredSourceAttributes: bool { get; }
+
+    val SourceDeclarationsComplete: bool { get; }
+
+    func GetAttributeDeclarationContext(owner: Symbol) -> SourceAttributeDeclarationContext
+
+    func TryGetCurrentDeclaringSyntax(reference: SyntaxReference, [NotNullWhen(true)] out syntax: SyntaxNode?) -> bool
+
+    func BindAttribute(owner: Symbol, syntax: AttributeSyntax) -> SourceAttributeBinding?
+
+    func PublishAttributeDiagnostics(attribute: SourceAttributeBinding)
+}
+
+internal interface SourceDeclarationServiceProvider {
+    val DeclarationServices: SourceDeclarationServices { get; }
+}
+
+internal readonly record struct SourceAttributeBinding(val Data: AttributeData, val Syntax: AttributeSyntax, val Diagnostics: DiagnosticBag)

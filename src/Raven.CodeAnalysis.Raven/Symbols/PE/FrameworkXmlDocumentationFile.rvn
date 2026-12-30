@@ -1,0 +1,43 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Collections.Generic.*
+import System.Diagnostics.CodeAnalysis.*
+import System.IO.*
+import System.Linq.*
+import System.Xml.Linq.*
+
+internal class FrameworkXmlDocumentationFile {
+    private readonly field _members: Dictionary<string, XElement>
+
+    private init(members: Dictionary<string, XElement>) {
+        _members = members
+    }
+
+    static func TryLoad(assemblyPath: string) -> FrameworkXmlDocumentationFile? {
+        let xmlPath: string = Path.ChangeExtension(assemblyPath, ".xml") else {
+            return null
+        }
+        if string.IsNullOrWhiteSpace(xmlPath) || !File.Exists(xmlPath) {
+            return null
+        }
+        try {
+            let document = XDocument.Load(xmlPath, LoadOptions.PreserveWhitespace)
+            let members = document.Root?.Element(XName.Get("members"))?.Elements(XName.Get("member"))
+                .Select(func(member) => (Name: member.Attribute(XName.Get("name"))?.Value, Element: member))
+                .Where(func(item) => !string.IsNullOrWhiteSpace(item.Name))
+                .ToDictionary(func(item) => item.Name!, func(item) => item.Element, StringComparer.Ordinal)
+            let loaded: Dictionary<string, XElement> = members else {
+                return null
+            }
+            if loaded.Count == 0 {
+                return null
+            }
+            return FrameworkXmlDocumentationFile(loaded)
+        } catch {
+            return null
+        }
+    }
+
+    func TryGetMember(memberId: string, [NotNullWhen(true)] out member: XElement?) -> bool => _members.TryGetValue(memberId, out member)
+}

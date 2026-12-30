@@ -1,0 +1,21 @@
+namespace Raven.CodeAnalysis
+
+public class CompilationReference : MetadataReference {
+    val Compilation: Compilation { get; }
+
+    internal init(compilation: Compilation) {
+        Compilation = compilation
+    }
+
+    override func Equals(obj: object?) -> bool {
+        return Equals(obj as MetadataReference)
+    }
+
+    override func Equals(other: MetadataReference?) -> bool {
+        return other is CompilationReference cr && object.Equals(Compilation, cr.Compilation)
+    }
+
+    override func GetHashCode() -> int {
+        return Compilation?.GetHashCode() ?? 0
+    }
+}

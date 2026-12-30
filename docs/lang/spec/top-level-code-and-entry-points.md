@@ -118,9 +118,16 @@ namespace-member containers is controlled separately by
 metadata containers intact but prevents container members from being imported or
 offered as namespace members.
 
-Top-level functions do not capture locals declared by file-scope statements. A
-top-level function body is a static function body, so it can only reference
-parameters, imported symbols, and accessible namespace/type members.
+A function declared inside a namespace block stays a static namespace member
+even when the same file contains executable statements. It can use parameters,
+imports, and accessible namespace and type members. It cannot capture locals
+from the file's entry point.
+
+In an ordinary compilation with executable file-scope code, a function
+declared directly alongside those statements at the file root or in a
+file-scoped namespace is local to the implicit entry point. It can capture
+locals from that scope. Without executable statements, these functions are
+namespace members. Script submissions have separate declaration rules.
 
 ## Entry points
 
@@ -152,7 +159,7 @@ statements execute in source order. Top-level type declarations are hoisted for
 binding, so helper types may appear anywhere in the file or its file-scoped
 namespace without changing the execution order of file-scope code.
 
-Top-level functions are hoisted and may be referenced from anywhere in their
+Namespace functions are hoisted and may be referenced from anywhere in their
 namespace scope, regardless of source order. When a file contains *only*
 top-level functions and constants, the compiler skips synthesizing the implicit
 `Program.Main` bridge; entry-point discovery falls back to user-defined
@@ -185,7 +192,8 @@ static method named `Main` qualifies when it meets the following requirements:
   `Task<Result<int, E>>`, or `Task<Result<(), E>>`.
 * It has no type parameters.
 * It declares either no parameters or a single parameter of type `string[]`
-  (representing the command-line arguments).
+  (representing the command-line arguments). This array must have rank one;
+  multidimensional arrays such as `string[,]` are not valid entry-point parameters.
 
 If exactly one method satisfies these conditions, it becomes the entry point for
 the compilation. When no method qualifies, the compiler reports
@@ -193,27 +201,29 @@ the compilation. When no method qualifies, the compiler reports
 `Main` (including mixing top-level statements with a matching method) causes the
 compiler to emit `RAV1017` *Program has more than one entry point defined*.
 
-When the selected entry point returns `Task`, `Task<int>`, `Result<int, E>`,
-`Result<(), E>`, `Task<Result<int, E>>`, or `Task<Result<(), E>>`, the compiler emits
-an implicit synchronous bridge method in the entry point's containing type. For
-file-scope code the bridge is `Program.Main`, while user-defined async entries
-receive a synthesized `<Main>_EntryPoint` neighbor unless a synchronous `Main`
-already exists. The bridge calls into the async implementation, awaits it via
-`GetAwaiter().GetResult()`, and forwards the resulting value (if any) to the host
-environment. A `Task`-returning entry point produces a bridge whose CLR
-signature omits a return value; the helper awaits the async body, discards the
-awaited `Unit` value, and only returns after the async work (such as console writes)
-completes. Exceptions thrown from the async body bubble through the same
-`GetResult()` call so the process exits with the same failure semantics as a
-purely synchronous entry point.
+Library and script builds skip this search and do not report missing or
+ambiguous entry points.
 
-Entry points that return `Task<int>` produce a bridge that awaits the async body
-and returns the awaited integer as the process exit code. Entry points that
-return `Result<int, E>` or `Task<Result<int, E>>` use `Ok(value)` as the process
-exit code. Entry points that return `Result<(), E>` or `Task<Result<(), E>>`
-map `Ok` to exit code `0`. For every supported `Result` entry point, a failure is printed to standard error and maps to exit code `1`. On neoCLR, a payload implementing `System.Error` is printed with `FormatError()`, including causes and one available stack trace. Other non-null payloads use `ToString()`, and null produces an empty line.
-The bridge also leaves console writes intact so the awaited value can be
-observed by both the caller and the host operating system.
+On neoCLR, a Result entry point that returns a failure prints it to standard error and exits with status 1. A payload implementing `System.Error` uses `FormatError()`, including causes and one available stack trace. Other non-null payloads use `ToString()`, and null produces an empty line.
 
-Library and script output kinds ignore the entry point search; they never report
-missing or ambiguous entry-point diagnostics.
+### Synchronous entry-point bridge (.NET only)
+
+For `Task`, `Task<int>`, `Result<int, E>`, `Result<(), E>`,
+`Task<Result<int, E>>`, or `Task<Result<(), E>>`, the compiler emits
+a synchronous bridge in the entry point's containing type. File-scope
+code uses `Program.Main`.
+A user-defined async entry point gets a synthesized `<Main>_EntryPoint`
+unless a synchronous `Main` already exists.
+
+When the implementation returns a task, the bridge waits for it to complete.
+It can use the runtime async helper for `Task` and `Task<int>` when the
+target supports it and runtime async is enabled. Otherwise it calls
+`GetAwaiter().GetResult()`. Exceptions propagate to the host.
+
+- `Task` produces a bridge with no return value.
+- `Task<int>` supplies the process exit code.
+- For a direct or awaited `Result<int, E>`, `Ok(value)` supplies the exit code.
+- For a direct or awaited `Result<(), E>`, `Ok` gives exit code 0.
+- For either result type, `Failure(error)` writes the payload to standard
+  error and gives exit code 1. The bridge also recognizes the legacy
+  `Error` case.

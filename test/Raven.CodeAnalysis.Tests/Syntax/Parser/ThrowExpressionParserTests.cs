@@ -11,6 +11,28 @@ namespace Raven.CodeAnalysis.Syntax.Parser.Tests;
 public class ThrowExpressionParserTests
 {
     [Fact]
+    public void FactoryCanCreateBareThrow()
+    {
+        var statement = SyntaxFactory.ThrowStatement();
+        Assert.Null(statement.Expression);
+        Assert.Equal(SyntaxKind.ThrowKeyword, statement.ThrowKeyword.Kind);
+    }
+
+    [Theory]
+    [InlineData("throw")]
+    [InlineData("throw;")]
+    [InlineData("throw\nNext()")]
+    public void BareThrowHasNoOperandAndDoesNotConsumeNextLine(string source)
+    {
+        var tree = SyntaxTree.ParseText("func Run() { " + source + " }");
+        Assert.Empty(tree.GetDiagnostics());
+        var statement = Assert.Single(tree.GetRoot().DescendantNodes().OfType<ThrowStatementSyntax>());
+        Assert.Null(statement.Expression);
+        if (source.Contains("Next"))
+            Assert.Single(tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>());
+    }
+
+    [Fact]
     public void ThrowExpression_ParsesAsExpression()
     {
         var lexer = new Lexer(new StringReader("throw Exception(\"missing\")"));

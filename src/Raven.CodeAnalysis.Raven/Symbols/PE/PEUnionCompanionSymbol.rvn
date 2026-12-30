@@ -1,0 +1,65 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Reflection.*
+import System.IO.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.*
+import System.Runtime.CompilerServices.*
+import System.Linq.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Documentation.*
+import Raven.CodeAnalysis.Metadata.*
+import Raven.CodeAnalysis.Syntax.*
+import System.Threading.*
+
+internal class PEUnionCompanionSymbol : PENamedTypeSymbol, UnionCompanionSymbol {
+    private const RavenUnionCompanionAttributeMetadataName: string = "Raven.Runtime.CompilerServices.RavenUnionCompanionAttribute"
+
+    private field _associatedUnion: UnionSymbol? = null
+
+    private field _associationResolving: bool = false
+
+    init(
+        reflectionTypeLoader: ReflectionNamedTypeProvider,
+        typeInfo: System.Reflection.TypeInfo,
+        containingSymbol : Symbol,
+        containingNamespace: NamespaceSymbol?,
+        locations: Location[]
+    ) : base(reflectionTypeLoader, typeInfo, containingSymbol, containingType: null, containingNamespace, locations, addAsMember: false) {
+    }
+
+    func TryGetAssociatedUnion(out @union: UnionSymbol) -> bool {
+        if _associatedUnion is null && !_associationResolving {
+            _associationResolving = true
+            try {
+                _associatedUnion = ResolveAssociatedUnion()
+            } finally {
+                _associationResolving = false
+            }
+        }
+        @union = _associatedUnion!
+        return @union is not null
+    }
+
+    private func ResolveAssociatedUnion() -> UnionSymbol? {
+        for attribute in GetCustomAttributesSafe(_typeInfo) {
+            if GetAttributeTypeName(attribute) != RavenUnionCompanionAttributeMetadataName {
+                continue
+            }
+            try {
+                if attribute.ConstructorArguments is not[{ Value: string unionMetadataName }] {
+                    continue
+                }
+                if let assemblyUnion: UnionSymbol = ContainingAssembly?.GetTypeByMetadataName(unionMetadataName) {
+                    return assemblyUnion
+                }
+            } catch (Exception exception) when  exception is ArgumentException or BadImageFormatException or TypeLoadException or System.IO.FileNotFoundException {
+                return null
+            }
+        }
+        return null
+    }
+}

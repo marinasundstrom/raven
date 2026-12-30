@@ -4,11 +4,35 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class CastExpressionTests : DiagnosticTestBase
 {
+    [Theory]
+    [InlineData("let inferred = (double)1")]
+    [InlineData("let widened: long = (long)last - first")]
+    [InlineData("let fraction: double = ((double)last) / first")]
+    [InlineData("let boxed: object = (double)last")]
+    public void CastThatDeterminesAnIntermediateOrInferredTypeIsNotRedundant(string declaration)
+    {
+        CreateVerifier($$"""
+            func Calculate(first: int, last: int) -> () {
+                {{declaration}}
+            }
+            """).Verify();
+    }
+
+    [Theory]
+    [InlineData("func Convert(x: int) -> double => (double)x")]
+    [InlineData("func Convert(x: int) -> double { return (double)x }")]
+    public void CastToExplicitReturnTypeIsRedundant(string code)
+    {
+        CreateVerifier(code, [
+            new DiagnosticResult(CompilerDiagnostics.RedundantExplicitCast.Id).WithAnySpan().WithArguments("int", "double")
+        ]).Verify();
+    }
+
     [Fact]
     public void ExplicitCast_Numeric_ReportsRedundantCastDiagnostic()
     {
         string code = """
-        let x = (double)1
+        let x: double = (double)1
         """;
 
         var verifier = CreateVerifier(code, [
@@ -78,7 +102,7 @@ public class CastExpressionTests : DiagnosticTestBase
     public void ExplicitCast_WithAdditionalParentheses_ReportsRedundantCastDiagnostic()
     {
         string code = """
-        let value = ((double)1)
+        let value: double = ((double)1)
         """;
 
         var verifier = CreateVerifier(code, [

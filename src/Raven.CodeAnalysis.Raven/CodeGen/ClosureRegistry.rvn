@@ -1,0 +1,311 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+// Each emitting type owns its frames. A lambda's incoming environment and the
+// locals captured during one invocation of that lambda have separate lifetimes.
+internal class ClosureRegistry(private val host: TypeGenerator) {
+    private readonly field _lambdas: Dictionary<LambdaSymbol, LambdaClosure> = Dictionary<LambdaSymbol, LambdaClosure>(SymbolEqualityComparer.Default)
+
+    private readonly field _methods: Dictionary<MethodSymbol, LambdaClosure> = Dictionary<MethodSymbol, LambdaClosure>(SymbolEqualityComparer.Default)
+
+    private readonly field _activations: Dictionary<MethodSymbol, LambdaClosure> = Dictionary<MethodSymbol, LambdaClosure>(SymbolEqualityComparer.Default)
+
+    private readonly field _shared: HashSet<LambdaSymbol> = HashSet<LambdaSymbol>(SymbolEqualityComparer.Default)
+
+    internal func FindLambda(lambda: LambdaSymbol) -> LambdaClosure? =>
+        if _lambdas.TryGetValue(lambda, out let frame) then frame else null
+
+    internal func FindMethod(method: MethodSymbol) -> LambdaClosure? {
+        if _methods.TryGetValue(method, out let frame) {
+            return frame
+        }
+
+        if method.UnderlyingSymbol is MethodSymbol underlying && !object.ReferenceEquals(underlying, method) &&
+            _methods.TryGetValue(underlying, out let original) {
+            return original
+        }
+
+        return null
+    }
+
+    private func OtherHost(type: NamedTypeSymbol?) -> TypeGenerator? {
+        let owner: NamedTypeSymbol = type else {
+            return null
+        }
+        if SymbolEqualityComparer.Default.Equals(owner, host.TypeSymbol) {
+            return null
+        }
+
+        let generator = host.CodeGen.GetOrCreateTypeGenerator(owner)
+        return if object.ReferenceEquals(generator, host) then null else generator
+    }
+
+    internal func EnsureLambda(lambda: SourceLambdaSymbol) -> LambdaClosure {
+        if lambda.ClosureFrameType is null {
+            lambda.SetClosureFrameType(ClosureFrameSymbolFactory.Create(lambda))
+        }
+
+        if let machine: SynthesizedAsyncStateMachineTypeSymbol = host.TypeSymbol {
+            let owner = OtherHost(machine.AsyncMethod.ContainingType) ??
+                OtherHost(machine.AsyncMethod.ContainingSymbol as NamedTypeSymbol)
+            if let generator: TypeGenerator = owner {
+                return generator.EnsureLambdaClosure(lambda)
+            }
+        }
+
+        if _shared.Contains(lambda) {
+            return _lambdas[lambda]
+        }
+
+        let captures = OuterCaptures(lambda)
+        // Iteration temporaries require a fresh environment on each evaluation.
+        if HasIterationLocal(captures) {
+            return OwnFrame(lambda, captures)
+        }
+
+        var scope = FirstOwner(captures)
+        if scope is not MethodSymbol {
+            // A captureless lambda may still depend on the enclosing method's type slots.
+            var current = lambda.ContainingSymbol
+            while let enclosing: Symbol = current {
+                if enclosing is SourceMethodSymbol generic && !generic.TypeParameters.IsDefaultOrEmpty {
+                    scope = generic
+                    break
+                }
+                current = enclosing.ContainingSymbol
+            }
+        }
+
+        if let method: SourceMethodSymbol = SourceOwner(scope) {
+            if let generator: TypeGenerator = OtherHost(method.ContainingType) {
+                return generator.EnsureLambdaClosure(lambda)
+            }
+            let frame = EnsureMethod(method, captures)
+            _lambdas[lambda] = frame
+            return frame
+        }
+
+        if scope is SourceLambdaSymbol parent && !SymbolEqualityComparer.Default.Equals(parent, lambda) {
+            let frame = EnsureLambda(parent)
+            frame.EnsureFields(captures)
+            _lambdas[lambda] = frame
+            return frame
+        }
+
+        return OwnFrame(lambda, captures)
+    }
+
+    private func OwnFrame(lambda: SourceLambdaSymbol, captures: ImmutableArray<Symbol>) -> LambdaClosure {
+        if _lambdas.TryGetValue(lambda, out let frame) {
+            frame.EnsureFields(captures)
+            return frame
+        }
+
+        let created = host.CreateClosure(lambda, captures, true)
+        _lambdas.Add(lambda, created)
+        return created
+    }
+
+    internal func Activation(owner: MethodSymbol, captures: ImmutableArray<Symbol>) -> LambdaClosure {
+        if _activations.TryGetValue(owner, out let frame) {
+            frame.EnsureFields(captures)
+            return frame
+        }
+
+        if owner is SourceMethodSymbol { ClosureFrameType: null } source {
+            source.SetClosureFrameType(ClosureFrameSymbolFactory.Create(owner))
+        }
+
+        let created = host.CreateClosure(owner, captures, owner is not LambdaSymbol)
+        _activations.Add(owner, created)
+        return created
+    }
+
+    internal func EnsureMethod(method: SourceMethodSymbol, captures: ImmutableArray<Symbol>) -> LambdaClosure {
+        if method.ClosureFrameType is null {
+            method.SetClosureFrameType(ClosureFrameSymbolFactory.Create(method))
+        }
+
+        let owner = NearestOwner(captures, out let multiple)
+        let selected = if multiple {
+            let owned = ImmutableArray.CreateBuilder<Symbol>()
+            for capture in captures {
+                if SymbolEqualityComparer.Default.Equals(capture.ContainingSymbol, owner) {
+                    owned.Add(capture)
+                }
+            }
+            owned.ToImmutable()
+        } else {
+            captures
+        }
+
+        // A self-only local function still belongs to the enclosing method.
+        var scope: Symbol? = owner ?? FirstOwner(selected)
+        if scope is not MethodSymbol && Declaration(method) is FunctionStatementSyntax function {
+            let model = host.Compilation.GetSemanticModel(function.SyntaxTree!)
+            for ancestor in function.Ancestors() {
+                if let enclosing: MethodSymbol = model.GetDeclaredSymbol(ancestor) {
+                    scope = enclosing
+                    break
+                }
+            }
+        }
+
+        if SourceOwner(scope) is SourceMethodSymbol source && !SymbolEqualityComparer.Default.Equals(source, method) {
+            if let generator: TypeGenerator = OtherHost(source.ContainingType) {
+                return generator.Closures.Activation(source, selected)
+            }
+            let frame = Activation(source, selected)
+            _methods[method] = frame
+            return frame
+        }
+
+        let frame = if let existing: LambdaClosure = FindMethod(method) {
+            existing.EnsureFields(selected)
+            existing
+        } else {
+            Activation(method, selected)
+        }
+        _methods[method] = frame
+        return frame
+    }
+
+    internal func Share(owner: MethodSymbol, captures: ImmutableArray<Symbol>,
+        lambdas: IReadOnlyList<LambdaSymbol>, functions: IReadOnlyList<SourceMethodSymbol>?) -> LambdaClosure {
+        let frame = Activation(owner, captures)
+        for lambda in lambdas {
+            if lambda is SourceLambdaSymbol source && !HasIterationLocal(source.CapturedVariables) {
+                _lambdas[source] = frame
+                _shared.Add(source)
+            }
+        }
+
+        if let locals: IReadOnlyList<SourceMethodSymbol> = functions {
+            for function in locals {
+                _methods[function] = frame
+            }
+        }
+
+        return frame
+    }
+
+    internal func CreateTypes() {
+        for frame in _lambdas.Values {
+            frame.CreateType()
+        }
+        for frame in _activations.Values {
+            frame.CreateType()
+        }
+    }
+
+    private static func SourceOwner(owner: Symbol?) -> SourceMethodSymbol? =>
+        (owner as SourceMethodSymbol) ?? ((owner as MethodSymbol)?.UnderlyingSymbol as SourceMethodSymbol)
+
+    private static func FirstOwner(captures: ImmutableArray<Symbol>) -> Symbol? {
+        for capture in captures {
+            if let owner: Symbol = capture?.ContainingSymbol {
+                return owner
+            }
+        }
+        return null
+    }
+
+    private static func NearestOwner(captures: ImmutableArray<Symbol>, out multiple: bool) -> SourceMethodSymbol? {
+        var nearest: SourceMethodSymbol? = null
+        multiple = false
+        for capture in captures {
+            if capture is not (LocalSymbol or ParameterSymbol) {
+                continue
+            }
+            let candidate: SourceMethodSymbol = capture.ContainingSymbol else {
+                continue
+            }
+
+            if let previous: SourceMethodSymbol = nearest {
+                if SymbolEqualityComparer.Default.Equals(previous, candidate) {
+                    continue
+                }
+
+                multiple = true
+                if SpanLength(candidate) >= SpanLength(previous) {
+                    continue
+                }
+            }
+
+            nearest = candidate
+        }
+        return nearest
+    }
+
+    private static func SpanLength(method: MethodSymbol) -> int {
+        let references = method.DeclaringSyntaxReferences
+        return if references.IsDefaultOrEmpty then int.MaxValue else references[0].Span.Length
+    }
+
+    private static func HasIterationLocal(captures: ImmutableArray<Symbol>) -> bool {
+        for capture in captures {
+            if capture is LocalSymbol { IsImplicitlyDeclared: true } {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func OuterCaptures(lambda: SourceLambdaSymbol) -> ImmutableArray<Symbol> {
+        // Nested lambdas can capture this lambda's own locals. Keep them off its incoming frame.
+        let captures = lambda.CapturedVariables
+        var filtered: ImmutableArray<Symbol>.Builder? = null
+        for i in 0..captures.Length {
+            if DeclaredWithin(captures[i], lambda) {
+                if filtered is null {
+                    let builder = ImmutableArray.CreateBuilder<Symbol>()
+                    builder.AddRange(captures, i)
+                    filtered = builder
+                }
+            } else {
+                filtered?.Add(captures[i])
+            }
+        }
+        return filtered?.ToImmutable() ?? captures
+    }
+
+    private static func DeclaredWithin(capture: Symbol, lambda: SourceLambdaSymbol) -> bool {
+        if SymbolEqualityComparer.Default.Equals(capture.ContainingSymbol, lambda) {
+            return true
+        }
+
+        for reference in capture.DeclaringSyntaxReferences {
+            for declaration in lambda.DeclaringSyntaxReferences {
+                if reference.SyntaxTree == declaration.SyntaxTree && declaration.Span.Contains(reference.Span) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private static func Declaration(method: MethodSymbol) -> SyntaxNode? {
+        let references = method.DeclaringSyntaxReferences
+        return if references.IsDefaultOrEmpty then null else references[0].GetSyntax()
+    }
+
+    internal static func Captures(compilation: Compilation, method: SourceMethodSymbol) -> ImmutableArray<Symbol> {
+        let captures = method.CapturedVariables
+        if !captures.IsDefaultOrEmpty {
+            return captures
+        }
+
+        return if let function: FunctionStatementSyntax = Declaration(method) {
+            compilation.GetSemanticModel(function.SyntaxTree!).GetCapturedVariables(function)
+        } else {
+            ImmutableArray<Symbol>.Empty
+        }
+    }
+}

@@ -1,0 +1,144 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class BlockLookup {
+    // Keep lexical and alias precedence. Only prefer the nongeneric spelling
+    // within the first type's own family, regardless of metadata order.
+    internal static func Preferred(symbols: IEnumerable<Symbol>) -> Symbol? {
+        use candidates = symbols.GetEnumerator()
+        if !candidates.MoveNext() {
+            return null
+        }
+
+        let first = candidates.Current
+        if first is not NamedTypeSymbol { Arity: > 0 } || first.IsAlias {
+            return first
+        }
+
+        while candidates.MoveNext() {
+            if candidates.Current is NamedTypeSymbol { Arity: 0 } candidate &&
+                SymbolEqualityComparer.Default.Equals(candidate.ContainingSymbol, first.ContainingSymbol) {
+                return candidate
+            }
+        }
+        return first
+    }
+
+    internal static func IncludesNamespaceMembers(compilation: Compilation) -> bool =>
+        compilation.Options.AllowNamespaceMembers && compilation.Options.AllowNamespaceMemberImports
+
+    internal static func ScopedType(scope: Binder, name: string) -> TypeSymbol? {
+        var cursor: Binder? = scope
+        while let current: Binder = cursor {
+            if current is BlockBinder block && block.LocalTypeNamed(name) is TypeSymbol local {
+                return local
+            }
+
+            match current {
+                FunctionExpressionBinder { ContainingSymbol: MethodSymbol lambda } => {
+                    if let lambdaParameter: TypeParameterSymbol = Parameter(lambda.TypeParameters, name) {
+                        return lambdaParameter
+                    }
+                }
+                MethodBinder method => {
+                    if let methodParameter: TypeParameterSymbol = Parameter(method.GetMethodSymbol().TypeParameters, name) {
+                        return methodParameter
+                    }
+                }
+                TypeDeclarationBinder type => {
+                    let owner = type.ContainingSymbol
+                    if let typeParameter: TypeParameterSymbol = Parameter(owner.TypeParameters, name) {
+                        return typeParameter
+                    }
+                    if TypeParameterScope.BlocksContainingParameters(owner) {
+                        return null
+                    }
+                }
+                _ => {}
+            }
+            cursor = current.ParentBinder
+        }
+        return null
+    }
+
+    private static func Parameter(parameters: ImmutableArray<TypeParameterSymbol>, name: string) -> TypeParameterSymbol? {
+        for parameter in parameters {
+            if parameter.Name == name {
+                return parameter
+            }
+        }
+        return null
+    }
+
+    internal static func IsNamespaceMember(scope: Binder, function: FunctionStatementSyntax) -> bool =>
+        function.Parent is GlobalStatementSyntax globalStatement &&
+        Compilation.IsTopLevelFunctionMember(globalStatement) && !scope.Compilation.IsFileScopeLocalFunction(globalStatement)
+
+    internal static func CaptureBoundary(scope: Binder, owner: Symbol) -> Symbol? {
+        if owner is MacroDeclarationSymbol {
+            return owner
+        }
+        let method: MethodSymbol = owner else {
+            return null
+        }
+
+        let references = method.DeclaringSyntaxReferences
+        if references.IsDefaultOrEmpty {
+            return null
+        }
+
+        for reference in references {
+            if reference.GetSyntax() is FunctionStatementSyntax function &&
+                (IsStatic(function) || IsNamespaceMember(scope, function)) {
+                return owner
+            }
+        }
+        return null
+    }
+
+    // Declaration lookup walks function declarations. Ordinary lookup checks
+    // the owner of each block without forcing a function declaration to bind.
+    internal static func LeavesBody(current: Binder, owner: Symbol, declarations: bool) -> bool => match current {
+        TopLevelBinder or FunctionExpressionBinder => true
+        MethodBinder method => !SymbolEqualityComparer.Default.Equals(method.GetMethodSymbol(), owner)
+        MacroBinder macroBinder => !SymbolEqualityComparer.Default.Equals(macroBinder.GetMacroSymbol(), owner)
+        FunctionBinder function when declarations => !SymbolEqualityComparer.Default.Equals(function.GetMethodSymbol(), owner)
+        BlockBinder block when !declarations => !SymbolEqualityComparer.Default.Equals(block.ContainingSymbol, owner)
+        _ => false
+    }
+
+    internal static func IsStaticLocal(symbol: Symbol) -> bool {
+        for reference in symbol.DeclaringSyntaxReferences {
+            if reference.GetSyntax() is FunctionStatementSyntax function && IsStatic(function) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func IsStatic(function: FunctionStatementSyntax) -> bool {
+        for modifier in function.Modifiers {
+            if modifier.Kind == SyntaxKind.StaticKeyword {
+                return true
+            }
+        }
+        return false
+    }
+
+    internal static func IsLexicalFunction(scope: Binder, symbol: Symbol) -> bool {
+        if symbol is not MethodSymbol {
+            return false
+        }
+
+        for reference in symbol.DeclaringSyntaxReferences {
+            if reference.GetSyntax() is FunctionStatementSyntax function && !IsNamespaceMember(scope, function) {
+                return true
+            }
+        }
+        return false
+    }
+}

@@ -1,0 +1,11 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Metadata.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class ExtensionMemberFacts {
+    internal static func HasStaticExtensionMembers(type: NamedTypeSymbol) -> bool {
+        return type.GetExtensionReceiverType() is not null ||
+            type is IExtensionTypeInfo { HasMemberLevelExtensions: true }
+    }
+}

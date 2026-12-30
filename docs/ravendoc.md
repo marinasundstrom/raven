@@ -608,7 +608,7 @@ optional parameter `?` markers and variadic `...` markers are retained; unit ret
 use `()`. Declaration keywords and accessibility modifiers are omitted. Static
 members have an S badge on their icon, with a tooltip and screen-reader label.
 Type icons use C for classes, I for interfaces, E for enums, U for unions, D for
-delegates and S for structs. Union identity comes from `IUnionSymbol`, independently of carrier storage. Detail pages retain full Raven declarations.
+delegates and S for structs. Union identity comes from `UnionSymbol`, independently of carrier storage. Detail pages retain full Raven declarations.
 
 Set `"memberListStyle": "signatures"` or use the assembly/source CLI's
 `--list-signatures` switch to retain full declarations in browsing lists. This is
@@ -1088,6 +1088,9 @@ extension containers are implementation details and are excluded, including from
 specialized generic receiver lists. This applies equally to source, .NET metadata
 and native metadata input.
 
+The `Never` page lists only extensions declared for `Never`. Its conversion
+to every type does not make extensions for other receivers part of its API.
+
 ## Externally accessible subclass contracts
 
 API pages include public, protected and protected-internal members, including
@@ -1111,6 +1114,15 @@ or no owner prefix for global members (`M:Score(System.Int32)` and `F:Scale`).
 Generic function arity and parameter encoding remain unchanged. Native imported
 symbols use these same IDs to find XML comments; source XML and Markdown sidecars
 must agree. Target-specific representation does not change ordinary .NET IDs.
+
+### Imported union constructor links
+
+Constructor xrefs identify an overload group. When an imported union has a
+visible ordinary constructor (including a struct's default constructor), its
+constructor xref resolves to the constructor group page. When all constructors
+are projected union-case artifacts, it resolves to the union page instead.
+This choice is independent of constructor enumeration order. Constructors on
+nested case types keep their own constructor pages.
 
 Native interface pages list associated declarations such as `type ParseError`. Implementing types show the binding and its interface owner. Method signatures and return types show projections such as `Self::ParseError`. Metadata arity remains part of the documentation URL.
 

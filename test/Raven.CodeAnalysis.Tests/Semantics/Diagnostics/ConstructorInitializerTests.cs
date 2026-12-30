@@ -1,5 +1,7 @@
+using System;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 
 using Raven.CodeAnalysis.Syntax;
 using Raven.CodeAnalysis.Testing;
@@ -11,6 +13,108 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class ConstructorInitializerTests : DiagnosticTestBase
 {
+    [Fact]
+    [Trait("Target", "Shared")]
+    public async Task ConcurrentPartialCycleQueriesReportBothInitializers()
+    {
+        var first = SyntaxTree.ParseText("partial class Value { init() : self(1) {} }");
+        var second = SyntaxTree.ParseText("partial class Value { init(value: int) : self() {} }");
+        var compilation = Compilation.Create("ConcurrentCycle", [first, second], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        compilation.EnsureSourceDeclarationsComplete();
+
+        var queries = compilation.SyntaxTrees.Select(tree => Task.Run(() =>
+            compilation.GetSemanticModel(tree).GetDiagnostics().Count(d => d.Id == "RAV0376")));
+        var counts = await Task.WhenAll(queries).WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(new[] { 1, 1 }, counts);
+    }
+
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void PartialCycleReportsEachCyclicInitializerRegardlessOfQueryOrder(bool reverse, bool symbolFirst)
+    {
+        var first = SyntaxTree.ParseText("partial class Value { init() : self(1) {} }");
+        var second = SyntaxTree.ParseText("partial class Value { init(value: int) : self() {} }");
+        var entry = SyntaxTree.ParseText("partial class Value { init(text: string) : self() {} }");
+        SyntaxTree[] trees = reverse ? [second, first, entry] : [first, second, entry];
+        var compilation = Compilation.Create("PartialCycle", trees, TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        if (symbolFirst)
+        {
+            var syntax = entry.GetRoot().DescendantNodes().OfType<SelfConstructorInitializerSyntax>().Single();
+            Assert.IsAssignableFrom<MethodSymbol>(compilation.GetSemanticModel(entry).GetSymbolInfo(syntax).Symbol);
+        }
+
+        foreach (var tree in trees)
+        {
+            var errors = compilation.GetSemanticModel(tree).GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error);
+            if (tree == entry)
+            {
+                Assert.Empty(errors);
+                continue;
+            }
+
+            var error = Assert.Single(errors);
+            Assert.Equal("RAV0376", error.Id);
+            Assert.Same(tree, error.Location.SourceTree);
+            Assert.Equal(tree.GetRoot().DescendantNodes().OfType<SelfConstructorInitializerSyntax>().Single().Span,
+                error.Location.SourceSpan);
+        }
+        Assert.Equal(2, compilation.GetDiagnostics().Count(d => d.Id == "RAV0376"));
+    }
+
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData("class Derived : Base { init() : base(42) {} }", "")]
+    [InlineData("class Derived() : Base(42) {}", "")]
+    [InlineData("class Derived : Base { init() : base(42) {} }", "init() {}")]
+    [InlineData("class Derived() : Base(42) {}", "init() {}")]
+    public void InaccessibleBaseInitializerReportsConstructorAccess(string derived, string other)
+    {
+        var tree = SyntaxTree.ParseText("open class Base { private init(value: int) {}\n" + other + " }\n" + derived);
+        var compilation = Compilation.Create("BaseAccess", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var error = Assert.Single(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Equal(CompilerDiagnostics.SymbolIsInaccessible.Id, error.Id);
+        Assert.Equal("(42)", tree.GetText().ToString(error.Location.SourceSpan));
+    }
+
+    [Fact]
+    [Trait("Target", "NeoCLR")]
+    public void NeoClrPrivateBaseInitializerIsInaccessible()
+    {
+        var tree = SyntaxTree.ParseText("""
+            open class Base { private init(value: int) {} }
+            class Derived : Base { init() : base(42) {} }
+            """);
+        var compilation = Compilation.Create("NativeBaseAccess", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithTargetPlatform(TargetPlatform.NeoCLR).WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        Assert.Contains(compilation.GetSemanticModel(tree).GetDiagnostics(), d => d.Id == CompilerDiagnostics.SymbolIsInaccessible.Id);
+    }
+
+    [Fact]
+    [Trait("Target", "Shared")]
+    public void InstanceUseIsReportedOnlyOnArgumentsThatReadSelf()
+    {
+        var tree = SyntaxTree.ParseText("""
+            class Value {
+                field Number: int
+                init(other: Value) : self(Number, other.Number, self.Number) {}
+                private init(a: int, b: int, c: int) {}
+            }
+            """);
+        var compilation = Compilation.Create("InitializerAccess", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+        Assert.All(errors, d => Assert.Equal("RAV0377", d.Id));
+        Assert.Equal(["Number", "self.Number"], errors.Select(d => tree.GetText().ToString(d.Location.SourceSpan)));
+    }
+
     [Theory]
     [InlineData("class Derived : Base { init() {} }")]
     [InlineData("class Derived() : Base {}")]

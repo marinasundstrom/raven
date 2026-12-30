@@ -4,10 +4,10 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Semantics.Tests;
 
-[Trait("Target", "DotNet")]
 public sealed class ExplicitPropertyIdentityTests : CompilationTestBase
 {
     [Theory]
+    [Trait("Target", "Shared")]
     [InlineData(false)]
     [InlineData(true)]
     public void OrdinaryAndExplicitPropertiesWithSameNameRemainDistinct(bool explicitFirst)
@@ -24,16 +24,35 @@ public sealed class ExplicitPropertyIdentityTests : CompilationTestBase
         var compilation = CreateCompilation([tree], options: new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
         var type = compilation.GetTypeByMetadataName("C")!;
-        var properties = type.GetMembers("Value").OfType<IPropertySymbol>().ToArray();
+        var properties = type.GetMembers("Value").OfType<PropertySymbol>().ToArray();
         Assert.Equal(2, properties.Length);
         Assert.Equal(2, properties.Select(p => p.MetadataName).Distinct().Count());
         var ordinarySymbol = Assert.Single(properties, p => p.ExplicitInterfaceImplementations.IsEmpty);
         Assert.Equal(Accessibility.Internal, ordinarySymbol.DeclaredAccessibility);
+        var access = Assert.Single(tree.GetRoot().DescendantNodes().OfType<IdentifierNameSyntax>(),
+            node => node.Identifier.ValueText == "Value");
+        Assert.Same(ordinarySymbol, compilation.GetSemanticModel(tree).GetSymbolInfo(access).Symbol);
         var explicitSymbol = Assert.Single(properties, p => !p.ExplicitInterfaceImplementations.IsEmpty);
         Assert.Equal("IValue", Assert.Single(explicitSymbol.ExplicitInterfaceImplementations).ContainingType!.Name);
     }
 
     [Fact]
+    [Trait("Target", "Shared")]
+    public void ExplicitPropertyAloneIsNotAnUnqualifiedClassMember()
+    {
+        var tree = SyntaxTree.ParseText("""
+            interface IValue { val Value: int }
+            class C : IValue {
+                val IValue.Value: int => 1
+                func Read() -> int => Value
+            }
+            """);
+        var compilation = CreateCompilation([tree], options: new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.Contains(compilation.GetDiagnostics(), diagnostic => diagnostic.Id == "RAV0103");
+    }
+
+    [Fact]
+    [Trait("Target", "Shared")]
     public void DistinctExplicitInterfacePropertiesDoNotCollide()
     {
         var tree = SyntaxTree.ParseText("""
@@ -46,10 +65,11 @@ public sealed class ExplicitPropertyIdentityTests : CompilationTestBase
             """);
         var compilation = CreateCompilation([tree], options: new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
-        Assert.Equal(2, compilation.GetTypeByMetadataName("C")!.GetMembers("Value").OfType<IPropertySymbol>().Count());
+        Assert.Equal(2, compilation.GetTypeByMetadataName("C")!.GetMembers("Value").OfType<PropertySymbol>().Count());
     }
 
     [Theory]
+    [Trait("Target", "Shared")]
     [InlineData("Value")]
     [InlineData("IValue.Value")]
     public void RepeatedPropertyIdentityStillReportsDuplicate(string name)
@@ -64,7 +84,9 @@ public sealed class ExplicitPropertyIdentityTests : CompilationTestBase
         var compilation = CreateCompilation([tree], options: new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         Assert.Contains(compilation.GetDiagnostics(), d => d.Id == "RAV0111");
     }
+
     [Fact]
+    [Trait("Target", "DotNet")]
     public void ConstructedExplicitPropertiesHaveDistinctNamesAndDispatchOnClr()
     {
         var tree = SyntaxTree.ParseText("""
@@ -84,11 +106,10 @@ public sealed class ExplicitPropertyIdentityTests : CompilationTestBase
             """);
         var compilation = CreateCompilation([tree], options: new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
-        Assert.Equal(2, compilation.GetTypeByMetadataName("Both")!.GetMembers("Count").OfType<IPropertySymbol>().Select(p => p.MetadataName).Distinct().Count());
+        Assert.Equal(2, compilation.GetTypeByMetadataName("Both")!.GetMembers("Count").OfType<PropertySymbol>().Select(p => p.MetadataName).Distinct().Count());
         using var image = new MemoryStream();
         var result = compilation.Emit(image);
         Assert.True(result.Success, string.Join("\n", result.Diagnostics));
         Assert.Equal(42, Assembly.Load(image.ToArray()).GetType("Entry")!.GetMethod("Run")!.Invoke(null, null));
     }
-
 }

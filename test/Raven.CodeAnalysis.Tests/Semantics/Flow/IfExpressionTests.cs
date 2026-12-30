@@ -9,6 +9,95 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class IfExpressionTests : DiagnosticTestBase
 {
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData("sequence", "array")]
+    [InlineData("array", "sequence")]
+    public void InferredInterfaceBranch_AcceptsImplementingValueType(string left, string right)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            import System.Collections.Generic.*
+            import System.Collections.Immutable.*
+
+            func Pick(flag: bool, sequence: IEnumerable<int>, array: ImmutableArray<int>) -> IEnumerable<int> {
+                let value = if flag { {{left}} } else { {{right}} }
+                return value
+            }
+            """);
+        var compilation = Compilation.Create("InterfaceBranch", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var expression = tree.GetRoot().DescendantNodes().OfType<IfExpressionSyntax>().Single();
+        var type = Assert.IsAssignableFrom<NamedTypeSymbol>(compilation.GetSemanticModel(tree).GetTypeInfo(expression).Type);
+        Assert.Equal("System.Collections.Generic.IEnumerable`1", type.OriginalDefinition.ToFullyQualifiedMetadataName());
+        Assert.Equal(SpecialType.System_Int32, Assert.Single(type.TypeArguments).SpecialType);
+    }
+
+    [Theory]
+    [InlineData(";")]
+    [InlineData("\n0")]
+    [Trait("Target", "Shared")]
+    public void TerminatedOrNonFinalConditionalRemainsAStatement(string suffix)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            let value = {
+                if true { 1 } else { 2 }{{suffix}}
+            }
+            """);
+        Assert.Empty(tree.GetDiagnostics());
+        Assert.Single(tree.GetRoot().DescendantNodes().OfType<IfStatementSyntax>());
+        Assert.Empty(tree.GetRoot().DescendantNodes().OfType<IfExpressionSyntax>());
+    }
+
+    [Theory]
+    [InlineData("if inner { Left() } else { Right() }")]
+    [InlineData("if inner then Left() else Right()")]
+    [Trait("Target", "Shared")]
+    public void NestedTailConditionalSuppliesBlockValue(string conditional)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            abstract class Node { }
+            class Left : Node { }
+            class Right : Node { }
+            class Probe {
+                static func Pick(outer: bool, inner: bool) -> Node {
+                    let value: Node = if outer {
+                        {{conditional}}
+                    } else { Left() }
+                    return value
+                }
+            }
+            """);
+        var compilation = Compilation.Create("NestedTailConditional", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var expressions = tree.GetRoot().DescendantNodes().OfType<IfExpressionSyntax>().ToArray();
+        Assert.Equal(2, expressions.Length);
+        var model = compilation.GetSemanticModel(tree);
+        Assert.All(expressions, expression => Assert.Equal("Node", model.GetTypeInfo(expression).Type!.Name));
+    }
+
+    [Fact]
+    [Trait("Target", "Shared")]
+    public void SiblingBranchesInferTheirAbstractBaseClass()
+    {
+        var tree = SyntaxTree.ParseText("""
+            abstract class Node { }
+            class Left : Node { }
+            class Right : Node { }
+            class Probe {
+                static func Pick(flag: bool) -> object {
+                    let value = if flag { Left() } else { Right() }
+                    return value
+                }
+            }
+            """);
+        var compilation = Compilation.Create("AbstractBranchBase", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var expression = tree.GetRoot().DescendantNodes().OfType<IfExpressionSyntax>().Single();
+        Assert.Equal("Node", compilation.GetSemanticModel(tree).GetTypeInfo(expression).Type!.Name);
+    }
+
     [Fact]
     public void IfExpression_WithElse_BindsToBoundIfExpression()
     {
@@ -112,7 +201,7 @@ let value = if let .Some(x) = option {
             .DescendantNodesAndSelf()
             .OfType<SingleVariableDesignationSyntax>()
             .Single();
-        var symbol = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(designation));
+        var symbol = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(designation));
         symbol.Type.SpecialType.ShouldBe(SpecialType.System_Int32);
     }
 

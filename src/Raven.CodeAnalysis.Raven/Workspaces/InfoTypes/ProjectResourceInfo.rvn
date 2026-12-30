@@ -1,0 +1,10 @@
+namespace Raven.CodeAnalysis
+
+import System.IO.*
+
+/// <summary>An evaluated raw embedded resource. Contents are read only during emission.</summary>
+public record class ProjectResourceInfo(FilePath: string, ResourceName: string, IsPublic: bool = true) {
+    /// <summary>Creates a resource provider that opens a fresh file stream per emission.</summary>
+    func ToResourceDescription() -> ResourceDescription =>
+        ResourceDescription(ResourceName, () => File.OpenRead(FilePath), IsPublic)
+}

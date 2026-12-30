@@ -1,0 +1,166 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.Linq.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class FunctionBodyEmission {
+    internal static func GetBlock(method: MethodSymbol, model: SemanticModel, syntax: SyntaxNode,
+        out fallback: ExpressionSyntax?) -> BoundBlockStatement? {
+        fallback = null
+        let body: SyntaxNode? = syntax match {
+            MethodDeclarationSyntax m => m.Body
+            OperatorDeclarationSyntax op => op.Body
+            ConversionOperatorDeclarationSyntax conversion => conversion.Body
+            FunctionStatementSyntax function => function.Body
+            BaseConstructorDeclarationSyntax constructor => constructor.Body
+            ParameterlessConstructorDeclarationSyntax initializer => initializer.Body
+            InitializerBlockDeclarationSyntax initializer => initializer.Body
+            FinallyDeclarationSyntax finalizer => finalizer.Body
+            AccessorDeclarationSyntax accessor => accessor.Body
+            _ => null
+        }
+        if let blockSyntax: SyntaxNode = body {
+            return model.GetBoundNode(blockSyntax, BoundTreeView.Lowered) as BoundBlockStatement
+        }
+
+        let expressionBody: ArrowExpressionClauseSyntax? = syntax match {
+            MethodDeclarationSyntax m => m.ExpressionBody
+            OperatorDeclarationSyntax op => op.ExpressionBody
+            ConversionOperatorDeclarationSyntax conversion => conversion.ExpressionBody
+            FunctionStatementSyntax function => function.ExpressionBody
+            BaseConstructorDeclarationSyntax constructor => constructor.ExpressionBody
+            ParameterlessConstructorDeclarationSyntax initializer => initializer.ExpressionBody
+            AccessorDeclarationSyntax accessor => accessor.ExpressionBody
+            PropertyDeclarationSyntax property => property.ExpressionBody
+            IndexerDeclarationSyntax indexer => indexer.ExpressionBody
+            _ => null
+        }
+        let arrow: ArrowExpressionClauseSyntax = expressionBody else {
+            return null
+        }
+
+        // Constructor initializers and their final return are emitted by the caller.
+        if syntax is not (BaseConstructorDeclarationSyntax or ParameterlessConstructorDeclarationSyntax) &&
+            LowerArrow(method, model, arrow) is BoundBlockStatement block {
+            return block
+        }
+
+        fallback = arrow.Expression
+        return null
+    }
+
+    private static func LowerArrow(method: MethodSymbol, model: SemanticModel, arrow: ArrowExpressionClauseSyntax) -> BoundBlockStatement? {
+        let body = if method is SourceMethodSymbol { IsAsync: true } &&
+            arrow.Parent is MethodDeclarationSyntax declaration &&
+            !declaration.ParameterList.Parameters.Any(func(parameter) => parameter.Pattern is not null) &&
+            model.GetBoundNode(arrow.Expression, BoundTreeView.Original) is BoundExpression expression {
+            BoundBlockStatement([BoundReturnStatement(expression)])
+        } else {
+            model.GetBoundNode(arrow, BoundTreeView.Original) as BoundBlockStatement
+        }
+        let original: BoundBlockStatement = body else {
+            return null
+        }
+
+        if method is SourceMethodSymbol source && AsyncLowerer.ShouldRewrite(source, original) {
+            return AsyncLowerer.Rewrite(source, original)
+        }
+
+        let lowered = Lowerer.LowerBlock(method, original)
+        model.RegisterLoweredSyntaxMappings(lowered, arrow.Expression)
+        return lowered
+    }
+
+    internal static func EmitExpression(host: MethodBodyGenerator, expression: BoundExpression, includeReturn: bool = true) {
+        let returnType = host.GetEffectiveReturnTypeForEmission()
+        let il = host.ILGenerator
+        if returnType is null || returnType.SpecialType == SpecialType.System_Void {
+            StatementGenerator(host.RootGenerator, BoundExpressionStatement(expression)).Emit()
+        } else {
+            ExpressionGenerator(host.RootGenerator, expression).Emit()
+            if returnType.SpecialType == SpecialType.System_Unit && !host.RequiresUnitReturnValue {
+                il.Emit(OpCodes.Pop)
+            } else if let type: TypeSymbol = expression.Type {
+                if type.IsValueType && returnType.SpecialType == SpecialType.System_Object {
+                    il.Emit(OpCodes.Box, host.ResolveClrType(type))
+                } else if ValueConversionEmission.RequiresNullableProjectionConversion(type, returnType) {
+                    let conversion = host.Compilation.ClassifyConversion(type, returnType)
+                    if conversion.Exists {
+                        host.RootGenerator.EmitConversion(type, returnType, conversion)
+                    }
+                }
+            }
+        }
+
+        if includeReturn {
+            il.Emit(OpCodes.Ret)
+        }
+    }
+
+    internal static func EmitLambda(host: MethodBodyGenerator, lambda: BoundFunctionExpression, rewrittenBody: BoundBlockStatement?) {
+        try {
+            if let closure: LambdaClosure = host.LambdaClosure {
+                InitializeCapturedParameters(host, closure)
+            }
+
+            host.EmitLoweredBody(rewrittenBody ?? CreateLambdaBody(lambda))
+        } finally {
+            host.LambdaClosure = null
+        }
+    }
+
+    private static func CreateLambdaBody(lambda: BoundFunctionExpression) -> BoundBlockStatement {
+        if let block: BoundBlockExpression = lambda.Body {
+            return BoundBlockStatement(block.Statements, block.LocalsToDispose)
+        }
+
+        let statement: BoundStatement = if lambda.ReturnType.SpecialType == SpecialType.System_Unit {
+            BoundExpressionStatement(lambda.Body)
+        } else {
+            BoundReturnStatement(lambda.Body)
+        }
+        return BoundBlockStatement([statement])
+    }
+
+    private static func InitializeCapturedParameters(host: MethodBodyGenerator, closure: LambdaClosure) {
+        let il = host.ILGenerator
+        for parameter in host.MethodSymbol.Parameters {
+            if !closure.TryGetField(parameter, out let storage) {
+                continue
+            }
+
+            il.Emit(OpCodes.Ldarg_0)
+            il.Emit(OpCodes.Ldarg, host.GetParameterPosition(parameter))
+            il.Emit(OpCodes.Stfld, storage)
+        }
+    }
+
+    internal static func DefineLocalFunction(host: MethodBodyGenerator, model: SemanticModel, declaration: FunctionStatementSyntax) {
+        let generator = host.MethodGenerator
+        let owner = generator.TypeGenerator
+        let method: MethodSymbol = model.GetDeclaredSymbol(declaration) else {
+            return
+        }
+        if owner.HasMethodGenerator(method) {
+            return
+        }
+
+        let local = MethodGenerator(owner, method, generator.ILBuilderFactory)
+        let candidate = method as SourceMethodSymbol ?? method.UnderlyingSymbol as SourceMethodSymbol
+        if candidate is SourceMethodSymbol source && !source.IsImplicitlyDeclared && !host.Compilation.IsEntryPointCandidate(source) {
+            var captures = source.CapturedVariables
+            if captures.IsDefaultOrEmpty {
+                captures = model.GetCapturedVariables(declaration)
+            }
+            if !captures.IsDefaultOrEmpty {
+                local.SetLambdaClosure(owner.EnsureMethodClosure(source, captures))
+            }
+        }
+
+        owner.Add(method, local)
+        local.DefineMethodBuilder()
+    }
+}

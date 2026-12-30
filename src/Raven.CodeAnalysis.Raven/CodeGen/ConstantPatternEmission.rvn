@@ -1,0 +1,178 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Globalization.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.CodeGen.Portable.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class ConstantPatternEmission {
+    private static readonly field ObjectEquals: MethodInfo = typeof(object).GetMethod("Equals", [typeof(object), typeof(object)])!
+
+    private static readonly field TextEquals: MethodInfo = typeof(string).GetMethod("op_Equality", [typeof(string), typeof(string)])!
+
+    private static readonly field DecimalEquals: MethodInfo = typeof(decimal).GetMethod("op_Equality", [typeof(decimal), typeof(decimal)])!
+
+    internal static func Match(host: ExpressionGenerator, pattern: BoundConstantPattern, input: TypeSymbol, scope: Generator) {
+        let il = host.ILGenerator
+        var original: IILocal? = null
+        if pattern.Designator is not null and not BoundDiscardDesignator {
+            let local = il.DeclareLocal(host.ResolveClrType(input))
+            il.Emit(OpCodes.Dup)
+            il.Emit(OpCodes.Stloc, local)
+            original = local
+        }
+
+        if PatternTypeFacts.IsNullConstantPattern(pattern) {
+            Null(host, input)
+        } else if input is NamedTypeSymbol carrier && input.TryGetUnion() is UnionSymbol { TypeKind: TypeKind.Class } {
+            let done = UnionPatternEmission.LoadClassValue(host, carrier)
+            Test(host, pattern, host.Compilation.GetSpecialType(SpecialType.System_Object))
+            il.MarkLabel(done)
+        } else {
+            Test(host, pattern, input)
+        }
+
+        if let source: IILocal = original {
+            let done = il.DefineLabel()
+            il.Emit(OpCodes.Dup)
+            il.Emit(OpCodes.Brfalse, done)
+            PatternCaptureEmission.FromLocal(host, pattern.Designator, source, scope)
+            il.MarkLabel(done)
+        }
+    }
+
+    private static func Test(host: ExpressionGenerator, pattern: BoundConstantPattern, input: TypeSymbol) {
+        let il = host.ILGenerator
+        let expression = pattern.Expression
+        if expression is BoundUnitExpression && input.SpecialType == SpecialType.System_Unit {
+            il.Emit(OpCodes.Pop)
+            il.Emit(OpCodes.Ldc_I4_1)
+            return
+        }
+
+        // A runtime member or a conversion may execute user code.
+        if expression is BoundExpression candidate && candidate is not BoundLiteralExpression &&
+            candidate.Symbol is not FieldSymbol { IsConst: true } and not FieldSymbol { ContainingType.TypeKind: TypeKind.Enum } {
+            Runtime(host, candidate, input)
+            return
+        }
+
+        let value: object = pattern.ConstantValue else {
+            Null(host, input)
+            return
+        }
+
+        let type = input.GetNonNullableType()
+        if let text: string = value {
+            if type.SpecialType != SpecialType.System_String {
+                Box(host, input)
+                il.Emit(OpCodes.Isinst, typeof(string))
+            }
+            il.Emit(OpCodes.Ldstr, text)
+            il.Emit(OpCodes.Call, TextEquals)
+            return
+        }
+
+        let source = pattern.Type.UnwrapLiteralType() ?? pattern.Type
+        if type.TypeKind != TypeKind.Enum && !LinearNumeric.IsNumeric(type.SpecialType) &&
+            type.SpecialType is not (SpecialType.System_Boolean or SpecialType.System_Decimal or SpecialType.System_Char) {
+            Box(host, input)
+            PatternOperandEmission.Boxed(host, source, value)
+            il.Emit(OpCodes.Call, ObjectEquals)
+            return
+        }
+
+        if input.GetNullableAbiProjection() == NullableAbiProjection.NullableValueType {
+            let clr = host.ResolveClrType(input)
+            let local = il.DeclareLocal(clr)
+            let done = il.DefineLabel()
+            il.Emit(OpCodes.Stloc, local)
+            il.Emit(OpCodes.Ldloca, local)
+            il.Emit(OpCodes.Call, ValueConversionEmission.GetNullableHasValueGetter(clr))
+            il.Emit(OpCodes.Dup)
+            il.Emit(OpCodes.Brfalse, done)
+            il.Emit(OpCodes.Pop)
+            il.Emit(OpCodes.Ldloca, local)
+            il.Emit(OpCodes.Call, ValueConversionEmission.GetNullableGetValueOrDefault(clr))
+            Typed(host, type, source, value)
+            il.MarkLabel(done)
+            return
+        }
+        Typed(host, type, source, value)
+    }
+
+    private static func Typed(host: ExpressionGenerator, type: TypeSymbol, source: TypeSymbol, value: object) {
+        let il = host.ILGenerator
+        if type.SpecialType == SpecialType.System_Decimal {
+            host.EmitDecimalConstant(Convert.ToDecimal(value, CultureInfo.InvariantCulture))
+            il.Emit(OpCodes.Call, DecimalEquals)
+            return
+        }
+
+        if LinearConstantPattern.IsNaN(value) {
+            // Constant NaN matches NaN, unlike an explicit equality comparison.
+            il.Emit(OpCodes.Dup)
+            il.Emit(OpCodes.Ceq)
+            il.Emit(OpCodes.Ldc_I4_0)
+        } else {
+            PatternOperandEmission.Typed(host, value, type, source)
+        }
+        il.Emit(OpCodes.Ceq)
+    }
+
+    internal static func Runtime(host: ExpressionGenerator, expression: BoundExpression, input: TypeSymbol) {
+        Box(host, input)
+        host.EmitExpression(expression)
+        if let type: TypeSymbol = expression.Type {
+            Box(host, type)
+        }
+        host.ILGenerator.Emit(OpCodes.Call, ObjectEquals)
+    }
+
+    private static func Box(host: ExpressionGenerator, type: TypeSymbol) {
+        if PatternTypeFacts.RequiresValueTypeHandling(type) && type.TypeKind != TypeKind.Error {
+            host.ILGenerator.Emit(OpCodes.Box, Generator.InstantiateType(host.ResolveClrType(type)))
+        }
+    }
+
+    internal static func Null(host: ExpressionGenerator, input: TypeSymbol) {
+        let il = host.ILGenerator
+        let clr = host.ResolveClrType(input)
+        if clr.IsGenericParameter {
+            il.Emit(OpCodes.Box, clr)
+        } else if input is NamedTypeSymbol carrier && input.TryGetUnion() is UnionSymbol unionType {
+            if unionType.TypeKind == TypeKind.Class {
+                let done = UnionPatternEmission.LoadClassValue(host, carrier, nullMatches: true)
+                il.Emit(OpCodes.Ldnull)
+                il.Emit(OpCodes.Ceq)
+                il.MarkLabel(done)
+                return
+            }
+            HasNoValue(host, clr, host.GetMethodInfo(UnionPatternEmission.Getter(carrier, "HasValue")))
+            return
+        } else if input.GetNullableAbiProjection() == NullableAbiProjection.NullableValueType {
+            HasNoValue(host, clr, ValueConversionEmission.GetNullableHasValueGetter(clr))
+            return
+        } else if input.IsValueType {
+            il.Emit(OpCodes.Pop)
+            il.Emit(OpCodes.Ldc_I4_0)
+            return
+        }
+
+        il.Emit(OpCodes.Ldnull)
+        il.Emit(OpCodes.Ceq)
+    }
+
+    private static func HasNoValue(host: ExpressionGenerator, clr: Type, getter: MethodInfo) {
+        let il = host.ILGenerator
+        let local = il.DeclareLocal(clr)
+        il.Emit(OpCodes.Stloc, local)
+        il.Emit(OpCodes.Ldloca, local)
+        il.Emit(OpCodes.Call, getter)
+        il.Emit(OpCodes.Ldc_I4_0)
+        il.Emit(OpCodes.Ceq)
+    }
+}

@@ -1,0 +1,152 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.*
+
+internal static class LinearBodyStatements {
+    internal static func Normalize(statement: BoundStatement) -> BoundStatement {
+        let discarded: BoundExpressionStatement = statement else {
+            return statement
+        }
+
+        // A return already carries the method return conversion. Conversions
+        // around it cannot run, but keep conversions around ordinary values.
+        let expression = Unwrap(discarded.Expression)
+        var terminal = expression
+        while terminal is BoundConversionExpression { IsUserDefined: false } conversion {
+            terminal = Unwrap(conversion.Expression)
+        }
+
+        return terminal match {
+            BoundReturnExpression returned => BoundReturnStatement(returned.Expression)
+            BoundBlockExpression block when BoundNodeFacts.IsAbruptExpression(block) =>
+                BoundBlockStatement(block.Statements, block.LocalsToDispose)
+            _ when Object.ReferenceEquals(expression, discarded.Expression) => statement
+            _ => BoundExpressionStatement(expression)
+        }
+    }
+
+    private static func Unwrap(input: BoundExpression) -> BoundExpression {
+        var expression = input
+        loop {
+            match expression {
+                BoundRequiredResultExpression required => expression = required.Operand
+                BoundParenthesizedExpression grouped => expression = grouped.Expression
+                _ => return expression
+            }
+        }
+    }
+
+    internal static func Flatten(input: BoundStatement) -> IEnumerable<BoundStatement> {
+        let statement = Normalize(input)
+        if statement is BoundBlockStatement { LocalsToDispose.IsEmpty: true } block {
+            for child in block.Statements {
+                for nested in Flatten(child) {
+                    yield nested
+                }
+            }
+        } else if statement is BoundLocalDeclarationStatement { IsUsing: false } declaration &&
+            declaration.Declarators.Any(static func(variable) => variable.Initializer is BoundBlockExpression) {
+            for variable in declaration.Declarators {
+                if variable.FixedAddressInitializer is null && variable.FixedPinnedLocal is null &&
+                    variable.Initializer is BoundBlockExpression { LocalsToDispose.IsEmpty: true } initializer {
+                    let parts = initializer.Statements.ToImmutableArray()
+                    if !parts.IsEmpty && parts[parts.Length - 1] is BoundExpressionStatement trailing {
+                        // Hoist the prefix at the declaration boundary so early returns
+                        // do not execute inside a value expression.
+                        for i in 0..(parts.Length - 1) {
+                            for nested in Flatten(parts[i]) {
+                                yield nested
+                            }
+                        }
+                        yield BoundLocalDeclarationStatement([BoundVariableDeclarator(variable.Local, trailing.Expression)])
+                        continue
+                    }
+                }
+                yield BoundLocalDeclarationStatement([variable])
+            }
+        } else {
+            yield statement
+            if let labeled: BoundLabeledStatement = statement {
+                for nested in Flatten(labeled.Statement) {
+                    yield nested
+                }
+            }
+        }
+    }
+
+    // Only the prefix runs before the trailing value. Collect labels before
+    // resolving jumps so forward and backward branches follow the same rule.
+    internal static func FirstExit(statements: ImmutableArray<BoundStatement>) -> BoundStatement? {
+        if statements.Length <= 1 {
+            return null
+        }
+        let scan = ExitScan()
+        for i in 0..(statements.Length - 1) {
+            scan.Visit(statements[i])
+        }
+        return scan.FirstExit()
+    }
+
+    private class ExitScan {
+        private field _labels: HashSet<LabelSymbol>?
+
+        private field _transfers: List<BoundStatement>?
+
+        func Visit(input: BoundStatement) -> unit {
+            let statement = Normalize(input)
+            match statement {
+                BoundReturnStatement or BoundGotoStatement or BoundConditionalGotoStatement => {
+                    let transfers = _transfers ?? List<BoundStatement>()
+                    _transfers = transfers
+                    transfers.Add(statement)
+                }
+                BoundLabeledStatement labeled => {
+                    let labels = _labels ?? HashSet<LabelSymbol>(SymbolEqualityComparer.Default)
+                    _labels = labels
+                    labels.Add(labeled.Label)
+                    Visit(labeled.Statement)
+                }
+                BoundIfStatement conditional => {
+                    Visit(conditional.ThenNode)
+                    if let alternative: BoundStatement = conditional.ElseNode {
+                        Visit(alternative)
+                    }
+                }
+                BoundBlockStatement block => VisitAll(block.Statements)
+                BoundExpressionStatement { Expression: BoundBlockExpression value } => VisitAll(value.Statements)
+                BoundLocalDeclarationStatement declaration => {
+                    for variable in declaration.Declarators {
+                        if let initializer: BoundBlockExpression = variable.Initializer {
+                            VisitAll(initializer.Statements)
+                        }
+                    }
+                }
+                _ => return
+            }
+        }
+
+        private func VisitAll(statements: IEnumerable<BoundStatement>) -> unit {
+            for statement in statements {
+                Visit(statement)
+            }
+        }
+
+        func FirstExit() -> BoundStatement? {
+            let transfers: List<BoundStatement> = _transfers else {
+                return null
+            }
+            for statement in transfers {
+                match statement {
+                    BoundGotoStatement jump when _labels?.Contains(jump.Target) == true => continue
+                    BoundConditionalGotoStatement branch when _labels?.Contains(branch.Target) == true => continue
+                    _ => return statement
+                }
+            }
+            return null
+        }
+    }
+}

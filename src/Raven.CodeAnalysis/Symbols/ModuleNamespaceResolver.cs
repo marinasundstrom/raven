@@ -2,13 +2,13 @@ namespace Raven.CodeAnalysis.Symbols;
 
 internal static class ModuleNamespaceResolver
 {
-    public static INamespaceSymbol? Resolve(IModuleSymbol module, INamespaceSymbol namespaceSymbol)
+    public static NamespaceSymbol? Resolve(ModuleSymbol module, NamespaceSymbol namespaceSymbol)
     {
         if (namespaceSymbol.IsGlobalNamespace)
             return module.GlobalNamespace;
 
         var metadataName = namespaceSymbol.ToMetadataName();
-        if (string.IsNullOrEmpty(metadataName))
+        if (metadataName is null || metadataName.Length == 0)
             return null;
 
         var current = module.GlobalNamespace;

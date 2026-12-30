@@ -1,0 +1,67 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class TypeMemberBinder {
+    private func TryGetExistingEffectivePropertySymbol(name: string, isStatic: bool,
+        declaration: PropertyDeclarationSyntax, type: TypeSymbol, metadataName: string,
+        isDefinition: bool, isImplementation: bool) -> SourcePropertySymbol? {
+        var otherPart: SourcePropertySymbol? = null
+        for member in _containingType.GetMembers(name) {
+            let property: SourcePropertySymbol = member else {
+                continue
+            }
+            if property.IsIndexer || property.IsStatic != isStatic {
+                continue
+            }
+
+            if IsSameEffectiveDeclaration(property, declaration) {
+                return property
+            }
+
+            if otherPart is null && property.IsPartialMember && property.MetadataName == metadataName &&
+                ((isDefinition && !property.HasPartialDefinition) || (isImplementation && !property.HasPartialImplementation)) &&
+                TypesMatchForExplicitImplementation(property.Type, type) {
+                otherPart = property
+            }
+        }
+
+        // Join the parts before creating storage, accessors or body binders.
+        otherPart?.AddDeclaration(declaration.GetLocation(), declaration.GetReference(), preferAsPrimary: isImplementation)
+        return otherPart
+    }
+
+    private func FindPropertyAccessor(property: PropertySymbol, kind: MethodKind, syntax: SyntaxNode,
+        isImplementation: bool) -> SourceMethodSymbol? {
+        let accessor = if kind == MethodKind.PropertyGet then property.GetMethod else property.SetMethod
+        let method: SourceMethodSymbol = accessor else {
+            return null
+        }
+        if method.IsSignatureSkeleton || method.MethodKind != kind {
+            return null
+        }
+
+        if property is SourcePropertySymbol { IsPartialMember: true } && !IsSameEffectiveDeclaration(method, syntax) {
+            method.AddDeclaration(syntax.GetLocation(), syntax.GetReference(), preferAsPrimary: isImplementation)
+        }
+
+        return method
+    }
+
+    private static func HasPropertyBody(declaration: PropertyDeclarationSyntax) -> bool {
+        if declaration.ExpressionBody is not null {
+            return true
+        }
+
+        if declaration.AccessorList is { IsMissing: false } list {
+            for accessor in list.Accessors {
+                if accessor.Body is not null || accessor.ExpressionBody is not null {
+                    return true
+                }
+            }
+        }
+
+        return false
+    }
+}

@@ -1,0 +1,29 @@
+namespace Raven.CodeAnalysis.Targets
+
+import System.IO.*
+import System.Linq.*
+import Raven.CodeAnalysis.CodeGen.*
+import Raven.CodeAnalysis.Metadata.*
+
+internal class DotNetCompilationEmissionServices(compilation: Compilation) : DotNetEmissionServices {
+    val UsesStructuralTuples: bool => compilation.UsesStructuralTuples
+
+    val UsesSourceObjectRoot: bool => compilation.UsesSourceObjectRoot
+
+    val HasSemanticReferences: bool => compilation.References.Any(static func(reference) => reference is ISemanticMetadataReference)
+
+    // Metadata selection owns the identity, never the host's runtime assembly.
+    val SelectedCoreIdentity: System.Reflection.AssemblyName? {
+        get {
+            let options = compilation.Options
+            return if options.TargetCoreAssemblyName is null && !options.UsesDiscoveredTargetCore {
+                null
+            } else {
+                compilation.CoreAssembly.GetName()
+            }
+        }
+    }
+
+    func EmitArtifact(output: Stream, debugOutput: Stream?, options: EmitOptions?) =>
+        CodeGenerator(compilation, options).Emit(output, debugOutput)
+}

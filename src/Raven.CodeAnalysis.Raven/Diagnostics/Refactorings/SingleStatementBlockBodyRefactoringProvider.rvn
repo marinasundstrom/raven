@@ -1,0 +1,30 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public class SingleStatementBlockBodyRefactoringProvider : CodeRefactoringProvider {
+    override func RegisterRefactorings(context: CodeRefactoringContext) {
+        if !RefactoringSelectionHelper.TryGetSelectedNode(context, out _, out _, out var selected) {
+            return
+        }
+        let node: SyntaxNode = selected else {
+            return
+        }
+
+        let block: BlockStatementSyntax = SingleStatementBlockBodyCodeFixProvider.TryGetBodyBlock(node)
+            ?? node.FirstAncestorOrSelf<BlockStatementSyntax>() else {
+            return
+        }
+        if !RefactoringSelectionHelper.IntersectsSelection(context, block.Parent?.Span ?? block.Span) {
+            return
+        }
+        let expression: ExpressionSyntax = BodyStyleAnalysis.GetConvertibleExpression(block) else {
+            return
+        }
+
+        context.RegisterRefactoring(CodeAction.CreateTextChange(
+            "Convert to expression body", context.Document.Id, TextChange(block.Span, "=> $expression")))
+    }
+}

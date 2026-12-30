@@ -1,0 +1,19 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+
+public open partial class Compilation {
+    func CallerInfoValidationServices.GetAttributesForUsageValidation(symbol: Symbol) -> ImmutableArray<AttributeData> =>
+        if let source: SourceSymbol = symbol {
+            source.GetAttributesForUsageValidation()
+        } else {
+            symbol.GetAttributes()
+        }
+
+    func AttributeValidationServices.IsPrimaryConstructor(symbol: Symbol) -> bool =>
+        symbol is SourceMethodSymbol { MethodKind: MethodKind.Constructor, IsPrimaryConstructorSymbol: true }
+
+    func AttributeValidationServices.IsNamespaceContainer(symbol: Symbol) -> bool =>
+        symbol is SynthesizedNamespaceMembersClassSymbol
+}

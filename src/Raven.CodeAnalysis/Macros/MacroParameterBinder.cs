@@ -163,18 +163,21 @@ internal static class MacroParameterBinder
         if (MacroExpressionTypeFacts.TryGetConstraint(parameter.ParameterType, out var runtimeConstraint))
         {
             var actualType = argument.SemanticType;
+            var hasErrors = false;
             foreach (var diagnostic in argument.BindingDiagnostics)
+            {
                 diagnostics.Report(diagnostic);
+                hasErrors |= diagnostic.Severity == DiagnosticSeverity.Error;
+            }
 
-            if (argument.BindingDiagnostics.Any(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error))
+            if (hasErrors)
                 return false;
 
-            var expectedType = MacroExpressionTypeFacts.ResolveConstraint(
-                argument.SemanticModel.Compilation,
-                runtimeConstraint);
+            var services = argument.Services;
+            var expectedType = services.ResolveConstraint(runtimeConstraint);
             var conversion = actualType is null || expectedType is null
                 ? default
-                : argument.SemanticModel.Compilation.ClassifyConversion(actualType, expectedType);
+                : services.ClassifyConversion(actualType, expectedType);
             if (actualType is null || expectedType is null || !conversion.Exists || !conversion.IsImplicit)
             {
                 diagnostics.Report(Diagnostic.Create(

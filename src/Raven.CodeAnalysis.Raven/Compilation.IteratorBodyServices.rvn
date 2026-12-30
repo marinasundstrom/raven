@@ -1,0 +1,35 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+
+public open partial class Compilation : IteratorLoweringServices {
+    val IteratorLoweringServices.ReturnTypes: AsyncReturnTypeServices => self
+
+    func IteratorLoweringServices.CreateIterator(method: MethodSymbol, signature: IteratorSignature,
+        selfType: TypeSymbol?) -> SynthesizedIteratorTypeSymbol =>
+        CreateIteratorStateMachine(method, signature.Kind, signature.ElementType, selfType)
+
+    val IteratorBodyServices.Operators: BinaryOperatorServices => self
+
+    val IteratorBodyServices.Disposal: UseLoweringServices => self
+
+    val IteratorBodyServices.ResetExceptionType: NamedTypeSymbol? => GetTypeByMetadataName("System.NotSupportedException")
+
+    val AwaitForServices.CancellationTokenType: NamedTypeSymbol? => AsyncIteratorCancellationUtilities.GetCancellationTokenType(self)
+
+    func IteratorBodyServices.CreateMoveNextRewriter(machine: SynthesizedIteratorTypeSymbol,
+        owner: SourceMethodSymbol) -> IteratorMoveNextRewriter =>
+        MoveNextBuilder(self, machine, owner)
+
+    func IteratorBodyServices.RewriteAsync(method: SourceMethodSymbol, body: BoundBlockStatement) -> BoundBlockStatement =>
+        AsyncLowerer.Rewrite(method, body)
+
+    private class MoveNextBuilder(compilation: Compilation, machine: SynthesizedIteratorTypeSymbol, owner: SourceMethodSymbol)
+        : IteratorMoveNextRewriter(compilation, compilation, compilation, machine, owner) {
+        protected override func LowerMatchExpression(expression: BoundMatchExpression) -> BoundExpression =>
+            Lowerer.LowerExpression(owner, expression)
+
+        protected override func LowerMatchStatement(statement: BoundMatchStatement) -> BoundStatement =>
+            Lowerer.LowerStatement(owner, statement)
+    }
+}

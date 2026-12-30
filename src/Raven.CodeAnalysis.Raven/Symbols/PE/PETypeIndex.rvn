@@ -1,0 +1,156 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+
+internal class PETypeIndex {
+    private readonly field _topLevelTypesByNamespace: ImmutableDictionary<string, ImmutableArray<Type>>
+
+    private readonly field _topLevelTypesByNamespaceAndName: ImmutableDictionary<(NamespaceName: string, Name: string), ImmutableArray<Type>>
+
+    private readonly field _typesBySimpleName: ImmutableDictionary<(Name: string, Arity: int), ImmutableArray<Type>>
+
+    private readonly field _namespaces: ImmutableHashSet<string>
+
+    private init(
+        topLevelTypesByNamespace: ImmutableDictionary<string, ImmutableArray<Type>>,
+        topLevelTypesByNamespaceAndName: ImmutableDictionary<(NamespaceName: string, Name: string), ImmutableArray<Type>>,
+        typesBySimpleName: ImmutableDictionary<(Name: string, Arity: int), ImmutableArray<Type>>,
+        namespaces: ImmutableHashSet<string>) {
+        _topLevelTypesByNamespace = topLevelTypesByNamespace
+        _topLevelTypesByNamespaceAndName = topLevelTypesByNamespaceAndName
+        _typesBySimpleName = typesBySimpleName
+        _namespaces = namespaces
+    }
+
+    static func Create(types: ImmutableArray<Type>) -> PETypeIndex {
+        let typesByNamespace = Dictionary<string, ImmutableArray<Type>.Builder>(StringComparer.Ordinal)
+        let typesByNamespaceAndName = Dictionary<(NamespaceName: string, Name: string), ImmutableArray<Type>.Builder>()
+        let typesBySimpleName = Dictionary<(Name: string, Arity: int), ImmutableArray<Type>.Builder>()
+        let namespaces = ImmutableHashSet.CreateBuilder<string>(StringComparer.Ordinal)
+        namespaces.Add(string.Empty)
+        for type in types {
+            let namespaceName = type.Namespace ?? string.Empty
+            AddNamespaceAndParents(namespaces, namespaceName)
+            let simpleName = StripArity(type.Name)
+            Add(typesBySimpleName, (simpleName, GetArity(type.Name)), type)
+            if type.IsNested {
+                continue
+            }
+            Add(typesByNamespace, namespaceName, type)
+            Add(typesByNamespaceAndName, (namespaceName, simpleName), type)
+            if !string.Equals(type.Name, simpleName, StringComparison.Ordinal) {
+                Add(typesByNamespaceAndName, (namespaceName, type.Name), type)
+            }
+        }
+        return PETypeIndex(Freeze(typesByNamespace), Freeze(typesByNamespaceAndName), Freeze(typesBySimpleName), namespaces.ToImmutable())
+    }
+
+    func GetTopLevelTypes(namespaceMetadataName: string) -> ImmutableArray<Type> => if _topLevelTypesByNamespace.TryGetValue(namespaceMetadataName, out let types) {
+        types
+    } else {
+        ImmutableArray<Type>.Empty
+    }
+
+    func GetTopLevelTypes(namespaceMetadataName: string, name: string) -> ImmutableArray<Type> => if _topLevelTypesByNamespaceAndName.TryGetValue((namespaceMetadataName, name), out let types) {
+        types
+    } else {
+        ImmutableArray<Type>.Empty
+    }
+
+    func GetTypesBySimpleName(name: string, arity: int) -> ImmutableArray<Type> => if _typesBySimpleName.TryGetValue((name, arity), out let types) {
+        types
+    } else {
+        ImmutableArray<Type>.Empty
+    }
+
+    func NamespaceExists(metadataName: string) -> bool => _namespaces.Contains(metadataName)
+
+    func GetDirectNestedNamespaceNames(namespaceMetadataName: string) -> ImmutableArray<string> {
+        let prefix = if string.IsNullOrEmpty(namespaceMetadataName) {
+            string.Empty
+        } else {
+            namespaceMetadataName + "."
+        }
+        let builder = ImmutableArray.CreateBuilder<string>()
+        let seen = HashSet<string>(StringComparer.Ordinal)
+        for candidate in _namespaces {
+            if !candidate.StartsWith(prefix, StringComparison.Ordinal) || candidate.Length <= prefix.Length {
+                continue
+            }
+            let remainder = candidate[prefix.Length..]
+            let separator = remainder.IndexOf('.')
+            let name = if separator >= 0 {
+                remainder[..separator]
+            } else {
+                remainder
+            }
+            if seen.Add(name) {
+                builder.Add(name)
+            }
+        }
+        return builder.ToImmutable()
+    }
+
+    private static func AddNamespaceAndParents(namespaces: ImmutableHashSet<string>.Builder, namespaceName: string) {
+        var current = namespaceName
+        namespaces.Add(current)
+        var separator = current.LastIndexOf('.')
+        while separator >= 0 {
+            current = current[..separator]
+            namespaces.Add(current)
+            separator = current.LastIndexOf('.')
+        }
+    }
+
+    private static func Add(map: Dictionary<string, ImmutableArray<Type>.Builder>, key: string, type: Type) {
+        if !map.TryGetValue(key, out var builder) {
+            builder = ImmutableArray.CreateBuilder<Type>()
+            map.Add(key, builder)
+        }
+        builder.Add(type)
+    }
+
+    private static func Add<TKey>(map: Dictionary<TKey, ImmutableArray<Type>.Builder>, key: TKey, type: Type) where TKey: notnull {
+        if !map.TryGetValue(key, out var builder) {
+            builder = ImmutableArray.CreateBuilder<Type>()
+            map.Add(key, builder)
+        }
+        builder.Add(type)
+    }
+
+    private static func Freeze(map: Dictionary<string, ImmutableArray<Type>.Builder>) -> ImmutableDictionary<string, ImmutableArray<Type>> {
+        let builder = ImmutableDictionary.CreateBuilder<string, ImmutableArray<Type>>(StringComparer.Ordinal)
+        for let (key, value) in map {
+            builder.Add(key, value.ToImmutable())
+        }
+        return builder.ToImmutable()
+    }
+
+    private static func Freeze<TKey>(map: Dictionary<TKey, ImmutableArray<Type>.Builder>) -> ImmutableDictionary<TKey, ImmutableArray<Type>> where TKey: notnull {
+        let builder = ImmutableDictionary.CreateBuilder<TKey, ImmutableArray<Type>>()
+        for let (key, value) in map {
+            builder.Add(key, value.ToImmutable())
+        }
+        return builder.ToImmutable()
+    }
+
+    private static func StripArity(name: string) -> string {
+        let index = name.IndexOf('`')
+        return if index >= 0 {
+            name[..index]
+        } else {
+            name
+        }
+    }
+
+    private static func GetArity(name: string) -> int {
+        let index = name.IndexOf('`')
+        return if index >= 0 && int.TryParse(name.AsSpan(index + 1), out let arity) {
+            arity
+        } else {
+            0
+        }
+    }
+}

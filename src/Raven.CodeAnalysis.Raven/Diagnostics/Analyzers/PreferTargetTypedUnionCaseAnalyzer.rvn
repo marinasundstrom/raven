@@ -1,0 +1,104 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public class PreferTargetTypedUnionCaseAnalyzer : DiagnosticAnalyzer {
+    const DiagnosticId: string = "RAV9010"
+
+    private static readonly field Descriptor: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        id: DiagnosticId,
+        title: "Variable infers union case type",
+        description: null,
+        helpLinkUri: string.Empty,
+        messageFormat: "This binds to '{0}' (a case). If you meant the union, use '{1}'.",
+        category: "Typing",
+        defaultSeverity: DiagnosticSeverity.Warning)
+
+    override func Initialize(context: AnalysisContext) =>
+        context.RegisterSyntaxNodeAction(AnalyzeLocalDeclaration, SyntaxKind.LocalDeclarationStatement)
+
+    private static func AnalyzeLocalDeclaration(context: SyntaxNodeAnalysisContext) {
+        if !SuggestionsDiagnosticProperties.IsSuggestionModeEnabled(context.Compilation) {
+            return
+        }
+        let declaration: LocalDeclarationStatementSyntax = context.Node else {
+            return
+        }
+        if !TryCreateSuggestion(declaration, context.SemanticModel, out let suggestion) {
+            return
+        }
+
+        let properties = SuggestionsDiagnosticProperties.CreateRewriteSuggestion(
+            suggestion.OriginalStatementText, suggestion.RewrittenStatementText)
+        context.ReportDiagnostic(Diagnostic(Descriptor, suggestion.Location,
+            [suggestion.InferredCaseTypeText, suggestion.UnionTypeText], properties: properties))
+    }
+
+    internal static func TryCreateSuggestion(declaration: LocalDeclarationStatementSyntax,
+        semanticModel: SemanticModel, out suggestion: Suggestion) -> bool {
+        suggestion = default
+        let declarators = declaration.Declaration.Declarators
+        if declarators.Count != 1 {
+            return false
+        }
+        let declarator = declarators[0]
+        if declarator.TypeAnnotation is not null {
+            return false
+        }
+        let initializer: ExpressionSyntax = declarator.Initializer?.Value else {
+            return false
+        }
+        let member: MemberAccessExpressionSyntax = UnionCaseAccess.GetMember(initializer) else {
+            return false
+        }
+        let local: LocalSymbol = semanticModel.GetDeclaredSymbol(declarator) else {
+            return false
+        }
+        let localType = local.Type
+        if localType.TypeKind == TypeKind.Error {
+            return false
+        }
+        let qualifiedType: TypeSymbol = semanticModel.GetTypeInfo(member.Expression).Type else {
+            return false
+        }
+        if qualifiedType.TypeKind == TypeKind.Error {
+            return false
+        }
+        let unionSymbol: UnionSymbol = qualifiedType.TryGetUnion() else {
+            return false
+        }
+        let inferredCase: UnionCaseTypeSymbol = localType.TryGetUnionCase() else {
+            return false
+        }
+        if !SymbolEqualityComparer.Default.Equals(inferredCase.Union, unionSymbol) ||
+            !UnionCaseAccess.IsCase(unionSymbol, member) {
+            return false
+        }
+
+        let typeText = qualifiedType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+        let inferredCaseTypeText = localType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+        let bindingKeyword = declaration.Declaration.BindingKeyword.Text
+        let identifierText = declarator.Identifier.Text
+        var rewritten = "${bindingKeyword} ${identifierText}: ${typeText} = ${UnionCaseAccess.Rewrite(initializer, member)}"
+        if declaration.TerminatorToken.Kind == SyntaxKind.SemicolonToken {
+            rewritten += declaration.TerminatorToken.Text
+        }
+        let original = declaration.ToString().TrimEnd()
+        if original == rewritten {
+            return false
+        }
+
+        suggestion = Suggestion(member.Expression.GetLocation(), original, rewritten, inferredCaseTypeText, typeText)
+        return true
+    }
+
+    internal readonly record struct Suggestion(
+        Location: Location,
+        OriginalStatementText: string,
+        RewrittenStatementText: string,
+        InferredCaseTypeText: string,
+        UnionTypeText: string)
+}

@@ -19,6 +19,11 @@ on every declaration of a partial struct. Source-declared ref structs follow
 the same storage, capture, generic-argument, async, and iterator restrictions as
 ref-like types imported from .NET.
 
+An array cannot store ref-like elements. This restriction applies wherever
+the array occurs in a storage type. For example, `Span<int>[]`,
+`Span<int>[]?` and `List<Span<int>[]>` all produce `RAV2812`. Making the array
+reference nullable does not change where its elements live.
+
 `readonly ref struct` additionally prevents mutable instance storage. Instance
 fields must use `readonly`, and property storage must use `val` rather than
 `var`. Partial declarations must agree on both modifiers.
@@ -56,6 +61,12 @@ By-value `scoped` parameters and locals must be ref-like. `scoped ref`,
 As in C#, `out` parameters and `ref` parameters whose type is ref-like are
 implicitly scoped even when the keyword is omitted.
 
+A scoped reference restricts the lifetime of the reference, not an ordinary
+value read through it. Copying an `int`, an ordinary struct, or an object reference
+from a scoped parameter into another `ref`/`out` destination is allowed. Copying
+a ref-like value such as `Span<T>` can carry a scoped lifetime and remains subject
+to escape checks.
+
 Consumed .NET parameters annotated with
 `System.Runtime.CompilerServices.ScopedRefAttribute` expose the same
 classification. Constructed generic symbols preserve it.
@@ -79,6 +90,20 @@ A ref struct value also cannot escape when one of its ref fields refers to a
 local variable or one of its ref-like fields contains `stackalloc`-backed
 storage. References and spans supplied by ordinary parameters may be stored and
 returned when their storage is owned by the caller.
+
+Every possible result of an `if` or `match` expression must be safe to return.
+For example, the second arm below returns storage that expires when the
+function returns, even though the first arm returns caller-owned storage.
+
+```raven
+func Choose(useInput: bool, input: System.Span<int>) -> System.Span<int> {
+    let buffer: System.Span<int> = stackalloc int[4]
+    return useInput match {
+        true => input
+        false => buffer // RAV1923
+    }
+}
+```
 
 An override or explicit interface implementation may add a scoped restriction,
 but it cannot remove one required by the overridden or implemented contract.

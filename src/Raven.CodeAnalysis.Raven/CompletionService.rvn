@@ -1,0 +1,141 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.*
+import System.Linq.*
+import System.Threading.*
+import System.Threading.Tasks.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Syntax.*
+
+/// Provides completion items for a given position in a syntax tree.
+public open class CompletionService {
+    internal readonly record struct CompletionComputation(Items: ImmutableArray<CompletionItem>,
+        SemanticModelMs: double, ProviderMs: double, UsedFallback: bool, FailureType: string?)
+
+    func GetCompletions(compilation: Compilation, syntaxTree: SyntaxTree, position: int) -> IEnumerable<CompletionItem> {
+        let site = CompletionSite.Create(syntaxTree, position)
+        try {
+            return GetCompletions(site, compilation.GetSemanticModel(syntaxTree), CancellationToken.None)
+        } catch {
+            return site.GetFallback()
+        }
+    }
+
+    func GetCompletions(semanticModel: SemanticModel, position: int) -> IEnumerable<CompletionItem> {
+        let site = CompletionSite.Create(semanticModel.SyntaxTree, position)
+        try {
+            return GetCompletions(site, semanticModel, CancellationToken.None)
+        } catch {
+            return site.GetFallback()
+        }
+    }
+
+    async func GetCompletionsAsync(compilation: Compilation, syntaxTree: SyntaxTree, position: int,
+        cancellationToken: CancellationToken = default(CancellationToken)) -> Task<ImmutableArray<CompletionItem>> {
+        let result = await GetCompletionsWithMetricsAsync(compilation, syntaxTree, position, cancellationToken).ConfigureAwait(false)
+        return result.Items
+    }
+
+    async func GetCompletionsAsync(semanticModel: SemanticModel, position: int,
+        cancellationToken: CancellationToken = default(CancellationToken)) -> Task<ImmutableArray<CompletionItem>> {
+        let result = await GetCompletionsWithMetricsAsync(semanticModel, position, cancellationToken).ConfigureAwait(false)
+        return result.Items
+    }
+
+    internal async func GetCompletionsWithMetricsAsync(compilation: Compilation, syntaxTree: SyntaxTree, position: int,
+        cancellationToken: CancellationToken = default(CancellationToken)) -> Task<CompletionComputation> {
+        return await Task.Run<CompletionComputation>(
+            () => GetCompletionsWithMetrics(compilation, syntaxTree, position, cancellationToken),
+            cancellationToken).ConfigureAwait(false)
+    }
+
+    internal async func GetCompletionsWithMetricsAsync(semanticModel: SemanticModel, position: int,
+        cancellationToken: CancellationToken = default(CancellationToken)) -> Task<CompletionComputation> {
+        return await Task.Run<CompletionComputation>(
+            () => GetCompletionsWithMetrics(semanticModel, position, cancellationToken),
+            cancellationToken).ConfigureAwait(false)
+    }
+
+    internal func TryGetImportDirectiveCompletionsWithMetrics(compilation: Compilation, syntaxTree: SyntaxTree,
+        position: int, out completion: CompletionComputation) -> bool {
+        let start = Stopwatch.GetTimestamp()
+        if !ImportCompletion.TryGet(compilation, syntaxTree, position, out let items) {
+            completion = default(CompletionComputation)
+            return false
+        }
+
+        completion = CompletionComputation(items, 0, Stopwatch.GetElapsedTime(start).TotalMilliseconds, false, null)
+        return true
+    }
+
+    internal func GetCompletionsWithMetrics(compilation: Compilation, syntaxTree: SyntaxTree, position: int) -> CompletionComputation {
+        return GetCompletionsWithMetrics(compilation, syntaxTree, position, CancellationToken.None)
+    }
+
+    private func GetCompletionsWithMetrics(compilation: Compilation, syntaxTree: SyntaxTree, position: int,
+        cancellationToken: CancellationToken) -> CompletionComputation {
+        cancellationToken.ThrowIfCancellationRequested()
+        let start = Stopwatch.GetTimestamp()
+        var model: SemanticModel? = null
+        try {
+            model = compilation.GetSemanticModel(syntaxTree)
+        } catch (OperationCanceledException) when cancellationToken.IsCancellationRequested {
+            throw
+        } catch (Exception ex) {
+            cancellationToken.ThrowIfCancellationRequested()
+            let elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds
+            let fallbackStart = Stopwatch.GetTimestamp()
+            let items = CompletionSite.Create(syntaxTree, position).GetFallback()
+            return CompletionComputation(items, elapsed, Stopwatch.GetElapsedTime(fallbackStart).TotalMilliseconds,
+                true, ex.GetType().Name)
+        }
+
+        return GetCompletionsWithMetrics(model!, position, cancellationToken, Stopwatch.GetElapsedTime(start).TotalMilliseconds)
+    }
+
+    internal func GetCompletionsWithMetrics(semanticModel: SemanticModel, position: int) -> CompletionComputation {
+        return GetCompletionsWithMetrics(semanticModel, position, CancellationToken.None)
+    }
+
+    private func GetCompletionsWithMetrics(semanticModel: SemanticModel, position: int,
+        cancellationToken: CancellationToken, semanticModelMs: double = 0) -> CompletionComputation {
+        cancellationToken.ThrowIfCancellationRequested()
+        let site = CompletionSite.Create(semanticModel.SyntaxTree, position)
+        let start = Stopwatch.GetTimestamp()
+        try {
+            let items = GetCompletions(site, semanticModel, cancellationToken).ToImmutableArray()
+            return CompletionComputation(items, semanticModelMs, Stopwatch.GetElapsedTime(start).TotalMilliseconds, false, null)
+        } catch (OperationCanceledException) when cancellationToken.IsCancellationRequested {
+            throw
+        } catch (Exception ex) {
+            cancellationToken.ThrowIfCancellationRequested()
+            let items = site.GetFallback()
+            return CompletionComputation(items, semanticModelMs, Stopwatch.GetElapsedTime(start).TotalMilliseconds, true, ex.GetType().Name)
+        }
+    }
+
+    private static func GetCompletions(site: CompletionSite, semanticModel: SemanticModel,
+        cancellationToken: CancellationToken) -> IEnumerable<CompletionItem> {
+        let position = site.Position
+        if MacroFragmentCompletion.TryGetToken(site.Token, semanticModel, position, cancellationToken,
+            out let fragmentToken, out let invocation, out let resolutionContext, out let fragmentLocals) {
+            if site.IsNonCode {
+                return []
+            }
+
+            return CompletionProvider.GetCompletionsForMacroFragment(fragmentToken, semanticModel, invocation!, fragmentLocals,
+                position, site.ForceInsertionAtCaret || fragmentToken.Kind == SyntaxKind.None)
+        }
+
+        if invocation is not null && resolutionContext is not null &&
+            MacroCompletionService.TryGetCompletions(SemanticModelMacroToolingServices(semanticModel), invocation!,
+                resolutionContext!, position, cancellationToken, out let macroCompletions) {
+            return macroCompletions
+        }
+
+        return if site.IsNonCode then [] else CompletionProvider.GetCompletions(site, semanticModel)
+    }
+}

@@ -1,0 +1,120 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.*
+import System.Collections.Generic.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+// Provisional substitutions and their evidence belong to one inference candidate.
+// Retain bounds so a later argument can refine an earlier upper-bound hint.
+internal class TypeInferenceBounds : IReadOnlyDictionary<TypeParameterSymbol, TypeSymbol> {
+    internal enum BoundKind { Lower, Upper, Exact }
+
+    private readonly record struct Bound(Type: TypeSymbol, Kind: BoundKind)
+
+    private readonly field _bounds: Dictionary<TypeParameterSymbol, List<Bound>> = Dictionary<TypeParameterSymbol, List<Bound>>(SymbolEqualityComparer.Default)
+
+    private readonly field _substitutions: Dictionary<TypeParameterSymbol, TypeSymbol> = Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default)
+
+    internal init() { }
+
+    val Count: int => _substitutions.Count
+
+    val Keys: IEnumerable<TypeParameterSymbol> => _substitutions.Keys
+
+    val Values: IEnumerable<TypeSymbol> => _substitutions.Values
+
+    val self[parameter: TypeParameterSymbol]: TypeSymbol => _substitutions[parameter]
+
+    func ContainsKey(parameter: TypeParameterSymbol) -> bool => _substitutions.ContainsKey(parameter)
+
+    func TryGetValue(parameter: TypeParameterSymbol, [NotNullWhen(true)] out value: TypeSymbol?) -> bool => _substitutions.TryGetValue(parameter, out value)
+
+    func GetEnumerator() -> IEnumerator<KeyValuePair<TypeParameterSymbol, TypeSymbol>> => _substitutions.GetEnumerator()
+
+    func IEnumerable.GetEnumerator() -> IEnumerator => GetEnumerator()
+
+    internal init(source: TypeInferenceBounds) : self() {
+        ReplaceWith(source)
+    }
+
+    internal func AddBound(compilation: TypeInferenceServices, parameter: TypeParameterSymbol, type: TypeSymbol, kind: BoundKind) -> unit {
+        if !_bounds.TryGetValue(parameter, out var bounds) {
+            bounds = List<Bound>()
+            _bounds[parameter] = bounds
+        }
+        bounds!.Add(Bound(type, kind))
+        let candidates = bounds!.Select(bound => WithoutReferenceAnnotation(bound.Type))
+            .Distinct<TypeSymbol>(SymbolEqualityComparer.Default)
+            .Where(candidate => bounds!.All(bound => Satisfies(candidate, bound))).ToArray()
+        let best = candidates.Where(candidate => candidates.All(other =>
+            SymbolEqualityComparer.Default.Equals(other, candidate) ||
+            compilation.ClassifyConversion(other, candidate, includeUserDefined: true).IsImplicit)).ToArray()
+        if best.Length != 1 {
+            _substitutions.Remove(parameter)
+            return
+        }
+        var result = best[0]
+        if !result.IsValueType {
+            let matching = bounds!.Where(bound => SymbolEqualityComparer.Default.Equals(WithoutReferenceAnnotation(bound.Type), result)).ToArray()
+            var annotationBounds = matching.Where(bound => bound.Kind == BoundKind.Exact).ToArray()
+            if annotationBounds.Length == 0 {
+                annotationBounds = matching.Where(bound => bound.Kind == BoundKind.Lower).ToArray()
+            }
+            let nullable = if annotationBounds.Length > 0 {
+                annotationBounds.Any(bound => bound.Type.IsNullable)
+            } else {
+                matching.All(bound => bound.Type.IsNullable)
+            }
+            if nullable {
+                result = result.GetNullableType()
+            }
+        }
+        _substitutions[parameter] = result
+
+        func Satisfies(candidate: TypeSymbol, bound: Bound) -> bool {
+            let boundType = WithoutReferenceAnnotation(bound.Type)
+            if SymbolEqualityComparer.Default.Equals(candidate, boundType) {
+                return true
+            }
+            return match bound.Kind {
+                BoundKind.Lower => compilation.ClassifyConversion(boundType, candidate, includeUserDefined: true).IsImplicit
+                BoundKind.Upper => compilation.ClassifyConversion(candidate, boundType, includeUserDefined: true).IsImplicit
+                _ => false
+            }
+        }
+    }
+
+    internal func PreserveExistingFrom(source: TypeInferenceBounds) -> unit {
+        for entry in source {
+            _substitutions[entry.Key] = entry.Value
+            if source._bounds.TryGetValue(entry.Key, out let bounds) {
+                _bounds[entry.Key] = [... bounds!]
+            }
+        }
+    }
+
+    internal func ReplaceWith(source: TypeInferenceBounds) -> unit {
+        _substitutions.Clear()
+        _bounds.Clear()
+        for entry in source {
+            _substitutions[entry.Key] = entry.Value
+        }
+        for entry in source._bounds {
+            _bounds[entry.Key] = [... entry.Value]
+        }
+    }
+
+    internal static func Reverse(kind: BoundKind) -> BoundKind => match kind {
+        BoundKind.Lower => BoundKind.Upper
+        BoundKind.Upper => BoundKind.Lower
+        _ => BoundKind.Exact
+    }
+
+    private static func WithoutReferenceAnnotation(type: TypeSymbol) -> TypeSymbol => if type.IsValueType {
+        type
+    } else {
+        type.GetNonNullableType()
+    }
+}

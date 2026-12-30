@@ -1,0 +1,76 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : TruthOperatorServices {
+    val UserDefinedOperatorServices.ErrorType: TypeSymbol => Compilation.ErrorTypeSymbol
+
+    val UserDefinedOperatorServices.UnitType: TypeSymbol => Compilation.UnitTypeSymbol
+
+    func UserDefinedOperatorServices.Resolve(methods: ImmutableArray<MethodSymbol>, arguments: BoundArgument[],
+        syntax: SyntaxNode?) -> OverloadResolutionResult =>
+        OverloadResolver.ResolveOverload(methods, arguments, Compilation, binder: self,
+            canBindLambda: EnsureLambdaCompatible, callSyntax: syntax)
+
+    func UserDefinedOperatorServices.Ambiguous(kind: SyntaxKind, candidates: ImmutableArray<MethodSymbol>,
+        location: Location?) -> BoundExpression {
+        DiagnosticBagExtensions.ReportCallIsAmbiguous(_diagnostics, "operator ${OperatorFacts.GetDisplayText(kind)}",
+            candidates, location ?? Location.None)
+        return ErrorExpression(reason: BoundExpressionReason.Ambiguous, candidates: AsSymbolCandidates(candidates))
+    }
+
+    func UserDefinedOperatorServices.Convert(method: MethodSymbol, arguments: BoundArgument[],
+        syntax: SyntaxNode?, location: Location?) -> BoundExpression[] {
+        ReportMemberUseDiagnostics(method, syntax?.GetLocation() ?? location ?? Location.None)
+        return ConvertArguments(method.Parameters, arguments, syntax)
+    }
+
+    func UserDefinedOperatorServices.Temporary(name: string, type: TypeSymbol, syntax: SyntaxNode?) -> LocalSymbol =>
+        CreateTempLocal(name, type, syntax ?? RequiredSemanticModel.SyntaxTree.GetRoot())
+
+    func UserDefinedOperatorServices.HasValue(value: BoundExpression) -> BoundExpression => CreateNullableHasValueCondition(value)
+
+    func UserDefinedOperatorServices.Boolean(value: bool) -> BoundLiteralExpression => CreateBoolLiteral(value)
+
+    val TruthOperatorServices.BooleanType: TypeSymbol => Compilation.GetSpecialType(SpecialType.System_Boolean)
+
+    func TruthOperatorServices.Classify(source: TypeSymbol, target: TypeSymbol) -> Conversion =>
+        Compilation.ClassifyConversion(source, target)
+
+    func TruthOperatorServices.Apply(value: BoundExpression, target: TypeSymbol, conversion: Conversion,
+        syntax: SyntaxNode) -> BoundExpression => ApplyConversion(value, target, conversion, syntax)
+
+    func TruthOperatorServices.InvalidCondition(source: TypeSymbol, target: TypeSymbol, location: Location) -> BoundExpression {
+        ReportCannotConvertFromTypeToType(source, target, location)
+        return ErrorExpression(reason: BoundExpressionReason.TypeMismatch)
+    }
+
+    func TruthOperatorServices.InvalidLogical(kind: SyntaxKind, left: BoundExpression, right: BoundExpression,
+        location: Location?) -> BoundExpression {
+        DiagnosticBagExtensions.ReportOperatorCannotBeAppliedToOperandsOfTypes(_diagnostics, OperatorFacts.GetDisplayText(kind),
+            left.Type!.ToDisplayString(), right.Type!.ToDisplayString(), location ?? Location.None)
+        return ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation)
+    }
+
+    private static func AsSymbolCandidates(methods: ImmutableArray<MethodSymbol>) -> ImmutableArray<Symbol> =>
+        if methods.IsDefaultOrEmpty {
+            ImmutableArray<Symbol>.Empty
+        } else {
+            ImmutableArray<Symbol>.CastUp<MethodSymbol>(methods)
+        }
+
+    private func CreateBoolLiteral(value: bool) -> BoundLiteralExpression {
+        let boolType = Compilation.GetSpecialType(SpecialType.System_Boolean)
+        let kind = if value { BoundLiteralExpressionKind.TrueLiteral } else { BoundLiteralExpressionKind.FalseLiteral }
+        return BoundLiteralExpression(kind, value, boolType)
+    }
+
+    protected override func BindBooleanCondition(condition: BoundExpression, syntax: SyntaxNode) -> BoundExpression =>
+        if HasExpressionErrors(condition) {
+            condition
+        } else {
+            TruthOperatorBinding.Condition(self, condition, syntax)
+        }
+}

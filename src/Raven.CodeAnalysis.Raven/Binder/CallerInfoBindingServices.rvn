@@ -1,0 +1,11 @@
+namespace Raven.CodeAnalysis
+
+internal interface CallerInfoBindingServices {
+    val Types: CallerInfoValidationServices { get; }
+
+    val Caller: Symbol? { get; }
+
+    func AcceptsArray(type: TypeSymbol, value: BoundExpression) -> bool
+
+    func Apply(value: BoundExpression, type: TypeSymbol, conversion: Conversion) -> BoundExpression
+}

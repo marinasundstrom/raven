@@ -1,0 +1,28 @@
+namespace Raven.CodeAnalysis.Scripting
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+
+/// Configures compilation of Raven script submissions.
+public class ScriptOptions {
+    private init(references: ImmutableArray<MetadataReference>) {
+        MetadataReferences = references
+    }
+
+    /// Gets the metadata references available to each submission.
+    val MetadataReferences: ImmutableArray<MetadataReference> { get; }
+
+    /// Platform and loaded assembly references available to default submissions.
+    static val Default: ScriptOptions { get; } = ScriptOptions(RuntimeMetadataReferenceResolver.CreateReferences())
+
+    /// Returns options with the specified metadata references appended.
+    func AddReferences(params references: MetadataReference[]) -> ScriptOptions {
+        ArgumentNullException.ThrowIfNull(references, nameof(references))
+        if references.Any(reference => reference is null) {
+            throw ArgumentException("Metadata references cannot contain null values.", nameof(references))
+        }
+
+        return ScriptOptions(MetadataReferences.AddRange(references))
+    }
+}

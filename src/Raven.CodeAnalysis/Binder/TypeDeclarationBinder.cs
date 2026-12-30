@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -8,110 +7,80 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal abstract class TypeDeclarationBinder : Binder
+internal abstract class TypeDeclarationBinder(Binder parent, NamedTypeSymbol containingType, SyntaxNode syntax) : Binder(parent)
 {
     internal readonly record struct NominalTypeShape(
-        INamedTypeSymbol? BaseType,
-        ImmutableArray<INamedTypeSymbol> Interfaces);
+        NamedTypeSymbol? BaseType,
+        ImmutableArray<NamedTypeSymbol> Interfaces);
 
-    protected TypeDeclarationBinder(Binder parent, INamedTypeSymbol containingType, SyntaxNode syntax)
-        : base(parent)
-    {
-        ContainingSymbol = containingType;
-        Syntax = syntax;
-    }
+    protected SyntaxNode Syntax { get; } = syntax;
 
-    protected SyntaxNode Syntax { get; }
+    public override NamedTypeSymbol ContainingSymbol { get; } = containingType;
 
-    public override INamedTypeSymbol ContainingSymbol { get; }
-
-    public override ISymbol? LookupSymbol(string name)
+    public override Symbol? LookupSymbol(string name)
         => LookupSymbols(name).FirstOrDefault();
 
-    public override IEnumerable<ISymbol> LookupSymbols(string name)
-    {
-        foreach (var symbol in EnumerateTypeAndBaseMembers(ContainingSymbol, name))
-            yield return symbol;
+    public override IEnumerable<Symbol> LookupSymbols(string name)
+        => TypeScopeLookup.Members(this, ContainingSymbol, name, includeParent: true);
 
-        foreach (var symbol in base.LookupSymbols(name))
-            yield return symbol;
-    }
+    public override TypeSymbol? LookupType(string name)
+        => TypeScopeLookup.LocalType(ContainingSymbol, name)
+            ?? (TypeParameterScope.BlocksContainingParameters(ContainingSymbol) ? null : base.LookupType(name));
 
-    public override ITypeSymbol? LookupType(string name)
-    {
-        if (string.Equals(ContainingSymbol.Name, name, StringComparison.Ordinal))
-            return ContainingSymbol;
-
-        var typeParameter = ContainingSymbol.TypeParameters.FirstOrDefault(tp => tp.Name == name);
-        if (typeParameter is not null)
-            return typeParameter;
-
-        if (BlocksContainingTypeParameters())
-            return null;
-
-        return base.LookupType(name);
-    }
-
-    public override ISymbol? BindDeclaredSymbol(SyntaxNode node)
+    public override Symbol? BindDeclaredSymbol(SyntaxNode node)
     {
         return node == Syntax ? ContainingSymbol : base.BindDeclaredSymbol(node);
     }
 
-    protected override IReadOnlyDictionary<string, ITypeSymbol> GetInScopeTypeParameters()
-    {
-        var map = new Dictionary<string, ITypeSymbol>(StringComparer.Ordinal);
-
-        if (!ContainingSymbol.TypeParameters.IsDefaultOrEmpty)
-        {
-            foreach (var tp in ContainingSymbol.TypeParameters)
-                map.TryAdd(tp.Name, tp);
-        }
-
-        return map;
-    }
-
     internal NominalTypeShape BindNominalTypeShape(
         TypeDeclarationSyntax declaration,
-        INamedTypeSymbol? defaultBaseType,
-        ImmutableArray<INamedTypeSymbol> defaultInterfaces)
+        NamedTypeSymbol? defaultBaseType,
+        ImmutableArray<NamedTypeSymbol> defaultInterfaces)
     {
         EnsureTypeParameterConstraintTypesResolved(ContainingSymbol.TypeParameters);
+        var native = Compilation.Options.TargetPlatform == TargetPlatform.NeoCLR;
+        var associatedBindings = native ? declaration.Members.OfType<AssociatedTypeMemberSyntax>().ToArray() : [];
+        var usedBindings = associatedBindings.Length > 0 ? new HashSet<AssociatedTypeMemberSyntax>() : null;
+        var typeName = ContainingSymbol.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
         TypeMemberBinder.ValidateTypeParameterConstraintAccessibility(
             ContainingSymbol.TypeParameters,
             ContainingSymbol.DeclaredAccessibility,
             ContainingSymbol.ContainingType,
             "type",
-            ContainingSymbol.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            typeName,
             Diagnostics);
 
         var baseType = defaultBaseType;
         var interfaces = defaultInterfaces;
-        var baseList = GetBaseList(declaration);
+        var baseTypes = GetBaseList(declaration)?.Types ?? default;
         var isStructLike = IsStructLikeNominalType(declaration);
-        var baseTypeAssigned = false;
 
-        var associatedBindings = declaration.Members.OfType<AssociatedTypeMemberSyntax>().ToArray();
-        var usedBindings = new HashSet<AssociatedTypeMemberSyntax>();
-        if (baseList is not null)
+        if (baseTypes.Count > 0)
         {
-            var resolvedInterfaces = ImmutableArray.CreateBuilder<INamedTypeSymbol>();
-            foreach (var (baseTypeSyntax, index) in baseList.Types.Select((syntax, i) => (syntax, i)))
+            var resolvedInterfaces = ImmutableArray.CreateBuilder<NamedTypeSymbol>();
+            for (var index = 0; index < baseTypes.Count; index++)
             {
-                var resolved = BindBaseTypeWithAssociations(baseTypeSyntax.Type, associatedBindings, usedBindings);
+                var baseTypeSyntax = baseTypes[index];
+                var resolved = ResolveBase(baseTypeSyntax.Type, native, associatedBindings, usedBindings);
                 if (resolved is null)
                     continue;
 
-                TypeMemberBinder.ValidateTypeAccessibility(
-                    resolved,
-                    ContainingSymbol.DeclaredAccessibility,
-                    ContainingSymbol.ContainingType,
-                    "type",
-                    ContainingSymbol.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    resolved.TypeKind == TypeKind.Interface ? "base interface" : "base",
-                    Diagnostics,
-                    baseTypeSyntax.Type.GetLocation());
+                // Implemented interfaces need not be as visible as a concrete type.
+                // Interface inheritance and class inheritance still expose their bases.
+                if (resolved.TypeKind != TypeKind.Interface || ContainingSymbol.TypeKind == TypeKind.Interface)
+                {
+                    TypeMemberBinder.ValidateTypeAccessibility(
+                        resolved,
+                        ContainingSymbol.DeclaredAccessibility,
+                        ContainingSymbol.ContainingType,
+                        "type",
+                        typeName,
+                        resolved.TypeKind == TypeKind.Interface ? "base interface" : "base",
+                        Diagnostics,
+                        baseTypeSyntax.Type.GetLocation());
+                }
 
-                if (resolved.ConstructedFrom is INamedTypeSymbol genericDefinition &&
+                if (resolved.ConstructedFrom is NamedTypeSymbol genericDefinition &&
                     !SymbolEqualityComparer.Default.Equals(genericDefinition, resolved) &&
                     !resolved.TypeArguments.IsDefaultOrEmpty)
                 {
@@ -119,8 +88,7 @@ internal abstract class TypeDeclarationBinder : Binder
                     ValidateTypeArgumentConstraints(
                         genericDefinition,
                         resolved.TypeArguments,
-                        i => GetTypeArgumentLocation(typeArgumentSyntax, baseTypeSyntax.Type.GetLocation(), i),
-                        genericDefinition.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
+                        i => GetTypeArgumentLocation(typeArgumentSyntax, baseTypeSyntax.Type.GetLocation(), i));
                 }
 
                 if (resolved.TypeKind == TypeKind.Interface)
@@ -132,42 +100,42 @@ internal abstract class TypeDeclarationBinder : Binder
 
                 // Classes and record classes can have one non-interface base type in the first slot.
                 // Structs/record structs only support interfaces in the base list.
-                if (!isStructLike && index == 0 && !baseTypeAssigned)
-                {
+                if (!isStructLike && index == 0)
                     baseType = resolved;
-                    baseTypeAssigned = true;
-                }
             }
 
             if (resolvedInterfaces.Count > 0)
-                interfaces = MergeInterfaceSets(interfaces, resolvedInterfaces.ToImmutable());
+                interfaces = MergeInterfaceSets(interfaces, resolvedInterfaces.DrainToImmutable());
 
-            ReportInvalidInheritedBaseType(declaration, baseList, baseType);
+            ReportInvalidInheritedBaseType(declaration, baseTypes[0], baseType);
         }
 
         ReportUnusedAssociatedBindings(associatedBindings, usedBindings);
         return new NominalTypeShape(baseType, interfaces);
     }
 
-    internal INamedTypeSymbol? BindBaseTypeWithAssociations(TypeSyntax syntax,
-        AssociatedTypeMemberSyntax[] bindings, HashSet<AssociatedTypeMemberSyntax> used)
+    internal NamedTypeSymbol? ResolveBase(TypeSyntax syntax, bool native,
+        AssociatedTypeMemberSyntax[] bindings, HashSet<AssociatedTypeMemberSyntax>? used)
     {
-        if (Compilation.Options.TargetPlatform == TargetPlatform.NeoCLR &&
-            OpenAssociatedInterface(syntax) is { } requirement)
+        if (native && OpenAssociatedInterface(syntax) is { } requirement)
             return BindAssociatedInterface(requirement, syntax, bindings, used);
 
         return TryBindNamedTypeFromTypeSyntax(syntax, out var resolved, reportDiagnostics: true) ? resolved : null;
     }
 
-    internal void ReportUnusedAssociatedBindings(AssociatedTypeMemberSyntax[] bindings, HashSet<AssociatedTypeMemberSyntax> used)
+    internal void ReportUnusedAssociatedBindings(AssociatedTypeMemberSyntax[] bindings, HashSet<AssociatedTypeMemberSyntax>? used)
     {
-        if (Compilation.Options.TargetPlatform != TargetPlatform.NeoCLR)
+        if (used is null)
             return;
-        foreach (var binding in bindings.Where(b => !used.Contains(b)))
-            Diagnostics.ReportInvalidAssociatedMember($"No matching interface requirement for binding '{binding.Name}'.", binding.Name.GetLocation());
+
+        foreach (var binding in bindings)
+        {
+            if (!used.Contains(binding))
+                Diagnostics.ReportInvalidAssociatedMember($"No matching interface requirement for binding '{binding.Name}'.", binding.Name.GetLocation());
+        }
     }
 
-    private INamedTypeSymbol? OpenAssociatedInterface(TypeSyntax syntax)
+    private NamedTypeSymbol? OpenAssociatedInterface(TypeSyntax syntax)
     {
         if (syntax is not (IdentifierNameSyntax or QualifiedNameSyntax { Right: IdentifierNameSyntax }))
             return null;
@@ -182,19 +150,19 @@ internal abstract class TypeDeclarationBinder : Binder
         return null;
     }
 
-    private INamedTypeSymbol? BindAssociatedInterface(INamedTypeSymbol owner, TypeSyntax baseSyntax,
-        AssociatedTypeMemberSyntax[] bindings, HashSet<AssociatedTypeMemberSyntax> used)
+    private NamedTypeSymbol? BindAssociatedInterface(NamedTypeSymbol owner, TypeSyntax baseSyntax,
+        AssociatedTypeMemberSyntax[] bindings, HashSet<AssociatedTypeMemberSyntax>? used)
     {
-        var targets = new List<ITypeSymbol>();
+        var targets = new List<TypeSymbol>();
         foreach (var member in AssociatedTypeBinding.DeclarationNames(owner))
         {
             var target = BindMember(member);
             if (target is null) return null;
             targets.Add(target);
         }
-        return (INamedTypeSymbol)owner.Construct(targets.ToArray());
+        return (NamedTypeSymbol)owner.Construct(targets.ToArray());
 
-        ITypeSymbol? BindMember(string member)
+        TypeSymbol? BindMember(string member)
         {
             var matches = bindings.Where(b => b.Name switch
             {
@@ -205,13 +173,14 @@ internal abstract class TypeDeclarationBinder : Binder
             }).ToArray();
             if (matches.Length != 1 || matches[0].Target is null)
             {
-                foreach (var match in matches) used.Add(match);
+                foreach (var match in matches)
+                    used!.Add(match);
                 var reason = matches.Length > 1 ? "Multiple bindings" : "Missing binding";
                 Diagnostics.ReportInvalidAssociatedMember($"{reason} for {owner.Name}::{member}.", baseSyntax.GetLocation());
                 return null;
             }
             var binding = matches[0];
-            if (!used.Add(binding))
+            if (!used!.Add(binding))
             {
                 Diagnostics.ReportInvalidAssociatedMember($"Ambiguous binding '{member}'. Qualify the declaring interface.", binding.Name.GetLocation());
                 return null;
@@ -236,7 +205,7 @@ internal abstract class TypeDeclarationBinder : Binder
         };
     }
 
-    private void ReportInvalidInheritedBaseType(TypeDeclarationSyntax declaration, BaseListSyntax baseList, INamedTypeSymbol? baseType)
+    private void ReportInvalidInheritedBaseType(TypeDeclarationSyntax declaration, BaseTypeSyntax syntax, NamedTypeSymbol? baseType)
     {
         if (baseType is null)
             return;
@@ -245,102 +214,23 @@ internal abstract class TypeDeclarationBinder : Binder
         {
             Diagnostics.ReportStaticTypeCannotBeInherited(
                 baseType.Name,
-                baseList.Types[0].GetLocation());
+                syntax.GetLocation());
             return;
         }
 
-        if (baseType is SourceNamedTypeSymbol sourceBase && sourceBase.IsSealedHierarchy)
-        {
-            if (sourceBase.HasExplicitPermits)
-            {
-                var derivingName = declaration.Identifier.ValueText;
-                var isPermitted = false;
-                foreach (var permitted in sourceBase.PermittedDirectSubtypes)
-                {
-                    if (string.Equals(permitted.Name, derivingName, StringComparison.Ordinal))
-                    {
-                        isPermitted = true;
-                        break;
-                    }
-                }
-
-                if (!isPermitted)
-                {
-                    Diagnostics.ReportSealedHierarchyInheritanceDeniedNotPermitted(
-                        derivingName,
-                        baseType.Name,
-                        baseList.Types[0].GetLocation());
-                }
-            }
-            else
-            {
-                var derivingFile = declaration.SyntaxTree?.FilePath;
-                var baseFile = sourceBase.SealedHierarchySourceFile;
-
-                if (!string.Equals(derivingFile, baseFile, StringComparison.Ordinal))
-                {
-                    Diagnostics.ReportSealedHierarchyInheritanceDeniedSameFile(
-                        declaration.Identifier.ValueText,
-                        baseType.Name,
-                        baseList.Types[0].GetLocation());
-                }
-            }
-            return;
-        }
-
-        if (baseType.IsClosed || baseType.IsSealedHierarchy)
-        {
-            Diagnostics.ReportCannotInheritFromClosedType(
-                baseType.Name,
-                baseList.Types[0].GetLocation());
-        }
+        if (baseType.IsSealedHierarchy)
+            SealedHierarchyBinding.ValidateInheritance(baseType, ContainingSymbol, declaration, syntax, Diagnostics);
+        else if (baseType.IsClosed)
+            Diagnostics.ReportCannotInheritFromClosedType(baseType.Name, syntax.GetLocation());
     }
 
     internal void ReportInvalidInheritedInterfaceType(
         BaseTypeDeclarationSyntax declaration,
         BaseTypeSyntax baseTypeSyntax,
-        INamedTypeSymbol interfaceType)
+        NamedTypeSymbol interfaceType)
     {
-        if (interfaceType is not SourceNamedTypeSymbol sourceInterface)
-        {
-            if (interfaceType.IsSealedHierarchy)
-            {
-                Diagnostics.ReportCannotInheritFromClosedType(
-                    interfaceType.Name,
-                    baseTypeSyntax.GetLocation());
-            }
-            return;
-        }
-
-        if (!sourceInterface.IsSealedHierarchy)
-            return;
-
-        if (sourceInterface.HasExplicitPermits)
-        {
-            var derivingName = declaration.Identifier.ValueText;
-            var isPermitted = sourceInterface.PermittedDirectSubtypes
-                .Any(permitted => string.Equals(permitted.Name, derivingName, StringComparison.Ordinal));
-
-            if (!isPermitted)
-            {
-                Diagnostics.ReportSealedHierarchyInheritanceDeniedNotPermitted(
-                    derivingName,
-                    interfaceType.Name,
-                    baseTypeSyntax.GetLocation());
-            }
-
-            return;
-        }
-
-        var derivingFile = declaration.SyntaxTree?.FilePath;
-        var baseFile = sourceInterface.SealedHierarchySourceFile;
-        if (!string.Equals(derivingFile, baseFile, StringComparison.Ordinal))
-        {
-            Diagnostics.ReportSealedHierarchyInheritanceDeniedSameFile(
-                declaration.Identifier.ValueText,
-                interfaceType.Name,
-                baseTypeSyntax.GetLocation());
-        }
+        if (interfaceType.IsSealedHierarchy)
+            SealedHierarchyBinding.ValidateInheritance(interfaceType, ContainingSymbol, declaration, baseTypeSyntax, Diagnostics);
     }
 
     private static BaseListSyntax? GetBaseList(TypeDeclarationSyntax declaration)
@@ -356,15 +246,15 @@ internal abstract class TypeDeclarationBinder : Binder
         => declaration is StructDeclarationSyntax ||
            declaration is RecordDeclarationSyntax { ClassOrStructKeyword.Kind: SyntaxKind.StructKeyword };
 
-    private static ImmutableArray<INamedTypeSymbol> MergeInterfaceSets(
-        ImmutableArray<INamedTypeSymbol> existing,
-        ImmutableArray<INamedTypeSymbol> additional)
+    internal static ImmutableArray<NamedTypeSymbol> MergeInterfaceSets(
+        ImmutableArray<NamedTypeSymbol> existing,
+        ImmutableArray<NamedTypeSymbol> additional)
     {
         if (existing.IsDefaultOrEmpty)
             return additional;
 
-        var builder = ImmutableArray.CreateBuilder<INamedTypeSymbol>();
-        var seen = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+        var builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>();
+        var seen = new HashSet<NamedTypeSymbol>(SymbolEqualityComparer.Default);
         foreach (var type in existing)
             if (seen.Add(type))
                 builder.Add(type);
@@ -373,31 +263,6 @@ internal abstract class TypeDeclarationBinder : Binder
             if (seen.Add(type))
                 builder.Add(type);
 
-        return builder.ToImmutable();
+        return builder.DrainToImmutable();
     }
-
-    private bool BlocksContainingTypeParameters()
-    {
-        if (ContainingSymbol.ContainingType is not INamedTypeSymbol containingType ||
-            !containingType.IsSealedHierarchy ||
-            !containingType.IsGenericType)
-        {
-            return false;
-        }
-
-        if (ContainingSymbol.BaseType is INamedTypeSymbol baseType &&
-            SymbolEqualityComparer.Default.Equals(GetDefinition(baseType), containingType))
-        {
-            return true;
-        }
-
-        return ContainingSymbol.Interfaces.Any(interfaceType =>
-            SymbolEqualityComparer.Default.Equals(GetDefinition(interfaceType), containingType));
-    }
-
-    private static INamedTypeSymbol GetDefinition(INamedTypeSymbol type)
-        => type.ConstructedFrom is INamedTypeSymbol definition &&
-           !SymbolEqualityComparer.Default.Equals(type, definition)
-            ? definition
-            : type;
 }

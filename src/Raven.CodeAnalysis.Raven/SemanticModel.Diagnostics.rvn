@@ -1,0 +1,164 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Diagnostics.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private readonly field _diagnosticsCollectionGate = object()
+
+    func GetDiagnostics(cancellationToken: CancellationToken = default) -> IImmutableList<Diagnostic> =>
+        GetDiagnosticsCore(true, cancellationToken)
+
+    internal func GetDocumentDiagnostics(cancellationToken: CancellationToken = default) -> IImmutableList<Diagnostic> =>
+        GetDiagnosticsCore(false, cancellationToken)
+
+    private func GetDiagnosticsCore(requireCompleteDeclarations: bool,
+        cancellationToken: CancellationToken) -> IImmutableList<Diagnostic> {
+        use semanticAccess = EnterSemanticAccess(cancellationToken)
+        // Reentrant callers already hold semantic access and skip the cancellable wait.
+        cancellationToken.ThrowIfCancellationRequested()
+        InvalidateStaleFreestandingMacroExpansions()
+
+        let cached = if requireCompleteDeclarations then _diagnostics else _documentDiagnostics
+        if let result: IImmutableList<Diagnostic> = cached {
+            return result
+        }
+
+        EnsureDiagnosticBindingCompleted(requireCompleteDeclarations, cancellationToken)
+        // A recursive query on the collecting thread cannot observe a partial result.
+        let completed = if requireCompleteDeclarations then _diagnostics else _documentDiagnostics
+        return completed ?? ImmutableArray<Diagnostic>.Empty
+    }
+
+    private func EnsureDiagnosticBindingCompleted(requireCompleteDeclarations: bool = true,
+        cancellationToken: CancellationToken = default) {
+        lock _diagnosticsCollectionGate {
+            cancellationToken.ThrowIfCancellationRequested()
+            if requireCompleteDeclarations && _diagnostics is not null {
+                return
+            }
+
+            if !requireCompleteDeclarations && _documentDiagnostics is not null {
+                return
+            }
+
+            let currentThreadId = Environment.CurrentManagedThreadId
+            if _isCollectingDiagnostics && _diagnosticCollectionThreadId == currentThreadId {
+                return
+            }
+
+            _isCollectingDiagnostics = true
+            _diagnosticCollectionThreadId = currentThreadId
+            let previousToken = _diagnosticBindingCancellationToken
+            _diagnosticBindingCancellationToken = cancellationToken
+            try {
+                let instrumentation = Compilation.Options.PerformanceInstrumentation.DiagnosticBinding
+                instrumentation.RecordCall(requireCompleteDeclarations)
+                cancellationToken.ThrowIfCancellationRequested()
+                let root = SyntaxTree.GetRoot()
+                let suppression: IDisposable? = if requireCompleteDeclarations {
+                    null
+                } else {
+                    Compilation.SuppressSourceNamespaceLookupDeclarationCompletion()
+                }
+
+                try {
+                    if !requireCompleteDeclarations {
+                        if let transferred: IImmutableList<Diagnostic> = CollectTransferredDocumentDiagnostics(root, cancellationToken) {
+                            _documentDiagnostics = transferred
+                            instrumentation.RecordTransferredDocumentHit()
+                            return
+                        }
+                    }
+
+                    var phaseStart = Stopwatch.GetTimestamp()
+                    if requireCompleteDeclarations {
+                        Compilation.EnsureSourceDeclarationsComplete()
+                        EnsureDeclarations()
+                    } else {
+                        // A document query only needs declarations referenced by this file.
+                        if !Compilation.IsSemanticDiagnosticTransferBlocked(SyntaxTree) {
+                            EnsureTopLevelFunctionDeclarations(root, ensureSourceDeclarations: false)
+                        }
+
+                        EnsureDeclarations()
+                        EnsureMemberSignaturesDeclared()
+                    }
+
+                    instrumentation.RecordDeclarationTicks(Stopwatch.GetTimestamp() - phaseStart)
+
+                    let diagnostics = BindDiagnosticBodies(root, requireCompleteDeclarations, instrumentation, cancellationToken)
+                    if requireCompleteDeclarations {
+                        _diagnostics = diagnostics
+                    } else {
+                        _documentDiagnostics = diagnostics
+                    }
+
+                    phaseStart = Stopwatch.GetTimestamp()
+                    StoreSemanticDiagnosticDescriptors(root, diagnostics)
+                    instrumentation.RecordStoreDescriptorTicks(Stopwatch.GetTimestamp() - phaseStart)
+                } finally {
+                    suppression?.Dispose()
+                }
+            } finally {
+                _diagnosticBindingCancellationToken = previousToken
+                _isCollectingDiagnostics = false
+                _diagnosticCollectionThreadId = 0
+            }
+        }
+    }
+
+    private func CollectTransferredDocumentDiagnostics(root: SyntaxNode,
+        cancellationToken: CancellationToken) -> IImmutableList<Diagnostic>? {
+        if Compilation.IsSemanticDiagnosticTransferBlocked(SyntaxTree) {
+            return null
+        }
+
+        let owners = DiagnosticOwners.GetOwners(root, IsRunnableFile(root))
+        if owners.Length == 0 {
+            return null
+        }
+
+        let builder = ImmutableArray.CreateBuilder<Diagnostic>()
+        for owner in owners {
+            cancellationToken.ThrowIfCancellationRequested()
+            if Compilation.IsChangedExecutableOwner(owner) {
+                return null
+            }
+
+            if !TryGetTransferredSemanticDiagnostics(owner, cancellationToken, out let diagnostics) {
+                return null
+            }
+
+            builder.AddRange(diagnostics)
+        }
+
+        if _declarationsComplete {
+            builder.AddRange(_declarationDiagnostics.AsEnumerable())
+        }
+
+        return builder.Distinct().ToImmutableArray()
+    }
+
+    private func TryGetTransferredSemanticDiagnostics(owner: SyntaxNode, cancellationToken: CancellationToken,
+        out diagnostics: ImmutableArray<Diagnostic>) -> bool {
+        if !Compilation.TryGetSemanticDiagnosticDescriptors(owner, out let descriptors) {
+            diagnostics = default
+            return false
+        }
+
+        diagnostics = DiagnosticOwners.Restore(owner, descriptors, cancellationToken)
+        return true
+    }
+
+    private func StoreSemanticDiagnosticDescriptors(root: SyntaxNode, diagnostics: ImmutableArray<Diagnostic>) {
+        DiagnosticOwners.Store(root, IsRunnableFile(root), diagnostics, Compilation.StoreSemanticDiagnosticDescriptors)
+    }
+
+    private func IsRunnableFile(root: SyntaxNode) -> bool =>
+        root is CompilationUnitSyntax unit && Compilation.HasRunnableFileScopeCode(unit)
+}

@@ -12,6 +12,8 @@ When interacting with .NET, methods that return `void` are projected as returnin
 A `return` without an expression in a method that returns `unit` emits IL with no value. If the underlying method returns `void`, `Unit.Value` is loaded to produce a `unit` result before the `ret` instruction.
 
 ## Attributes
+Member uses produce RAV0505 when the resolved attribute has the metadata name `System.ObsoleteAttribute`. An attribute such as `Custom.ObsoleteAttribute` has no such effect.
+
 Source attributes are bound using the same import and namespace lookup rules as other type references, so `import System.*` enables `[Obsolete]` without a fully qualified name. When Raven creates metadata `AttributeData`, it accepts the subset of argument expressions supported by the runtime: literals (including `null`), enum constants, `typeof` expressions, array/collection literals (including empty collections when a target type is known), constant enum flag expressions such as `.Class | .Delegate`, and conversions among those forms. Enum constants may be written with a qualified name such as `AttributeTargets.Delegate`, or with target-typed member syntax such as `.Delegate` when the attribute constructor parameter supplies the enum type. The compiler lowers these argument forms to typed constants before emitting the attribute payload.
 
 Raven also validates explicit target prefixes (`assembly:`, `return:`, etc.)
@@ -56,18 +58,29 @@ two forms:
 Computed instance extension properties declared inside an `extension` body lower
 to accessor methods that follow the same pattern. The compiler synthesizes
 `get_` and `set_` methods, inserts the receiver as the leading parameter, and
-marks each accessor with `ExtensionAttribute`. Property metadata is emitted
-alongside the accessors so reflection reports a property with the expected
-accessor pair even though the backing logic is implemented by static methods.
+marks each accessor with `ExtensionAttribute`. Reflection exposes the accessors
+as methods on the container. The container itself has no corresponding CLR property.
 
-To interoperate with C# extension blocks (C# 14), Raven also emits an extension
-marker nested type for each `extension` declaration. The marker type is named
-`<>__RavenExtensionMarker` and contains a single `<Extension>$` method whose
-parameter encodes the receiver type. Each emitted extension member (methods and
-properties, including static extension members) is annotated with
-`System.Runtime.CompilerServices.ExtensionMarkerNameAttribute` pointing to the
-marker type name, enabling C# to recover the extension receiver signature when
-consuming Raven-compiled assemblies.
+For C# 14 extension discovery, Raven emits a nested grouping type. Its nested
+marker type has a name beginning with `<>__RavenExtensionMarker_` and a
+`<Extension>$` method whose parameter encodes the receiver type. Each
+implementation method, including a property accessor, carries one
+`System.Runtime.CompilerServices.ExtensionMarkerAttribute` naming that marker.
+Raven embeds the attribute when the target lacks it. The reader also recognizes
+`ExtensionMarkerNameAttribute` in older Raven assemblies.
+
+The grouping type exposes a property with the same marker and links its
+accessors to the discovery methods. This lets C# resolve the property and call
+the static implementation with the receiver as its first argument.
+
+The grouping type describes instance members without the leading receiver
+parameter. Its discovery methods retain the explicit parameters, optional
+defaults and nullability of parameters and returns. Receiver type parameters
+belong to the group and method type parameters belong to the discovery method.
+The nested marker redeclares the group’s type parameters for its receiver
+signature. For example, closing the marker for a `List<T>` receiver over
+`int` gives `<Extension>$` a `List<int>` parameter. Calls use the
+implementations on the container.
 
 When importing metadata, Raven distinguishes classic extension methods from
 static extension members per member. Method-level `ExtensionAttribute`
@@ -76,8 +89,7 @@ identifies static extension members that participate in `Type.Member` lookup
 without being treated as classic extension methods. This keeps mixed extension
 containers compatible with .NET/C# lookup expectations.
 
-In both cases the emitted metadata matches C#'s expectations. A member-style
-extension call passes its receiver as the leading argument to the underlying
+An instance extension call passes its receiver as the leading argument to the underlying
 static method. Extension-property getters receive the target as their first
 argument, while setters receive both the target and assigned value.
 
@@ -163,7 +175,7 @@ A custom CLI carrier may instead expose a typed-case contract without boxing:
 `UnionAttribute`, public nested case types, a public single-argument constructor
 for every case, and matching public instance `IsCase: bool` and `GetCase() -> Case`
 members. Every single-argument union constructor must identify one of those
-cases. Raven loads this explicit contract as `IUnionSymbol`, including case
+cases. Raven loads this explicit contract as `UnionSymbol`, including case
 symbols; RavenDoc consequently renders union signatures, icons and case groups.
 An unmarked struct, or a marked type without either supported contract, remains
 an ordinary type. Recognition is independent of the target runtime and does not
@@ -341,7 +353,10 @@ newly replaced references that are absent from the original metadata table.
 
 This preserves the ordinary CLI interface contract, including generic returns and
 property accessors; it does not introduce target-specific interface semantics.
-Default .NET emission continues to use its existing reflection-based path.
+Default .NET emission uses reflection to resolve the imported declaration
+by signature and generic arity. For example, `Read()` and `Read<T>()`
+remain distinct slots even when both take no arguments and return `int`.
+Closing a generic interface preserves the selected declaration.
 
 ## Metadata core-library identity
 

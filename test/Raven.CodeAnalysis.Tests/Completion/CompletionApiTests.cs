@@ -6,6 +6,7 @@ using Xunit;
 
 namespace Raven.CodeAnalysis.Tests.Completion;
 
+[Trait("Target", "Shared")]
 public class CompletionApiTests
 {
     [Fact]
@@ -52,5 +53,62 @@ public class CompletionApiTests
 
         Assert.Equal(fromSemanticModel, fromCompilation);
         Assert.Contains("return", fromCompilation);
+    }
+
+    [Fact]
+    public async Task AsyncEntryPointsPreserveMemberEdits()
+    {
+        const string code = "let text = \"abc\"\ntext.Lewrong";
+        var position = code.IndexOf("wrong", StringComparison.Ordinal);
+        var tree = SyntaxTree.ParseText(code);
+        var compilation = Compilation.Create("test", [tree], TestMetadataReferences.Default);
+        var model = compilation.GetSemanticModel(tree);
+
+        var expected = Assert.Single(model.GetCompletions(position), item => item.DisplayText == "Length");
+        Assert.Equal("Lewrong", code.Substring(expected.ReplacementSpan.Start, expected.ReplacementSpan.Length));
+        var fromTree = await compilation.GetCompletionsAsync(tree, position);
+        var fromModel = await model.GetCompletionsAsync(position);
+        Assert.Contains(expected, fromTree);
+        Assert.Contains(expected, fromModel);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(4)]
+    public async Task EntryPointsRejectPositionsOutsideTheTree(int position)
+    {
+        var tree = SyntaxTree.ParseText("ret");
+        var compilation = Compilation.Create("test", [tree], TestMetadataReferences.Default);
+        var model = compilation.GetSemanticModel(tree);
+
+        Assert.Throws<ArgumentOutOfRangeException>("position", () => model.GetCompletions(position));
+        Assert.Throws<ArgumentOutOfRangeException>("position", () => compilation.GetCompletions(tree, position));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => model.GetCompletionsAsync(position));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => compilation.GetCompletionsAsync(tree, position));
+    }
+
+    [Fact]
+    public async Task CompilationRequiresAnOwnedTree()
+    {
+        var compilation = Compilation.Create("test", [SyntaxTree.ParseText("ret")], TestMetadataReferences.Default);
+        var detached = SyntaxTree.ParseText("ret");
+
+        Assert.Throws<ArgumentNullException>("syntaxTree", () => compilation.GetCompletions(null!, 3));
+        Assert.Throws<ArgumentException>("syntaxTree", () => compilation.GetCompletions(detached, 3));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => compilation.GetCompletionsAsync(null!, 3));
+        await Assert.ThrowsAsync<ArgumentException>(() => compilation.GetCompletionsAsync(detached, 3));
+    }
+
+    [Fact]
+    public async Task CanceledRequestLeavesTheModelUsable()
+    {
+        var tree = SyntaxTree.ParseText("ret");
+        var compilation = Compilation.Create("test", [tree], TestMetadataReferences.Default);
+        var model = compilation.GetSemanticModel(tree);
+        var canceled = new CancellationToken(true);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => model.GetCompletionsAsync(3, canceled));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => compilation.GetCompletionsAsync(tree, 3, canceled));
+        Assert.Contains(await model.GetCompletionsAsync(3), item => item.DisplayText == "return");
     }
 }

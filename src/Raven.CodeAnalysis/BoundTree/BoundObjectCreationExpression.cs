@@ -6,15 +6,15 @@ using System.Linq;
 using Raven.CodeAnalysis.Syntax;
 namespace Raven.CodeAnalysis;
 
-internal partial class BoundObjectCreationExpression : BoundExpression
+internal sealed partial class BoundObjectCreationExpression : BoundExpression
 {
-    public IMethodSymbol Constructor { get; }
+    public MethodSymbol Constructor { get; }
     public IEnumerable<BoundExpression> Arguments { get; }
     public BoundExpression? Receiver { get; }
     public BoundObjectInitializer? Initializer { get; }
 
-    public BoundObjectCreationExpression(IMethodSymbol constructor, IEnumerable<BoundExpression> arguments, BoundExpression? receiver = null, BoundObjectInitializer? initializer = null)
-           : base(constructor.ContainingType!, constructor, BoundExpressionReason.None)
+    public BoundObjectCreationExpression(MethodSymbol constructor, IEnumerable<BoundExpression> arguments, BoundExpression? receiver = null, BoundObjectInitializer? initializer = null)
+           : base(constructor.ContainingType, constructor, BoundExpressionReason.None)
     {
         Constructor = constructor;
         Arguments = arguments;
@@ -26,7 +26,8 @@ internal partial class BoundObjectCreationExpression : BoundExpression
     {
         var args = string.Join(", ", Arguments.Select(a => a.ToString()));
         var init = Initializer is null ? string.Empty : " { ... }";
-        return $"new {Constructor.ContainingType.Name}({args}){init}";
+        var owner = Constructor.ContainingType ?? throw new System.InvalidOperationException("An object constructor must have a containing type.");
+        return $"new {owner.Name}({args}){init}";
     }
 }
 
@@ -43,7 +44,7 @@ internal sealed partial class BoundObjectInitializer : BoundNode
     }
 }
 
-internal abstract partial class BoundObjectInitializerEntry : BoundNode
+internal closed partial class BoundObjectInitializerEntry : BoundNode
 {
 }
 
@@ -52,18 +53,21 @@ internal abstract partial class BoundObjectInitializerEntry : BoundNode
 /// </summary>
 internal sealed partial class BoundObjectInitializerAssignmentEntry : BoundObjectInitializerEntry
 {
-    public ISymbol Member { get; }
+    public Symbol Member { get; }
     public SyntaxKind OperatorTokenKind { get; }
     public BoundExpression Value { get; }
+    public InitializerOperation? Compound { get; }
 
-    public BoundObjectInitializerAssignmentEntry(ISymbol member, SyntaxKind operatorTokenKind, BoundExpression value)
+    public BoundObjectInitializerAssignmentEntry(Symbol member, SyntaxKind operatorTokenKind, BoundExpression value,
+        InitializerOperation? compound = null)
     {
         Member = member;
         OperatorTokenKind = operatorTokenKind;
         Value = value;
+        Compound = compound;
     }
 
-    public BoundObjectInitializerAssignmentEntry(ISymbol member, BoundExpression value)
+    public BoundObjectInitializerAssignmentEntry(Symbol member, BoundExpression value)
         : this(member, SyntaxKind.EqualsToken, value)
     {
     }

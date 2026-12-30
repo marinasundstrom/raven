@@ -1,0 +1,68 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface TopLevelStatementServices {
+    val IsSubmission: bool { get; }
+
+    val MainMethod: MethodSymbol { get; }
+
+    val UnitType: TypeSymbol { get; }
+
+    func ApplyInferredTopLevelReturnTypes(statements: IReadOnlyList<GlobalStatementSyntax>)
+
+    func DeclareGlobalFunctions(statements: IEnumerable<GlobalStatementSyntax>)
+
+    func BindStatement(statement: StatementSyntax) -> BoundStatement
+
+    func GetDeclaredLocal(declarator: VariableDeclaratorSyntax) -> LocalSymbol?
+}
+
+internal static class TopLevelStatementBinding {
+    internal static func Bind(services: TopLevelStatementServices,
+        statements: IReadOnlyList<GlobalStatementSyntax>) -> BoundBlockStatement {
+        services.ApplyInferredTopLevelReturnTypes(statements)
+        services.DeclareGlobalFunctions(statements)
+
+        let count = statements.Count
+        let bound = ImmutableArray.CreateBuilder<BoundStatement>(count)
+        for i in 0..count {
+            let syntax = statements[i].Statement
+            var statement = services.BindStatement(syntax)
+            if i == count - 1 && services.IsSubmission && syntax is ExpressionStatementSyntax &&
+                statement is BoundExpressionStatement expression &&
+                expression.Expression.Type is TypeSymbol resultType &&
+                resultType.SpecialType is not (SpecialType.System_Unit or SpecialType.System_Void) {
+                let value = expression.Expression
+                let result = SubmissionResultSymbol(resultType, services.MainMethod)
+                statement = BoundExpressionStatement(BoundLocalAssignmentExpression(
+                    result, BoundLocalAccess(result), value, services.UnitType))
+            }
+
+            bound.Add(statement)
+        }
+
+        var locals: ImmutableArray<LocalSymbol>.Builder? = null
+        for i in 0..count {
+            let declaration: UseDeclarationStatementSyntax = statements[i].Statement else {
+                continue
+            }
+            if declaration.InBlockClause is not null {
+                continue
+            }
+
+            for declarator in declaration.Declaration.Declarators {
+                if let local: LocalSymbol = services.GetDeclaredLocal(declarator) {
+                    let builder = locals ?? ImmutableArray.CreateBuilder<LocalSymbol>()
+                    builder.Add(local)
+                    locals = builder
+                }
+            }
+        }
+
+        return BoundBlockStatement(bound.MoveToImmutable(), locals?.DrainToImmutable() ?? ImmutableArray<LocalSymbol>.Empty)
+    }
+}

@@ -1,0 +1,151 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class LambdaBodyBinding {
+    internal static func BindInitial(host: LambdaBodyServices, diagnostics: DiagnosticBag,
+        binder: FunctionExpressionBinder, symbol: SourceLambdaSymbol, inputs: ImmutableArray<ParameterSyntax>,
+        syntax: ExpressionSyntax, target: TypeSymbol?, inferIterator: bool, out iteratorReturn: TypeSymbol?, out hasYield: bool) -> BoundExpression {
+        let prologue = Declare(binder, symbol.Parameters, inputs)
+        let expected = if symbol.IsAsync && target is TypeSymbol context {
+            AsyncReturnTypeUtilities.ExtractAsyncResultType(host.Returns, context) ?? context
+        } else {
+            target
+        }
+
+        var body = if let type: TypeSymbol = expected {
+            use scope = binder.PushTargetType(type, syntax)
+            binder.BindExpression(syntax, allowReturn: true)
+        } else {
+            binder.BindExpression(syntax, allowReturn: true)
+        }
+
+        body = Retarget(host, body, expected)
+        for diagnostic in binder.Diagnostics.AsEnumerable() {
+            diagnostics.Report(diagnostic)
+        }
+
+        let infer = inferIterator && !symbol.IsIterator
+        iteratorReturn = if infer then IteratorAnalysis.InferLambdaReturnType(host.Returns, body, symbol.IsAsync) else null
+        if let result: TypeSymbol = iteratorReturn {
+            symbol.SetReturnType(result)
+            body = Retarget(host, binder.BindExpression(syntax, allowReturn: true), expected)
+        }
+
+        // Only the final body belongs after the parameter assignments.
+        body = Complete(host, prologue, body)
+        hasYield = (!infer || iteratorReturn is not null) && IteratorAnalysis.ContainsYield(body)
+        return body
+    }
+
+    internal static func ConvertResult(host: LambdaBodyServices, body: BoundExpression, source: TypeSymbol,
+        target: TypeSymbol, syntax: ExpressionSyntax, unitType: TypeSymbol) -> BoundExpression? {
+        // A value returned to an action still has to be evaluated once for its effects.
+        if IsCompletion(target, unitType) && !IsCompletion(source, unitType) {
+            return BoundBlockExpression(
+                [BoundExpressionStatement(body), BoundExpressionStatement(BoundUnitExpression(unitType))], unitType)
+        }
+
+        return host.ConvertValue(body, source, target, syntax)
+    }
+
+    private static func IsCompletion(type: TypeSymbol, unitType: TypeSymbol) -> bool =>
+        type.SpecialType == SpecialType.System_Void || SymbolEqualityComparer.Default.Equals(type, unitType)
+
+    internal static func BindReplay(host: LambdaBodyServices, binder: FunctionExpressionBinder,
+        symbol: SourceLambdaSymbol, inputs: ImmutableArray<ParameterSyntax>, syntax: ExpressionSyntax) -> BoundExpression {
+        let prologue = Declare(binder, symbol.Parameters, inputs)
+        let body = binder.BindExpression(syntax, allowReturn: true)
+        return Complete(host, prologue, Retarget(host, body, symbol.ReturnType))
+    }
+
+    private static func Declare(binder: FunctionExpressionBinder, parameters: ImmutableArray<ParameterSymbol>,
+        inputs: ImmutableArray<ParameterSyntax>) -> List<BoundStatement>? {
+        for parameter in parameters {
+            binder.DeclareParameter(parameter)
+        }
+
+        var prologue: List<BoundStatement>? = null
+        for i in 0..inputs.Length {
+            let input = inputs[i]
+            let pattern: PatternSyntax = input.Pattern else {
+                continue
+            }
+            let keyword = input.BindingKeyword.Kind match {
+                SyntaxKind.VarKeyword => SyntaxKind.VarKeyword
+                SyntaxKind.LetKeyword => SyntaxKind.LetKeyword
+                _ => SyntaxKind.ValKeyword
+            }
+            let parameter = parameters[i]
+            let assignment = PatternAssignmentBinding.BindAssignment(binder, binder.Diagnostics, pattern,
+                BoundParameterAccess(parameter), pattern, keyword)
+            if let bound: BoundPatternAssignmentExpression = assignment {
+                ParameterPatternCoverage.Validate(binder, binder.Diagnostics, pattern, parameter.Type, bound.Pattern)
+            }
+            let statements = prologue ?? List<BoundStatement>()
+            statements.Add(BoundExpressionStatement(assignment))
+            prologue = statements
+        }
+        return prologue
+    }
+
+    private static func Retarget(host: LambdaBodyServices, body: BoundExpression, target: TypeSymbol?) -> BoundExpression {
+        let value: BoundUnionCaseExpression = body else {
+            return body
+        }
+        let type: TypeSymbol = target else {
+            return body
+        }
+        let unionType: NamedTypeSymbol = host.UnwrapTarget(type) else {
+            return body
+        }
+        if !SymbolEqualityComparer.Default.Equals(value.UnionType.OriginalDefinition, unionType.OriginalDefinition) ||
+            SymbolEqualityComparer.Default.Equals(value.UnionType, unionType) {
+            return body
+        }
+        return BoundUnionCaseExpression(unionType, value.CaseType, value.CaseConstructor, value.Arguments)
+    }
+
+    private static func Complete(host: LambdaBodyServices, prologue: List<BoundStatement>?, body: BoundExpression) -> BoundExpression {
+        let statements: List<BoundStatement> = prologue else {
+            return body
+        }
+        statements.Add(BoundExpressionStatement(body))
+        return BoundBlockExpression(statements, host.Returns.GetSpecialType(SpecialType.System_Unit))
+    }
+
+    internal static func CreateSymbol(host: LambdaBodyServices, syntax: FunctionExpressionSyntax,
+        location: Location, result: TypeSymbol, isAsync: bool) -> SourceLambdaSymbol {
+        let owner = host.Owner
+        return SourceLambdaSymbol([], result, owner, (owner as NamedTypeSymbol) ?? (owner.ContainingType as NamedTypeSymbol),
+            owner.ContainingNamespace, [location], host.References(syntax), isAsync: isAsync)
+    }
+
+    internal static func IncludeTarget(candidates: ImmutableArray<NamedTypeSymbol>, target: NamedTypeSymbol) -> ImmutableArray<NamedTypeSymbol> {
+        if candidates.IsDefaultOrEmpty {
+            return [target]
+        }
+        return if candidates.Contains(target, SymbolEqualityComparer.Default) then candidates else candidates.Add(target)
+    }
+
+    internal static func Captures(binder: FunctionExpressionBinder, body: BoundExpression,
+        symbol: SourceLambdaSymbol, location: Location, diagnostics: DiagnosticBag) -> ImmutableArray<Symbol> {
+        let captures = binder.AnalyzeCapturedVariables(body)
+        for nested in FunctionExpressionSelfCaptureCollector.Collect(body, symbol) {
+            // A nested closure may capture a parameter or local owned by this function.
+            if nested is LocalSymbol or ParameterSymbol && binder.IsDeclaredInLambda(nested) {
+                continue
+            }
+            captures.Add(nested)
+        }
+        let result = captures.ToImmutableArray()
+        RefSafetyDiagnosticReporter.ReportCaptures(result, location, diagnostics)
+        symbol.SetCapturedVariables(result)
+        symbol.SetClosureFrameType(if result.IsEmpty then null else ClosureFrameSymbolFactory.Create(symbol))
+        return result
+    }
+}

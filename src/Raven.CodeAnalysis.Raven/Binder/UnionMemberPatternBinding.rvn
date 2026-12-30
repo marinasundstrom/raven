@@ -1,0 +1,131 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface UnionMemberLookupServices {
+    func Candidates(name: string) -> IEnumerable<NamedTypeSymbol>
+
+    func ResolveMemberType(syntax: TypeSyntax) -> TypeSymbol
+}
+
+internal readonly record struct UnionMemberTarget(Member: TypeSymbol, Accessor: MethodSymbol)
+
+internal static class UnionMemberPatternBinding {
+    internal static func Resolve(services: UnionMemberLookupServices, syntax: TypeSyntax, input: TypeSymbol) -> UnionMemberTarget? {
+        let lookup = input.GetNonNullableType()
+        let carrier: UnionSymbol = lookup.TryGetUnion() ?? lookup.TryGetUnionCase()?.Union else {
+            return null
+        }
+
+        let members = carrier.MemberTypes
+        if members.IsDefaultOrEmpty {
+            return null
+        }
+
+        if let identifier: IdentifierNameSyntax = syntax {
+            if let inferred: TypeSymbol = Infer(members, services.Candidates(identifier.Identifier.ValueText)) {
+                if let accessor: MethodSymbol = UnionPatternAccessors.ForBinding(lookup, carrier, inferred) {
+                    return UnionMemberTarget(inferred, accessor)
+                }
+            }
+        }
+
+        let resolved = services.ResolveMemberType(syntax)
+        if resolved.TypeKind == TypeKind.Error {
+            return null
+        }
+
+        for member in members {
+            if !UnionPatternTargets.SameMember(member, resolved) {
+                continue
+            }
+
+            let method: MethodSymbol = UnionPatternAccessors.ForBinding(lookup, carrier, member) else {
+                return null
+            }
+            return UnionMemberTarget(member, method)
+        }
+
+        return null
+    }
+
+    private static func Infer(members: ImmutableArray<TypeSymbol>, candidates: IEnumerable<NamedTypeSymbol>) -> TypeSymbol? {
+        // Count matching member slots, not the number of ways their definitions are in scope.
+        var index = -1
+        for candidate in candidates {
+            let definition = candidate.OriginalDefinition ?? candidate
+            for i in 0..members.Length {
+                let member = members[i]
+                if i == index || !SymbolEqualityComparer.Default.Equals(member.OriginalDefinition ?? member, definition) {
+                    continue
+                }
+
+                if index >= 0 {
+                    return null
+                }
+                index = i
+            }
+        }
+
+        return if index < 0 {
+            null
+        } else {
+            members[index]
+        }
+    }
+
+    internal static func TryBindMember(services: PositionalPatternServices, diagnostics: DiagnosticBag,
+        syntax: MemberPatternSyntax, input: TypeSymbol, arguments: ImmutableArray<PatternSyntax>) -> BoundPattern? {
+        let carrier: UnionSymbol = input.GetNonNullableType().TryGetUnion() else {
+            return null
+        }
+        if !carrier.DeclaredCaseTypes.IsDefaultOrEmpty {
+            return null
+        }
+
+        let members = carrier.MemberTypes
+        if members.IsDefaultOrEmpty {
+            return null
+        }
+
+        let name = syntax.Path.Identifier.ValueText
+        var selected: NamedTypeSymbol? = null
+        for candidate in members {
+            let named: NamedTypeSymbol = candidate else {
+                continue
+            }
+            if !string.Equals(named.Name, name, StringComparison.Ordinal) {
+                continue
+            }
+
+            if selected is not null {
+                return null
+            }
+            selected = named
+        }
+
+        let member: NamedTypeSymbol = selected else {
+            return null
+        }
+        let accessor: MethodSymbol = UnionPatternAccessors.ForBinding(input, carrier, member) else {
+            return null
+        }
+
+        let inner: BoundPattern = if syntax.ArgumentList is null {
+            let designator = services.BindDesignation(syntax.Designation, member) ?? BoundDiscardDesignator(member)
+            BoundDeclarationPattern(member, designator)
+        } else if let method: MethodSymbol = services.FindMethod(member, arguments.Length) {
+            PositionalPatternBinding.BindArguments(services, arguments, method, member, null, syntax.Designation)
+        } else {
+            DiagnosticBagExtensions.ReportNominalDeconstructionPatternRequiresDeconstructableType(diagnostics,
+                member.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), syntax.GetLocation())
+            return BoundDiscardPattern(services.ErrorType, BoundExpressionReason.NotFound)
+        }
+
+        return BoundUnionMemberPattern(input, member, accessor, inner)
+    }
+}

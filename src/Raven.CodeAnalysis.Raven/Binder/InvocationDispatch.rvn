@@ -1,0 +1,148 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface InvocationDispatchServices : MethodGroupServices {
+    func CheckDelegate(method: MethodSymbol, location: Location) -> bool
+
+    func AccessibleMethods(methods: ImmutableArray<MethodSymbol>, location: Location) -> ImmutableArray<MethodSymbol>
+
+    func NamespaceMethods(owner: NamespaceSymbol, name: string) -> ImmutableArray<MethodSymbol>
+
+    func AmbiguousCase(syntax: InvocationExpressionSyntax, name: string) -> bool
+
+    func ConstructOn(type: NamedTypeSymbol, syntax: InvocationExpressionSyntax, receiver: BoundExpression?) -> BoundExpression
+
+    func ConvertCall(method: MethodSymbol, arguments: BoundArgument[], syntax: InvocationExpressionSyntax) -> BoundExpression[]
+}
+
+internal static class InvocationDispatch {
+    internal static func Bind(host: InvocationDispatchServices, receiver: BoundExpression?,
+        name: string, syntax: InvocationExpressionSyntax) -> BoundExpression {
+        let scope = host.Scope
+        let diagnostics = scope.Diagnostics
+        let source = syntax.Expression
+        let error = scope.Compilation.ErrorTypeSymbol
+        let inputs = syntax.ArgumentList.Arguments
+
+        if name == "Invoke" && receiver is BoundExpression callable &&
+            callable.Type.UnwrapLiteralType() is NamedTypeSymbol { TypeKind: TypeKind.Delegate } type &&
+            type.GetDelegateInvokeMethod() is MethodSymbol invoke {
+            return BindDelegate(host, callable, invoke, syntax)
+        }
+
+        let methods = match receiver {
+            BoundNamespaceExpression ns => host.NamespaceMethods(ns.Namespace, name)
+            BoundTypeExpression owner => SymbolQuery(name, owner.Type, IsStatic: true).LookupMethods(scope).ToImmutableArray()
+            BoundExpression value => SymbolQuery(name, value.Type, IsStatic: false).LookupMethods(scope).ToImmutableArray()
+            _ => SymbolQuery(name).LookupMethods(scope).ToImmutableArray()
+        }
+
+        if methods.IsDefaultOrEmpty {
+            if receiver is null && host.AmbiguousCase(syntax, name) {
+                return BoundErrorExpression(error, null, BoundExpressionReason.Ambiguous)
+            }
+            if let constructorType: NamedTypeSymbol = FindType(scope, receiver, name) {
+                return host.ConstructOn(constructorType, syntax, receiver)
+            }
+
+            let location = source.GetLocation()
+            match receiver {
+                BoundNamespaceExpression ns => DiagnosticBagExtensions.ReportTypeOrNamespaceNameDoesNotExistInTheNamespace(diagnostics, name, ns.Namespace.Name, location)
+                null => DiagnosticBagExtensions.ReportTheNameDoesNotExistInTheCurrentContext(diagnostics, name, location)
+                BoundExpression value when value is not BoundTypeExpression && name == "Invoke" => ConditionalChainBinding.ReportInvalidCall(diagnostics, source, location)
+                BoundExpression value => DiagnosticBagExtensions.ReportMemberDoesNotContainDefinition(diagnostics, value.Type!.Name, name, location)
+            }
+            return BoundErrorExpression(error, null, BoundExpressionReason.NotFound)
+        }
+
+        // Even inaccessible groups supply contextual types for argument diagnostics.
+        let call = syntax.GetLocation()
+        let accessible = host.AccessibleMethods(methods, if receiver is BoundNamespaceExpression then call else source.GetLocation())
+        let candidates = if accessible.IsDefaultOrEmpty then methods else accessible
+        var qualifier: BoundExpression? = if receiver is BoundNamespaceExpression then null else receiver
+        let instance: BoundExpression? = if qualifier is BoundTypeExpression then null else qualifier
+        let hints = MethodGroupBinding.Filter(scope.Compilation, candidates, inputs.Count, qualifier)
+        let arguments = InvocationArgumentBinding.Bind(host, hints, inputs, out let failed, instance, null, [])
+        if failed {
+            return ArgumentError(methods)
+        }
+        if accessible.IsDefaultOrEmpty {
+            return BoundErrorExpression(error, null, BoundExpressionReason.Inaccessible)
+        }
+
+        let result = OverloadResolver.ResolveOverload(accessible, arguments, scope.Compilation,
+            binder: scope, receiver: instance, canBindLambda: host.Compatible, callSyntax: syntax)
+        if let method: MethodSymbol = result.Method {
+            host.ReportUse(method, call)
+            let converted = host.ConvertCall(method, arguments, syntax)
+            if receiver is BoundNamespaceExpression && method.ContainingType is TypeSymbol container {
+                qualifier = BoundTypeExpression(container)
+            }
+            return BoundInvocationExpression(method, converted, qualifier)
+        }
+        if result.IsAmbiguous {
+            DiagnosticBagExtensions.ReportCallIsAmbiguous(diagnostics, name, result.AmbiguousCandidates, call)
+            return BoundErrorExpression(error, null, BoundExpressionReason.Ambiguous,
+                ImmutableArray<Symbol>.CastUp<MethodSymbol>(result.AmbiguousCandidates))
+        }
+
+        // Only unqualified and static calls can retry a rejected group as a constructor.
+        if receiver is null or BoundTypeExpression {
+            if let fallback: NamedTypeSymbol = FindType(scope, receiver, name) {
+                return host.ConstructOn(fallback, syntax, receiver)
+            }
+        }
+
+        ArgumentDiagnostics.ReportSuppressed(diagnostics, arguments)
+        if !ArgumentDiagnostics.HasErrors(diagnostics, arguments, inputs) && !host.ConstraintFailure(result, call) {
+            DiagnosticBagExtensions.ReportNoOverloadForMethod(diagnostics, "method", name, arguments.Length, call)
+        }
+        return BoundErrorExpression(error, null, BoundExpressionReason.OverloadResolutionFailed)
+    }
+
+    private static func BindDelegate(host: InvocationDispatchServices, receiver: BoundExpression,
+        invoke: MethodSymbol, syntax: InvocationExpressionSyntax) -> BoundExpression {
+        let scope = host.Scope
+        let error = scope.Compilation.ErrorTypeSymbol
+        if !host.CheckDelegate(invoke, syntax.Expression.GetLocation()) {
+            return BoundErrorExpression(error, null, BoundExpressionReason.Inaccessible)
+        }
+
+        let methods = ImmutableArray.Create<MethodSymbol>(invoke)
+        let inputs = syntax.ArgumentList.Arguments
+        let arguments = InvocationArgumentBinding.Bind(host, methods, inputs, out let failed, null, null, [])
+        if failed {
+            return ArgumentError(methods)
+        }
+
+        let call = syntax.GetLocation()
+        if !OverloadArgumentMapper.Accepts(invoke, receiver, arguments) {
+            ArgumentDiagnostics.ReportSuppressed(scope.Diagnostics, arguments)
+            if !ArgumentDiagnostics.HasErrors(scope.Diagnostics, arguments, inputs) {
+                DiagnosticBagExtensions.ReportNoOverloadForMethod(scope.Diagnostics, "method", "Invoke", arguments.Length, call)
+            }
+            return BoundErrorExpression(error, null, BoundExpressionReason.OverloadResolutionFailed)
+        }
+
+        let converted = host.ConvertCall(invoke, arguments, syntax)
+        host.ReportUse(invoke, call)
+        return BoundInvocationExpression(invoke, converted, receiver)
+    }
+
+    private static func FindType(scope: Binder, receiver: BoundExpression?, name: string) -> NamedTypeSymbol? {
+        return match receiver {
+            BoundNamespaceExpression ns => ns.Namespace.GetMembers(name).OfType<NamedTypeSymbol>().FirstOrDefault()
+            BoundTypeExpression owner => owner.TypeSymbol.GetMembers(name).OfType<NamedTypeSymbol>().FirstOrDefault()
+            null when scope.LookupType(name) is NamedTypeSymbol { TypeKind: not TypeKind.Error } type => type
+            _ => null
+        }
+    }
+
+    private static func ArgumentError(methods: ImmutableArray<MethodSymbol>) -> BoundErrorExpression =>
+        BoundErrorExpression(methods[0].ReturnType, methods[0], BoundExpressionReason.ArgumentBindingFailed,
+            ImmutableArray<Symbol>.CastUp<MethodSymbol>(methods))
+}

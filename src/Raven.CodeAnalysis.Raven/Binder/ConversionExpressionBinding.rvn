@@ -1,0 +1,178 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface ConversionExpressionServices {
+    func Expected(syntax: ExpressionSyntax) -> TypeSymbol?
+
+    val ReturnTarget: TypeSymbol? { get; }
+
+    func Resolve(syntax: TypeSyntax) -> TypeSymbol
+
+    func Operand(syntax: ExpressionSyntax, target: TypeSymbol? = null) -> BoundExpression
+
+    func ConvertMethodGroup(group: BoundMethodGroupExpression, target: TypeSymbol, syntax: ExpressionSyntax) -> BoundExpression
+
+    func MissingSignature(group: BoundMethodGroupExpression, syntax: ExpressionSyntax) -> ()
+
+    func Mismatch(source: TypeSymbol, target: TypeSymbol, location: Location) -> ()
+}
+
+internal static class ConversionExpressionBinding {
+    internal static func MethodReferenceCast(node: SyntaxNode) -> CastExpressionSyntax? {
+        if node is not (SimpleNameSyntax or MemberAccessExpressionSyntax) {
+            return null
+        }
+        var operand = node
+        while operand.Parent is ParenthesizedExpressionSyntax parent {
+            operand = parent
+        }
+        if operand.Parent is CastExpressionSyntax cast && cast.Expression.Span == operand.Span {
+            return cast
+        }
+        return null
+    }
+
+    internal static func Parenthesized(host: ConversionExpressionServices, syntax: ParenthesizedExpressionSyntax) -> BoundExpression {
+        let operand = host.Operand(syntax.Expression, host.Expected(syntax))
+        return if operand is BoundErrorExpression then operand else BoundParenthesizedExpression(operand)
+    }
+
+    internal static func Cast(host: ConversionExpressionServices, compilation: Compilation,
+        diagnostics: DiagnosticBag, syntax: CastExpressionSyntax) -> BoundExpression {
+        let operand = host.Operand(syntax.Expression)
+        let target = host.Resolve(syntax.Type)
+        // Method groups carry a placeholder type until a callable signature selects an overload.
+        if let group: BoundMethodGroupExpression = MethodGroup(operand) {
+            if target.ContainsErrorType() {
+                return compilation.BoundNodeFactory.ErrorExpression(target, reason: BoundExpressionReason.NotFound)
+            }
+
+            let converted = host.ConvertMethodGroup(group, target, syntax.Expression)
+            return if converted is BoundMethodGroupExpression {
+                MissingSignature(host, group, target, syntax.Expression)
+            } else {
+                converted
+            }
+        }
+
+        if ArgumentDiagnostics.HasExpressionErrors(operand) {
+            return operand
+        }
+        if target.ContainsErrorType() {
+            return compilation.BoundNodeFactory.ErrorExpression(target, reason: BoundExpressionReason.NotFound)
+        }
+
+        let source: TypeSymbol = operand.Type else {
+            return compilation.BoundNodeFactory.ErrorExpression(target, reason: BoundExpressionReason.TypeMismatch)
+        }
+        let isChecked = CheckedBinding.IsCheckedContext(syntax)
+        let conversion = if isChecked {
+            compilation.ClassifyCheckedConversion(source, target)
+        } else {
+            compilation.ClassifyConversion(source, target)
+        }
+        if isChecked && (conversion.IsLifted || conversion.IsPointer ||
+            source is NullableTypeSymbol || target is NullableTypeSymbol) {
+            DiagnosticBagExtensions.ReportCheckedExpressionOperationNotSupported(diagnostics,
+                "nullable or pointer conversion", syntax.GetLocation())
+            return compilation.BoundNodeFactory.ErrorExpression(target, reason: BoundExpressionReason.UnsupportedOperation)
+        }
+        if !conversion.Exists {
+            host.Mismatch(source, target, syntax.GetLocation())
+            return BoundErrorExpression(target, null, BoundExpressionReason.TypeMismatch)
+        }
+
+        if conversion.IsImplicit && (conversion.IsIdentity ||
+            !conversion.IsUserDefined && HasMatchingCastContext(host, syntax, target)) {
+            DiagnosticBagExtensions.ReportRedundantExplicitCast(diagnostics,
+                source.ToDisplayStringForDiagnostics(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                target.ToDisplayStringForDiagnostics(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                syntax.GetLocation())
+        }
+
+        return BoundConversionExpression(operand, target, conversion, isChecked: isChecked)
+    }
+
+    internal static func As(host: ConversionExpressionServices, compilation: Compilation, syntax: AsExpressionSyntax) -> BoundExpression {
+        let operand = host.Operand(syntax.Expression)
+        let target = host.Resolve(syntax.Type)
+        if let group: BoundMethodGroupExpression = MethodGroup(operand) {
+            return MissingSignature(host, group, target.GetNullableType(), syntax.Expression)
+        }
+
+        if ArgumentDiagnostics.HasExpressionErrors(operand) {
+            return operand
+        }
+
+        let result = target.GetNullableType()
+        if target.ContainsErrorType() {
+            return compilation.BoundNodeFactory.ErrorExpression(result, reason: BoundExpressionReason.NotFound)
+        }
+
+        let source: TypeSymbol = operand.Type else {
+            return compilation.BoundNodeFactory.ErrorExpression(result, reason: BoundExpressionReason.TypeMismatch)
+        }
+        if !source.IsValueType && !target.IsValueType {
+            // Null converts to the nullable result. Typed references test the underlying types.
+            let conversion = if source.TypeKind == TypeKind.Null {
+                compilation.ClassifyConversion(source, result)
+            } else {
+                compilation.ClassifyConversion(source.GetNonNullableType(), target.GetNonNullableType())
+            }
+            if conversion.Exists && !conversion.IsNumeric && !conversion.IsUserDefined {
+                return BoundAsExpression(operand, result, conversion)
+            }
+        }
+
+        host.Mismatch(source, target, syntax.GetLocation())
+        return BoundErrorExpression(result, null, BoundExpressionReason.TypeMismatch)
+    }
+
+    private static func MissingSignature(host: ConversionExpressionServices,
+        group: BoundMethodGroupExpression, result: TypeSymbol, syntax: ExpressionSyntax) -> BoundErrorExpression {
+        host.MissingSignature(group, syntax)
+        return BoundErrorExpression(result, null, BoundExpressionReason.TypeMismatch)
+    }
+
+    private static func MethodGroup(operand: BoundExpression) -> BoundMethodGroupExpression? {
+        var current = operand
+        while let parenthesized: BoundParenthesizedExpression = current {
+            current = parenthesized.Expression
+        }
+        return current as BoundMethodGroupExpression
+    }
+
+    private static func HasMatchingCastContext(host: ConversionExpressionServices, cast: CastExpressionSyntax, targetType: TypeSymbol) -> bool {
+        // Removing a widening cast can change inference, overload resolution or
+        // arithmetic before the outer conversion. Only cross parentheses.
+        var value: ExpressionSyntax = cast
+        while let parent: ParenthesizedExpressionSyntax = value.Parent {
+            value = parent
+        }
+
+        let context = value.Parent
+        if context is EqualsValueClauseSyntax { Parent: VariableDeclaratorSyntax { TypeAnnotation: not null } } {
+            return SymbolEqualityComparer.Default.Equals(host.Expected(cast), targetType)
+        }
+
+        if context is not (ReturnStatementSyntax or ArrowExpressionClauseSyntax) {
+            return false
+        }
+
+        // An inferred return type may itself come from this cast.
+        var current = context?.Parent
+        while let owner: SyntaxNode = current {
+            match owner {
+                FunctionExpressionSyntax => return false
+                FunctionStatementSyntax { ReturnType: not null } or MethodDeclarationSyntax { ReturnType: not null } =>
+                    return SymbolEqualityComparer.Default.Equals(host.ReturnTarget, targetType)
+                FunctionStatementSyntax or MethodDeclarationSyntax => return false
+                _ => current = owner.Parent
+            }
+        }
+
+        return false
+    }
+}

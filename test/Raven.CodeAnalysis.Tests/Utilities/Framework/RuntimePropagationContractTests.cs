@@ -8,6 +8,7 @@ namespace Raven.CodeAnalysis.Tests;
 public class RuntimePropagationContractTests
 {
     [Theory]
+    [InlineData("ref-factory", false, false)]
     [InlineData("selected", true, false)]
     [InlineData("default", false, false)]
     [InlineData("wrong-assembly", false, false)]
@@ -40,6 +41,7 @@ public class RuntimePropagationContractTests
                 }
                 """;
             if (scenario == "missing-extraction") source = source.Replace("bool TryGetOutput(out O output);", "");
+            if (scenario == "ref-factory") source = source.Replace("FromResidual(string", "FromResidual(ref string");
             var declarations = Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create("PropagationContracts",
                 [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(source)],
                 paths.Select(p => Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(p)),
@@ -55,11 +57,13 @@ public class RuntimePropagationContractTests
             var compilation = Compilation.Create("Consumer", [SyntaxTree.ParseText($$"""
                 func Test(value: Contracts.Attempt) -> Contracts.Attempt {
                     let output: int = value{{(unwrap ? "!" : "?")}}
-                    return Contracts.Attempt.FromResidual("failure")
+                    return value
                 }
                 """)], paths.Append(path).Select(MetadataReference.CreateFromFile).ToArray(),
                 new CompilationOptions(OutputKind.DynamicallyLinkedLibrary, runtimePropagationContract: contract));
             var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+            if (scenario == "ref-factory")
+                Assert.Contains(errors, error => error.Id == "RAV0023");
             if (!accepted) { Assert.NotEmpty(errors); return; }
             Assert.Empty(errors);
             using var image = new MemoryStream();
@@ -84,18 +88,24 @@ public class RuntimePropagationContractTests
     }
 
     [Theory]
-    [InlineData("Residual", true)]
-    [InlineData("Other", false)]
-    public void NativeContractResolvesPayloadsByAssociatedName(string residualName, bool accepted)
+    [Trait("Target", "NeoCLR")]
+    [InlineData("Output", "Residual", false, true)]
+    [InlineData("Output", "Residual", true, true)]
+    [InlineData("Output", "Other", true, false)]
+    [InlineData("Other", "Residual", false, false)]
+    public void NeoClr_NativeContractResolvesPayloadsByAssociatedName(string outputName, string residualName, bool reversed, bool accepted)
     {
+        var first = reversed ? residualName : outputName;
+        var second = reversed ? outputName : residualName;
+        var arguments = reversed ? "string, int" : "int, string";
         var tree = SyntaxTree.ParseText($$"""
             public interface Outcome {
-                type {{residualName}}
-                type Output
-                func TryGetOutput(out item: Self::Output) -> bool
+                type {{first}}
+                type {{second}}
+                func TryGetOutput(out item: Self::{{outputName}}) -> bool
                 func TryGetResidual(out reason: Self::{{residualName}}) -> bool
             }
-            public struct Attempt : Outcome<string, int> {
+            public struct Attempt : Outcome<{{arguments}}> {
                 func TryGetOutput(out item: int) -> bool { item = 42; return true }
                 func TryGetResidual(out reason: string) -> bool { reason = ""; return false }
                 static func FromResidual(reason: string) -> Attempt => Attempt()
@@ -105,22 +115,24 @@ public class RuntimePropagationContractTests
                 return input
             }
             """);
-        var corePath = TestMetadataReferences.Default.OfType<PortableExecutableReference>()
-            .Single(reference => Path.GetFileName(reference.FilePath) == "System.Runtime.dll").FilePath!;
-        using var core = Mono.Cecil.AssemblyDefinition.ReadAssembly(corePath);
-        core.Name.Name = "NeoCLR.CoreProbe";
-        core.Name.PublicKey = [];
-        using var image = new MemoryStream();
-        core.Write(image);
-        var references = TestMetadataReferences.Default.Append(MetadataReference.CreateFromImage(image.ToArray())).ToArray();
-        var options = CompilationOptions.NeoCLR.WithOutputKind(OutputKind.DynamicallyLinkedLibrary)
-            .WithRuntimeTypeOfContract(null).WithRuntimeDisposalContract(null).WithRuntimeIterationContract(null)
+        var references = NativeSelfFixture.References();
+        var options = NativeSelfFixture.SelfOptions()
+            .WithRuntimeDisposalContract(null).WithRuntimeIterationContract(null)
             .WithRuntimePropagationContract(new("NativeProtocol", "Outcome`2"));
         var compilation = Compilation.Create("NativeProtocol", [tree], references, options);
         var diagnostics = compilation.GetDiagnostics();
         var node = Assert.Single(tree.GetRoot().DescendantNodes().OfType<PropagateExpressionSyntax>());
         var type = compilation.GetSemanticModel(tree).GetTypeInfo(node).Type;
-        Assert.True(accepted == (type?.SpecialType == SpecialType.System_Int32), string.Join("\n", diagnostics));
+        if (accepted)
+        {
+            Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+            Assert.Equal(SpecialType.System_Int32, type?.SpecialType);
+        }
+        else
+        {
+            Assert.Contains(diagnostics, diagnostic => diagnostic.Id == "RAV0023");
+            Assert.NotEqual(SpecialType.System_Int32, type?.SpecialType);
+        }
     }
 
     [Fact]

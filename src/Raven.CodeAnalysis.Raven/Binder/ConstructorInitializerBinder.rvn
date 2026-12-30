@@ -1,0 +1,145 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal class ConstructorInitializerBinder(constructor: SourceMethodSymbol, parent: Binder) : MethodBodyBinder(constructor, parent) {
+    private readonly field _containingType: NamedTypeSymbol? = constructor.ContainingType
+
+    func Bind(initializerSyntax: ConstructorInitializerSyntax) -> BoundObjectCreationExpression? => initializerSyntax match {
+        BaseConstructorInitializerSyntax baseInitializer => BindBaseInitializer(baseInitializer.ArgumentList)
+        SelfConstructorInitializerSyntax selfInitializer => BindInitializer(selfInitializer.ArgumentList, _containingType)
+    }
+
+    func BindFromPrimaryConstructorBase(argumentList: ArgumentListSyntax) -> BoundObjectCreationExpression? =>
+        BindBaseInitializer(argumentList)
+
+    private func BindBaseInitializer(argumentList: ArgumentListSyntax) -> BoundObjectCreationExpression? =>
+        BindInitializer(argumentList, _containingType?.BaseType)
+
+    private func BindInitializer(argumentList: ArgumentListSyntax, targetType: NamedTypeSymbol?) -> BoundObjectCreationExpression? {
+        let owner: NamedTypeSymbol = targetType else {
+            return null
+        }
+        let containingType: NamedTypeSymbol = _containingType else {
+            return null
+        }
+        let constructors = owner.InstanceConstructors
+        let candidates = ConstructorCandidateLookup.ForBinding(self, constructors)
+        let arguments = argumentList.Arguments
+        let bound = BindInvocationArgumentsWithCandidateTargetTypes(candidates, arguments, out let bindingFailed)
+        var hasErrors = bindingFailed
+
+        if bound.Length > 0 {
+            let walker = InstanceUseWalker()
+            for i in 0..bound.Length {
+                if !walker.ReadsInstance(bound[i].Expression) {
+                    continue
+                }
+                DiagnosticBagExtensions.ReportConstructorInitializerCannotAccessInstance(_diagnostics, arguments[i].GetLocation())
+                hasErrors = true
+            }
+        }
+
+        if hasErrors {
+            return null
+        }
+
+        let resolution = OverloadResolver.ResolveOverload(candidates, bound, Compilation, binder: self, callSyntax: argumentList)
+        if resolution.IsAmbiguous {
+            DiagnosticBagExtensions.ReportCallIsAmbiguous(_diagnostics, owner.Name, resolution.AmbiguousCandidates, argumentList.GetLocation())
+            return null
+        }
+
+        let selected: MethodSymbol = resolution.Method else {
+            // Recover a hidden match for its accessibility diagnostic only.
+            if candidates.Length != constructors.Length {
+                let fallback = OverloadResolver.ResolveOverload(constructors, bound, Compilation, binder: self, callSyntax: argumentList)
+                if !fallback.IsAmbiguous && fallback.Method is MethodSymbol hidden &&
+                    !EnsureMemberAccessible(hidden, argumentList.GetLocation(), "constructor") {
+                    return null
+                }
+            }
+
+            if UniqueArityMatch(candidates, bound.Length) is MethodSymbol candidate &&
+                HasError(ConvertArguments(candidate.Parameters, bound, argumentList)) {
+                return null
+            }
+            DiagnosticBagExtensions.ReportNoOverloadForMethod(_diagnostics, "constructor for type", owner.Name, bound.Length, argumentList.GetLocation())
+            return null
+        }
+
+        if !EnsureMemberAccessible(selected, argumentList.GetLocation(), "constructor") {
+            return null
+        }
+
+        let target = EnsureConstructedConstructor(selected, owner)
+        let converted = ConvertArguments(target.Parameters, bound, argumentList)
+        if HasError(converted) {
+            return null
+        }
+        return BoundObjectCreationExpression(target, converted, BoundSelfExpression(containingType))
+    }
+
+    private static func UniqueArityMatch(candidates: ImmutableArray<MethodSymbol>, count: int) -> MethodSymbol? {
+        var result: MethodSymbol? = null
+        for candidate in candidates {
+            if !SupportsArgumentCount(candidate.Parameters, count) {
+                continue
+            }
+            if result is not null {
+                return null
+            }
+            result = candidate
+        }
+        return result
+    }
+
+    private static func HasError(arguments: BoundExpression[]) -> bool {
+        for argument in arguments {
+            if argument is BoundErrorExpression {
+                return true
+            }
+        }
+        return false
+    }
+
+    private class InstanceUseWalker : BoundTreeWalker {
+        private field _found: bool = false
+
+        internal func ReadsInstance(expression: BoundExpression) -> bool {
+            _found = false
+            VisitExpression(expression)
+            return _found
+        }
+
+        override func VisitSelfExpression(node: BoundSelfExpression) {
+            _found = true
+        }
+
+        override func VisitBaseExpression(node: BoundBaseExpression) {
+            _found = true
+        }
+
+        override func VisitPropertyAccess(node: BoundPropertyAccess) {
+            if !node.Property.IsStatic {
+                _found = true
+            }
+        }
+
+        override func VisitFieldAccess(node: BoundFieldAccess) {
+            if !node.Field.IsStatic && node.Receiver is null {
+                _found = true
+            }
+            base.VisitFieldAccess(node)
+        }
+
+        override func VisitInvocationExpression(node: BoundInvocationExpression) {
+            if !node.Method.IsStatic && node.Receiver is null {
+                _found = true
+            }
+            base.VisitInvocationExpression(node)
+        }
+    }
+}

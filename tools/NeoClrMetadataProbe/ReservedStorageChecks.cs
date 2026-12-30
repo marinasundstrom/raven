@@ -2,7 +2,9 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
+
 using NeoCLR.Metadata.Experimental.Model;
+
 using Raven.CodeAnalysis;
 using Raven.CodeAnalysis.NeoClr;
 using Raven.CodeAnalysis.Syntax;
@@ -66,10 +68,13 @@ internal static class ReservedStorageChecks
             var invalid = NeoClrCompilationEmitter.EmitMetadataAssembly(compilation, rejected, new(new("ReservedStorage", new Version(1, 0, 0, 0)), core, [], bootstrapReference: MetadataReference.CreateFromFile(seed)));
             if (invalid.Success || rejected.Length != 0 || !invalid.Diagnostics.Any(d => d.Id == "NEOMETA002")) throw new Exception("unregistered seed admitted");
         }
-        File.WriteAllText(Path.Combine(output, "validation.json"), JsonSerializer.Serialize(new {
+        File.WriteAllText(Path.Combine(output, "validation.json"), JsonSerializer.Serialize(new
+        {
             seedSha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(seed))),
             runtimeSha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(runtime))),
-            bootstrapOptInRequired = true, unregisteredSeedRejected = true, cases = reports
+            bootstrapOptInRequired = true,
+            unregisteredSeedRejected = true,
+            cases = reports
         }, new JsonSerializerOptions { WriteIndented = true }) + "\n");
         Console.WriteLine("PASS Raven initialized allocation: written slot returns 42; untouched slot returns zero; explicit registered seed required");
     }

@@ -1,0 +1,6 @@
+namespace Raven.CodeAnalysis.Documentation
+
+internal record class DocumentationManifest(FormatVersion: int, AssemblyName: string,
+    DocumentationFormat: string, IdFormat: string, DefaultLocale: string, SymbolsPath: string) {
+    val Locales: string[] => [DefaultLocale]
+}

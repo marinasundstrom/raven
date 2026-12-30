@@ -219,6 +219,26 @@ crashing the workspace.
 - an extension type with a parameterless constructor;
 - an assembly containing discoverable extension types.
 
+On .NET, an instance reference keeps the supplied object. A type reference
+creates a fresh instance per request. Supply a closed, concrete type with a
+public parameterless constructor. Null inputs and unusable explicit types
+are rejected when the reference is constructed.
+
+Assembly discovery is lazy. It skips abstract and open generic types and
+uses the loadable types if reflection reports a partial load. Matching types
+are ordered by full name using ordinal comparison. Each assembly reference
+caches the discovered types and creates fresh instances on enumeration.
+The workspace also discovers code fixes from assembly-backed analyzer
+references, sharing the scan with analyzer discovery.
+
+The .NET project loader shares a successful extension load by normalized
+assembly path. Dependencies resolve in the extension's load context while
+the compiler assembly comes from the host, so analyzer and generator types
+retain their identity. When a load fails, the caller receives the error and
+a later request can retry the same path. This allows a project to build a
+previously missing DLL and load it without restarting the host. Successfully
+loaded assemblies remain cached for the process lifetime.
+
 Using separate references is intentional. Generators change the inputs to
 binding and emit, so changing them invalidates the project compilation.
 Analyzers observe a compilation and contribute diagnostics without changing

@@ -1,0 +1,24 @@
+namespace Raven.CodeAnalysis.Macros
+
+import Raven.CodeAnalysis.Syntax.*
+
+internal static partial class MacroParameterRoleFacts {
+    static func ResolveKnownType(compilation: Compilation, typeSyntax: TypeSyntax) -> TypeSymbol? {
+        let metadataName: string? = typeSyntax.ToString() match {
+            nameof(ExpressionSyntax) or "Raven.CodeAnalysis.Syntax.ExpressionSyntax" =>
+                "Raven.CodeAnalysis.Syntax.ExpressionSyntax"
+            nameof(FreestandingMacroDeclarationSyntax) or "Raven.CodeAnalysis.Syntax.FreestandingMacroDeclarationSyntax" =>
+                "Raven.CodeAnalysis.Syntax.FreestandingMacroDeclarationSyntax"
+            nameof(IMacroTokenStream) or "Raven.CodeAnalysis.Macros.IMacroTokenStream" =>
+                "Raven.CodeAnalysis.Macros.IMacroTokenStream"
+            nameof(TokenTreeMacroContext) or "Raven.CodeAnalysis.Macros.TokenTreeMacroContext" =>
+                "Raven.CodeAnalysis.Macros.TokenTreeMacroContext"
+            nameof(FreestandingMacroContext) or "Raven.CodeAnalysis.Macros.FreestandingMacroContext" =>
+                "Raven.CodeAnalysis.Macros.FreestandingMacroContext"
+            nameof(AttachedMacroContext) or "Raven.CodeAnalysis.Macros.AttachedMacroContext" =>
+                "Raven.CodeAnalysis.Macros.AttachedMacroContext"
+            _ => null
+        }
+        return if let name: string = metadataName then compilation.GetTypeByMetadataName(name) else null
+    }
+}

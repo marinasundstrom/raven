@@ -1,0 +1,64 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+// Walk one member name from the most-derived type to its bases.
+internal struct OverrideLookup {
+    private field _overridden: HashSet<Symbol>?
+
+    private field _overrides: List<MethodSymbol>?
+
+    func TryInclude(method: MethodSymbol) -> bool {
+        if let definition: MethodSymbol = method.OriginalDefinition {
+            if _overridden?.Contains(definition) == true {
+                return false
+            }
+        }
+
+        if let methods: List<MethodSymbol> = _overrides {
+            for derived in methods {
+                if OverridesInheritedSignature(derived, method) {
+                    return false
+                }
+            }
+        }
+
+        if method.IsOverride {
+            let entries = _overrides ?? List<MethodSymbol>()
+            _overrides = entries
+            entries.Add(method)
+        }
+
+        var replaced = (method.OriginalDefinition as SourceMethodSymbol)?.OverriddenMethod
+        while let current: MethodSymbol = replaced {
+            let original: MethodSymbol = current.OriginalDefinition else {
+                break
+            }
+
+            let entries = _overridden ?? HashSet<Symbol>(SymbolEqualityComparer.Default)
+            _overridden = entries
+            entries.Add(original)
+            replaced = (original as SourceMethodSymbol)?.OverriddenMethod
+        }
+        return true
+    }
+
+    private static func OverridesInheritedSignature(derived: MethodSymbol, inherited: MethodSymbol) -> bool {
+        if !(inherited.IsVirtual || inherited.IsOverride || inherited.IsAbstract) ||
+            derived.IsStatic != inherited.IsStatic || derived.Arity != inherited.Arity ||
+            derived.Parameters.Length != inherited.Parameters.Length ||
+            SymbolEqualityComparer.Default.Equals(derived.ContainingType, inherited.ContainingType) {
+            return false
+        }
+
+        let signature = if inherited.Arity == 0 {
+            inherited
+        } else {
+            inherited.Construct(derived.TypeParameters.Cast<TypeSymbol>().ToArray())
+        }
+        return OverloadSignatureComparison.HaveEquivalentParameterTypes(
+            derived.Parameters, signature.Parameters, SymbolEqualityComparer.IgnoringNullability)
+    }
+}

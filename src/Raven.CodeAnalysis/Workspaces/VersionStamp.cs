@@ -1,121 +1,70 @@
 namespace Raven.CodeAnalysis;
 
-/// <summary>
-/// A cheap, immutable version token similar to Roslyn's <c>VersionStamp</c>.
-/// Backed by a 64‑bit tick count (DateTime.UtcNow.Ticks) to avoid Guid allocations
-/// yet still provide global uniqueness with ~100‑ns granularity.
-/// </summary>
-public readonly struct VersionStamp : IEquatable<VersionStamp>, IComparable<VersionStamp>
+/// <summary>An immutable, ordered version token for a workspace item.</summary>
+public readonly record struct VersionStamp : IComparable<VersionStamp>
 {
     private readonly DateTime _utcLastModified;
-
-    // A single packed value that drives ordering, hashing and equality. Layout (low‑order bits on the right):
-    // |               ticks               |  local  | global |
-    // | 64‑(LOCAL+GLOBAL) bits            | 10 bits |  6 b   |
-    //
-    // ‑ ticks : DateTime.UtcNow.Ticks with the low bits shifted left so they stay the most‑significant part.
-    // ‑ local : counter to disambiguate multiple stamps created within the same 100‑ns tick.
-    // ‑ global: process‑wide counter to disambiguate between different app‑domains / processes.
-    private readonly ulong _value;
-
     private readonly int _localIncrement;
     private readonly int _globalIncrement;
 
     private static int s_globalVersion = 1000;
-
-
-    #region ctors
-    private VersionStamp(DateTime utcLastModified)
-        : this(utcLastModified, 0, GetNextGlobalVersion())
-    {
-    }
-
-    private VersionStamp(DateTime utcLastModified, int localIncrement)
-        : this(utcLastModified, localIncrement, GetNextGlobalVersion())
-    {
-    }
+    private static long s_lastCreatedTicks;
 
     private VersionStamp(DateTime utcLastModified, int localIncrement, int globalIncrement)
     {
         if (utcLastModified != default && utcLastModified.Kind != DateTimeKind.Utc)
-        {
             throw new ArgumentException("Timestamp must be expressed in UTC", nameof(utcLastModified));
-        }
 
         _utcLastModified = utcLastModified;
         _localIncrement = localIncrement;
         _globalIncrement = globalIncrement;
-
-        // ********  Packing layout  ********
-        const int localBits = 10; // 0‑1023 updates within the same tick
-        const int globalBits = 6;  // 0‑63 unique process‑wide values
-
-
-        ulong packedTicks = utcLastModified == default
-            ? 0UL
-            : ((ulong)utcLastModified.Ticks & ((1UL << (64 - localBits - globalBits)) - 1))
-                << (localBits + globalBits);
-
-
-        ulong packedLocal = (ulong)(localIncrement & ((1 << localBits) - 1)) << globalBits;
-        ulong packedGlobal = (ulong)(globalIncrement & ((1 << globalBits) - 1));
-
-        _value = packedTicks | packedLocal | packedGlobal;
     }
-    #endregion
 
-    /// <summary>Creates a new monotonically increasing stamp.</summary>
-    public static VersionStamp Create() => new(DateTime.UtcNow);
+    /// <summary>Creates a monotonically increasing stamp within the current process.</summary>
+    public static VersionStamp Create()
+    {
+        var now = DateTime.UtcNow.Ticks;
+        while (true)
+        {
+            var previous = Volatile.Read(ref s_lastCreatedTicks);
+            var next = Math.Max(now, previous + 1);
+            if (Interlocked.CompareExchange(ref s_lastCreatedTicks, next, previous) == previous)
+                return new VersionStamp(new DateTime(next, DateTimeKind.Utc), 0, Interlocked.Increment(ref s_globalVersion));
+        }
+    }
 
-    private static int GetNextGlobalVersion() => Interlocked.Increment(ref s_globalVersion);
-
-    /// <summary>
-    /// Gets a new <see cref="VersionStamp"/> that is guaranteed to be newer than the current instance.
-    /// This should only be used for the *same* item to move it to a newer version.
-    /// </summary>
+    /// <summary>Advances the version of the same workspace item.</summary>
     public VersionStamp GetNewerVersion()
     {
-        const int localBits = 10;
-        DateTime utcNow = DateTime.UtcNow;
-        int nextLocal;
+        var now = DateTime.UtcNow;
+        if (now > _utcLastModified)
+            return new VersionStamp(now, 0, _globalIncrement);
+        if (_localIncrement < 1023)
+            return new VersionStamp(_utcLastModified, _localIncrement + 1, _globalIncrement);
 
-        if (utcNow <= _utcLastModified)
-        {
-            if (_localIncrement < ((1 << localBits) - 1))
-            {
-                utcNow = _utcLastModified;
-                nextLocal = _localIncrement + 1;
-            }
-            else
-            {
-                // We've used all 1024 slots in this tick — wait for the next tick.
-                do { utcNow = DateTime.UtcNow; } while (utcNow <= _utcLastModified);
-                nextLocal = 0;
-            }
-        }
-        else
-        {
-            nextLocal = 0;
-        }
-
-        return new VersionStamp(utcNow, nextLocal, _globalIncrement);
+        // Advance the logical clock even if the system clock has moved backwards.
+        return new VersionStamp(_utcLastModified.AddTicks(1), 0, _globalIncrement);
     }
 
-    #region Comparison / equality
-    public int CompareTo(VersionStamp other) => _value.CompareTo(other._value);
-    public bool Equals(VersionStamp other) => _value == other._value;
+    public int CompareTo(VersionStamp other)
+    {
+        var time = _utcLastModified.CompareTo(other._utcLastModified);
+        if (time != 0)
+            return time;
+        var local = _localIncrement.CompareTo(other._localIncrement);
+        if (local != 0)
+            return local;
+        return _globalIncrement.CompareTo(other._globalIncrement);
+    }
 
-    public override bool Equals(object? obj) => obj is VersionStamp vs && Equals(vs);
-    public override int GetHashCode() => _value.GetHashCode();
+    public static bool operator >(VersionStamp left, VersionStamp right) => left.CompareTo(right) > 0;
+    public static bool operator <(VersionStamp left, VersionStamp right) => left.CompareTo(right) < 0;
 
-    public static bool operator ==(VersionStamp left, VersionStamp right) => left.Equals(right);
-    public static bool operator !=(VersionStamp left, VersionStamp right) => !(left == right);
-    public static bool operator >(VersionStamp left, VersionStamp right) => left._value > right._value;
-    public static bool operator <(VersionStamp left, VersionStamp right) => left._value < right._value;
-    #endregion
+    private UInt128 DisplayValue =>
+        new((ulong)_utcLastModified.Ticks, ((ulong)_localIncrement << 32) | unchecked((uint)_globalIncrement));
 
-    public override string ToString() => _value.ToString();
+    public override string ToString() => DisplayValue.ToString();
 
-    public string ToDebugString()
-        => $"0x{_value:X16} (utc={_utcLastModified:O}, local={_localIncrement}, global={_globalIncrement})";
+    public string ToDebugString() =>
+        $"0x{DisplayValue:X16} (utc={_utcLastModified:O}, local={_localIncrement}, global={_globalIncrement})";
 }

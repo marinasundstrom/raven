@@ -1,0 +1,277 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    func GetCapturedVariables(symbol: Symbol) -> ImmutableArray<Symbol> {
+        use semanticAccess = EnterSemanticAccess(CancellationToken.None)
+        return symbol match {
+            MethodSymbol method => GetCapturedVariablesFromMethodSymbol(method)
+            LocalSymbol local => GetCapturedVariablesFromLocalSymbol(local)
+            _ => ImmutableArray<Symbol>.Empty
+        }
+    }
+
+    private func GetCapturedVariablesFromMethodSymbol(method: MethodSymbol) -> ImmutableArray<Symbol> {
+        if let sourceLambda: SourceLambdaSymbol = method {
+            let captures = sourceLambda.CapturedVariables
+            if captures.IsDefaultOrEmpty && GetDeclaringFunctionExpression(sourceLambda) is FunctionExpressionSyntax expression {
+                return GetCapturedVariables(expression)
+            }
+
+            return captures
+        }
+
+        if let lambda: FunctionExpressionSyntax = GetDeclaringFunctionExpression(method) {
+            return GetCapturedVariables(lambda)
+        }
+
+        if let sourceMethod: SourceMethodSymbol = method {
+            return GetOrComputeFunctionCapturedVariables(sourceMethod)
+        }
+
+        if method.OriginalDefinition is MethodSymbol original && !SymbolEqualityComparer.Default.Equals(original, method) {
+            return GetCapturedVariablesFromMethodSymbol(original)
+        }
+
+        if method.ConstructedFrom is MethodSymbol constructed && !SymbolEqualityComparer.Default.Equals(constructed, method) {
+            return GetCapturedVariablesFromMethodSymbol(constructed)
+        }
+
+        return ImmutableArray<Symbol>.Empty
+    }
+
+    private static func GetDeclaringFunctionExpression(method: MethodSymbol) -> FunctionExpressionSyntax? {
+        for reference in method.DeclaringSyntaxReferences {
+            var node: SyntaxNode? = reference.GetSyntax()
+            while let current: SyntaxNode = node {
+                if current is FunctionStatementSyntax {
+                    break
+                }
+
+                if let lambda: FunctionExpressionSyntax = current {
+                    return lambda
+                }
+
+                node = current.Parent
+            }
+        }
+
+        return null
+    }
+
+    private func GetCapturedVariablesFromLocalSymbol(local: LocalSymbol) -> ImmutableArray<Symbol> {
+        if let functionValue: SourceFunctionValueSymbol = local {
+            return GetCapturedVariables(functionValue.TargetMethod)
+        }
+
+        let references = local.DeclaringSyntaxReferences
+        if references.IsDefaultOrEmpty {
+            return ImmutableArray<Symbol>.Empty
+        }
+
+        for reference in references {
+            if reference.GetSyntax() is VariableDeclaratorSyntax variable &&
+                variable.Initializer?.Value is FunctionExpressionSyntax expression {
+                return GetCapturedVariables(expression)
+            }
+        }
+
+        return ImmutableArray<Symbol>.Empty
+    }
+
+    func GetCapturedVariables(node: SyntaxNode) -> ImmutableArray<Symbol> {
+        ValidateSyntaxNode(node, nameof(node))
+        use semanticAccess = EnterSemanticAccess(CancellationToken.None)
+
+        if let function: FunctionStatementSyntax = node {
+            if !MayFunctionStatementCapture(function) {
+                return ImmutableArray<Symbol>.Empty
+            }
+
+            if let declared: Symbol = GetDeclaredSymbol(function) {
+                return GetCapturedVariables(declared)
+            }
+        }
+
+        if node is FunctionExpressionSyntax lambda &&
+            GetBoundFunctionExpressionForCapture(lambda) is BoundFunctionExpression bound {
+            return bound.CapturedVariables.Where(x => x is not null).Distinct(SymbolEqualityComparer.Default).ToImmutableArray()
+        }
+
+        let symbol = node match {
+            VariableDeclaratorSyntax variable => GetDeclaredSymbol(variable)
+            ParameterSyntax parameter => GetDeclaredSymbol(parameter)
+            _ => GetSymbolInfo(node).Symbol
+        }
+
+        if symbol is Symbol candidate && IsCapturedVariable(candidate) {
+            return ImmutableArray.Create<Symbol>(candidate)
+        }
+
+        return ImmutableArray<Symbol>.Empty
+    }
+
+    private func GetBoundFunctionExpressionForCapture(functionExpression: FunctionExpressionSyntax) -> BoundFunctionExpression? {
+        // An empty capture set on a contextually bound lambda is a valid result.
+        if TryGetContextualBoundFunctionExpression(functionExpression, out let boundFunction) {
+            return boundFunction
+        }
+
+        let owner = GetInterestBindingRoot(functionExpression, includeExtendedExecutableRoots: true)
+        if owner is SyntaxNode enclosing && !object.ReferenceEquals(enclosing, functionExpression) &&
+            FindFunctionInRoot(enclosing, functionExpression) is BoundFunctionExpression fromOwner {
+            return fromOwner
+        }
+
+        let root = GetFunctionExpressionRebindRoot(functionExpression)
+        if !object.ReferenceEquals(root, owner) && !object.ReferenceEquals(root, functionExpression) &&
+            FindFunctionInRoot(root, functionExpression) is BoundFunctionExpression rebound {
+            return rebound
+        }
+
+        return GetBoundNode(functionExpression) as BoundFunctionExpression
+    }
+
+    private func FindFunctionInRoot(root: SyntaxNode, expression: FunctionExpressionSyntax) -> BoundFunctionExpression? {
+        let boundRoot = BindContextualRootForSemanticQuery(root)
+        if !TryFindBoundNodeBySyntax(boundRoot, expression, out let node) {
+            return null
+        }
+
+        let function: BoundFunctionExpression = node else {
+            return null
+        }
+
+        CacheBoundNode(expression, function, GetBinderForIncrementalSemanticQuery(expression))
+        return function
+    }
+
+    func IsCapturedVariable(symbol: Symbol) -> bool {
+        use semanticAccess = EnterSemanticAccess(CancellationToken.None)
+        if symbol is not LocalSymbol and not ParameterSymbol and not TypeSymbol {
+            return false
+        }
+
+        let root = SyntaxTree.GetRoot()
+        for function in root.DescendantNodes().OfType<FunctionStatementSyntax>() {
+            let declared: Symbol = GetDeclaredSymbol(function) else {
+                continue
+            }
+
+            let captures = GetCapturedVariables(declared)
+            if !captures.IsDefaultOrEmpty && ContainsCapturedSymbol(captures, symbol) {
+                return true
+            }
+        }
+
+        for lambda in root.DescendantNodes().OfType<FunctionExpressionSyntax>() {
+            let captures = GetCapturedVariables(lambda)
+            if !captures.IsDefaultOrEmpty && ContainsCapturedSymbol(captures, symbol) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private static func ContainsCapturedSymbol(captures: ImmutableArray<Symbol>, symbol: Symbol) -> bool {
+        if captures.Contains(symbol, SymbolEqualityComparer.Default) {
+            return true
+        }
+
+        let references = symbol.DeclaringSyntaxReferences
+        for captured in captures {
+            if captured is null {
+                continue
+            }
+
+            for candidate in captured.DeclaringSyntaxReferences {
+                for reference in references {
+                    if candidate.SyntaxTree == reference.SyntaxTree && candidate.Span == reference.Span {
+                        return true
+                    }
+                }
+            }
+        }
+
+        return false
+    }
+
+    private func GetOrComputeFunctionCapturedVariables(method: SourceMethodSymbol) -> ImmutableArray<Symbol> {
+        if !method.CapturedVariables.IsDefaultOrEmpty {
+            return method.CapturedVariables
+        }
+
+        let function: FunctionStatementSyntax = method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() else {
+            return ImmutableArray<Symbol>.Empty
+        }
+
+        if !MayFunctionStatementCapture(function) {
+            return ImmutableArray<Symbol>.Empty
+        }
+
+        if function.Parent is GlobalStatementSyntax global && SyntaxTree.GetRoot() is CompilationUnitSyntax root {
+            EnsureTopLevelCompilationUnitBound(root)
+            BindPrecedingGlobalStatementsForScope(
+                root,
+                global,
+                GetBinderForIncrementalSemanticQuery(global),
+                requireCompleteDeclarations: false)
+        } else {
+            BindPrecedingStatementsForScope(function)
+        }
+
+        let body: SyntaxNode = (function.Body as SyntaxNode) ?? function.ExpressionBody else {
+            return ImmutableArray<Symbol>.Empty
+        }
+
+        let functionBody: BoundBlockStatement = (GetBoundNode(body, BoundTreeView.Original) as BoundBlockStatement) ??
+            (GetBoundNode(body, BoundTreeView.Lowered) as BoundBlockStatement) else {
+            return ImmutableArray<Symbol>.Empty
+        }
+
+        LocalFunctionCaptureAnalysis.Update(method, functionBody)
+        return method.CapturedVariables
+    }
+
+    private func BindPrecedingStatementsForScope(owner: StatementSyntax) {
+        let parent: SyntaxNode = owner.Parent else {
+            return
+        }
+
+        for sibling in parent.ChildNodes().OfType<StatementSyntax>() {
+            if sibling.Span.Start >= owner.Span.Start {
+                break
+            }
+
+            GetBinderForIncrementalSemanticQuery(sibling).EnsureStatementDeclarations(sibling)
+        }
+    }
+
+    private func MayFunctionStatementCapture(function: FunctionStatementSyntax) -> bool {
+        var ancestor = function.Parent
+        while let current: SyntaxNode = ancestor {
+            if current is BlockStatementSyntax {
+                return true
+            }
+
+            if current is GlobalStatementSyntax global && Raven.CodeAnalysis.Compilation.IsTopLevelFunctionMember(global) {
+                return Compilation.IsInRunnableFileScope(global)
+            }
+
+            if current is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax {
+                return false
+            }
+
+            ancestor = current.Parent
+        }
+
+        return false
+    }
+}

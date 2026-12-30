@@ -1,0 +1,39 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Reflection.*
+
+internal static class PEOverloadPriority {
+    static func TryRead(methodBase: MethodBase, out priority: int) -> bool {
+        priority = 0
+
+        try {
+            var definition = methodBase
+            // MetadataLoadContext cannot resolve GetBaseDefinition. Nonvirtual
+            // and new-slot methods already declare their own base definition.
+            if let methodInfo: MethodInfo = definition {
+                if methodInfo.IsVirtual && (methodInfo.Attributes & MethodAttributes.NewSlot) == 0 {
+                    definition = methodInfo.GetBaseDefinition()
+                }
+            }
+
+            for attribute in definition.GetCustomAttributesData() {
+                if !string.Equals(attribute.AttributeType.FullName,
+                    "System.Runtime.CompilerServices.OverloadResolutionPriorityAttribute",
+                    StringComparison.Ordinal) {
+                    continue
+                }
+
+                if attribute.ConstructorArguments.Count == 1 {
+                    if let constructorPriority: int = attribute.ConstructorArguments[0].Value {
+                        priority = constructorPriority
+                        return true
+                    }
+                }
+            }
+        } catch {
+        }
+
+        return false
+    }
+}

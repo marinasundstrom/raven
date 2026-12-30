@@ -71,6 +71,29 @@ public class ConditionalAttributeTests
     }
 
     [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(false, 0)]
+    [InlineData(true, 111)]
+    public void DotNet_ConditionalCallOmitsReceiverAndCapturedInterpolationTogether(bool enabled, int expected)
+    {
+        var compilation = Compile("""
+            public class Probe {
+                private static var count: int = 0
+                private static func Next() -> int { count += 1; return count }
+                private static func Create() -> Probe? { count += 100; return Probe() }
+                [System.Diagnostics.Conditional("ON")]
+                public func Record(message: System.FormattableString) { count += 10 }
+                public static func Run() -> int {
+                    Create()?.Record(message: ("value=${Next()}"))
+                    return count
+                }
+            }
+            """, enabled ? ["ON"] : []);
+        var assembly = Assembly.Load(Emit(compilation));
+        Assert.Equal(expected, assembly.GetType("Probe")!.GetMethod("Run")!.Invoke(null, null));
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void ImportedMethodUsesCallerSymbols(bool enabled)

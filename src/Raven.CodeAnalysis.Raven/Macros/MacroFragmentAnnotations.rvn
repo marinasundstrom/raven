@@ -1,0 +1,32 @@
+namespace Raven.CodeAnalysis.Macros
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Text.*
+
+internal static class MacroFragmentAnnotations {
+    internal static func AddLocals(
+        locals: ImmutableArray<MacroFragmentLocal>,
+        declarations: HashSet<TextSpan>?,
+        annotations: ImmutableArray<MacroFragmentInferredTypeAnnotation>.Builder
+    ) -> HashSet<TextSpan>? {
+        var seen = declarations
+        for local in locals {
+            if local.IsParameter {
+                continue
+            }
+
+            let span: TextSpan = local.DeclarationSpan else {
+                continue
+            }
+
+            let unique = seen ?? HashSet<TextSpan>()
+            seen = unique
+            if unique.Add(span) {
+                annotations.Add(MacroFragmentInferredTypeAnnotation(span, local.Type))
+            }
+        }
+
+        return seen
+    }
+}

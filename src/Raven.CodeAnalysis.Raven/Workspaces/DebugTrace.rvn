@@ -1,0 +1,17 @@
+namespace Raven.CodeAnalysis
+
+import System.Text.*
+
+public static class DebugTrace {
+    static func Describe(solution: Solution) -> string {
+        let sb = StringBuilder()
+        sb.AppendLine("Solution: ${solution.Id} (v${solution.Version})")
+        for project in solution.Projects {
+            sb.AppendLine("  Project: ${project.Id} (v${project.Version}) - ${project.Name}")
+            for doc in project.Documents {
+                sb.AppendLine("    Document: ${doc.Id} (v${doc.Version}) - ${doc.Name}")
+            }
+        }
+        return sb.ToString()
+    }
+}

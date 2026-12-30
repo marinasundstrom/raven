@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
+using System.Text;
 
 namespace Raven.CodeAnalysis.Syntax;
 
@@ -10,37 +12,54 @@ internal static class InterpolationParts
 {
     internal static IEnumerable<InterpolationPart> Read(InterpolatedStringExpressionSyntax syntax, bool includeEmptyText = false)
     {
-        if (syntax.StringStartToken.Text != "\"\"\"")
-        {
-            foreach (var part in syntax.Contents)
-                yield return new(part, (part as InterpolatedStringTextSyntax)?.Token.ValueText);
-            yield break;
-        }
-
-        // A non-whitespace marker makes a hole participate in indentation like
-        // ordinary content. Choose a delimiter absent from every literal chunk.
-        var text = syntax.Contents.OfType<InterpolatedStringTextSyntax>()
-            .Select(t => t.Token.ValueText ?? string.Empty).ToArray();
-        var marker = "\u0001\u0002";
-        var discriminator = 0;
-        while (text.Any(t => t.Contains(marker, StringComparison.Ordinal)))
-            marker = "\u0001" + (++discriminator).ToString(System.Globalization.CultureInfo.InvariantCulture) + "\u0002";
-        var raw = string.Concat(syntax.Contents.Select(part =>
-            part is InterpolatedStringTextSyntax literal ? literal.Token.ValueText : marker));
-        var chunks = TrimMultilineTemplate(raw).Split(marker, StringSplitOptions.None);
+        var chunks = syntax.StringStartToken.Text == "\"\"\"" ? MultilineChunks(syntax) : null;
         var index = 0;
         foreach (var part in syntax.Contents)
         {
-            if (part is InterpolatedStringTextSyntax)
+            if (part is InterpolatedStringTextSyntax literal)
             {
-                if (includeEmptyText || chunks[index].Length != 0)
-                    yield return new(part, chunks[index]);
+                var text = chunks is null ? literal.Token.ValueText : chunks[index];
+                if (chunks is null || includeEmptyText || text.Length != 0)
+                    yield return new(part, text);
             }
             else
             {
                 yield return new(part, null);
                 index++;
             }
+        }
+    }
+
+    private static string[] MultilineChunks(InterpolatedStringExpressionSyntax syntax)
+    {
+        // Holes participate in indentation like non-whitespace content.
+        // Retry with a fresh marker only if the literal contains it.
+        var raw = new StringBuilder();
+        var marker = "\u0001\u0002";
+        var discriminator = 0;
+        while (true)
+        {
+            var collision = false;
+            foreach (var part in syntax.Contents)
+            {
+                if (part is InterpolatedStringTextSyntax literal)
+                {
+                    var text = literal.Token.ValueText;
+                    if (text.Contains(marker, StringComparison.Ordinal))
+                    {
+                        collision = true;
+                        break;
+                    }
+                    raw.Append(text);
+                }
+                else
+                    raw.Append(marker);
+            }
+            if (!collision)
+                return TrimMultilineTemplate(raw.ToString()).Split(marker, StringSplitOptions.None);
+
+            raw.Clear();
+            marker = "\u0001" + (++discriminator).ToString(CultureInfo.InvariantCulture) + "\u0002";
         }
     }
 

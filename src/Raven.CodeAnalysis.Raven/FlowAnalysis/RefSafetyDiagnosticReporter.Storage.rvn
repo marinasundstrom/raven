@@ -1,0 +1,111 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+
+internal static partial class RefSafetyDiagnosticReporter {
+    private enum StorageKind {
+        Capture
+        Await
+        Iterator
+    }
+
+    static func ReportCaptures(capturedVariables: ImmutableArray<Symbol>, fallbackLocation: Location, diagnostics: DiagnosticBag) {
+        for captured in capturedVariables {
+            ReportStorage(captured, StorageKind.Capture, fallbackLocation, diagnostics)
+        }
+    }
+
+    static func ReportLocalsAcrossAwait(body: BoundNode, diagnostics: DiagnosticBag) {
+        AwaitCaptureWalker.Analyze(body, out let captures)
+        for local in captures {
+            ReportStorage(local, StorageKind.Await, Location.None, diagnostics)
+        }
+    }
+
+    static func ReportParametersAcrossAwait(symbol: Symbol, diagnostics: DiagnosticBag) {
+        let method: MethodSymbol = symbol else {
+            return
+        }
+
+        for parameter in method.Parameters {
+            ReportStorage(parameter, StorageKind.Await, Location.None, diagnostics)
+        }
+    }
+
+    static func ReportIteratorStorage(body: BoundNode, method: MethodSymbol, diagnostics: DiagnosticBag) {
+        for local in RefLikeIteratorLocalCollector.Collect(body) {
+            ReportStorage(local, StorageKind.Iterator, Location.None, diagnostics)
+        }
+
+        for parameter in method.Parameters {
+            ReportStorage(parameter, StorageKind.Iterator, Location.None, diagnostics)
+        }
+    }
+
+    private static func ReportStorage(symbol: Symbol, kind: StorageKind, fallbackLocation: Location, diagnostics: DiagnosticBag) {
+        let scopedKind = symbol match {
+            LocalSymbol local => local.ScopedKind
+            ParameterSymbol parameter => parameter.ScopedKind
+            _ => ScopedKind.None
+        }
+        if scopedKind != ScopedKind.None {
+            let location = symbol.Locations.FirstOrDefault() ?? fallbackLocation
+            if kind == StorageKind.Capture {
+                DiagnosticBagExtensions.ReportScopedVariableCannotBeCaptured(diagnostics, symbol.Name, location)
+            } else {
+                DiagnosticBagExtensions.ReportScopedVariableCannotCrossSuspension(diagnostics, symbol.Name, location)
+            }
+            return
+        }
+
+        let type: TypeSymbol = symbol.UnwrapType() else {
+            return
+        }
+        if !SemanticFacts.MayBeRefLike(type) {
+            return
+        }
+
+        let display = type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+        let source = symbol.Locations.FirstOrDefault() ?? fallbackLocation
+        match kind {
+            StorageKind.Capture => {
+                DiagnosticBagExtensions.ReportRefLikeVariableCannotBeCaptured(diagnostics, symbol.Name, display, source)
+            }
+            StorageKind.Await => {
+                DiagnosticBagExtensions.ReportRefLikeVariableCannotCrossAwait(diagnostics, symbol.Name, display, source)
+            }
+            StorageKind.Iterator => {
+                DiagnosticBagExtensions.ReportRefLikeVariableCannotBeStoredInIterator(diagnostics, symbol.Name, display, source)
+            }
+        }
+    }
+
+    private class RefLikeIteratorLocalCollector : BoundTreeWalker {
+        private val _locals = HashSet<LocalSymbol>(SymbolEqualityComparer.Default)
+
+        internal static func Collect(body: BoundNode) -> HashSet<LocalSymbol> {
+            let collector = RefLikeIteratorLocalCollector()
+            collector.Visit(body)
+            return collector._locals
+        }
+
+        override func VisitVariableDeclarator(node: BoundVariableDeclarator) {
+            _locals.Add(node.Local)
+            base.VisitVariableDeclarator(node)
+        }
+
+        override func VisitForStatement(node: BoundForStatement) {
+            if let local: LocalSymbol = node.Local {
+                _locals.Add(local)
+            }
+
+            base.VisitForStatement(node)
+        }
+
+        override func VisitFunctionExpression(node: BoundFunctionExpression) { }
+
+        override func VisitFunctionStatement(node: BoundFunctionStatement) { }
+    }
+}

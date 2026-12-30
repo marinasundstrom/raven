@@ -1,0 +1,29 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Reflection.*
+import Raven.CodeAnalysis.Diagnostics.*
+
+public open class AnalyzerReference {
+    private readonly field _factory: () -> IEnumerable<DiagnosticAnalyzer>
+
+    init(analyzer: DiagnosticAnalyzer) {
+        ArgumentNullException.ThrowIfNull(analyzer, nameof(analyzer))
+        _factory = func() => [analyzer]
+    }
+
+    init(analyzerType: Type) {
+        _factory = ExtensionCatalog.FromType<DiagnosticAnalyzer>(analyzerType, nameof(analyzerType))
+    }
+
+    init(assembly: Assembly) {
+        let catalog = ExtensionCatalog(assembly)
+        Extensions = catalog
+        _factory = catalog.Create<DiagnosticAnalyzer>
+    }
+
+    internal val Extensions: ExtensionCatalog? { get; }
+
+    internal func GetAnalyzers() -> IEnumerable<DiagnosticAnalyzer> => _factory()
+}

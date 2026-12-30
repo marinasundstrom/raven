@@ -1,12 +1,12 @@
 namespace Raven.CodeAnalysis;
 
-internal partial class BoundUnitExpression : BoundExpression
+internal sealed partial class BoundUnitExpression : BoundExpression
 {
-    public BoundUnitExpression(ITypeSymbol unitType, BoundExpressionReason reason = BoundExpressionReason.None)
+    public BoundUnitExpression(TypeSymbol unitType, BoundExpressionReason reason = BoundExpressionReason.None)
         : base(unitType, null, reason)
     {
 
     }
 
-    public ITypeSymbol UnitType => Type;
+    public TypeSymbol UnitType => Type ?? throw new System.InvalidOperationException("A bound unit expression must have a type.");
 }

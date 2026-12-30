@@ -1,0 +1,94 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+
+// A yield can precede the visit that finishes its enclosing finally block.
+internal class IteratorFinallyFrame(internal val Parent: IteratorFinallyFrame?) {
+    internal var FinallyBlock: BoundBlockStatement? { get; set; }
+}
+
+internal readonly record struct IteratorPendingCleanup(Condition: BoundExpression, Frame: IteratorFinallyFrame)
+
+internal static class IteratorDisposalLowering {
+    internal static func Build(pending: List<IteratorPendingCleanup>, machine: TypeSymbol,
+        state: FieldSymbol, unitType: TypeSymbol) -> BoundBlockStatement {
+        let statements = ImmutableArray.CreateBuilder<BoundStatement>(pending.Count + 2)
+        for entry in pending {
+            var cleanup: BoundBlockStatement? = null
+            var current: IteratorFinallyFrame? = entry.Frame
+            while let frame: IteratorFinallyFrame = current {
+                current = frame.Parent
+                let block: BoundBlockStatement = frame.FinallyBlock else {
+                    continue
+                }
+
+                // An outer finally must still run if an inner cleanup throws.
+                cleanup = if let inner: BoundBlockStatement = cleanup {
+                    Protect(inner, block)
+                } else {
+                    block
+                }
+            }
+
+            let finish = Finish(machine, state, unitType)
+            let exit = BoundReturnStatement(null)
+            let body = if let action: BoundBlockStatement = cleanup {
+                ImmutableArray.Create<BoundStatement>(finish, action, exit)
+            } else {
+                ImmutableArray.Create<BoundStatement>(finish, exit)
+            }
+            statements.Add(BoundIfStatement(entry.Condition, BoundBlockStatement(body)))
+        }
+
+        statements.Add(Finish(machine, state, unitType))
+        statements.Add(BoundReturnStatement(null))
+        return BoundBlockStatement(statements.MoveToImmutable())
+    }
+
+    private static func Finish(machine: TypeSymbol, state: FieldSymbol, unitType: TypeSymbol) -> BoundAssignmentStatement =>
+        BoundAssignmentStatement(BoundFieldAssignmentExpression(BoundSelfExpression(machine), state,
+            BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, -1, state.Type), unitType))
+
+    private static func Protect(body: BoundBlockStatement, cleanup: BoundBlockStatement) -> BoundBlockStatement =>
+        BoundBlockStatement(ImmutableArray.Create<BoundStatement>(BoundTryStatement(body, [], cleanup)))
+
+    internal static func BuildAsync(services: UseLoweringServices, state: FieldSymbol,
+        combined: FieldSymbol?, pending: BoundBlockStatement?) -> BoundBlockStatement {
+        let release = ReleaseTokens(services, combined)
+        let finish = IteratorHelperLowering.SetState(state, services.GetSpecialType(SpecialType.System_Unit), -1)
+        let cleanup = if let guard: BoundIfStatement = release {
+            BoundBlockStatement(ImmutableArray.Create<BoundStatement>(guard, finish))
+        } else {
+            BoundBlockStatement(ImmutableArray.Create<BoundStatement>(finish))
+        }
+        let body = pending ?? BoundBlockStatement(ImmutableArray<BoundStatement>.Empty)
+        return BoundBlockStatement(ImmutableArray.Create<BoundStatement>(
+            BoundTryStatement(body, [], cleanup), BoundReturnStatement(null)))
+    }
+
+    private static func ReleaseTokens(services: UseLoweringServices, combined: FieldSymbol?) -> BoundIfStatement? {
+        let storage: FieldSymbol = combined else {
+            return null
+        }
+        let type: NamedTypeSymbol = storage.Type else {
+            return null
+        }
+
+        for member in type.GetMembers("Dispose") {
+            let method: MethodSymbol = member else {
+                continue
+            }
+            if method.IsStatic || method.Parameters.Length != 0 {
+                continue
+            }
+
+            let receiver = BoundFieldAccess(storage)
+            let call = BoundInvocationExpression(method, ImmutableArray<BoundExpression>.Empty, receiver)
+            return BoundIfStatement(UseDeclarationLowering.HasResource(services, receiver),
+                BoundExpressionStatement(call))
+        }
+
+        return null
+    }
+}

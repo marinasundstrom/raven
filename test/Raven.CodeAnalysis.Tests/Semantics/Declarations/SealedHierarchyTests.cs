@@ -11,6 +11,45 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class SealedHierarchyTests : CompilationTestBase
 {
+    [Fact, Trait("Target", "Shared")]
+    public void SealedHierarchy_NestedRootRetainsNestedAndSiblingCases()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            class Host {
+                sealed interface Message {
+                    class Nested : Message {}
+                }
+                class Sibling : Message {}
+            }
+            """);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var declaration = tree.GetRoot().DescendantNodes().OfType<InterfaceDeclarationSyntax>().Single();
+        var root = Assert.IsAssignableFrom<NamedTypeSymbol>(compilation.GetSemanticModel(tree).GetDeclaredSymbol(declaration));
+        Assert.Equal(["Nested", "Sibling"], root.PermittedDirectSubtypes.Select(t => t.Name).Order());
+    }
+
+    [Fact]
+    [Trait("Target", "Shared")]
+    public void SealedHierarchy_NamedCaseBindsInParameterOrder()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            let item: Item = Entry(42, "Ada")
+            let result = match item {
+                Entry(Name: let name, Id: 42) => name
+                _ => ""
+            }
+
+            sealed record Item
+            record Entry(Id: int, Name: string) : Item
+            """);
+
+        Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        var syntax = tree.GetRoot().DescendantNodes().OfType<NominalDeconstructionPatternSyntax>().Single();
+        var pattern = Assert.IsType<BoundDeconstructPattern>(compilation.GetSemanticModel(tree).GetBoundNode(syntax));
+        Assert.IsType<BoundConstantPattern>(pattern.Arguments[0]);
+        Assert.Equal(SpecialType.System_String, Assert.IsType<BoundDeclarationPattern>(pattern.Arguments[1]).Type.SpecialType);
+    }
+
     // ── Same-file closure ──
 
     [Fact]
@@ -58,7 +97,7 @@ class Lit : Expr {}
         var model = compilation.GetSemanticModel(tree);
         var root = tree.GetRoot();
         var classDecl = (ClassDeclarationSyntax)root.Members[0];
-        var symbol = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetDeclaredSymbol(classDecl));
+        var symbol = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(classDecl));
         Assert.True(symbol.IsAbstract);
         Assert.False(symbol.IsClosed);
     }
@@ -78,7 +117,7 @@ class Lit : Expr {}
         var model = compilation.GetSemanticModel(tree);
         var root = tree.GetRoot();
         var classDecl = (ClassDeclarationSyntax)root.Members[0];
-        var symbol = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetDeclaredSymbol(classDecl));
+        var symbol = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(classDecl));
 
         Assert.False(symbol.IsClosed);
         Assert.True(symbol.IsSealedHierarchy);
@@ -100,7 +139,7 @@ class Add : Expr {}
         var model = compilation.GetSemanticModel(tree);
         var root = tree.GetRoot();
         var classDecl = (ClassDeclarationSyntax)root.Members[0];
-        var symbol = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetDeclaredSymbol(classDecl));
+        var symbol = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(classDecl));
 
         Assert.Equal(2, symbol.PermittedDirectSubtypes.Length);
         Assert.Contains(symbol.PermittedDirectSubtypes, t => t.Name == "Lit");
@@ -132,7 +171,7 @@ class Add : Expr {}
         var model = compilation.GetSemanticModel(tree);
         var root = tree.GetRoot();
         var classDecl = root.Members.OfType<ClassDeclarationSyntax>().First();
-        var symbol = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetDeclaredSymbol(classDecl));
+        var symbol = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(classDecl));
 
         Assert.Equal(2, symbol.PermittedDirectSubtypes.Length);
         Assert.Contains(symbol.PermittedDirectSubtypes, t => t.Name == "Lit");
@@ -183,7 +222,7 @@ record class Add : Expr {}
         var model = compilation.GetSemanticModel(tree);
         var root = tree.GetRoot();
         var recordDecl = (RecordDeclarationSyntax)root.Members[0];
-        var symbol = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetDeclaredSymbol(recordDecl));
+        var symbol = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(recordDecl));
 
         Assert.False(symbol.IsClosed);
         Assert.True(symbol.IsSealedHierarchy);
@@ -209,7 +248,7 @@ sealed interface Nested : HttpResponse {}
         var model = compilation.GetSemanticModel(tree);
         var root = tree.GetRoot();
         var interfaceDecl = Assert.IsType<InterfaceDeclarationSyntax>(root.Members[0]);
-        var symbol = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetDeclaredSymbol(interfaceDecl));
+        var symbol = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(interfaceDecl));
 
         Assert.True(symbol.IsSealedHierarchy);
         Assert.Equal(3, symbol.PermittedDirectSubtypes.Length);
@@ -247,7 +286,7 @@ sealed interface HttpResponse {
         var model = compilation.GetSemanticModel(tree);
         var root = tree.GetRoot();
         var interfaceDecl = Assert.IsType<InterfaceDeclarationSyntax>(root.Members[0]);
-        var symbol = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetDeclaredSymbol(interfaceDecl));
+        var symbol = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(interfaceDecl));
 
         Assert.Equal(2, symbol.PermittedDirectSubtypes.Length);
         Assert.Contains(symbol.PermittedDirectSubtypes, t => t.Name == "Success");
@@ -271,7 +310,7 @@ class Add : Expr
         var model = compilation.GetSemanticModel(tree);
         var root = tree.GetRoot();
         var classDecl = (ClassDeclarationSyntax)root.Members[0];
-        var symbol = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetDeclaredSymbol(classDecl));
+        var symbol = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(classDecl));
         Assert.True(symbol.IsSealedHierarchy);
         Assert.True(symbol.IsAbstract);
         Assert.Equal(2, symbol.PermittedDirectSubtypes.Length);
@@ -964,9 +1003,9 @@ record Add(Left: Expr, Right: Expr) : BinaryExpr(Left, Right)
         var compilation = CreateCompilation(tree, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         var model = compilation.GetSemanticModel(tree);
 
-        var addType = Assert.IsAssignableFrom<INamedTypeSymbol>(
+        var addType = Assert.IsAssignableFrom<NamedTypeSymbol>(
             compilation.SourceGlobalNamespace.LookupType("Add"));
-        var addCtor = Assert.IsAssignableFrom<IMethodSymbol>(
+        var addCtor = Assert.IsAssignableFrom<MethodSymbol>(
             addType.Constructors.Single(c => !c.IsStatic && c.Parameters.Length == 2));
 
         Assert.Equal("BinaryExpr", addCtor.ContainingType.BaseType?.Name);

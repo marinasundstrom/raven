@@ -17,6 +17,31 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 public class NullableAttributeEmissionTests
 {
     [Fact]
+    [Trait("Target", "DotNet")]
+    public void GenericBase_PreservesNullableOverrideContractAcrossAssemblies()
+    {
+        var options = new CompilationOptions(OutputKind.DynamicallyLinkedLibrary);
+        var library = Compilation.Create("Visitors", [SyntaxTree.ParseText("""
+            open class Visitor<T> {
+                virtual func Visit() -> T { throw System.Exception() }
+            }
+            open class Rewriter : Visitor<string?> { }
+            """)], options).AddReferences(TestMetadataReferences.Default);
+        using var stream = new MemoryStream();
+        var result = library.Emit(stream);
+        Assert.True(result.Success, string.Join("\n", result.Diagnostics));
+        Assert.True(library.GetTypeByMetadataName("Rewriter")!.BaseType!.TypeArguments.Single().IsNullable);
+
+        var consumer = Compilation.Create("Consumer", [SyntaxTree.ParseText("""
+            class Concrete : Rewriter {
+                override func Visit() -> string? => null
+            }
+            """)], options).AddReferences([.. TestMetadataReferences.Default, MetadataReference.CreateFromImage(stream.ToArray())]);
+        Assert.True(consumer.GetTypeByMetadataName("Rewriter")!.BaseType!.TypeArguments.Single().IsNullable);
+        Assert.Empty(consumer.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+    }
+
+    [Fact]
     public void GeneratedRecordEquals_NullGuardsIgnoreCustomOperators()
     {
         var compilation = Compilation.Create("RecordNullGuard", [SyntaxTree.ParseText("""
@@ -86,12 +111,14 @@ public class NullableAttributeEmissionTests
             .AddReferences([.. references, MetadataReference.CreateFromImage(stream.ToArray())]);
         var imported = consumer.GetTypeByMetadataName("Key")!;
         foreach (var name in new[] { "op_Equality", "op_Inequality" })
-            Assert.All(Assert.Single(imported.GetMembers(name).OfType<IMethodSymbol>()).Parameters,
+            Assert.All(Assert.Single(imported.GetMembers(name).OfType<MethodSymbol>()).Parameters,
                 parameter => Assert.True(parameter.Type.IsNullable));
     }
 
-    [Fact]
-    public void GenericRecordTypedEquals_AcceptsNullAfterConstruction()
+    [Theory]
+    [InlineData(typeof(int), 42, 7)]
+    [InlineData(typeof(string), "value", "other")]
+    public void GenericRecordTypedEquals_AcceptsNullAfterConstruction(Type argumentType, object value, object otherValue)
     {
         var compilation = Compilation.Create("GenericRecordEqualityNullability",
                 [SyntaxTree.ParseText("record class Box<T>(Value: T)")],
@@ -101,13 +128,18 @@ public class NullableAttributeEmissionTests
         var result = compilation.Emit(stream);
         Assert.True(result.Success, string.Join("\n", result.Diagnostics));
         using var loaded = TestAssemblyLoader.LoadFromStream(new MemoryStream(stream.ToArray()), TestMetadataReferences.Default);
-        var type = loaded.Assembly.GetType("Box`1", true)!.MakeGenericType(typeof(int));
+        var type = loaded.Assembly.GetType("Box`1", true)!.MakeGenericType(argumentType);
         var equals = type.GetMethod("Equals", [type])!;
         Assert.Equal(NullabilityState.Nullable,
             new NullabilityInfoContext().Create(equals.GetParameters()[0]).ReadState);
-        var first = Activator.CreateInstance(type, [42]);
+        var first = Activator.CreateInstance(type, [value]);
         Assert.Equal(false, equals.Invoke(first, [null]));
-        Assert.Equal(true, equals.Invoke(first, [Activator.CreateInstance(type, [42])]));
+        Assert.Equal(true, equals.Invoke(first, [Activator.CreateInstance(type, [value])]));
+        Assert.Equal(false, equals.Invoke(first, [Activator.CreateInstance(type, [otherValue])]));
+        var objectEquals = type.GetMethod("Equals", [typeof(object)])!;
+        Assert.Equal(false, objectEquals.Invoke(first, [null]));
+        Assert.Equal(true, objectEquals.Invoke(first, [Activator.CreateInstance(type, [value])]));
+        Assert.Equal(false, objectEquals.Invoke(first, [Activator.CreateInstance(type, [otherValue])]));
     }
 
     [Fact]
@@ -128,7 +160,7 @@ public class NullableAttributeEmissionTests
         Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
         foreach (var invocation in tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>())
         {
-            var selected = Assert.IsAssignableFrom<IMethodSymbol>(compilation.GetSemanticModel(tree).GetSymbolInfo(invocation).Symbol);
+            var selected = Assert.IsAssignableFrom<MethodSymbol>(compilation.GetSemanticModel(tree).GetSymbolInfo(invocation).Symbol);
             Assert.True(selected.Parameters[0].Type.IsNullable);
             Assert.Equal("Key", selected.Parameters[0].Type.GetNonNullableType().Name);
         }
@@ -156,7 +188,7 @@ public class NullableAttributeEmissionTests
                 new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
             .AddReferences([.. references, MetadataReference.CreateFromImage(stream.ToArray())]);
         var imported = consumer.GetTypeByMetadataName("Key")!;
-        var importedEquals = imported.GetMembers("Equals").OfType<IMethodSymbol>()
+        var importedEquals = imported.GetMembers("Equals").OfType<MethodSymbol>()
             .Single(m => m.Parameters.Length == 1 && m.Parameters[0].Type.GetNonNullableType().Name == "Key");
         Assert.True(importedEquals.Parameters[0].Type.IsNullable);
     }
@@ -196,7 +228,7 @@ public class NullableAttributeEmissionTests
                 new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
             .AddReferences([.. references, MetadataReference.CreateFromImage(stream.ToArray())]);
         var importedEquals = consumer.GetTypeByMetadataName("Key")!.GetMembers("Equals")
-            .OfType<IMethodSymbol>().Single(m => m.Parameters.Length == 1 &&
+            .OfType<MethodSymbol>().Single(m => m.Parameters.Length == 1 &&
                 m.Parameters[0].Type.GetNonNullableType().SpecialType == SpecialType.System_Object);
         Assert.True(importedEquals.Parameters[0].Type.IsNullable);
     }
@@ -309,7 +341,7 @@ class C {
                 [SyntaxTree.ParseText(string.Empty)],
                 new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
             .AddReferences([.. references, reference]);
-        var methodSymbol = Assert.Single(consumer.GetTypeByMetadataName("C")!.GetMembers("M").OfType<IMethodSymbol>());
+        var methodSymbol = Assert.Single(consumer.GetTypeByMetadataName("C")!.GetMembers("M").OfType<MethodSymbol>());
         Assert.False(Assert.Single(methodSymbol.Parameters).Type.IsNullable);
         Assert.False(methodSymbol.ReturnType.IsNullable);
     }
@@ -377,27 +409,27 @@ class C {
                 [SyntaxTree.ParseText(string.Empty)],
                 new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
             .AddReferences([.. references, reference]);
-        var methodSymbol = Assert.Single(consumer.GetTypeByMetadataName("C")!.GetMembers("M").OfType<IMethodSymbol>());
+        var methodSymbol = Assert.Single(consumer.GetTypeByMetadataName("C")!.GetMembers("M").OfType<MethodSymbol>());
 
         var nullableParameter = Assert.IsType<NullableTypeSymbol>(Assert.Single(methodSymbol.Parameters).Type);
-        var parameterType = Assert.IsAssignableFrom<INamedTypeSymbol>(nullableParameter.UnderlyingType);
+        var parameterType = Assert.IsAssignableFrom<NamedTypeSymbol>(nullableParameter.UnderlyingType);
         Assert.IsType<NullableTypeSymbol>(Assert.Single(parameterType.TypeArguments));
 
         var nullableReturn = Assert.IsType<NullableTypeSymbol>(methodSymbol.ReturnType);
-        var returnType = Assert.IsAssignableFrom<INamedTypeSymbol>(nullableReturn.UnderlyingType);
+        var returnType = Assert.IsAssignableFrom<NamedTypeSymbol>(nullableReturn.UnderlyingType);
         Assert.False(returnType.TypeArguments[0].IsNullable);
-        var arrayType = Assert.IsAssignableFrom<IArrayTypeSymbol>(returnType.TypeArguments[1]);
+        var arrayType = Assert.IsAssignableFrom<ArrayTypeSymbol>(returnType.TypeArguments[1]);
         Assert.True(arrayType.ElementType.IsNullable);
 
-        var byRefMethod = Assert.Single(consumer.GetTypeByMetadataName("C")!.GetMembers("R").OfType<IMethodSymbol>());
+        var byRefMethod = Assert.Single(consumer.GetTypeByMetadataName("C")!.GetMembers("R").OfType<MethodSymbol>());
         var byRefParameter = Assert.Single(byRefMethod.Parameters);
         Assert.Equal(RefKind.Ref, byRefParameter.RefKind);
         var nullableByRefType = Assert.IsType<NullableTypeSymbol>(byRefParameter.Type);
-        var byRefType = Assert.IsAssignableFrom<INamedTypeSymbol>(nullableByRefType.UnderlyingType);
+        var byRefType = Assert.IsAssignableFrom<NamedTypeSymbol>(nullableByRefType.UnderlyingType);
         Assert.IsType<NullableTypeSymbol>(Assert.Single(byRefType.TypeArguments));
 
-        var valueMethod = Assert.Single(consumer.GetTypeByMetadataName("C")!.GetMembers("V").OfType<IMethodSymbol>());
-        var valueType = Assert.IsAssignableFrom<INamedTypeSymbol>(Assert.Single(valueMethod.Parameters).Type);
+        var valueMethod = Assert.Single(consumer.GetTypeByMetadataName("C")!.GetMembers("V").OfType<MethodSymbol>());
+        var valueType = Assert.IsAssignableFrom<NamedTypeSymbol>(Assert.Single(valueMethod.Parameters).Type);
         Assert.IsType<NullableTypeSymbol>(valueType.TypeArguments[0]);
         Assert.False(valueType.TypeArguments[1].IsNullable);
     }
@@ -441,9 +473,9 @@ class C {
                 [SyntaxTree.ParseText(string.Empty)],
                 new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
             .AddReferences([.. references, MetadataReference.CreateFromImage(image)]);
-        var box = Assert.IsAssignableFrom<INamedTypeSymbol>(consumer.GetTypeByMetadataName("Box`1"));
+        var box = Assert.IsAssignableFrom<NamedTypeSymbol>(consumer.GetTypeByMetadataName("Box`1"));
         var typeParameter = Assert.Single(box.TypeParameters);
-        var methodSymbol = Assert.Single(box.GetMembers("Echo").OfType<IMethodSymbol>());
+        var methodSymbol = Assert.Single(box.GetMembers("Echo").OfType<MethodSymbol>());
         var parameterType = Assert.IsType<NullableTypeSymbol>(Assert.Single(methodSymbol.Parameters).Type);
         var returnType = Assert.IsType<NullableTypeSymbol>(methodSymbol.ReturnType);
 
@@ -452,7 +484,7 @@ class C {
         Assert.True(SymbolEqualityComparer.Default.Equals(typeParameter, returnType.UnderlyingType));
 
         var constructedBox = box.Construct([consumer.GetSpecialType(SpecialType.System_String)]);
-        var constructedMethod = Assert.Single(constructedBox.GetMembers("Echo").OfType<IMethodSymbol>());
+        var constructedMethod = Assert.Single(constructedBox.GetMembers("Echo").OfType<MethodSymbol>());
         var constructedParameter = Assert.IsType<NullableTypeSymbol>(Assert.Single(constructedMethod.Parameters).Type);
         var constructedReturn = Assert.IsType<NullableTypeSymbol>(constructedMethod.ReturnType);
 
@@ -499,8 +531,8 @@ class C {
                 [SyntaxTree.ParseText(string.Empty)],
                 new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
             .AddReferences([.. references, MetadataReference.CreateFromImage(image)]);
-        var converter = Assert.IsAssignableFrom<INamedTypeSymbol>(consumer.GetTypeByMetadataName("Converter"));
-        var methodSymbol = Assert.Single(converter.GetMembers("Echo").OfType<IMethodSymbol>());
+        var converter = Assert.IsAssignableFrom<NamedTypeSymbol>(consumer.GetTypeByMetadataName("Converter"));
+        var methodSymbol = Assert.Single(converter.GetMembers("Echo").OfType<MethodSymbol>());
         var typeParameter = Assert.Single(methodSymbol.TypeParameters);
         var parameterType = Assert.IsType<NullableTypeSymbol>(Assert.Single(methodSymbol.Parameters).Type);
         var returnType = Assert.IsType<NullableTypeSymbol>(methodSymbol.ReturnType);
@@ -518,10 +550,45 @@ class C {
     }
 
     [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("", NullabilityState.Nullable)]
+    [InlineData(" : new()", NullabilityState.Nullable)]
+    [InlineData(" : IMarker", NullabilityState.Unknown)]
+    [InlineData(" : notnull", NullabilityState.NotNull)]
+    [InlineData(" : class", NullabilityState.NotNull)]
+    public void DotNet_GenericParametersPreserveNullabilityForConsumers(string constraint, NullabilityState expected)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            interface IMarker {}
+            class Box<T{{constraint}}> {
+                func Get(value: T) -> T => value
+                func Echo<U{{constraint}}>(value: U) -> U => value
+            }
+            """);
+        var compilation = Compilation.Create("GenericNullability", [tree],
+                new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddReferences(TestMetadataReferences.Default);
+        using var stream = new MemoryStream();
+        var result = compilation.Emit(stream);
+        Assert.True(result.Success, string.Join("\n", result.Diagnostics));
+        stream.Position = 0;
+        using var loaded = TestAssemblyLoader.LoadFromStream(stream, TestMetadataReferences.Default);
+        var box = loaded.Assembly.GetType("Box`1", true)!;
+        var context = new NullabilityInfoContext();
+        foreach (var name in new[] { "Get", "Echo" })
+        {
+            var method = box.GetMethod(name)!;
+            Assert.Equal(expected, context.Create(method.ReturnParameter).ReadState);
+            Assert.Equal(expected, context.Create(Assert.Single(method.GetParameters())).ReadState);
+        }
+    }
+
+    [Theory]
     [InlineData("class", TypeParameterConstraintKind.ReferenceType)]
     [InlineData("struct", TypeParameterConstraintKind.ValueType)]
     [InlineData("new()", TypeParameterConstraintKind.Constructor)]
     [InlineData("notnull", TypeParameterConstraintKind.NotNull)]
+    [Trait("Target", "DotNet")]
     public void GenericParameterConstraintKinds_RoundTripThroughMetadata(
         string constraint,
         TypeParameterConstraintKind expectedConstraintKind)
@@ -540,8 +607,8 @@ class C {
             .AddReferences(references);
         var model = compilation.GetSemanticModel(tree);
         var declaration = tree.GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>().Single();
-        var sourceBox = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetDeclaredSymbol(declaration));
-        var sourceMethod = Assert.Single(sourceBox.GetMembers("Echo").OfType<IMethodSymbol>());
+        var sourceBox = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(declaration));
+        var sourceMethod = Assert.Single(sourceBox.GetMembers("Echo").OfType<MethodSymbol>());
 
         Assert.Equal(expectedConstraintKind, Assert.Single(sourceBox.TypeParameters).ConstraintKind);
         Assert.Equal(expectedConstraintKind, Assert.Single(sourceMethod.TypeParameters).ConstraintKind);
@@ -555,16 +622,22 @@ class C {
                 [SyntaxTree.ParseText(string.Empty)],
                 new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
             .AddReferences([.. references, MetadataReference.CreateFromImage(peStream.ToArray())]);
-        var metadataBox = Assert.IsAssignableFrom<INamedTypeSymbol>(consumer.GetTypeByMetadataName("Box`1"));
-        var metadataMethod = Assert.Single(metadataBox.GetMembers("Echo").OfType<IMethodSymbol>());
+        var metadataBox = Assert.IsAssignableFrom<NamedTypeSymbol>(consumer.GetTypeByMetadataName("Box`1"));
+        var metadataMethod = Assert.Single(metadataBox.GetMembers("Echo").OfType<MethodSymbol>());
 
-        // Source flags describe the written constraint. CLI struct metadata also
-        // carries the implied default-constructor flag, which the importer preserves.
-        var expectedMetadataKind = expectedConstraintKind.HasFlag(TypeParameterConstraintKind.ValueType)
-            ? expectedConstraintKind | TypeParameterConstraintKind.Constructor
+        // A CLI struct constraint includes the implied constructor and System.ValueType bound.
+        var valueType = expectedConstraintKind.HasFlag(TypeParameterConstraintKind.ValueType);
+        var expectedMetadataKind = valueType
+            ? expectedConstraintKind | TypeParameterConstraintKind.Constructor | TypeParameterConstraintKind.TypeConstraint
             : expectedConstraintKind;
-        Assert.Equal(expectedMetadataKind, Assert.Single(metadataBox.TypeParameters).ConstraintKind);
-        Assert.Equal(expectedMetadataKind, Assert.Single(metadataMethod.TypeParameters).ConstraintKind);
+        foreach (var parameter in new[] { Assert.Single(metadataBox.TypeParameters), Assert.Single(metadataMethod.TypeParameters) })
+        {
+            Assert.Equal(expectedMetadataKind, parameter.ConstraintKind);
+            if (valueType)
+                Assert.Equal(SpecialType.System_ValueType, Assert.Single(parameter.ConstraintTypes).SpecialType);
+            else
+                Assert.Empty(parameter.ConstraintTypes);
+        }
     }
 
     [Theory]
@@ -593,8 +666,8 @@ class C {
         var model = compilation.GetSemanticModel(tree);
         var declaration = tree.GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>()
             .Single(x => x.Identifier.ValueText == "Box");
-        var sourceBox = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetDeclaredSymbol(declaration));
-        var sourceMethod = Assert.Single(sourceBox.GetMembers("Echo").OfType<IMethodSymbol>());
+        var sourceBox = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(declaration));
+        var sourceMethod = Assert.Single(sourceBox.GetMembers("Echo").OfType<MethodSymbol>());
 
         AssertTypeConstraint(Assert.Single(sourceBox.TypeParameters));
         AssertTypeConstraint(Assert.Single(sourceMethod.TypeParameters));
@@ -608,13 +681,13 @@ class C {
                 [SyntaxTree.ParseText(string.Empty)],
                 new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
             .AddReferences([.. references, MetadataReference.CreateFromImage(peStream.ToArray())]);
-        var metadataBox = Assert.IsAssignableFrom<INamedTypeSymbol>(consumer.GetTypeByMetadataName("Box`1"));
-        var metadataMethod = Assert.Single(metadataBox.GetMembers("Echo").OfType<IMethodSymbol>());
+        var metadataBox = Assert.IsAssignableFrom<NamedTypeSymbol>(consumer.GetTypeByMetadataName("Box`1"));
+        var metadataMethod = Assert.Single(metadataBox.GetMembers("Echo").OfType<MethodSymbol>());
 
         AssertTypeConstraint(Assert.Single(metadataBox.TypeParameters));
         AssertTypeConstraint(Assert.Single(metadataMethod.TypeParameters));
 
-        void AssertTypeConstraint(ITypeParameterSymbol typeParameter)
+        void AssertTypeConstraint(TypeParameterSymbol typeParameter)
         {
             Assert.Equal(TypeParameterConstraintKind.TypeConstraint, typeParameter.ConstraintKind);
             var constraintType = Assert.Single(typeParameter.ConstraintTypes);

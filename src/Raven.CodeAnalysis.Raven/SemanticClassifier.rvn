@@ -1,0 +1,367 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public static class SemanticClassifier {
+    static func Classify(node: SyntaxNode, model: SemanticModel, allowBinding: bool = true) -> SemanticClassificationResult =>
+        ClassifyCore(node, model, allowBinding)
+
+    static func Classify(node: SyntaxNode, allowBinding: bool = false) -> SemanticClassificationResult =>
+        ClassifyCore(node, null, allowBinding)
+
+    private static func ClassifyCore(node: SyntaxNode, model: SemanticModel?, allowBinding: bool) -> SemanticClassificationResult {
+        let tokenMap = Dictionary<SyntaxToken, SemanticClassification>()
+        let triviaMap = Dictionary<SyntaxTrivia, SemanticClassification>()
+        var declaredTypeNames: HashSet<string>? = null
+        var declaredValueNames: Dictionary<string, SemanticClassification>? = null
+        if !allowBinding {
+            let types = HashSet<string>(StringComparer.Ordinal)
+            let values = Dictionary<string, SemanticClassification>(StringComparer.Ordinal)
+            CollectDeclaredNames(node, types, values)
+            declaredTypeNames = types
+            declaredValueNames = values
+        }
+
+        for token in node.DescendantTokens(descendIntoTrivia: true) {
+            let kind = token.Kind
+            let parent = token.Parent
+            if kind is SyntaxKind.IsKeyword or SyntaxKind.AsKeyword || token.IsKeyword() || IsContextualKeyword(token, parent) {
+                tokenMap[token] = SemanticClassification.Keyword
+            } else if (kind is SyntaxKind.DollarToken or SyntaxKind.OpenBraceToken or SyntaxKind.CloseBraceToken) &&
+                (parent is InterpolationSyntax || parent?.Parent is InterpolationSyntax) {
+                tokenMap[token] = SemanticClassification.Interpolation
+            } else if kind is SyntaxKind.StringLiteralToken or SyntaxKind.MultiLineStringLiteralToken or
+                SyntaxKind.StringStartToken or SyntaxKind.StringEndToken {
+                tokenMap[token] = SemanticClassification.StringLiteral
+            } else if kind == SyntaxKind.NumericLiteralToken {
+                tokenMap[token] = SemanticClassification.NumericLiteral
+            } else if kind == SyntaxKind.QuestionToken && parent is NullableTypeSyntax {
+                tokenMap[token] = SemanticClassification.NullableAnnotation
+            } else if kind == SyntaxKind.IdentifierToken {
+                if model is {} semanticModel && IsMacroAlias(token, semanticModel) {
+                    tokenMap[token] = SemanticClassification.Keyword
+                } else if let bindNode: SyntaxNode = GetBindableParent(token) {
+                    let symbol = ResolveSymbol(bindNode, model, allowBinding)
+                    let classification = if IsAliasTarget(bindNode) {
+                        SemanticClassification.Type
+                    } else if let resolved: Symbol = symbol {
+                        ClassifySymbol(resolved, bindNode)
+                    } else {
+                        ClassifyBySyntaxOrEventFallback(bindNode, model, allowBinding, declaredTypeNames, declaredValueNames)
+                    }
+                    tokenMap[token] = ClassifyDiscriminatedUnionCasePattern(token, bindNode, symbol, model, classification, allowBinding)
+                }
+            }
+
+            ClassifyTrivia(token.LeadingTrivia, triviaMap)
+            ClassifyTrivia(token.TrailingTrivia, triviaMap)
+        }
+
+        return SemanticClassificationResult(tokenMap, triviaMap)
+    }
+
+    private static func IsContextualKeyword(token: SyntaxToken, parent: SyntaxNode?) -> bool =>
+        parent match {
+            YieldStatementSyntax statement => token == statement.FromKeyword
+            YieldExpressionSyntax expression => token == expression.FromKeyword
+            MacroDeclarationSyntax macro => token == macro.MacroKeyword
+            ParameterSyntax parameter => token == parameter.OnKeyword
+            MacroExpansionStatementSyntax expansion => token == expansion.Keyword
+            MacroExpansionExpressionSyntax contribution => token == contribution.Keyword
+            MacroCapabilityClauseSyntax capability => token == capability.CapabilityKeyword || token == capability.ByKeyword
+            _ => false
+        }
+
+    private static func ClassifyTrivia(list: SyntaxTriviaList, triviaMap: Dictionary<SyntaxTrivia, SemanticClassification>) {
+        var i = 0
+        while i < list.Count {
+            let trivia = list[i]
+            if trivia.Kind is SyntaxKind.SingleLineCommentTrivia or SyntaxKind.MultiLineCommentTrivia or
+                SyntaxKind.DirectiveTrivia or SyntaxKind.DocumentationCommentTrivia {
+                triviaMap[trivia] = SemanticClassification.Comment
+            } else if trivia.Kind == SyntaxKind.DisabledTextTrivia {
+                triviaMap[trivia] = SemanticClassification.InactiveCode
+            }
+            i++
+        }
+    }
+
+    private static func IsMacroAlias(token: SyntaxToken, model: SemanticModel) -> bool {
+        var current = token.Parent
+        while let carrier: SyntaxNode = current {
+            if let clause: MacroClauseSyntax = carrier {
+                return clause.Name.Span.Contains(token.Span) && clause.TryGetMacroName(out let clauseName) &&
+                    model.Compilation.GetMacroRegistry().TryResolveAttachedMacro(model.Compilation.SyntaxTrees,
+                        clause, clauseName, out let attached, out _) &&
+                    attached.Aliases.Contains(clauseName, StringComparer.Ordinal)
+            }
+            if carrier is FreestandingMacroExpressionSyntax or FreestandingMacroMemberDeclarationSyntax or FreestandingMacroDeclarationSyntax {
+                if !FreestandingMacroInvocation.TryCreate(carrier, out let invocation) ||
+                    !invocation.Name.Span.Contains(token.Span) ||
+                    !invocation.TryGetMacroName(out let name) ||
+                    !model.Compilation.GetMacroRegistry().TryResolveFreestandingMacro(model.Compilation.SyntaxTrees,
+                        carrier, name, out let loaded, out _) {
+                    return false
+                }
+                return loaded.Aliases.Contains(name, StringComparer.Ordinal)
+            }
+            current = carrier.Parent
+        }
+        return false
+    }
+
+    private static func ResolveSymbol(node: SyntaxNode, model: SemanticModel?, allowBinding: bool) -> Symbol? {
+        let semanticModel: SemanticModel = model else {
+            return null
+        }
+        if allowBinding {
+            let info = semanticModel.GetSymbolInfo(node)
+            return info.Symbol ?? info.CandidateSymbols.FirstOrDefault() ?? semanticModel.GetDeclaredSymbol(node)
+        }
+
+        if semanticModel.TryGetCachedSymbolInfo(node, out let cachedInfo) {
+            return cachedInfo.Symbol ?? cachedInfo.CandidateSymbols.FirstOrDefault()
+        }
+
+        return if CanResolveDeclaredSymbolWithoutBinding(node) then semanticModel.GetDeclaredSymbol(node) else null
+    }
+
+    private static func CanResolveDeclaredSymbolWithoutBinding(node: SyntaxNode) -> bool =>
+        node match {
+            NamespaceDeclarationSyntax or TypeDeclarationSyntax or UnionDeclarationSyntax or CaseDeclarationSyntax or
+                DelegateDeclarationSyntax or BaseMethodDeclarationSyntax or FunctionStatementSyntax or MacroDeclarationSyntax or
+                PropertyDeclarationSyntax or EventDeclarationSyntax or AccessorDeclarationSyntax => true
+            ParameterSyntax parameter => parameter.Parent?.Parent is TypeDeclarationSyntax or BaseMethodDeclarationSyntax or MacroDeclarationSyntax
+            _ => false
+        }
+
+    private static func ClassifySymbol(symbol: Symbol, node: SyntaxNode) -> SemanticClassification {
+        if symbol is MethodSymbol { MethodKind: MethodKind.Constructor } && node is InvocationExpressionSyntax {
+            return SemanticClassification.Type
+        }
+
+        return symbol match {
+            NamespaceSymbol => SemanticClassification.Namespace
+            TypeSymbol => SemanticClassification.Type
+            MethodSymbol => SemanticClassification.Method
+            MacroDeclarationSymbol => SemanticClassification.Macro
+            ParameterSymbol => SemanticClassification.Parameter
+            LocalSymbol => SemanticClassification.Local
+            LabelSymbol => SemanticClassification.Label
+            FieldSymbol => SemanticClassification.Field
+            PropertySymbol => SemanticClassification.Property
+            EventSymbol => SemanticClassification.Event
+            _ => SemanticClassification.Default
+        }
+    }
+
+    private static func IsAliasTarget(node: SyntaxNode) -> bool {
+        var current: SyntaxNode? = node
+        while let ancestor: SyntaxNode = current {
+            if ancestor is AliasDirectiveSyntax {
+                return true
+            }
+            current = ancestor.Parent
+        }
+        return false
+    }
+
+    private static func ClassifyBySyntax(node: SyntaxNode) -> SemanticClassification =>
+        node match {
+            TypeDeclarationSyntax => SemanticClassification.Type
+            UnionDeclarationSyntax => SemanticClassification.Type
+            CaseDeclarationSyntax => SemanticClassification.Type
+            DelegateDeclarationSyntax => SemanticClassification.Type
+            BaseMethodDeclarationSyntax => SemanticClassification.Method
+            FunctionStatementSyntax => SemanticClassification.Method
+            MacroDeclarationSyntax => SemanticClassification.Macro
+            PropertyDeclarationSyntax => SemanticClassification.Property
+            EventDeclarationSyntax => SemanticClassification.Event
+            InvocationExpressionSyntax => SemanticClassification.Method
+            MemberAccessExpressionSyntax { Parent: InvocationExpressionSyntax } => SemanticClassification.Method
+            MemberBindingExpressionSyntax { Parent: InvocationExpressionSyntax } => SemanticClassification.Method
+            MemberPatternPathSyntax => SemanticClassification.Type
+            ParameterSyntax => SemanticClassification.Parameter
+            VariableDeclaratorSyntax => SemanticClassification.Local
+            SingleVariableDesignationSyntax => SemanticClassification.Local
+            TypeSyntax => SemanticClassification.Type
+            _ => SemanticClassification.Default
+        }
+
+    private static func ClassifyBySyntaxOrEventFallback(node: SyntaxNode, model: SemanticModel?, allowBinding: bool,
+        declaredTypeNames: IReadOnlySet<string>?, declaredValueNames: IReadOnlyDictionary<string, SemanticClassification>?) -> SemanticClassification {
+        if !allowBinding && TryGetReferenceName(node, out let name) {
+            if declaredValueNames is {} values && values.TryGetValue(name, out let classification) {
+                return classification
+            }
+            if declaredTypeNames?.Contains(name) == true {
+                return SemanticClassification.Type
+            }
+        }
+
+        let bySyntax = ClassifyBySyntax(node)
+        if bySyntax != SemanticClassification.Default || !allowBinding {
+            return bySyntax
+        }
+        let semanticModel: SemanticModel = model else {
+            return SemanticClassification.Default
+        }
+        if let access: MemberAccessExpressionSyntax = node {
+            if let receiver: TypeSymbol = semanticModel.GetTypeInfo(access.Expression).Type {
+                if receiver.GetMembers(access.Name.Identifier.ValueText).OfType<EventSymbol>().Any() {
+                    return SemanticClassification.Event
+                }
+            }
+        } else if let identifier: IdentifierNameSyntax = node {
+            let binder = semanticModel.GetBinder(identifier)
+            if binder.LookupSymbols(identifier.Identifier.ValueText).OfType<EventSymbol>().Any() {
+                return SemanticClassification.Event
+            }
+        }
+        return SemanticClassification.Default
+    }
+
+    private static func CollectDeclaredNames(root: SyntaxNode, types: HashSet<string>, values: Dictionary<string, SemanticClassification>) {
+        for declaration in root.DescendantNodesAndSelf() {
+            declaration match {
+                TypeDeclarationSyntax typeDeclaration => {
+                    types.Add(typeDeclaration.Identifier.Text)
+                }
+                UnionDeclarationSyntax unionDeclaration => {
+                    types.Add(unionDeclaration.Identifier.Text)
+                }
+                CaseDeclarationSyntax caseDeclaration => {
+                    types.Add(caseDeclaration.Identifier.Text)
+                }
+                DelegateDeclarationSyntax delegateDeclaration => {
+                    types.Add(delegateDeclaration.Identifier.Text)
+                }
+                ParameterSyntax parameter => {
+                    values[parameter.Identifier.Text] = SemanticClassification.Parameter
+                }
+                VariableDeclaratorSyntax variable => {
+                    values[variable.Identifier.Text] = SemanticClassification.Local
+                }
+                SingleVariableDesignationSyntax designation => {
+                    values[designation.Identifier.Text] = SemanticClassification.Local
+                }
+                _ => {}
+            }
+        }
+    }
+
+    private static func TryGetReferenceName(node: SyntaxNode, out name: string) -> bool {
+        name = node match {
+            IdentifierNameSyntax identifier => identifier.Identifier.Text
+            GenericNameSyntax generic => generic.Identifier.Text
+            InvocationExpressionSyntax { Expression: IdentifierNameSyntax simple } => simple.Identifier.Text
+            InvocationExpressionSyntax { Expression: GenericNameSyntax named } => named.Identifier.Text
+            MemberAccessExpressionSyntax access => access.Name.Identifier.Text
+            MemberBindingExpressionSyntax binding => binding.Name.Identifier.Text
+            _ => string.Empty
+        }
+        return !string.IsNullOrEmpty(name)
+    }
+
+    private static func ClassifyDiscriminatedUnionCasePattern(token: SyntaxToken, bindNode: SyntaxNode, symbol: Symbol?,
+        model: SemanticModel?, current: SemanticClassification, allowBinding: bool) -> SemanticClassification {
+        if bindNode is MemberPatternPathSyntax or IdentifierNameSyntax { Parent: ConstantPatternSyntax } or
+            GenericNameSyntax { Parent: ConstantPatternSyntax } {
+            if current == SemanticClassification.Type || IsUnionCaseSymbol(symbol) {
+                return SemanticClassification.Type
+            }
+            if current == SemanticClassification.Method && bindNode is IdentifierNameSyntax { Parent: ConstantPatternSyntax } {
+                return SemanticClassification.Type
+            }
+            if allowBinding && model is {} semanticModel && bindNode is ExpressionSyntax expression &&
+                semanticModel.GetTypeInfo(expression).Type?.IsUnionCase == true {
+                return SemanticClassification.Type
+            }
+        }
+
+        if current == SemanticClassification.Method && IsIdentifierInMatchArmPatternPosition(token) {
+            return SemanticClassification.Type
+        }
+        return current
+    }
+
+    private static func IsUnionCaseSymbol(symbol: Symbol?) -> bool =>
+        symbol match {
+            TypeSymbol type => type.IsUnionCase
+            MethodSymbol method => method.ReturnType.IsUnionCase || IsUnionOwner(method.ContainingType)
+            PropertySymbol property => IsUnionOwner(property.ContainingType) || property.Type.IsUnionCase
+            FieldSymbol fieldSymbol => IsUnionOwner(fieldSymbol.ContainingType) || fieldSymbol.Type.IsUnionCase
+            _ => false
+        }
+
+    private static func IsUnionOwner(owner: NamedTypeSymbol?) -> bool =>
+        owner is { IsUnionCase: true } or { IsUnion: true }
+
+    private static func IsIdentifierInMatchArmPatternPosition(token: SyntaxToken) -> bool {
+        if token.Kind != SyntaxKind.IdentifierToken {
+            return false
+        }
+        var current = token.Parent
+        while let ancestor: SyntaxNode = current {
+            if let arm: MatchArmSyntax = ancestor {
+                return token.Span.End <= arm.ArrowToken.Span.Start
+            }
+            current = ancestor.Parent
+        }
+        return false
+    }
+
+    private static func GetBindableParent(token: SyntaxToken) -> SyntaxNode? {
+        var node = token.Parent
+        if node is IdentifierNameSyntax identifier && identifier.Parent is NamespaceDeclarationSyntax ns && ns.Name == identifier {
+            return ns
+        }
+
+        // Climb to the outermost bindable node that includes this identifier.
+        while let current: SyntaxNode = node {
+            let parent = current.Parent
+            if parent is MemberAccessExpressionSyntax access && access.Name == current {
+                node = access
+            } else if parent is MemberBindingExpressionSyntax binding && binding.Name == current {
+                node = binding
+            } else if parent is InvocationExpressionSyntax invocation && invocation.Expression == current {
+                node = invocation
+            } else {
+                break
+            }
+        }
+        return node
+    }
+}
+
+public record class SemanticClassificationResult(
+    Tokens: Dictionary<SyntaxToken, SemanticClassification>,
+    Trivia: Dictionary<SyntaxTrivia, SemanticClassification>)
+
+public enum SemanticClassification {
+    Default,
+    Keyword,
+    NumericLiteral,
+    StringLiteral,
+    Operator,
+    Interpolation,
+    Comment,
+    Namespace,
+    Type,
+    Method,
+    Macro,
+    Parameter,
+    Local,
+    Label,
+    Property,
+    Field,
+    Event,
+    NullableAnnotation,
+    InactiveCode,
+}

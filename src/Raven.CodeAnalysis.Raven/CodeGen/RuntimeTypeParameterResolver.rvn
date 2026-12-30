@@ -1,0 +1,150 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.Reflection.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class RuntimeTypeParameterResolver {
+    internal static func Resolve(generator: CodeGenerator, bindings: RuntimeGenericBindings,
+        resolving: HashSet<PETypeParameterIdentity>, symbol: TypeParameterSymbol,
+        normalized: TypeParameterSymbol, usage: RuntimeTypeUsage) -> Type? {
+        let stack = bindings.GetStack(symbol)
+        if stack is Stack<Type> { Count: > 0 } active {
+            let top = active.Peek()
+            if usage != RuntimeTypeUsage.MethodBody || !top.IsSignatureType {
+                return top
+            }
+
+            // A signature placeholder can shadow a concrete closure alias.
+            for candidate in active {
+                if !candidate.IsSignatureType {
+                    return candidate
+                }
+            }
+        }
+
+        // An ordinal match belongs to the current emission, not the requested symbol.
+        if normalized.OwnerKind == TypeParameterOwnerKind.Method &&
+            ResolveCurrent(generator.CurrentEmittingMethod, bindings, normalized.Ordinal, usage) is Type current {
+            return current
+        }
+
+        var resolved: Type? = if let metadata: PETypeParameterSymbol = normalized {
+            ResolveMetadata(generator, resolving, metadata, usage)
+        } else {
+            null
+        }
+        if resolved is null && !ReferenceEquals(normalized, symbol) && symbol is PETypeParameterSymbol direct {
+            resolved = ResolveMetadata(generator, resolving, direct, usage)
+        }
+
+        if resolved is null && usage == RuntimeTypeUsage.Signature &&
+            normalized.OwnerKind == TypeParameterOwnerKind.Method && normalized.Ordinal >= 0 {
+            resolved = Type.MakeGenericMethodParameter(normalized.Ordinal)
+        }
+
+        // Caching replaces the stack. Preserve any scoped signature bindings.
+        return if resolved is Type result && stack is not { Count: > 0 } {
+            generator.CacheRuntimeTypeParameter(symbol, result)
+        } else {
+            resolved
+        }
+    }
+
+    private static func ResolveCurrent(method: MethodSymbol?, bindings: RuntimeGenericBindings,
+        ordinal: int, usage: RuntimeTypeUsage) -> Type? {
+        let current: MethodSymbol = method else {
+            return null
+        }
+        let parameters = current.TypeParameters
+        if parameters.IsDefaultOrEmpty || ordinal < 0 || ordinal >= parameters.Length {
+            return null
+        }
+
+        let stack: Stack<Type> = bindings.GetStack(parameters[ordinal]) else {
+            return null
+        }
+        if stack.Count == 0 {
+            return null
+        }
+
+        if usage != RuntimeTypeUsage.MethodBody {
+            return stack.Peek()
+        }
+
+        var fallback: Type? = null
+        for candidate in stack {
+            if candidate.IsSignatureType {
+                continue
+            }
+
+            if candidate.IsGenericMethodParameter {
+                return candidate
+            }
+
+            fallback ??= candidate
+        }
+
+        return fallback
+    }
+
+    private static func ResolveMetadata(generator: CodeGenerator, resolving: HashSet<PETypeParameterIdentity>,
+        symbol: PETypeParameterSymbol, usage: RuntimeTypeUsage) -> Type? {
+        if !resolving.Add(symbol.MetadataIdentity) {
+            return null
+        }
+
+        try {
+            let ordinal = symbol.Ordinal
+            if symbol.OwnerKind == TypeParameterOwnerKind.Type &&
+                symbol.DeclaringTypeParameterOwner is NamedTypeSymbol owner {
+                let runtime = generator.RuntimeSymbolResolver.GetType(owner, treatUnitAsVoid: true)
+                if !runtime.IsGenericType {
+                    return null
+                }
+
+                let definition = if runtime.IsGenericTypeDefinition { runtime } else { runtime.GetGenericTypeDefinition() }
+                return Select(definition.GetGenericArguments(), ordinal, usage)
+            }
+
+            if symbol.OwnerKind != TypeParameterOwnerKind.Method {
+                return null
+            }
+            let method: MethodSymbol = symbol.DeclaringMethodParameterOwner else {
+                return null
+            }
+
+            if generator.TryGetRuntimeMethod(method, out let cached) &&
+                MethodParameter(cached!, ordinal, usage) is Type parameter {
+                return parameter
+            }
+
+            try {
+                return MethodParameter(generator.RuntimeSymbolResolver.GetMethodInfo(method), ordinal, usage)
+            } catch (InvalidOperationException) {
+                return null
+            }
+        } finally {
+            resolving.Remove(symbol.MetadataIdentity)
+        }
+    }
+
+    private static func MethodParameter(method: MethodInfo, ordinal: int, usage: RuntimeTypeUsage) -> Type? {
+        if !method.IsGenericMethod {
+            return null
+        }
+
+        let definition = if method.IsGenericMethodDefinition { method } else { method.GetGenericMethodDefinition() }
+        return Select(definition.GetGenericArguments(), ordinal, usage)
+    }
+
+    private static func Select(parameters: Type[], ordinal: int, usage: RuntimeTypeUsage) -> Type? {
+        if ordinal < 0 || ordinal >= parameters.Length {
+            return null
+        }
+
+        let parameter = parameters[ordinal]
+        return if usage == RuntimeTypeUsage.MethodBody && parameter.IsSignatureType { null } else { parameter }
+    }
+}

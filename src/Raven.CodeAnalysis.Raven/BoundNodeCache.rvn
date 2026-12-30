@@ -1,0 +1,92 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Linq.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal class BoundNodeCache {
+    internal readonly record struct Entry(Bound: BoundNode, NonReporting: bool)
+
+    private readonly field _ordinary: ConcurrentDictionary<SyntaxNode, Entry> = ConcurrentDictionary<SyntaxNode, Entry>()
+
+    private readonly field _contextual: ConcurrentDictionary<SyntaxNode, ConcurrentDictionary<TypeSymbol, Entry>> = ConcurrentDictionary<SyntaxNode, ConcurrentDictionary<TypeSymbol, Entry>>(ReferenceEqualityComparer.Instance)
+
+    private readonly field _lowered: ConcurrentDictionary<SyntaxNode, BoundNode> = ConcurrentDictionary<SyntaxNode, BoundNode>()
+
+    internal val Syntax: BoundSyntaxMap { get; } = BoundSyntaxMap()
+
+    internal val SourceNodes: IEnumerable<SyntaxNode> => _ordinary.Keys.Concat(_contextual.Keys)
+
+    internal func IsNonReporting(node: SyntaxNode) -> bool => _ordinary.TryGetValue(node, out let entry) && entry.NonReporting
+
+    internal func Get(node: SyntaxNode, targetType: TypeSymbol?, collectingDiagnostics: bool) -> BoundNode? {
+        if let target: TypeSymbol = targetType {
+            if _contextual.TryGetValue(node, out let targets) && targets.TryGetValue(target, out let entry) {
+                return if collectingDiagnostics && entry.NonReporting then null else entry.Bound
+            }
+        } else if _ordinary.TryGetValue(node, out let ordinary) {
+            return if collectingDiagnostics && ordinary.NonReporting then null else ordinary.Bound
+        }
+
+        return null
+    }
+
+    internal func Store(node: SyntaxNode, bound: BoundNode, targetType: TypeSymbol?, nonReporting: bool) -> Entry {
+        // Publish the diagnostic status with the selected binding, even on a retry.
+        let incoming = Entry(bound, nonReporting)
+        let selected = if let target: TypeSymbol = targetType {
+            let targets = _contextual.GetOrAdd(node, static func(_) => ConcurrentDictionary<TypeSymbol, Entry>(1, 1, SymbolEqualityComparer.Default))
+            targets.AddOrUpdate(target, static func(_, value) => value, static func(_, old, value) => Select(old, value), incoming)
+        } else {
+            _ordinary.AddOrUpdate(node, static func(_, value) => value, static func(_, old, value) => Select(old, value), incoming)
+        }
+
+        Syntax.RegisterOriginal(selected.Bound, node)
+        return selected
+    }
+
+    private static func Select(existing: Entry, incoming: Entry) -> Entry =>
+        if IsError(incoming.Bound) && !IsError(existing.Bound) then existing else incoming
+
+    private static func IsError(node: BoundNode) -> bool =>
+        node is BoundErrorExpression || node is BoundExpression { Type: { TypeKind: TypeKind.Error } }
+
+    internal func GetLowered(node: SyntaxNode) -> BoundNode? =>
+        if _lowered.TryGetValue(node, out let bound) then bound else null
+
+    internal func StoreLowered(node: SyntaxNode, bound: BoundNode) {
+        _lowered[node] = bound
+        Syntax.RegisterLowered(bound, node, replaceRoot: true)
+    }
+
+    internal func Remove(node: SyntaxNode) {
+        if _ordinary.TryRemove(node, out let bound) {
+            Syntax.RemoveOriginal(bound.Bound)
+        }
+
+        if _contextual.TryRemove(node, out let targets) {
+            for target in targets {
+                Syntax.RemoveOriginal(target.Value.Bound)
+            }
+        }
+
+        if _lowered.TryRemove(node, out let lowered) {
+            Syntax.RemoveLowered(lowered)
+        }
+    }
+}
+
+public open partial class SemanticModel {
+    private readonly field _boundNodes: BoundNodeCache = BoundNodeCache()
+
+    internal func TryGetCachedBoundNode(node: SyntaxNode) -> BoundNode? =>
+        _boundNodes.Get(node, null, _isCollectingDiagnostics)
+
+    internal func TryGetCachedBoundNode(node: SyntaxNode, targetType: TypeSymbol?) -> BoundNode? =>
+        _boundNodes.Get(node, targetType, _isCollectingDiagnostics)
+
+    internal func TryGetCachedLoweredBoundNode(node: SyntaxNode) -> BoundNode? =>
+        _boundNodes.GetLowered(node)
+}

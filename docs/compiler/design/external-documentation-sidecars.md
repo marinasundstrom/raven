@@ -14,6 +14,19 @@ for normal build output folders and for NuGet package layouts.
 - Leave room for RavenDoc to become a producer of Markdown sidecars later,
   without making RavenDoc a required runtime dependency for lookup.
 
+## Emitting from a compilation
+
+The compiler completes source declarations before caching documentation
+entries. Callers can request XML or Markdown without running diagnostics
+first. XML output with Markdown excluded uses a separate set of entries,
+so the order of requests does not change the result. Synthesized default
+and static constructors do not repeat the type's comment.
+
+Use `symbol.TryGetDocumentationId(out var id)` to obtain the same ID as
+the emitter, including parameter types for overloads. For a symbol without
+a documentation ID, such as a local, the method returns false and sets
+`id` to an empty string.
+
 ## Assembly-adjacent layout
 
 Given an assembly:
@@ -59,6 +72,17 @@ paths. Each overload gets its own link. A stale map, modified source file or
 ambiguous source path leaves the existing file-level lookup available.
 Source-based documentation uses syntax-tree locations directly. This map can cover
 declarations such as interfaces and abstract methods that have no executable body.
+
+The compiler records namespace or module functions and excludes nested
+functions and file-local functions in executable code. A local declaration
+can have the same name and signature as a module member and must not supply
+its source link.
+
+`DocumentationDeclarationMap.Read` returns null for a missing map, invalid
+JSON, unsupported version, mismatched image or I/O failure. It also rejects
+null location lists and entries, missing filenames or hashes and nonpositive
+line numbers. Consumers can continue with file-level lookup. The JSON file
+is optional and has no effect on assembly metadata.
 
 ## Declaration lines for .NET assemblies
 
@@ -216,6 +240,8 @@ Current supported field:
 Rules:
 
 - Front matter must appear at the top of the file, delimited by `---` lines.
+- An empty front-matter block is valid and is stripped just like a nonempty block;
+  body whitespace after the closing delimiter is preserved.
 - The loader strips front matter before creating the Markdown
   `DocumentationComment`.
 - If `xref` is present and does not match the requested symbol, the Markdown

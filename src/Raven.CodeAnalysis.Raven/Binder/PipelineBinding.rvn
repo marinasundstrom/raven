@@ -1,0 +1,256 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface PipelineServices : InvocationResolutionServices, ArgumentConversionServices, MemberAssignmentServices {
+    func Ordinary(expression: ExpressionSyntax) -> BoundExpression
+
+    func TypeArguments(generic: GenericNameSyntax) -> ImmutableArray<TypeSymbol>?
+
+    func Group(receiver: BoundExpression?, methods: ImmutableArray<MethodSymbol>, location: Location) -> BoundExpression
+
+    func Remember(lambda: FunctionExpressionSyntax, type: NamedTypeSymbol) -> ()
+
+    func FilterExtensions(methods: ImmutableArray<MethodSymbol>, arguments: SeparatedSyntaxList<ArgumentSyntax>,
+        receiver: BoundExpression) -> ImmutableArray<MethodSymbol>
+
+    func Record(expression: ExpressionSyntax, methods: ImmutableArray<MethodSymbol>, index: int, receiver: TypeSymbol?) -> ()
+
+    func Arguments(arguments: SeparatedSyntaxList<ArgumentSyntax>, method: MethodSymbol?, receiver: BoundExpression) -> BoundArgument[]?
+
+    func Accessible(method: MethodSymbol, location: Location) -> bool
+}
+
+internal readonly struct PipelineBinding(host: PipelineServices, diagnostics: DiagnosticBag,
+    syntax: InfixOperatorExpressionSyntax, value: BoundExpression) {
+    internal func Bind() -> BoundExpression {
+        if value is BoundErrorExpression {
+            return value
+        }
+        let call = syntax.Right as InvocationExpressionSyntax
+        let target = PipelineTargetBinding.Bind(host, call?.Expression ?? syntax.Right, value, call is null, out let types)
+        if target is BoundErrorExpression {
+            return target
+        }
+        if let group: BoundMethodGroupExpression = target {
+            return Group(group, call, types)
+        }
+        if target is BoundMemberAccessExpression { Member: MethodSymbol method } member {
+            return Method(member, method, call)
+        }
+
+        let supplied: BoundArgument[]? = if let invocation: InvocationExpressionSyntax = call {
+            host.Arguments(invocation.ArgumentList.Arguments, null, value)
+        } else {
+            Array.Empty<BoundArgument>()
+        }
+        let arguments: BoundArgument[] = supplied else {
+            return FailedArguments()
+        }
+        let raw = target.Type
+        if (raw.UnwrapLiteralType() ?? raw) is NamedTypeSymbol { TypeKind: TypeKind.Delegate } type {
+            let invoke: MethodSymbol = type.GetDelegateInvokeMethod() else {
+                return Invalid(syntax.Right)
+            }
+            if !host.Accessible(invoke, syntax.Right.GetLocation()) {
+                return host.Factory.ErrorExpression(reason: BoundExpressionReason.Inaccessible)
+            }
+            return Direct(invoke, target, arguments, false)
+        }
+        if let invocation: InvocationExpressionSyntax = call {
+            return Invalid(invocation.Expression)
+        }
+        if target is BoundMemberAccessExpression { Member: PropertySymbol } or BoundPropertyAccess {
+            return MemberAssignmentBinding.Bind(host, diagnostics, target, syntax.Right, syntax.Left, value)
+        }
+        DiagnosticBagExtensions.ReportPipeRequiresInvocation(diagnostics, syntax.OperatorToken.GetLocation())
+        return host.Factory.ErrorExpression(reason: BoundExpressionReason.NotFound)
+    }
+
+    private func Group(group: BoundMethodGroupExpression, call: InvocationExpressionSyntax?,
+        types: ImmutableArray<TypeSymbol>) -> BoundExpression {
+        let extensions = Select(group.Methods, true, false)
+        let supplied: BoundArgument[]? = if let invocation: InvocationExpressionSyntax = call {
+            GroupArguments(group.Methods, extensions, invocation.ArgumentList.Arguments, types)
+        } else {
+            Array.Empty<BoundArgument>()
+        }
+        let arguments: BoundArgument[] = supplied else {
+            return FailedArguments()
+        }
+
+        let name = group.Methods[0].Name
+        let scope = host.Scope
+        var failedExtension: OverloadResolutionResult? = null
+        if !extensions.IsEmpty && OverloadArgumentMapper.IsExtensionReceiver(value) {
+            let result = OverloadResolver.ResolveOverload(extensions, arguments, scope.Compilation, binder: scope,
+                receiver: value, canBindLambda: host.Compatible, callSyntax: syntax.Right, explicitTypeArguments: types)
+            if let method: MethodSymbol = result.Method {
+                return Extension(method, group.Receiver, arguments)
+            }
+            if result.IsAmbiguous {
+                return Ambiguous(name, result)
+            }
+            failedExtension = result
+        }
+
+        let methods = Select(group.Methods, false, true)
+        let all = Prepend(arguments)
+        if !methods.IsEmpty {
+            let result = OverloadResolver.ResolveOverload(methods, all, scope.Compilation, binder: scope,
+                canBindLambda: host.Compatible, callSyntax: syntax.Right, explicitTypeArguments: types)
+            if let method: MethodSymbol = result.Method {
+                return Invoke(method, group.Receiver, all, true)
+            }
+            if result.IsAmbiguous {
+                return Ambiguous(name, result)
+            }
+            if host.ConstraintFailure(result, syntax.Right.GetLocation()) {
+                return host.Factory.ErrorExpression(reason: BoundExpressionReason.OverloadResolutionFailed)
+            }
+        }
+        if let failure: OverloadResolutionResult = failedExtension {
+            if host.ConstraintFailure(failure, syntax.Right.GetLocation()) {
+                return host.Factory.ErrorExpression(reason: BoundExpressionReason.OverloadResolutionFailed)
+            }
+        }
+        return NoMatch(name, all)
+    }
+
+    private func GroupArguments(methods: ImmutableArray<MethodSymbol>, extensions: ImmutableArray<MethodSymbol>,
+        arguments: SeparatedSyntaxList<ArgumentSyntax>, types: ImmutableArray<TypeSymbol>) -> BoundArgument[]? {
+        if arguments.Count == 0 {
+            return Array.Empty<BoundArgument>()
+        }
+        var candidates = host.FilterExtensions(extensions, arguments, value)
+        if !candidates.IsDefaultOrEmpty {
+            for i in 0..arguments.Count {
+                let expression = arguments[i].Expression
+                candidates = LambdaCandidates.Filter(host, candidates, i, expression, true, arguments.Count)
+                host.Record(expression, candidates, i, value.Type)
+            }
+            let bound = InvocationArgumentBinding.Bind(host, candidates, arguments, out let failed, value, null, types)
+            if !failed {
+                return bound
+            }
+            if let fallback: BoundArgument[] = host.Arguments(arguments, null, value) {
+                return fallback
+            }
+        }
+
+        // The source occupies parameter zero on ordinary methods.
+        var ordinary = Select(methods, false, false)
+        if ordinary.IsEmpty {
+            return host.Arguments(arguments, null, value)
+        }
+        for i in 0..arguments.Count {
+            ordinary = LambdaCandidates.Filter(host, ordinary, i + 1, arguments[i].Expression, false, arguments.Count + 1)
+        }
+        return StaticArguments(ordinary, arguments, types)
+    }
+
+    private func StaticArguments(methods: ImmutableArray<MethodSymbol>, arguments: SeparatedSyntaxList<ArgumentSyntax>,
+        types: ImmutableArray<TypeSymbol>) -> BoundArgument[]? {
+        let bound = InvocationArgumentBinding.Bind(host, methods, arguments, out let failed, null, value.Type, types)
+        return if failed then null else bound
+    }
+
+    private func Method(member: BoundMemberAccessExpression, method: MethodSymbol, call: InvocationExpressionSyntax?) -> BoundExpression {
+        var supplied: BoundArgument[]? = Array.Empty<BoundArgument>()
+        if let invocation: InvocationExpressionSyntax = call {
+            let arguments = invocation.ArgumentList.Arguments
+            let methods = ImmutableArray.Create<MethodSymbol>(method)
+            if method.IsExtensionMethod {
+                for i in 0..arguments.Count {
+                    host.Record(arguments[i].Expression, methods, i, value.Type)
+                }
+                supplied = host.Arguments(arguments, method, value)
+            } else {
+                supplied = StaticArguments(methods, arguments, [])
+            }
+        }
+        let bound: BoundArgument[] = supplied else {
+            return FailedArguments()
+        }
+        if method.IsExtensionMethod && OverloadArgumentMapper.IsExtensionReceiver(value) {
+            return Extension(method, member.Receiver, bound)
+        }
+        return if method.IsStatic then Direct(method, member.Receiver, bound, true) else Invalid(syntax.Right)
+    }
+
+    private func Extension(method: MethodSymbol, receiver: BoundExpression?, arguments: BoundArgument[]) -> BoundExpression {
+        host.ReportUse(method, syntax.Right.GetLocation())
+        let parameters = method.Parameters
+        let source = ArgumentConversion.Single(host, diagnostics, value, parameters[0], syntax.Left, false)
+        let converted = if parameters.Length == 1 {
+            Array.Empty<BoundExpression>()
+        } else {
+            ArgumentConversion.Convert(host, diagnostics, parameters.RemoveAt(0), arguments, syntax.Right, parameters[0], syntax.Left)
+        }
+        return BoundInvocationExpression(method, converted, receiver, source)
+    }
+
+    private func Direct(method: MethodSymbol, receiver: BoundExpression?, arguments: BoundArgument[], report: bool) -> BoundExpression {
+        let all = Prepend(arguments)
+        return if OverloadArgumentMapper.SupportsArgumentCount(method.Parameters, all.Length) {
+            Invoke(method, receiver, all, report)
+        } else {
+            NoMatch(method.Name, all)
+        }
+    }
+
+    private func Invoke(method: MethodSymbol, receiver: BoundExpression?, all: BoundArgument[], report: bool) -> BoundExpression {
+        if report {
+            host.ReportUse(method, syntax.Right.GetLocation())
+        }
+        // A leading params parameter can consume both the piped value and the explicit arguments.
+        let converted = ArgumentConversion.Convert(host, diagnostics, method.Parameters, all, syntax.Right, null, null)
+        return BoundInvocationExpression(method, converted, receiver)
+    }
+
+    private func Prepend(arguments: BoundArgument[]) -> BoundArgument[] {
+        let all = BoundArgument[](arguments.Length + 1)
+        all[0] = BoundArgument(value, RefKind.None, null, syntax.Left)
+        Array.Copy(arguments, 0, all, 1, arguments.Length)
+        return all
+    }
+
+    // Reuse the original array whenever the entire group matches.
+    private static func Select(methods: ImmutableArray<MethodSymbol>, extension: bool, requireStatic: bool) -> ImmutableArray<MethodSymbol> {
+        var selected: ImmutableArray<MethodSymbol>.Builder? = null
+        for i in 0..methods.Length {
+            let method = methods[i]
+            if method.IsExtensionMethod == extension && (!requireStatic || method.IsStatic) {
+                selected?.Add(method)
+            } else if selected is null {
+                let builder = ImmutableArray.CreateBuilder<MethodSymbol>()
+                builder.AddRange(methods, i)
+                selected = builder
+            }
+        }
+        return selected?.DrainToImmutable() ?? methods
+    }
+
+    private func Invalid(target: SyntaxNode) -> BoundExpression {
+        DiagnosticBagExtensions.ReportInvalidInvocation(diagnostics, target.GetLocation())
+        return host.Factory.ErrorExpression(reason: BoundExpressionReason.NotFound)
+    }
+
+    private func FailedArguments() -> BoundExpression =>
+        host.Factory.ErrorExpression(reason: BoundExpressionReason.ArgumentBindingFailed)
+
+    private func NoMatch(name: string, arguments: BoundArgument[]) -> BoundExpression {
+        ArgumentDiagnostics.ReportSuppressed(diagnostics, arguments)
+        DiagnosticBagExtensions.ReportNoOverloadForMethod(diagnostics, "method", name, arguments.Length, syntax.Right.GetLocation())
+        return host.Factory.ErrorExpression(reason: BoundExpressionReason.OverloadResolutionFailed)
+    }
+
+    private func Ambiguous(name: string, result: OverloadResolutionResult) -> BoundExpression {
+        DiagnosticBagExtensions.ReportCallIsAmbiguous(diagnostics, name, result.AmbiguousCandidates, syntax.Right.GetLocation())
+        return host.Factory.ErrorExpression(reason: BoundExpressionReason.Ambiguous,
+            candidates: ImmutableArray<Symbol>.CastUp<MethodSymbol>(result.AmbiguousCandidates))
+    }
+}

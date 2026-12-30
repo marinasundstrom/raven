@@ -1,0 +1,31 @@
+namespace Raven.CodeAnalysis.Symbols
+
+internal class SubmissionVariableSymbol(variable: LocalSymbol, slot: int)
+    : SymbolBase(SymbolKind.Local, variable.Name, variable.ContainingSymbol,
+        variable.ContainingType, variable.ContainingNamespace,
+        [... variable.Locations], [... variable.DeclaringSyntaxReferences],
+        Accessibility.NotApplicable, addAsMember: false), LocalSymbol {
+    internal val OriginalVariable: LocalSymbol { get; } = variable
+
+    internal val Slot: int { get; } = slot
+
+    val Type: TypeSymbol => OriginalVariable.Type
+
+    val ScopedKind: ScopedKind => OriginalVariable.ScopedKind
+
+    val IsMutable: bool => OriginalVariable.IsMutable
+
+    val IsConst: bool => OriginalVariable.IsConst
+
+    val ConstantValue: object? => OriginalVariable.ConstantValue
+
+    override val ContainingAssembly: AssemblySymbol? => OriginalVariable.ContainingAssembly
+
+    override val ContainingModule: ModuleSymbol? => OriginalVariable.ContainingModule
+
+    override val UnderlyingSymbol: Symbol => OriginalVariable
+
+    override func Accept(visitor: SymbolVisitor) => visitor.VisitLocal(self)
+
+    override func Accept<TResult>(visitor: SymbolVisitor<TResult>) -> TResult => visitor.VisitLocal(self)
+}

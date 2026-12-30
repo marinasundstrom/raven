@@ -10,35 +10,36 @@ namespace Raven.CodeAnalysis;
 
 public partial class SemanticModel
 {
-    public ImmutableArray<ISymbol> GetCapturedVariables(ISymbol symbol)
+    public ImmutableArray<Symbol> GetCapturedVariables(Symbol symbol)
     {
         using var semanticAccess = EnterSemanticAccess(CancellationToken.None);
 
         if (symbol is null)
-            return ImmutableArray<ISymbol>.Empty;
+            return ImmutableArray<Symbol>.Empty;
 
         return symbol switch
         {
-            IMethodSymbol method => GetCapturedVariablesFromMethodSymbol(method),
-            ILocalSymbol local => GetCapturedVariablesFromLocalSymbol(local),
-            _ => ImmutableArray<ISymbol>.Empty
+            MethodSymbol method => GetCapturedVariablesFromMethodSymbol(method),
+            LocalSymbol local => GetCapturedVariablesFromLocalSymbol(local),
+            _ => ImmutableArray<Symbol>.Empty
         };
     }
 
-    private ImmutableArray<ISymbol> GetCapturedVariablesFromMethodSymbol(IMethodSymbol method)
+    private ImmutableArray<Symbol> GetCapturedVariablesFromMethodSymbol(MethodSymbol method)
     {
         if (method is SourceLambdaSymbol sourceLambda)
         {
-            if (sourceLambda.CapturedVariables.IsDefaultOrEmpty &&
-                TryGetFunctionExpressionSyntax(sourceLambda, out var functionExpression))
+            var captures = sourceLambda.CapturedVariables;
+            if (captures.IsDefaultOrEmpty &&
+                GetDeclaringFunctionExpression(sourceLambda) is { } functionExpression)
             {
                 return GetCapturedVariables(functionExpression);
             }
 
-            return sourceLambda.CapturedVariables;
+            return captures;
         }
 
-        if (TryGetFunctionExpressionSyntax(method, out var declaringFunctionExpression))
+        if (GetDeclaringFunctionExpression(method) is { } declaringFunctionExpression)
             return GetCapturedVariables(declaringFunctionExpression);
 
         if (method is SourceMethodSymbol sourceMethod)
@@ -56,34 +57,33 @@ public partial class SemanticModel
             return GetCapturedVariablesFromMethodSymbol(constructedFrom);
         }
 
-        return ImmutableArray<ISymbol>.Empty;
+        return ImmutableArray<Symbol>.Empty;
     }
 
-    private static bool TryGetFunctionExpressionSyntax(
-        IMethodSymbol method,
-        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out FunctionExpressionSyntax? functionExpression)
+    private static FunctionExpressionSyntax? GetDeclaringFunctionExpression(MethodSymbol method)
     {
         foreach (var reference in method.DeclaringSyntaxReferences)
         {
-            var syntax = reference.GetSyntax();
-            functionExpression = syntax as FunctionExpressionSyntax
-                ?? syntax?.AncestorsAndSelf().OfType<FunctionExpressionSyntax>().FirstOrDefault();
+            for (var node = reference.GetSyntax(); node is not null; node = node.Parent)
+            {
+                if (node is FunctionStatementSyntax)
+                    break;
 
-            if (functionExpression is not null)
-                return true;
+                if (node is FunctionExpressionSyntax lambda)
+                    return lambda;
+            }
         }
 
-        functionExpression = null;
-        return false;
+        return null;
     }
 
-    private ImmutableArray<ISymbol> GetCapturedVariablesFromLocalSymbol(ILocalSymbol local)
+    private ImmutableArray<Symbol> GetCapturedVariablesFromLocalSymbol(LocalSymbol local)
     {
         if (local is SourceFunctionValueSymbol functionValue)
             return GetCapturedVariables(functionValue.TargetMethod);
 
         if (local.DeclaringSyntaxReferences.IsDefaultOrEmpty)
-            return ImmutableArray<ISymbol>.Empty;
+            return ImmutableArray<Symbol>.Empty;
 
         foreach (var syntaxRef in local.DeclaringSyntaxReferences)
         {
@@ -91,10 +91,10 @@ public partial class SemanticModel
                 return GetCapturedVariables(functionExpression);
         }
 
-        return ImmutableArray<ISymbol>.Empty;
+        return ImmutableArray<Symbol>.Empty;
     }
 
-    public ImmutableArray<ISymbol> GetCapturedVariables(SyntaxNode node)
+    public ImmutableArray<Symbol> GetCapturedVariables(SyntaxNode node)
     {
         ValidateSyntaxNode(node, nameof(node));
 
@@ -103,24 +103,22 @@ public partial class SemanticModel
         if (node is FunctionStatementSyntax functionStatement &&
             !MayFunctionStatementCapture(functionStatement))
         {
-            return ImmutableArray<ISymbol>.Empty;
+            return ImmutableArray<Symbol>.Empty;
         }
 
         if (node is FunctionStatementSyntax function &&
-            GetDeclaredSymbol(function) is ISymbol functionSymbol)
+            GetDeclaredSymbol(function) is Symbol functionSymbol)
         {
             return GetCapturedVariables(functionSymbol);
         }
 
-        if (node is FunctionExpressionSyntax lambdaSyntax)
+        if (node is FunctionExpressionSyntax lambdaSyntax &&
+            GetBoundFunctionExpressionForCapture(lambdaSyntax) is { } boundLambda)
         {
-            if (TryGetBoundFunctionExpressionForCapture(lambdaSyntax, out var boundLambda))
-            {
-                return boundLambda.CapturedVariables
-                    .Where(static symbol => symbol is not null)
-                    .Distinct(SymbolEqualityComparer.Default)
-                    .ToImmutableArray();
-            }
+            return boundLambda.CapturedVariables
+                .Where(static symbol => symbol is not null)
+                .Distinct(SymbolEqualityComparer.Default)
+                .ToImmutableArray();
         }
 
         var symbol = node switch
@@ -131,75 +129,57 @@ public partial class SemanticModel
         };
 
         return symbol is null
-            ? ImmutableArray<ISymbol>.Empty
-            : IsCapturedVariable(symbol) ? ImmutableArray.Create(symbol) : ImmutableArray<ISymbol>.Empty;
+            ? ImmutableArray<Symbol>.Empty
+            : IsCapturedVariable(symbol) ? ImmutableArray.Create(symbol) : ImmutableArray<Symbol>.Empty;
     }
 
-    private bool TryGetBoundFunctionExpressionForCapture(
-        FunctionExpressionSyntax functionExpression,
-        out BoundFunctionExpression boundFunction)
+    private BoundFunctionExpression? GetBoundFunctionExpressionForCapture(FunctionExpressionSyntax functionExpression)
     {
-        var ownerRoot = GetInterestBindingRoot(functionExpression, includeExtendedExecutableRoots: true);
-        if (ownerRoot is not null && !ReferenceEquals(ownerRoot, functionExpression))
-        {
-            var boundOwner = BindContextualRootForSemanticQuery(ownerRoot);
-            if (TryFindBoundNodeBySyntax(boundOwner, functionExpression, out var ownerFunctionNode) &&
-                ownerFunctionNode is BoundFunctionExpression ownerFunction)
-            {
-                if (!ownerFunction.CapturedVariables.Any())
-                {
-                    ClearCachedSemanticState(ownerRoot);
-                    boundOwner = BindContextualRootForSemanticQuery(ownerRoot);
-                    if (TryFindBoundNodeBySyntax(boundOwner, functionExpression, out var reboundOwnerFunctionNode) &&
-                        reboundOwnerFunctionNode is BoundFunctionExpression reboundOwnerFunction)
-                    {
-                        ownerFunction = reboundOwnerFunction;
-                    }
-                }
+        // An empty capture set on a contextually bound lambda is a valid result.
+        if (TryGetContextualBoundFunctionExpression(functionExpression, out var boundFunction))
+            return boundFunction;
 
-                CacheBoundNode(functionExpression, ownerFunction, GetBinderForIncrementalSemanticQuery(functionExpression));
-                boundFunction = ownerFunction;
-                return true;
-            }
+        var owner = GetInterestBindingRoot(functionExpression, includeExtendedExecutableRoots: true);
+        if (owner is not null && !ReferenceEquals(owner, functionExpression) &&
+            FindFunctionInRoot(owner, functionExpression) is { } fromOwner)
+        {
+            return fromOwner;
         }
 
-        var contextualRoot = GetFunctionExpressionRebindRoot(functionExpression);
-        if (!ReferenceEquals(contextualRoot, functionExpression))
+        var root = GetFunctionExpressionRebindRoot(functionExpression);
+        if (!ReferenceEquals(root, owner) && !ReferenceEquals(root, functionExpression) &&
+            FindFunctionInRoot(root, functionExpression) is { } rebound)
         {
-            var boundRoot = BindContextualRootForSemanticQuery(contextualRoot);
-            if (TryFindBoundNodeBySyntax(boundRoot, functionExpression, out var reboundNode) &&
-                reboundNode is BoundFunctionExpression reboundFunction)
-            {
-                CacheBoundNode(functionExpression, reboundFunction, GetBinderForIncrementalSemanticQuery(functionExpression));
-                boundFunction = reboundFunction;
-                return true;
-            }
+            return rebound;
         }
 
-        if (TryGetContextualBoundFunctionExpression(functionExpression, out boundFunction))
-            return true;
-
-        if (GetBoundNode(functionExpression) is BoundFunctionExpression directFunction)
-        {
-            boundFunction = directFunction;
-            return true;
-        }
-
-        boundFunction = null!;
-        return false;
+        return GetBoundNode(functionExpression) as BoundFunctionExpression;
     }
 
-    public bool IsCapturedVariable(ISymbol symbol)
+    private BoundFunctionExpression? FindFunctionInRoot(SyntaxNode root, FunctionExpressionSyntax expression)
+    {
+        var boundRoot = BindContextualRootForSemanticQuery(root);
+        if (!TryFindBoundNodeBySyntax(boundRoot, expression, out var node) ||
+            node is not BoundFunctionExpression function)
+        {
+            return null;
+        }
+
+        CacheBoundNode(expression, function, GetBinderForIncrementalSemanticQuery(expression));
+        return function;
+    }
+
+    public bool IsCapturedVariable(Symbol symbol)
     {
         using var semanticAccess = EnterSemanticAccess(CancellationToken.None);
 
-        if (symbol is not ILocalSymbol and not IParameterSymbol and not ITypeSymbol)
+        if (symbol is not LocalSymbol and not ParameterSymbol and not TypeSymbol)
             return false;
 
         var root = SyntaxTree.GetRoot();
         foreach (var function in root.DescendantNodes().OfType<FunctionStatementSyntax>())
         {
-            if (GetDeclaredSymbol(function) is not ISymbol functionSymbol)
+            if (GetDeclaredSymbol(function) is not Symbol functionSymbol)
                 continue;
 
             var captures = GetCapturedVariables(functionSymbol);
@@ -223,20 +203,31 @@ public partial class SemanticModel
         return false;
     }
 
-    private static bool ContainsCapturedSymbol(ImmutableArray<ISymbol> captures, ISymbol symbol)
+    private static bool ContainsCapturedSymbol(ImmutableArray<Symbol> captures, Symbol symbol)
     {
         if (captures.Contains(symbol, SymbolEqualityComparer.Default))
             return true;
 
-        return captures.Any(captured =>
-            captured is not null &&
-            captured.DeclaringSyntaxReferences.Any(capturedReference =>
-                symbol.DeclaringSyntaxReferences.Any(symbolReference =>
-                    capturedReference.SyntaxTree == symbolReference.SyntaxTree &&
-                    capturedReference.Span == symbolReference.Span)));
+        var references = symbol.DeclaringSyntaxReferences;
+        foreach (var captured in captures)
+        {
+            if (captured is null)
+                continue;
+
+            foreach (var candidate in captured.DeclaringSyntaxReferences)
+            {
+                foreach (var reference in references)
+                {
+                    if (candidate.SyntaxTree == reference.SyntaxTree && candidate.Span == reference.Span)
+                        return true;
+                }
+            }
+        }
+
+        return false;
     }
 
-    private ImmutableArray<ISymbol> GetOrComputeFunctionCapturedVariables(SourceMethodSymbol method)
+    private ImmutableArray<Symbol> GetOrComputeFunctionCapturedVariables(SourceMethodSymbol method)
     {
         if (!method.CapturedVariables.IsDefaultOrEmpty)
             return method.CapturedVariables;
@@ -244,7 +235,7 @@ public partial class SemanticModel
         if (method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is not FunctionStatementSyntax function ||
             !MayFunctionStatementCapture(function))
         {
-            return ImmutableArray<ISymbol>.Empty;
+            return ImmutableArray<Symbol>.Empty;
         }
 
         if (function.Parent is GlobalStatementSyntax globalStatement &&
@@ -262,20 +253,17 @@ public partial class SemanticModel
             BindPrecedingStatementsForScope(function);
         }
 
-        BoundBlockStatement? functionBody = function.Body is not null
-            ? GetBoundNode(function.Body, BoundTreeView.Original) as BoundBlockStatement
-                ?? GetBoundNode(function.Body, BoundTreeView.Lowered) as BoundBlockStatement
-            : GetBoundNode(function.ExpressionBody!, BoundTreeView.Original) as BoundBlockStatement
-                ?? GetBoundNode(function.ExpressionBody!, BoundTreeView.Lowered) as BoundBlockStatement;
+        var body = (SyntaxNode?)function.Body ?? function.ExpressionBody;
+        if (body is null)
+            return ImmutableArray<Symbol>.Empty;
 
+        var functionBody = GetBoundNode(body, BoundTreeView.Original) as BoundBlockStatement
+            ?? GetBoundNode(body, BoundTreeView.Lowered) as BoundBlockStatement;
         if (functionBody is null)
-            return ImmutableArray<ISymbol>.Empty;
+            return ImmutableArray<Symbol>.Empty;
 
-        var captures = AnalyzeFunctionCapturedVariables(functionBody, method);
-        if (!captures.IsDefaultOrEmpty)
-            method.SetCapturedVariables(captures);
-
-        return captures;
+        LocalFunctionCaptureAnalysis.Update(method, functionBody);
+        return method.CapturedVariables;
     }
 
     private void BindPrecedingStatementsForScope(StatementSyntax owner)
@@ -300,10 +288,9 @@ public partial class SemanticModel
                 return true;
 
             if (current is GlobalStatementSyntax globalStatement &&
-                Compilation.IsTopLevelFunctionMember(globalStatement) &&
-                globalStatement.Ancestors().OfType<CompilationUnitSyntax>().FirstOrDefault() is { } compilationUnit)
+                Compilation.IsTopLevelFunctionMember(globalStatement))
             {
-                return Compilation.HasRunnableFileScopeCode(compilationUnit);
+                return Compilation.IsInRunnableFileScope(globalStatement);
             }
 
             if (current is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax)
@@ -311,94 +298,5 @@ public partial class SemanticModel
         }
 
         return false;
-    }
-
-    private static ImmutableArray<ISymbol> AnalyzeFunctionCapturedVariables(BoundBlockStatement body, IMethodSymbol functionSymbol)
-    {
-        var walker = new FunctionCapturedVariableWalker(functionSymbol);
-        walker.VisitStatement(body);
-        return walker.GetCapturedVariables();
-    }
-
-    private sealed class FunctionCapturedVariableWalker : BoundTreeWalker
-    {
-        private readonly IMethodSymbol _functionSymbol;
-        private readonly HashSet<ISymbol> _captured = new(SymbolEqualityComparer.Default);
-
-        public FunctionCapturedVariableWalker(IMethodSymbol functionSymbol)
-        {
-            _functionSymbol = functionSymbol;
-        }
-
-        public ImmutableArray<ISymbol> GetCapturedVariables()
-        {
-            if (_captured.Count == 0)
-                return ImmutableArray<ISymbol>.Empty;
-
-            return _captured.ToImmutableArray();
-        }
-
-        public override void VisitLocalAccess(BoundLocalAccess node)
-        {
-            AddIfCaptured(node.Symbol);
-            base.VisitLocalAccess(node);
-        }
-
-        public override void VisitParameterAccess(BoundParameterAccess node)
-        {
-            AddIfCaptured(node.Symbol);
-            base.VisitParameterAccess(node);
-        }
-
-        public override void VisitVariableExpression(BoundVariableExpression node)
-        {
-            AddIfCaptured(node.Symbol);
-            base.VisitVariableExpression(node);
-        }
-
-        public override void VisitSelfExpression(BoundSelfExpression node)
-        {
-            AddIfCaptured(node.Symbol ?? node.Type);
-            base.VisitSelfExpression(node);
-        }
-
-        private void AddIfCaptured(ISymbol? symbol)
-        {
-            if (symbol is null)
-                return;
-
-            if (symbol is ILocalSymbol or IParameterSymbol)
-            {
-                if (SymbolEqualityComparer.Default.Equals(symbol.ContainingSymbol, _functionSymbol))
-                    return;
-
-                // Skip variables declared in nested lambdas/functions — they are not
-                // captures from the outer scope of _functionSymbol.
-                if (IsNestedWithin(symbol.ContainingSymbol, _functionSymbol))
-                    return;
-
-                _captured.Add(symbol);
-                return;
-            }
-
-            if (symbol is ITypeSymbol typeSymbol &&
-                _functionSymbol.ContainingType is { } containingType &&
-                SymbolEqualityComparer.Default.Equals(typeSymbol, containingType))
-            {
-                _captured.Add(typeSymbol);
-            }
-        }
-
-        private static bool IsNestedWithin(ISymbol? scope, ISymbol parent)
-        {
-            var current = scope;
-            while (current is not null)
-            {
-                if (SymbolEqualityComparer.Default.Equals(current, parent))
-                    return true;
-                current = current.ContainingSymbol;
-            }
-            return false;
-        }
     }
 }

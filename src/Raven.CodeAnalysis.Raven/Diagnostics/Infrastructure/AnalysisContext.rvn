@@ -1,0 +1,131 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Operations.*
+import Raven.CodeAnalysis.Syntax.*
+
+public interface ICompilationOptionsAwareAnalyzer {
+    func ShouldAnalyze(options: CompilationOptions) -> bool
+}
+
+public enum SyntaxNodeAnalysisScope {
+    /// <summary>The action depends on the containing document or surrounding semantic state.</summary>
+    Document,
+    /// <summary>Diagnostics may be reused for unchanged nodes with stable semantic context.</summary>
+    Node,
+}
+
+internal readonly record struct SymbolActionRegistration(
+    val Action: (SymbolAnalysisContext) -> unit,
+    val Kinds: ImmutableArray<SymbolKind>
+)
+
+internal readonly record struct SyntaxNodeActionRegistration(
+    val Action: (SyntaxNodeAnalysisContext) -> unit,
+    val Scope: SyntaxNodeAnalysisScope,
+    val Kinds: ImmutableArray<SyntaxKind>
+)
+
+internal readonly record struct OperationActionRegistration(
+    val Action: (OperationAnalysisContext) -> unit,
+    val Kinds: ImmutableArray<OperationKind>
+)
+
+/// <summary>Context used to register analysis actions.</summary>
+public class AnalysisContext {
+    private readonly field _compilationActions: List<(CompilationAnalysisContext) -> unit>
+
+    private readonly field _syntaxTreeActions: List<(SyntaxTreeAnalysisContext) -> unit>
+
+    private readonly field _symbolActions: List<SymbolActionRegistration>
+
+    private readonly field _syntaxNodeActions: List<SyntaxNodeActionRegistration>
+
+    private readonly field _operationActions: List<OperationActionRegistration>
+
+    private readonly field _enableConcurrentExecution: () -> unit
+
+    private readonly field _configureGeneratedCodeAnalysis: (GeneratedCodeAnalysisFlags) -> unit
+
+    internal init(
+        compilationActions: List<(CompilationAnalysisContext) -> unit>,
+        syntaxTreeActions: List<(SyntaxTreeAnalysisContext) -> unit>,
+        symbolActions: List<SymbolActionRegistration>,
+        syntaxNodeActions: List<SyntaxNodeActionRegistration>,
+        operationActions: List<OperationActionRegistration>,
+        enableConcurrentExecution: () -> unit,
+        configureGeneratedCodeAnalysis: (GeneratedCodeAnalysisFlags) -> unit
+    ) {
+        _compilationActions = compilationActions
+        _syntaxTreeActions = syntaxTreeActions
+        _symbolActions = symbolActions
+        _syntaxNodeActions = syntaxNodeActions
+        _operationActions = operationActions
+        _enableConcurrentExecution = enableConcurrentExecution
+        _configureGeneratedCodeAnalysis = configureGeneratedCodeAnalysis
+    }
+
+    func EnableConcurrentExecution() => _enableConcurrentExecution()
+
+    func ConfigureGeneratedCodeAnalysis(analysisMode: GeneratedCodeAnalysisFlags) =>
+        _configureGeneratedCodeAnalysis(analysisMode)
+
+    func RegisterCompilationAction(action: (CompilationAnalysisContext) -> unit) {
+        ArgumentNullException.ThrowIfNull(action, nameof(action))
+        _compilationActions.Add(action)
+    }
+
+    func RegisterSyntaxTreeAction(action: (SyntaxTreeAnalysisContext) -> unit) {
+        ArgumentNullException.ThrowIfNull(action, nameof(action))
+        _syntaxTreeActions.Add(action)
+    }
+
+    func RegisterSymbolAction(action: (SymbolAnalysisContext) -> unit, params symbolKinds: SymbolKind[]) {
+        ArgumentNullException.ThrowIfNull(action, nameof(action))
+        if symbolKinds is null || symbolKinds.Length == 0 {
+            throw ArgumentException("At least one symbol kind must be provided.", nameof(symbolKinds))
+        }
+
+        _symbolActions.Add(SymbolActionRegistration(action, NormalizeKinds(symbolKinds)))
+    }
+
+    func RegisterSyntaxNodeAction(action: (SyntaxNodeAnalysisContext) -> unit, params syntaxKinds: SyntaxKind[]) =>
+        RegisterSyntaxNodeAction(action, SyntaxNodeAnalysisScope.Document, syntaxKinds)
+
+    func RegisterSyntaxNodeAction(
+        action: (SyntaxNodeAnalysisContext) -> unit,
+        scope: SyntaxNodeAnalysisScope,
+        params syntaxKinds: SyntaxKind[]
+    ) {
+        ArgumentNullException.ThrowIfNull(action, nameof(action))
+        if syntaxKinds is null || syntaxKinds.Length == 0 {
+            throw ArgumentException("At least one syntax kind must be provided.", nameof(syntaxKinds))
+        }
+        if !Enum.IsDefined(scope) {
+            throw ArgumentOutOfRangeException(nameof(scope))
+        }
+
+        _syntaxNodeActions.Add(SyntaxNodeActionRegistration(action, scope, NormalizeKinds(syntaxKinds)))
+    }
+
+    func RegisterOperationAction(action: (OperationAnalysisContext) -> unit, params operationKinds: OperationKind[]) {
+        ArgumentNullException.ThrowIfNull(action, nameof(action))
+        if operationKinds is null || operationKinds.Length == 0 {
+            throw ArgumentException("At least one operation kind must be provided.", nameof(operationKinds))
+        }
+
+        _operationActions.Add(OperationActionRegistration(action, NormalizeKinds(operationKinds)))
+    }
+
+    private static func NormalizeKinds<T>(kinds: T[]) -> ImmutableArray<T> {
+        return if kinds.Length == 1 {
+            ImmutableArray.Create<T>(kinds[0])
+        } else {
+            kinds.Distinct().Order().ToImmutableArray()
+        }
+    }
+}

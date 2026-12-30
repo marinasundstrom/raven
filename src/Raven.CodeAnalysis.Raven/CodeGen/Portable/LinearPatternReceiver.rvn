@@ -1,0 +1,95 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal readonly struct LinearPatternReceiver(private val types: LinearBodyTypes, private val locals: LinearBodyLocals,
+    private val builder: LinearBodyBuilder) {
+    // Structural unions have value semantics, but the native payload can use reference storage.
+    internal func UsesReferenceStorage(input: TypeSymbol) -> bool =>
+        input.IsReferenceType || input is StructuralUnionTypeSymbol && types.Capabilities?.AllowsImportedCompositionCalls == true
+
+    internal func CanTest(input: TypeSymbol, declared: TypeSymbol) -> bool {
+        let target: EmissionCapabilities = types.Capabilities else {
+            return false
+        }
+        return target.Allows(LinearInstructionKind.TypeTest) && UsesReferenceStorage(input) &&
+            types.TryType(declared, false, out let storage) && target.Allows(storage)
+    }
+
+    private func SubjectTarget(input: TypeSymbol, out storage: EmissionType) -> EmissionCapabilities? {
+        storage = default
+        let target: EmissionCapabilities = types.Capabilities else {
+            return null
+        }
+        if !UsesReferenceStorage(input) || !target.Allows(LinearInstructionKind.TypeTest) ||
+            !types.TryType(input, false, out storage) || !target.Allows(storage) {
+            return null
+        }
+        return target
+    }
+
+    internal func TryCapture(input: TypeSymbol, declared: TypeSymbol, syntax: SyntaxNode, fail: int) -> bool {
+        let target: EmissionCapabilities = SubjectTarget(input, out let subject) else {
+            return false
+        }
+        let reference = declared.IsReferenceType &&
+            (declared.TypeKind != TypeKind.Delegate || target.AllowsFunctionValues) &&
+            target.Allows(LinearInstructionKind.ReferenceConvert)
+        if !reference && (!(declared.IsValueType || declared is TypeParameterSymbol) ||
+            !target.Allows(LinearInstructionKind.UnboxAny)) {
+            return false
+        }
+        if !types.TryType(declared, false, out let storage) || !target.Allows(storage) {
+            return false
+        }
+
+        let conversion = if reference { LinearInstructionKind.ReferenceConvert } else { LinearInstructionKind.UnboxAny }
+        Narrow(subject, declared, declared, conversion, syntax, fail)
+        return true
+    }
+
+    internal func TryProperty(input: TypeSymbol, receiver: TypeSymbol, syntax: SyntaxNode, fail: int, out slot: int) -> bool {
+        slot = default
+        let target: EmissionCapabilities = SubjectTarget(input, out let subject) else {
+            return false
+        }
+        if !(receiver.IsReferenceType || input is StructuralUnionTypeSymbol && receiver.IsValueType) {
+            return false
+        }
+        let conversion = if receiver.IsValueType { LinearInstructionKind.UnboxAny } else { LinearInstructionKind.ReferenceConvert }
+        if !target.Allows(conversion) || !types.TryType(receiver, false, out let storage) || !target.Allows(storage) {
+            return false
+        }
+
+        Narrow(subject, receiver, receiver, conversion, syntax, fail)
+        slot = LinearOperands.Store(builder, locals, storage, syntax)
+        return true
+    }
+
+    internal func Deconstruction(input: TypeSymbol, receiver: TypeSymbol, narrowed: TypeSymbol?, syntax: SyntaxNode, fail: int) -> string? {
+        if let target: EmissionCapabilities = SubjectTarget(input, out let subject) {
+            let conversion = if receiver.IsValueType { LinearInstructionKind.UnboxAny } else { LinearInstructionKind.ReferenceConvert }
+            if !target.Allows(conversion) {
+                return "unsupported deconstruction receiver conversion"
+            }
+            Narrow(subject, narrowed ?? receiver, receiver, conversion, syntax, fail)
+        } else if !input.IsValueType || !CallableSignature.SameStorageType(input, receiver) ||
+            narrowed is {} tested && !CallableSignature.SameStorageType(input, tested) {
+            return "unsupported deconstruction pattern receiver"
+        }
+        return null
+    }
+
+    // Consume the subject once. Only convert it on the successful branch.
+    private func Narrow(subject: EmissionType, tested: TypeSymbol, receiver: TypeSymbol, conversion: LinearInstructionKind,
+        syntax: SyntaxNode, fail: int) -> unit {
+        let original = LinearOperands.Store(builder, locals, subject, syntax)
+        builder.Emit(LinearInstructionKind.LoadLocal, syntax, original)
+        builder.Add(LinearInstruction(LinearInstructionKind.TypeTest, syntax, Type: tested))
+        builder.Emit(LinearInstructionKind.BranchFalse, syntax, fail)
+        builder.Emit(LinearInstructionKind.LoadLocal, syntax, original)
+        builder.Add(LinearInstruction(conversion, syntax, Type: receiver))
+    }
+}

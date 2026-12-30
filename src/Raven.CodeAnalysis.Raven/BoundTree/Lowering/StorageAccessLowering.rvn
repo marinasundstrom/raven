@@ -1,0 +1,59 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal readonly struct StorageAccessLowering(visitor: BoundTreeRewriter) {
+    internal func RewriteIndexer(node: BoundIndexerAccessExpression) -> BoundExpression? =>
+        RewriteCaptures(node, null, node.Type!)
+
+    internal func RewriteIndexerAssignment(node: BoundIndexerAssignmentExpression) -> BoundExpression? =>
+        RewriteCaptures(node.Left, node.Right, node.UnitType)
+
+    private func RewriteCaptures(node: BoundIndexerAccessExpression, right: BoundExpression?, resultType: TypeSymbol) -> BoundExpression? {
+        // The bound node already snapshots captures into an immutable array.
+        let captures = node.Captures.ToImmutableArray()
+        if captures.IsEmpty {
+            return null
+        }
+
+        let access = BoundIndexerAccessExpression(node.Receiver, node.Arguments, node.Indexer)
+        let tail: BoundExpression = if let value: BoundExpression = right {
+            BoundIndexerAssignmentExpression(access, value, resultType)
+        } else {
+            access
+        }
+        let statements = captures.Add(BoundExpressionStatement(tail))
+        return visitor.VisitExpression(BoundBlockExpression(statements, resultType))
+    }
+
+    private func StorageReceiver(receiver: BoundExpression, @field: TupleFieldSymbol) -> BoundExpression {
+        var result = (BoundExpression)visitor.Visit(receiver)!
+        for rest in @field.StoragePath {
+            result = BoundMemberAccessExpression(result, rest)
+        }
+        return result
+    }
+
+    internal func RewriteMember(node: BoundMemberAccessExpression) -> BoundExpression? {
+        if node.Receiver is BoundExpression receiver && node.Member is TupleFieldSymbol tuple && !tuple.StoragePath.IsDefaultOrEmpty {
+            return BoundMemberAccessExpression(StorageReceiver(receiver, tuple), tuple.UnderlyingField, node.Reason)
+        }
+        return null
+    }
+
+    internal func RewriteField(node: BoundFieldAccess) -> BoundExpression? {
+        if node.Receiver is BoundExpression receiver && node.Field is TupleFieldSymbol tuple && !tuple.StoragePath.IsDefaultOrEmpty {
+            return BoundFieldAccess(StorageReceiver(receiver, tuple), tuple.UnderlyingField, node.Reason)
+        }
+        return null
+    }
+
+    internal func RewriteFieldAssignment(node: BoundFieldAssignmentExpression) -> BoundExpression? {
+        if node.Receiver is BoundExpression receiver && node.Field is TupleFieldSymbol tuple && !tuple.StoragePath.IsDefaultOrEmpty {
+            return BoundFieldAssignmentExpression(StorageReceiver(receiver, tuple), tuple.UnderlyingField,
+                (BoundExpression)visitor.Visit(node.Right)!, node.UnitType, requiresReceiverAddress: true)
+        }
+        return null
+    }
+}

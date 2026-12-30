@@ -1,0 +1,221 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class OverloadResolver {
+    // A selected unit contract can give CLI void a value representation.
+    private static func IsUninhabitedVoid(type: TypeSymbol, compilation: Compilation) -> bool =>
+        type.SpecialType == SpecialType.System_Void &&
+        !(compilation.GetSpecialType(SpecialType.System_Unit) is UnitTypeSymbol { RuntimeRepresentation: { } unit } &&
+            SymbolEqualityComparer.Default.Equals(type, unit))
+
+    static func ResolveOverload(methods: IEnumerable<MethodSymbol>, arguments: BoundArgument[],
+        compilation: Compilation, binder: Binder? = null, receiver: BoundExpression? = null,
+        canBindLambda: ((ParameterSymbol, BoundFunctionExpression) -> bool)? = null,
+        callSyntax: SyntaxNode? = null, explicitTypeArguments: ImmutableArray<TypeSymbol> = default) -> OverloadResolutionResult =>
+        OverloadResolution.Resolve(methods, arguments, receiver, callSyntax, explicitTypeArguments,
+            ResolutionServices(compilation, binder, arguments, receiver, canBindLambda))
+
+    private static func ThrowIfDiagnosticBindingCancellationRequested(binder: Binder?) {
+        binder?.SemanticModel?.ThrowIfDiagnosticBindingCancellationRequested()
+    }
+
+    private class ResolutionServices(compilation: Compilation, binder: Binder?, callArguments: BoundArgument[],
+        callReceiver: BoundExpression?, canBindLambda: ((ParameterSymbol, BoundFunctionExpression) -> bool)?)
+        : OverloadResolutionServices {
+        // Bounds and failures belong to the candidate. Only the binding context is shared.
+        private val _inference = InferenceServices(compilation, binder)
+
+        val Logger: IOverloadResolutionLogger? => compilation.Options.OverloadResolutionLogger
+
+        func GetExplicitTypeArguments(callSyntax: SyntaxNode?) -> ImmutableArray<TypeSymbol> =>
+            TypeSyntaxLookup.GetExplicitTypeArguments(compilation, callSyntax)
+
+        func InferCandidate(candidate: MethodSymbol, receiver: BoundExpression?, arguments: BoundArgument[],
+            explicitTypeArguments: ImmutableArray<TypeSymbol>, out constraintFailure: TypeArgumentConstraintFailure?) -> MethodSymbol? =>
+            MethodTypeInference.Apply(candidate, receiver, arguments, _inference, explicitTypeArguments,
+                out constraintFailure, retainConstraintFailureCandidate: true)
+
+        func TryMatch(method: MethodSymbol, arguments: BoundArgument[], receiver: BoundExpression?, treatAsExtension: bool,
+            comparisons: List<OverloadArgumentComparisonLog>?, out score: int, out expanded: bool) -> bool =>
+            OverloadApplicability.TryMatch(method, arguments, receiver, treatAsExtension,
+                ApplicabilityServices(compilation, binder, _inference, canBindLambda, comparisons), out score, out expanded)
+
+        func ThrowIfCancellationRequested() => ThrowIfDiagnosticBindingCancellationRequested(binder)
+
+        func GetPriority(method: MethodSymbol) -> int => OverloadPriority.Get(method)
+
+        func GetLookupIdentity(method: MethodSymbol) -> string => method.GetLookupIdentityKey()
+
+        func GetDeclaringTypeIdentity(method: MethodSymbol) -> string? =>
+            OverloadResolver.GetDeclaringTypeIdentity((method.OriginalDefinition ?? method).ContainingType)
+
+        func IsMoreSpecific(candidate: MethodSymbol, current: MethodSymbol) -> bool =>
+            OverloadSpecificity.IsMoreSpecific(candidate, current, callArguments, callReceiver, _inference)
+    }
+
+    private static func GetDeclaringTypeIdentity(containingType: NamedTypeSymbol?) -> string? {
+        let owner: NamedTypeSymbol = containingType else {
+            return null
+        }
+
+        let assemblyName = owner.ContainingAssembly?.Name ?? string.Empty
+        let metadataName = owner.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
+        return "${assemblyName}|${metadataName}"
+    }
+
+    internal static func ApplyTypeArgumentInference(method: MethodSymbol, receiver: BoundExpression?,
+        arguments: BoundArgument[], compilation: Compilation, binder: Binder? = null,
+        explicitTypeArguments: ImmutableArray<TypeSymbol> = default) -> MethodSymbol? =>
+        ApplyTypeArgumentInference(method, receiver, arguments, compilation, binder, explicitTypeArguments, out _)
+
+    internal static func ApplyTypeArgumentInference(method: MethodSymbol, receiver: BoundExpression?,
+        arguments: BoundArgument[], compilation: Compilation, binder: Binder?, explicitTypeArguments: ImmutableArray<TypeSymbol>,
+        out constraintFailure: TypeArgumentConstraintFailure?, retainConstraintFailureCandidate: bool = false) -> MethodSymbol? =>
+        MethodTypeInference.Apply(method, receiver, arguments, InferenceServices(compilation, binder),
+            explicitTypeArguments, out constraintFailure, retainConstraintFailureCandidate)
+
+    private static func TryInferFromLambda(compilation: Compilation, parameterType: TypeSymbol,
+        lambda: BoundFunctionExpression, substitutions: TypeInferenceBounds, inferenceMethod: MethodSymbol?) -> bool {
+        let named: NamedTypeSymbol = parameterType else {
+            return true
+        }
+
+        let delegateType = if named.TypeKind == TypeKind.Delegate {
+            named
+        } else {
+            if ExpressionTreeTypes.TryGetDelegateType(named, out let innerDelegate) then innerDelegate else null
+        }
+        let invoke: MethodSymbol = delegateType?.GetDelegateInvokeMethod() else {
+            return true
+        }
+
+        return LambdaTypeInference.TryInfer(compilation, invoke, lambda, substitutions, inferenceMethod)
+    }
+
+    internal static func CreateMethodGroupServices(scope: Binder) -> MethodGroupCompatibilityServices =>
+        InferenceServices(scope.Compilation, scope)
+
+    private class InferenceServices(compilation: Compilation, binder: Binder?)
+        : MethodGroupInferenceServices, MethodTypeInferenceServices, OverloadSpecificityServices, MethodGroupCompatibilityServices {
+        func PrefersInterpolationTarget(left: TypeSymbol, right: TypeSymbol) -> bool => compilation.PrefersInterpolationTarget(left, right)
+
+        func HasExtensionReceiver(method: MethodSymbol) -> bool => SymbolExtensions.GetExtensionMemberKind(method) != ExtensionMemberKind.None
+
+        func ThrowIfCancellationRequested() => ThrowIfDiagnosticBindingCancellationRequested(binder)
+
+        func ClassifyExpressionConversion(expression: BoundExpression, destination: TypeSymbol) -> Conversion =>
+            BoundExpressionConversions.Classify(compilation, expression, destination)
+
+        func SatisfiesMethodConstraints(method: MethodSymbol, typeArguments: ImmutableArray<TypeSymbol>,
+            out constraintFailure: TypeArgumentConstraintFailure?) -> bool =>
+            OverloadResolver.SatisfiesMethodConstraints(method, typeArguments, compilation, binder, out constraintFailure)
+
+        func TryInferFromLambda(parameterType: TypeSymbol, lambda: BoundFunctionExpression,
+            substitutions: TypeInferenceBounds, inferenceMethod: MethodSymbol?) -> bool =>
+            OverloadResolver.TryInferFromLambda(compilation, parameterType, lambda, substitutions, inferenceMethod)
+
+        func TryInferFromMethodGroup(parameterType: TypeSymbol, methodGroup: BoundMethodGroupExpression,
+            substitutions: TypeInferenceBounds, inferenceMethod: MethodSymbol?, out constraintFailure: TypeArgumentConstraintFailure?) -> bool =>
+            MethodGroupInference.TryInfer(self, parameterType, methodGroup, substitutions, inferenceMethod, out constraintFailure)
+
+        func ConstructCandidate(candidate: MethodSymbol, delegateInvoke: MethodSymbol) -> MethodSymbol? =>
+            MethodGroupInference.TryConstructCandidate(candidate, delegateInvoke, self, null, out _)
+
+        val UsesInhabitedDelegateResults: bool => compilation.UsesInhabitedDelegateResults
+
+        func ClassifyStandardExpressionConversion(expression: BoundExpression, destination: TypeSymbol) -> Conversion =>
+            BoundExpressionConversions.Classify(compilation, expression, destination, binder, includeUserDefined: false)
+
+        val UsesStructuralFunctions: bool => compilation.UsesStructuralFunctions
+
+        func GetSpecialType(specialType: SpecialType) -> NamedTypeSymbol => compilation.GetSpecialType(specialType)
+
+        func ClassifyConversion(source: TypeSymbol, destination: TypeSymbol, includeUserDefined: bool) -> Conversion =>
+            compilation.ClassifyConversion(source, destination, includeUserDefined)
+
+        func InferCandidate(candidate: MethodSymbol, arguments: BoundArgument[],
+            out constraintFailure: TypeArgumentConstraintFailure?) -> MethodSymbol? =>
+            MethodTypeInference.Apply(candidate, null, arguments, self, default, out constraintFailure)
+    }
+
+    internal static func SatisfiesMethodConstraints(method: MethodSymbol, typeArguments: ImmutableArray<TypeSymbol>,
+        compilation: Compilation, binder: Binder?, out constraintFailure: TypeArgumentConstraintFailure?) -> bool {
+        constraintFailure = null
+        if let scope: Binder = binder {
+            scope.EnsureTypeParameterConstraintTypesResolved(method.TypeParameters)
+            if let owner: NamedTypeSymbol = method.ContainingType {
+                scope.EnsureTypeParameterConstraintTypesResolved(owner.TypeParameters)
+            }
+            for argument in typeArguments {
+                EnsureConstraintTypesResolved(scope, argument)
+            }
+        }
+
+        return MethodConstraintValidator.SatisfiesMethodConstraints(method, typeArguments, compilation, out constraintFailure)
+    }
+
+    private static func EnsureConstraintTypesResolved(binder: Binder, type: TypeSymbol) {
+        type match {
+            TypeParameterSymbol parameter => binder.EnsureTypeParameterConstraintTypesResolved(ImmutableArray.Create(parameter))
+            NamedTypeSymbol named => {
+                for argument in TypeSubstitution.GetShallowTypeArguments(named) {
+                    EnsureConstraintTypesResolved(binder, argument)
+                }
+            }
+            NullableTypeSymbol nullable => EnsureConstraintTypesResolved(binder, nullable.UnderlyingType)
+            ArrayTypeSymbol array => EnsureConstraintTypesResolved(binder, array.ElementType)
+            _ => ()
+        }
+    }
+
+    private class ApplicabilityServices(compilation: Compilation, binder: Binder?, inference: InferenceServices,
+        canBindLambda: ((ParameterSymbol, BoundFunctionExpression) -> bool)?, comparisonLog: List<OverloadArgumentComparisonLog>?)
+        : OverloadApplicabilityServices, ArgumentEvaluationServices {
+        func IsInterpolationCapture(type: TypeSymbol?, refKind: RefKind) -> bool => compilation.IsInterpolationTarget(type, refKind)
+
+        func ClassifyConversion(source: TypeSymbol, destination: TypeSymbol, includeUserDefined: bool) -> Conversion =>
+            compilation.ClassifyConversion(source, destination, includeUserDefined)
+
+        func ThrowIfCancellationRequested() => ThrowIfDiagnosticBindingCancellationRequested(binder)
+
+        func TryEvaluateArgument(parameter: ParameterSymbol, argument: BoundExpression, argumentRefKind: RefKind, ref score: int) -> bool =>
+            ArgumentEvaluation.TryEvaluateArgument(parameter, argument, argumentRefKind, self, canBindLambda, ref score)
+
+        func TryEvaluateParamsElement(parameter: ParameterSymbol, argument: BoundExpression, ref score: int) -> bool =>
+            ArgumentEvaluation.TryEvaluateParamsElement(parameter, argument, self, ref score)
+
+        val AsyncCallbacks: CallbackInferenceServices => compilation
+
+        val FunctionExpressions: FunctionExpressionServices => compilation
+
+        func IsUninhabitedVoid(type: TypeSymbol) -> bool => OverloadResolver.IsUninhabitedVoid(type, compilation)
+
+        func ClassifyExpressionConversion(expression: BoundExpression, destination: TypeSymbol) -> Conversion =>
+            BoundExpressionConversions.Classify(compilation, expression, destination, binder)
+
+        func ConstructCandidate(candidate: MethodSymbol, delegateInvoke: MethodSymbol) -> MethodSymbol? =>
+            inference.ConstructCandidate(candidate, delegateInvoke)
+
+        func ReportComparison(parameter: ParameterSymbol, argumentType: TypeSymbol?,
+            result: OverloadArgumentComparisonResult, detail: string?) {
+            if let log: List<OverloadArgumentComparisonLog> = comparisonLog {
+                log.Add(OverloadArgumentComparisonLog(parameter.Name, parameter.RefKind, parameter.Type, argumentType, result, detail))
+            }
+        }
+    }
+
+    internal static func TryMapArguments(parameters: ImmutableArray<ParameterSymbol>, arguments: IReadOnlyList<BoundArgument>,
+        treatAsExtension: bool, out orderedArguments: BoundArgument?[]) -> bool =>
+        OverloadArgumentMapper.TryMapArguments(parameters, arguments, treatAsExtension, out orderedArguments)
+
+    internal static func TryMapArguments(parameters: ImmutableArray<ParameterSymbol>, arguments: IReadOnlyList<BoundArgument>,
+        treatAsExtension: bool, out orderedArguments: BoundArgument?[], out paramsArguments: BoundArgument[],
+        out paramsParameterIndex: int) -> bool =>
+        OverloadArgumentMapper.TryMapArguments(parameters, arguments, treatAsExtension,
+            out orderedArguments, out paramsArguments, out paramsParameterIndex)
+}

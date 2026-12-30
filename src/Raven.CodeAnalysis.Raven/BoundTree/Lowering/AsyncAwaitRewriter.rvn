@@ -1,0 +1,171 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open class AsyncAwaitRewriter(
+    machine: SynthesizedAsyncStateMachineTypeSymbol,
+    builder: SynthesizedAsyncStateMachineTypeSymbol.BuilderMembers,
+    propagateCancellation: bool,
+    operators: BinaryOperatorServices) : AsyncExpressionRewriter(machine) {
+    private val _suspensions = AsyncSuspensionLowering(machine, builder, propagateCancellation)
+
+    private val _guards = List<BoundBlockStatement>()
+
+    private val _blocks = Dictionary<BoundBlockStatement, BoundBlockStatement>(ReferenceEqualityComparer.Instance)
+
+    internal val CancellationLabel: LabelSymbolImplementation? => _suspensions.CancellationLabel
+
+    internal func GetDispatches() -> ImmutableArray<AsyncResumePoint> {
+        AsyncStateDispatch.RemapGuards(_suspensions.Points, _blocks)
+        return _suspensions.Points.ToImmutableArray()
+    }
+
+    override func VisitAwaitExpression(node: BoundAwaitExpression) -> BoundNode {
+        let expression = VisitExpression(node.Expression) ?? node.Expression
+        let rewritten = node.Update(Substituter.Substitute(expression), Substituter.VisitType(node.ResultType),
+            Substituter.VisitType(node.AwaiterType), Substituter.VisitMethod(node.GetAwaiterMethod),
+            Substituter.VisitMethod(node.GetResultMethod), Substituter.VisitProperty(node.IsCompletedProperty))
+        return _suspensions.Lower(rewritten, _guards.ToImmutableArray())
+    }
+
+    private func VisitGuardedBlock(block: BoundBlockStatement) -> BoundBlockStatement {
+        _guards.Add(block)
+        try {
+            return (BoundBlockStatement)VisitBlockStatement(block)!
+        } finally {
+            _guards.RemoveAt(_guards.Count - 1)
+        }
+    }
+
+    override func VisitTryStatement(node: BoundTryStatement) -> BoundNode {
+        let body = VisitGuardedBlock(node.TryBlock)
+        if !Object.ReferenceEquals(body, node.TryBlock) {
+            _blocks[node.TryBlock] = body
+        }
+
+        let clauses = node.CatchClauses
+        var changes: ImmutableArray<BoundCatchClause>.Builder? = null
+        let count = if clauses.IsDefault { 0 } else { clauses.Length }
+        for i in 0..count {
+            let clause = (BoundCatchClause)VisitCatchClause(clauses[i])!
+            if !Object.ReferenceEquals(clause, clauses[i]) {
+                let output = changes ?? clauses.ToBuilder()
+                output[i] = clause
+                changes = output
+            }
+        }
+
+        var cleanup: BoundBlockStatement? = null
+        if let original: BoundBlockStatement = node.FinallyBlock {
+            let rewritten = (BoundBlockStatement)VisitBlockStatement(original)!
+            // Suspending MoveNext is not an exit from the source scope.
+            let state = BoundFieldAccess(machine.StateField)
+            let type = machine.StateField.Type
+            if !BoundBinaryOperator.TryLookup(operators, SyntaxKind.LessThanToken, type, type, out let less) {
+                throw InvalidOperationException("Async lowering requires integer comparison.")
+            }
+            let zero = BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 0, type)
+            cleanup = BoundBlockStatement([BoundIfStatement(BoundBinaryExpression(state, less!, zero), rewritten)])
+        }
+
+        let catches = if let output: ImmutableArray<BoundCatchClause>.Builder = changes {
+            output.MoveToImmutable()
+        } else {
+            clauses
+        }
+        return node.Update(body, catches, cleanup, node.Kind)
+    }
+
+    private func VisitGuardedExpression(guard: BoundBlockStatement, expression: BoundExpression) -> BoundExpression {
+        _guards.Add(guard)
+        try {
+            return VisitExpression(expression) ?? expression
+        } finally {
+            _guards.RemoveAt(_guards.Count - 1)
+        }
+    }
+
+    override func VisitTryExpression(node: BoundTryExpression) -> BoundNode {
+        // Only actual suspension points count. An await may be hidden in a match arm.
+        let count = _suspensions.Points.Count
+        let guard = BoundBlockStatement([])
+        var expression = VisitGuardedExpression(guard, node.Expression)
+        let type = node.Type ?? machine.Services.ErrorTypeSymbol
+        if _suspensions.Points.Count == count {
+            return node.Update(expression, node.ExceptionType, type, node.OkConstructor, node.ErrorConstructor)
+        }
+
+        let resultType = Substituter.VisitType(type)
+        let exceptionType = Substituter.VisitType(node.ExceptionType)
+        let result = Local("\$tryExprResult", resultType)
+        let exception = Local("\$tryExprException", exceptionType)
+        let unitType = machine.Services.GetSpecialType(SpecialType.System_Unit)
+
+        // Keep resume labels in statement flow and the tail value inside its original scope.
+        let statements = List<BoundStatement>()
+        var locals = ImmutableArray<LocalSymbol>.Empty
+        var scope = true
+        if let original: BoundBlockExpression = expression {
+            locals = original.LocalsToDispose
+            scope = original.IntroduceILScope
+            statements.AddRange(original.Statements)
+            if statements.Count > 0 && statements[statements.Count - 1] is BoundExpressionStatement tail {
+                expression = tail.Expression
+                statements.RemoveAt(statements.Count - 1)
+            } else {
+                expression = BoundUnitExpression(unitType)
+            }
+        }
+
+        if !SymbolEqualityComparer.Default.Equals(expression.Type, resultType) {
+            expression = Construct(Substituter.VisitMethod(node.OkConstructor), expression, statements)
+        }
+
+        statements.Add(Assign(result, ConvertValue(expression, resultType), unitType))
+        let body = BoundBlockStatement(statements, locals, scope)
+        _blocks[guard] = body
+
+        let error = Construct(Substituter.VisitMethod(node.ErrorConstructor), BoundLocalAccess(exception), null)
+        let handler = BoundBlockStatement([Assign(result, ConvertValue(error, resultType), unitType)])
+        let clause = BoundCatchClause(exceptionType, exception, null, null, handler)
+        return BoundBlockExpression([
+            BoundLocalDeclarationStatement([BoundVariableDeclarator(result, null)]),
+            BoundTryStatement(body, ImmutableArray.Create<BoundCatchClause>(clause), null, BoundTryStatementKind.ExceptionProjection),
+            BoundExpressionStatement(BoundLocalAccess(result))
+        ], unitType)
+    }
+
+    private func Local(name: string, type: TypeSymbol) -> SourceLocalSymbol =>
+        SourceLocalSymbol(name, type, true, machine.MoveNextMethod, machine, machine.ContainingNamespace, [Location.None], [])
+
+    private static func Assign(local: LocalSymbol, value: BoundExpression, unitType: TypeSymbol) -> BoundExpressionStatement =>
+        BoundExpressionStatement(BoundLocalAssignmentExpression(local, BoundLocalAccess(local), value, unitType))
+
+    private func Construct(constructor: MethodSymbol, value: BoundExpression, effects: List<BoundStatement>?) -> BoundObjectCreationExpression {
+        let parameters = constructor.Parameters
+        if parameters.Length == 0 {
+            effects?.Add(BoundExpressionStatement(value))
+            return BoundObjectCreationExpression(constructor, [])
+        }
+        return BoundObjectCreationExpression(constructor, [ConvertValue(value, parameters[0].Type)])
+    }
+
+    private func ConvertValue(expression: BoundExpression, target: TypeSymbol) -> BoundExpression {
+        let source = expression.Type ?? machine.Services.ErrorTypeSymbol
+        if SymbolEqualityComparer.Default.Equals(source, target) {
+            return expression
+        }
+
+        let conversion = operators.ClassifyConversion(source, target, includeUserDefined: true)
+        return if conversion.Exists && !conversion.IsIdentity {
+            BoundConversionExpression(expression, target, conversion)
+        } else {
+            expression
+        }
+    }
+}

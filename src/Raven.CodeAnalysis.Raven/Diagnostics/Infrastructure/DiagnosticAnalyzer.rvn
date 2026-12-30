@@ -1,0 +1,296 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.IO.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Operations.*
+import Raven.CodeAnalysis.Syntax.*
+
+/// <summary>Base class for analyzers that can produce diagnostics for a compilation.</summary>
+public abstract class DiagnosticAnalyzer {
+    private readonly field _initializationGate: object = object()
+
+    private field _initialized: bool
+
+    private readonly field _compilationActions: List<(CompilationAnalysisContext) -> unit> = []
+
+    private readonly field _syntaxTreeActions: List<(SyntaxTreeAnalysisContext) -> unit> = []
+
+    private readonly field _symbolActions: List<SymbolActionRegistration> = []
+
+    private readonly field _syntaxNodeActions: List<SyntaxNodeActionRegistration> = []
+
+    private readonly field _operationActions: List<OperationActionRegistration> = []
+
+    private field _symbolKinds: ImmutableHashSet<SymbolKind> = ImmutableHashSet<SymbolKind>.Empty
+
+    private field _operationKinds: ImmutableHashSet<OperationKind> = ImmutableHashSet<OperationKind>.Empty
+
+    private field _concurrentExecutionEnabled: bool
+
+    private field _generatedCodeAnalysis: GeneratedCodeAnalysisFlags
+
+    abstract func Initialize(context: AnalysisContext)
+
+    virtual val SupportedDiagnostics: ImmutableArray<DiagnosticDescriptor> => []
+
+    internal func TryEnsureInitialized() -> bool => TryEnsureInitialized(out _)
+
+    internal func TryEnsureInitialized(out initializationException: Exception?) -> bool {
+        initializationException = null
+        if Volatile.Read(ref _initialized) {
+            return true
+        }
+
+        lock _initializationGate {
+            if _initialized {
+                return true
+            }
+
+            try {
+                // A failed or canceled attempt must leave no callbacks or settings behind.
+                let compilationActions = List<(CompilationAnalysisContext) -> unit>()
+                let syntaxTreeActions = List<(SyntaxTreeAnalysisContext) -> unit>()
+                let symbolActions = List<SymbolActionRegistration>()
+                let syntaxNodeActions = List<SyntaxNodeActionRegistration>()
+                let operationActions = List<OperationActionRegistration>()
+                var concurrentExecutionEnabled = false
+                var generatedCodeAnalysis = GeneratedCodeAnalysisFlags.Analyze | GeneratedCodeAnalysisFlags.ReportDiagnostics
+                Initialize(AnalysisContext(
+                    compilationActions,
+                    syntaxTreeActions,
+                    symbolActions,
+                    syntaxNodeActions,
+                    operationActions,
+                    () => {
+                        concurrentExecutionEnabled = true
+                    },
+                    flags => {
+                        generatedCodeAnalysis = flags
+                    }))
+                _symbolKinds = symbolActions.SelectMany(static func(action) => action.Kinds).ToImmutableHashSet()
+                _operationKinds = operationActions.SelectMany(static func(action) => action.Kinds).ToImmutableHashSet()
+                _compilationActions.AddRange(compilationActions)
+                _syntaxTreeActions.AddRange(syntaxTreeActions)
+                _symbolActions.AddRange(symbolActions)
+                _syntaxNodeActions.AddRange(syntaxNodeActions)
+                _operationActions.AddRange(operationActions)
+                _concurrentExecutionEnabled = concurrentExecutionEnabled
+                _generatedCodeAnalysis = generatedCodeAnalysis
+                Volatile.Write(ref _initialized, true)
+                return true
+            } catch (Exception exception) when exception is not OperationCanceledException {
+                initializationException = exception
+                return false
+            }
+        }
+    }
+
+    internal val CompilationActions: IReadOnlyList<(CompilationAnalysisContext) -> unit> => _compilationActions
+
+    internal val SyntaxTreeActions: IReadOnlyList<(SyntaxTreeAnalysisContext) -> unit> => _syntaxTreeActions
+
+    internal val SymbolActions: IReadOnlyList<SymbolActionRegistration> => _symbolActions
+
+    internal val SyntaxNodeActions: IReadOnlyList<SyntaxNodeActionRegistration> => _syntaxNodeActions
+
+    internal val OperationActions: IReadOnlyList<OperationActionRegistration> => _operationActions
+
+    internal val ConcurrentExecutionEnabled: bool => _concurrentExecutionEnabled
+
+    internal func ShouldAnalyzeTree(tree: SyntaxTree, compilation: Compilation) -> bool =>
+        !IsGeneratedTree(tree, compilation) || (_generatedCodeAnalysis & GeneratedCodeAnalysisFlags.Analyze) != 0
+
+    internal func ShouldAnalyzeSymbol(symbol: Symbol) -> bool =>
+        (_generatedCodeAnalysis & GeneratedCodeAnalysisFlags.Analyze) != 0 || !IsGeneratedSymbol(symbol)
+
+    internal func ShouldAnalyzeNode(node: SyntaxNode, semanticModel: SemanticModel) -> bool =>
+        (_generatedCodeAnalysis & GeneratedCodeAnalysisFlags.Analyze) != 0 || !IsWithinGeneratedSymbol(node, semanticModel)
+
+    internal func ShouldReportDiagnostic(diagnostic: Diagnostic, compilation: Compilation) -> bool {
+        if (_generatedCodeAnalysis & GeneratedCodeAnalysisFlags.ReportDiagnostics) != 0 {
+            return true
+        }
+
+        let tree: SyntaxTree = diagnostic.Location.SourceTree else {
+            return true
+        }
+        if IsGeneratedTree(tree, compilation) {
+            return false
+        }
+
+        let span = diagnostic.Location.SourceSpan
+        if span.Start < 0 || span.Start >= tree.Length {
+            return true
+        }
+
+        let node: SyntaxNode = tree.GetRoot().FindToken(span.Start).Parent else {
+            return true
+        }
+        return !IsWithinGeneratedSymbol(node, compilation.GetSemanticModel(tree))
+    }
+
+    func Analyze(compilation: Compilation, cancellationToken: CancellationToken = default) -> IEnumerable<Diagnostic> =>
+        Analyze(compilation, null, cancellationToken)
+
+    func Analyze(compilation: Compilation, syntaxTree: SyntaxTree?, cancellationToken: CancellationToken = default) -> IEnumerable<Diagnostic> =>
+        AnalyzeWithResult(compilation, syntaxTree, cancellationToken).Diagnostics
+
+    internal func AnalyzeWithResult(
+        compilation: Compilation,
+        syntaxTree: SyntaxTree?,
+        cancellationToken: CancellationToken
+    ) -> AnalyzerDiagnosticsResult {
+        cancellationToken.ThrowIfCancellationRequested()
+        if !TryEnsureInitialized() {
+            return AnalyzerDiagnosticsResult([], false)
+        }
+
+        var succeeded = true
+        let diagnostics = List<Diagnostic>()
+        let reportDiagnostic: (Diagnostic) -> unit = diagnostic => {
+            if ShouldReportDiagnostic(diagnostic, compilation) {
+                diagnostics.Add(diagnostic)
+            }
+        }
+        let syntaxTrees: IEnumerable<SyntaxTree> = if let selected: SyntaxTree = syntaxTree {
+            [selected]
+        } else {
+            compilation.SyntaxTrees
+        }
+
+        let compilationContext = CompilationAnalysisContext(compilation, syntaxTree, reportDiagnostic, cancellationToken)
+        for action in _compilationActions {
+            if !TryInvoke(action, compilationContext) {
+                succeeded = false
+            }
+        }
+
+        for tree in syntaxTrees {
+            if !ShouldAnalyzeTree(tree, compilation) {
+                continue
+            }
+            let treeContext = SyntaxTreeAnalysisContext(tree, compilation, reportDiagnostic, cancellationToken)
+            for action in _syntaxTreeActions {
+                if !TryInvoke(action, treeContext) {
+                    succeeded = false
+                }
+            }
+
+            if _symbolActions.Count == 0 && _syntaxNodeActions.Count == 0 && _operationActions.Count == 0 {
+                continue
+            }
+            let model = compilation.GetSemanticModel(tree)
+            if _symbolActions.Count > 0 {
+                for symbol in AnalyzerSymbolEnumerator.EnumerateSymbols(tree, model, _symbolKinds, cancellationToken) {
+                    if !ShouldAnalyzeSymbol(symbol) {
+                        continue
+                    }
+                    for registration in _symbolActions {
+                        if !registration.Kinds.Contains(symbol.Kind) {
+                            continue
+                        }
+                        let context = SymbolAnalysisContext(symbol, compilation, reportDiagnostic, cancellationToken)
+                        if !TryInvoke(registration.Action, context) {
+                            succeeded = false
+                        }
+                    }
+                }
+            }
+
+            if _syntaxNodeActions.Count > 0 {
+                for node in tree.GetRoot(cancellationToken).DescendantNodesAndSelf() {
+                    if !ShouldAnalyzeNode(node, model) {
+                        continue
+                    }
+                    for registration in _syntaxNodeActions {
+                        if !registration.Kinds.Contains(node.Kind) {
+                            continue
+                        }
+                        let context = SyntaxNodeAnalysisContext(node, model, compilation, reportDiagnostic, cancellationToken)
+                        if !TryInvoke(registration.Action, context) {
+                            succeeded = false
+                        }
+                    }
+                }
+            }
+
+            if _operationActions.Count == 0 {
+                continue
+            }
+            for operation in AnalyzerOperationEnumerator.EnumerateOperations(tree, model, _operationKinds, cancellationToken) {
+                if !ShouldAnalyzeNode(operation.Syntax, model) {
+                    continue
+                }
+                for registration in _operationActions {
+                    if !registration.Kinds.Contains(operation.Kind) {
+                        continue
+                    }
+                    let context = OperationAnalysisContext(operation, model, compilation, reportDiagnostic, cancellationToken)
+                    if !TryInvoke(registration.Action, context) {
+                        succeeded = false
+                    }
+                }
+            }
+        }
+
+        return AnalyzerDiagnosticsResult(
+            diagnostics.Select(diagnostic => AnalyzerDiagnosticProperties.WithAnalyzerOrigin(diagnostic, self))
+                .Order(DiagnosticComparer.Instance).ToImmutableArray(),
+            succeeded)
+    }
+
+    private static func TryInvoke<T>(action: (T) -> unit, context: T) -> bool {
+        try {
+            action(context)
+            return true
+        } catch (Exception exception) when exception is not OperationCanceledException {
+            return false
+        }
+    }
+
+    private static func IsWithinGeneratedSymbol(node: SyntaxNode, semanticModel: SemanticModel) -> bool {
+        for candidate in node.AncestorsAndSelf() {
+            if candidate is not MemberDeclarationSyntax && candidate is not FunctionStatementSyntax {
+                continue
+            }
+            if let symbol: Symbol = semanticModel.GetDeclaredSymbol(candidate) {
+                return IsGeneratedSymbol(symbol)
+            }
+        }
+        return false
+    }
+
+    private static func IsGeneratedTree(tree: SyntaxTree, compilation: Compilation) -> bool {
+        if !string.IsNullOrWhiteSpace(tree.FilePath) {
+            let path = Path.GetFullPath(tree.FilePath)
+            if compilation.Options.GeneratedCodeOptions.TryGetValue(path, out let configured) {
+                return configured
+            }
+        }
+
+        return tree.IsGeneratedCode
+    }
+
+    private static func IsGeneratedSymbol(symbol: Symbol) -> bool {
+        var current: Symbol? = symbol
+        while let candidate: Symbol = current {
+            current = candidate.ContainingSymbol
+            if candidate.Kind == SymbolKind.Namespace {
+                continue
+            }
+            if candidate.DeclaringSyntaxReferences.Length > 1 {
+                return false
+            }
+            if candidate.GetAttributes().Any(static func(attribute) =>
+                attribute.AttributeClass.ToFullyQualifiedMetadataName() == "System.CodeDom.Compiler.GeneratedCodeAttribute") {
+                return true
+            }
+        }
+        return false
+    }
+}

@@ -3,336 +3,108 @@ using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
 
-using Raven.CodeAnalysis.Macros;
-using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-public partial class Compilation
+internal interface CompilationDiagnosticServices : DiagnosticSetupServices, AsyncReturnTypeServices, TypeInferenceServices
 {
+    Diagnostic? GetTargetDiagnostic();
+    ImmutableArray<Diagnostic> RegistryDiagnostics { get; }
+    ImmutableArray<Diagnostic> GetEntryPointDiagnostics(CancellationToken cancellationToken);
+    bool HasEntryPoint(CancellationToken cancellationToken);
+    IImmutableList<Diagnostic> GetModelDiagnostics(SyntaxTree tree, CancellationToken cancellationToken);
+    IReadOnlyList<GlobalStatementSyntax> GetBindableGlobalStatements(CompilationUnitSyntax root);
+    BoundNode? GetAsyncBody(SyntaxTree tree, SyntaxNode body, AccessorDeclarationSyntax? accessor, out TypeSymbol? accessorReturnType);
+}
+
+public partial class Compilation : CompilationDiagnosticServices
+{
+    Diagnostic? CompilationDiagnosticServices.GetTargetDiagnostic() => GetTargetCoreConfigurationDiagnostic();
+    ImmutableArray<Diagnostic> CompilationDiagnosticServices.RegistryDiagnostics => GetMacroRegistry().Diagnostics;
+    ImmutableArray<Diagnostic> CompilationDiagnosticServices.GetEntryPointDiagnostics(CancellationToken cancellationToken) =>
+        GetEntryPointDiagnostics(cancellationToken);
+    bool CompilationDiagnosticServices.HasEntryPoint(CancellationToken cancellationToken) => GetEntryPoint(cancellationToken) is not null;
+    IImmutableList<Diagnostic> CompilationDiagnosticServices.GetModelDiagnostics(SyntaxTree tree, CancellationToken cancellationToken) =>
+        GetSemanticModel(tree).GetDiagnostics(cancellationToken);
+    IReadOnlyList<GlobalStatementSyntax> CompilationDiagnosticServices.GetBindableGlobalStatements(CompilationUnitSyntax root) =>
+        GetBindableGlobalStatements(root);
+
+    BoundNode? CompilationDiagnosticServices.GetAsyncBody(SyntaxTree tree, SyntaxNode body,
+        AccessorDeclarationSyntax? accessor, out TypeSymbol? accessorReturnType)
+    {
+        var model = GetSemanticModel(tree);
+        var bound = model.GetBoundNode(body);
+        accessorReturnType = bound is BoundBlockStatement && accessor is not null
+            ? (model.GetDeclaredSymbol(accessor) as MethodSymbol)?.ReturnType
+            : null;
+        return bound;
+    }
+
     public ImmutableArray<Diagnostic> GetDiagnostics(CompilationWithAnalyzersOptions? analyzerOptions = null, CancellationToken cancellationToken = default)
-    {
-        var diagnostics = new List<Diagnostic>();
+        => CollectCompilationDiagnostics(this, null, analyzerOptions, cancellationToken);
 
-        cancellationToken.ThrowIfCancellationRequested();
-        if (!TryEnsureSetup(out var setupDiagnostic))
-            return [setupDiagnostic!];
-
-        if (GetTargetCoreConfigurationDiagnostic() is { } targetDiagnostic)
-            Add(targetDiagnostic);
-
-        foreach (var diagnostic in CallableDeclarations.Diagnostics)
-            Add(diagnostic);
-
-        foreach (var diagnostic in _generatorDiagnostics)
-            Add(diagnostic);
-
-        foreach (var diagnostic in _macroPartitionDiagnostics)
-            Add(diagnostic);
-
-        foreach (var syntaxTree in SyntaxTrees)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            AddTreeDiagnostics(syntaxTree);
-        }
-
-        AddMultipleFileScopeCodeDiagnostics();
-
-        cancellationToken.ThrowIfCancellationRequested();
-        foreach (var diagnostic in GetMacroRegistry().Diagnostics)
-            Add(diagnostic);
-
-        cancellationToken.ThrowIfCancellationRequested();
-        var entryPointDiagnostics = GetEntryPointDiagnostics(cancellationToken);
-        foreach (var diagnostic in entryPointDiagnostics)
-            Add(diagnostic);
-
-        diagnostics.RemoveAll(ShouldSuppressAsyncLacksAwait);
-
-        if (!IsSubmission
-            && Options.OutputKind == OutputKind.ConsoleApplication
-            && entryPointDiagnostics.IsDefaultOrEmpty
-            && GetEntryPoint(cancellationToken) is null)
-        {
-            Add(Diagnostic.Create(CompilerDiagnostics.ConsoleApplicationRequiresEntryPoint, Location.None));
-        }
-
-        if (Options.AllowUnsafe)
-            Add(Diagnostic.Create(CompilerDiagnostics.UnsafeModeEnabled, Location.None));
-
-        return diagnostics.OrderBy(static diagnostic => diagnostic, DiagnosticComparer.Instance).ToImmutableArray();
-
-        void AddTreeDiagnostics(SyntaxTree syntaxTree)
-        {
-            foreach (var diagnostic in syntaxTree.GetDiagnostics(cancellationToken))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                Add(diagnostic);
-            }
-
-            var model = GetSemanticModel(syntaxTree);
-            foreach (var diagnostic in model.GetDiagnostics(cancellationToken))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                Add(diagnostic);
-            }
-        }
-
-        void AddMultipleFileScopeCodeDiagnostics()
-        {
-            var executableGlobalsByTree = SyntaxTrees
-                .Select(tree => tree.GetRoot(cancellationToken))
-                .OfType<CompilationUnitSyntax>()
-                .Select(root => GetBindableGlobalStatements(root)
-                    .FirstOrDefault(static global => global.Statement is not FunctionStatementSyntax))
-                .Where(static global => global is not null)
-                .ToArray();
-
-            if (executableGlobalsByTree.Length <= 1)
-                return;
-
-            foreach (var global in executableGlobalsByTree)
-                Add(Diagnostic.Create(CompilerDiagnostics.FileScopedCodeMultipleFiles, global!.GetLocation()));
-        }
-
-        void Add(Diagnostic diagnostic)
-        {
-            var mapped = ApplyCompilationOptions(diagnostic, analyzerOptions?.ReportSuppressedDiagnostics ?? false, cancellationToken);
-            if (mapped is not null)
-                diagnostics.Add(mapped);
-        }
-
-        bool ShouldSuppressAsyncLacksAwait(Diagnostic diagnostic)
-        {
-            if (diagnostic.Id != CompilerDiagnostics.AsyncLacksAwait.Id)
-                return false;
-
-            var sourceTree = diagnostic.Location.SourceTree;
-            if (sourceTree is null)
-                return false;
-
-            var root = sourceTree.GetRoot(cancellationToken);
-            var node = root.FindNode(diagnostic.Location.SourceSpan, getInnermostNodeForTie: true);
-
-            var asyncNode = node.AncestorsAndSelf()
-                .FirstOrDefault(n => n is FunctionStatementSyntax or MethodDeclarationSyntax or AccessorDeclarationSyntax);
-
-            if (asyncNode is null)
-                return false;
-
-            var model = GetSemanticModel(sourceTree);
-            SyntaxNode? bodySyntax = asyncNode switch
-            {
-                FunctionStatementSyntax function => (SyntaxNode?)function.Body ?? function.ExpressionBody?.Expression,
-                MethodDeclarationSyntax method => (SyntaxNode?)method.Body ?? method.ExpressionBody?.Expression,
-                AccessorDeclarationSyntax accessor => (SyntaxNode?)accessor.Body ?? accessor.ExpressionBody?.Expression,
-                _ => null,
-            };
-
-            if (bodySyntax is null)
-                return false;
-
-            if (asyncNode is AccessorDeclarationSyntax accessorDeclaration &&
-                ShouldSuppressAwaitlessTaskAccessor(model, accessorDeclaration, bodySyntax))
-            {
-                return true;
-            }
-
-            var hasAwaitSyntax = ContainsAwaitExpressionOutsideNestedFunctions(bodySyntax);
-            var hasAwaitBound = model.GetBoundNode(bodySyntax) is BoundNode bound && AsyncLowerer.ContainsAwait(bound);
-
-            return hasAwaitSyntax || hasAwaitBound;
-        }
-    }
-
-    public ImmutableArray<Diagnostic> GetDiagnostics(
-        SyntaxTree syntaxTree,
-        CompilationWithAnalyzersOptions? analyzerOptions = null,
+    public ImmutableArray<Diagnostic> GetDiagnostics(SyntaxTree syntaxTree, CompilationWithAnalyzersOptions? analyzerOptions = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(syntaxTree);
-
-        var isConsumerTree = SyntaxTrees.Contains(syntaxTree);
-        var isMacroTree = MacroSyntaxTrees.Contains(syntaxTree);
-        if (!isConsumerTree && !isMacroTree)
-            throw new ArgumentException("Syntax tree is not part of compilation", nameof(syntaxTree));
-
-        var diagnostics = new List<Diagnostic>();
-
-        cancellationToken.ThrowIfCancellationRequested();
-        if (!TryEnsureSetup(out var setupDiagnostic))
-            return [setupDiagnostic!];
-
-        if (isMacroTree)
-        {
-            foreach (var diagnostic in _macroPartitionDiagnostics)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (BelongsToTree(diagnostic, syntaxTree))
-                    Add(diagnostic);
-            }
-
-            return diagnostics
-                .OrderBy(static diagnostic => diagnostic, DiagnosticComparer.Instance)
-                .ToImmutableArray();
-        }
-
-        foreach (var diagnostic in syntaxTree.GetDiagnostics(cancellationToken))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            Add(diagnostic);
-        }
-
-        var model = GetSemanticModel(syntaxTree);
-        foreach (var diagnostic in model.GetDiagnostics(cancellationToken))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            Add(diagnostic);
-        }
-
-        foreach (var diagnostic in GetMacroRegistry().Diagnostics)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (BelongsToTree(diagnostic, syntaxTree))
-                Add(diagnostic);
-        }
-
-        foreach (var diagnostic in GetEntryPointDiagnostics(cancellationToken))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (BelongsToTree(diagnostic, syntaxTree))
-                Add(diagnostic);
-        }
-
-        diagnostics.RemoveAll(ShouldSuppressAsyncLacksAwait);
-        return diagnostics.OrderBy(static diagnostic => diagnostic, DiagnosticComparer.Instance).ToImmutableArray();
-
-        void Add(Diagnostic diagnostic)
-        {
-            var mapped = ApplyCompilationOptions(diagnostic, analyzerOptions?.ReportSuppressedDiagnostics ?? false, cancellationToken);
-            if (mapped is not null)
-                diagnostics.Add(mapped);
-        }
-
-        bool ShouldSuppressAsyncLacksAwait(Diagnostic diagnostic)
-        {
-            if (diagnostic.Id != CompilerDiagnostics.AsyncLacksAwait.Id)
-                return false;
-
-            var sourceTree = diagnostic.Location.SourceTree;
-            if (sourceTree is null || !ReferenceEquals(sourceTree, syntaxTree))
-                return false;
-
-            var root = sourceTree.GetRoot(cancellationToken);
-            var node = root.FindNode(diagnostic.Location.SourceSpan, getInnermostNodeForTie: true);
-
-            var asyncNode = node.AncestorsAndSelf()
-                .FirstOrDefault(n => n is FunctionStatementSyntax or MethodDeclarationSyntax or AccessorDeclarationSyntax);
-
-            if (asyncNode is null)
-                return false;
-
-            SyntaxNode? bodySyntax = asyncNode switch
-            {
-                FunctionStatementSyntax function => (SyntaxNode?)function.Body ?? function.ExpressionBody?.Expression,
-                MethodDeclarationSyntax method => (SyntaxNode?)method.Body ?? method.ExpressionBody?.Expression,
-                AccessorDeclarationSyntax accessor => (SyntaxNode?)accessor.Body ?? accessor.ExpressionBody?.Expression,
-                _ => null,
-            };
-
-            if (bodySyntax is null)
-                return false;
-
-            if (asyncNode is AccessorDeclarationSyntax accessorDeclaration &&
-                ShouldSuppressAwaitlessTaskAccessor(model, accessorDeclaration, bodySyntax))
-            {
-                return true;
-            }
-
-            var hasAwaitSyntax = ContainsAwaitExpressionOutsideNestedFunctions(bodySyntax);
-            var hasAwaitBound = model.GetBoundNode(bodySyntax) is BoundNode bound && AsyncLowerer.ContainsAwait(bound);
-
-            return hasAwaitSyntax || hasAwaitBound;
-        }
-
-        static bool BelongsToTree(Diagnostic diagnostic, SyntaxTree syntaxTree)
-        {
-            if (ReferenceEquals(diagnostic.Location.SourceTree, syntaxTree))
-                return true;
-
-            var diagnosticPath = diagnostic.Location.GetLineSpan().Path;
-            return !string.IsNullOrWhiteSpace(diagnosticPath) &&
-                   !string.IsNullOrWhiteSpace(syntaxTree.FilePath) &&
-                   string.Equals(diagnosticPath, syntaxTree.FilePath, StringComparison.OrdinalIgnoreCase);
-        }
-
+        return CollectCompilationDiagnostics(this, syntaxTree, analyzerOptions, cancellationToken);
     }
 
-    private bool ShouldSuppressAwaitlessTaskAccessor(SemanticModel model, AccessorDeclarationSyntax accessor, SyntaxNode bodySyntax)
+    internal ImmutableArray<Diagnostic> CollectCompilationDiagnostics(CompilationDiagnosticServices services, SyntaxTree? syntaxTree,
+        CompilationWithAnalyzersOptions? analyzerOptions = null, CancellationToken cancellationToken = default)
     {
-        if (model.GetDeclaredSymbol(accessor) is not IMethodSymbol method ||
-            method.ReturnType is not { TypeKind: not TypeKind.Error } returnType ||
-            AsyncReturnTypeUtilities.ExtractAsyncResultType(this, returnType) is not
-            { SpecialType: SpecialType.System_Unit or SpecialType.System_Void })
-        {
-            return false;
-        }
-
-        if (model.GetBoundNode(bodySyntax) is not BoundBlockStatement block)
-            return false;
-
-        return block.Statements
-            .OfType<BoundReturnStatement>()
-            .Any(returnStatement =>
-                returnStatement.Expression?.Type is { TypeKind: not TypeKind.Error } expressionType &&
-                ClassifyConversion(expressionType, returnType, includeUserDefined: true).Exists);
-    }
-
-    internal ImmutableArray<Diagnostic> GetDocumentDiagnostics(
-        SyntaxTree syntaxTree,
-        CompilationWithAnalyzersOptions? analyzerOptions = null,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(syntaxTree);
-
-        var diagnostics = new List<Diagnostic>();
-
-        cancellationToken.ThrowIfCancellationRequested();
-        if (!TryEnsureSetup(out var setupDiagnostic))
-            return [setupDiagnostic!];
-
-        var semanticTrees = GetDocumentSemanticTrees(syntaxTree);
-        if (semanticTrees.IsDefaultOrEmpty)
+        var isMacroTree = syntaxTree is not null && MacroSyntaxTrees.Contains(syntaxTree);
+        if (syntaxTree is not null && !isMacroTree && !SyntaxTrees.Contains(syntaxTree))
             throw new ArgumentException("Syntax tree is not part of compilation", nameof(syntaxTree));
 
-        foreach (var diagnostic in syntaxTree.GetDiagnostics(cancellationToken))
+        cancellationToken.ThrowIfCancellationRequested();
+        if (services.GetSetupDiagnostic() is { } failure)
+            return [failure];
+
+        var diagnostics = new List<Diagnostic>();
+        var reportSuppressed = analyzerOptions?.ReportSuppressedDiagnostics ?? false;
+
+        if (syntaxTree is null)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            Add(diagnostic);
+            if (services.GetTargetDiagnostic() is { } targetDiagnostic)
+                Add(targetDiagnostic);
+            foreach (var diagnostic in GeneratorDiagnostics)
+                Add(diagnostic);
         }
 
-        foreach (var semanticTree in semanticTrees)
-        {
-            if (_macroSyntaxTrees.Contains(semanticTree))
-            {
-                foreach (var diagnostic in GetDiagnostics(
-                             semanticTree,
-                             analyzerOptions,
-                             cancellationToken))
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    Add(diagnostic);
-                }
+        AddMatching(_callableDiagnostics);
 
-                continue;
+        if (syntaxTree is null || isMacroTree)
+            AddMatching(services.MacroPartitionDiagnostics);
+
+        if (!isMacroTree)
+        {
+            if (syntaxTree is null)
+            {
+                foreach (var tree in SyntaxTrees)
+                    AddTree(tree);
+                AddFileScopeDiagnostics();
+            }
+            else
+            {
+                AddTree(syntaxTree);
             }
 
-            var model = GetSemanticModel(semanticTree);
-            foreach (var diagnostic in model.GetDocumentDiagnostics(cancellationToken))
+            cancellationToken.ThrowIfCancellationRequested();
+            AddMatching(services.RegistryDiagnostics);
+            cancellationToken.ThrowIfCancellationRequested();
+            var entryPoints = services.GetEntryPointDiagnostics(cancellationToken);
+            AddMatching(entryPoints);
+            diagnostics.RemoveAll(d => ShouldSuppressAsyncLacksAwait(services, d, syntaxTree, cancellationToken));
+
+            if (syntaxTree is null)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                Add(diagnostic);
+                if (!IsSubmission && Options.OutputKind == OutputKind.ConsoleApplication &&
+                    entryPoints.IsDefaultOrEmpty && !services.HasEntryPoint(cancellationToken))
+                    Add(Diagnostic.Create(CompilerDiagnostics.ConsoleApplicationRequiresEntryPoint, Location.None));
+                if (Options.AllowUnsafe)
+                    Add(Diagnostic.Create(CompilerDiagnostics.UnsafeModeEnabled, Location.None));
             }
         }
 
@@ -340,63 +112,98 @@ public partial class Compilation
 
         void Add(Diagnostic diagnostic)
         {
-            var mapped = ApplyCompilationOptions(diagnostic, analyzerOptions?.ReportSuppressedDiagnostics ?? false, cancellationToken);
-            if (mapped is not null)
+            cancellationToken.ThrowIfCancellationRequested();
+            if (ApplyCompilationOptions(diagnostic, reportSuppressed, cancellationToken) is { } mapped)
                 diagnostics.Add(mapped);
         }
-    }
 
-    private ImmutableArray<SyntaxTree> GetDocumentSemanticTrees(SyntaxTree authoredTree)
-    {
-        var trees = ImmutableArray.CreateBuilder<SyntaxTree>(2);
-        if (_authoredSyntaxTrees.Contains(authoredTree) || _macroSyntaxTrees.Contains(authoredTree))
-            Add(authoredTree);
-
-        var filePath = authoredTree.FilePath;
-        if (!string.IsNullOrWhiteSpace(filePath))
-        {
-            AddMatchingPath(_authoredSyntaxTrees);
-            AddMatchingPath(_macroSyntaxTrees);
-        }
-
-        if (trees.Count == 0)
-        {
-            var partition = LocalMacroSyntaxClassifier.Partition(authoredTree);
-            AddEquivalent(partition.ConsumerTree, _authoredSyntaxTrees);
-            AddEquivalent(partition.MacroTree, _macroSyntaxTrees);
-        }
-
-        return trees.ToImmutable();
-
-        void AddMatchingPath(IEnumerable<SyntaxTree> candidates)
+        void AddMatching(ImmutableArray<Diagnostic> candidates)
         {
             foreach (var candidate in candidates)
             {
-                if (string.Equals(candidate.FilePath, filePath, StringComparison.OrdinalIgnoreCase))
+                cancellationToken.ThrowIfCancellationRequested();
+                if (syntaxTree is null || BelongsToTree(candidate, syntaxTree))
                     Add(candidate);
             }
         }
 
-        void AddEquivalent(SyntaxTree? projectedTree, IEnumerable<SyntaxTree> candidates)
+        void AddTree(SyntaxTree tree)
         {
-            if (projectedTree is null)
-                return;
-
-            var projectedText = projectedTree.GetText()?.ToString();
-            if (projectedText is null)
-                return;
-
-            var candidate = candidates.FirstOrDefault(tree =>
-                string.Equals(tree.GetText()?.ToString(), projectedText, StringComparison.Ordinal));
-            if (candidate is not null)
-                Add(candidate);
+            cancellationToken.ThrowIfCancellationRequested();
+            foreach (var diagnostic in tree.GetDiagnostics(cancellationToken))
+                Add(diagnostic);
+            foreach (var diagnostic in services.GetModelDiagnostics(tree, cancellationToken))
+                Add(diagnostic);
         }
 
-        void Add(SyntaxTree tree)
+        void AddFileScopeDiagnostics()
         {
-            if (!trees.Contains(tree))
-                trees.Add(tree);
+            // Defer the first diagnostic until another file contains executable code.
+            GlobalStatementSyntax? first = null;
+            var reportedFirst = false;
+            foreach (var tree in SyntaxTrees)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var globals = services.GetBindableGlobalStatements(tree.GetRoot(cancellationToken));
+                for (var i = 0; i < globals.Count; i++)
+                {
+                    var global = globals[i];
+                    if (global.Statement is FunctionStatementSyntax)
+                        continue;
+
+                    if (first is null)
+                        first = global;
+                    else
+                    {
+                        if (!reportedFirst)
+                        {
+                            Add(Diagnostic.Create(CompilerDiagnostics.FileScopedCodeMultipleFiles, first.GetLocation()));
+                            reportedFirst = true;
+                        }
+                        Add(Diagnostic.Create(CompilerDiagnostics.FileScopedCodeMultipleFiles, global.GetLocation()));
+                    }
+                    break;
+                }
+            }
         }
+    }
+
+    private static bool ShouldSuppressAsyncLacksAwait(CompilationDiagnosticServices services, Diagnostic diagnostic,
+        SyntaxTree? requestedTree, CancellationToken cancellationToken)
+    {
+        if (diagnostic.Id != CompilerDiagnostics.AsyncLacksAwait.Id ||
+            diagnostic.Location.SourceTree is not { } tree ||
+            (requestedTree is not null && !ReferenceEquals(tree, requestedTree)))
+            return false;
+
+        var node = tree.GetRoot(cancellationToken).FindNode(diagnostic.Location.SourceSpan, getInnermostNodeForTie: true);
+        var declaration = node.AncestorsAndSelf().FirstOrDefault(static n =>
+            n is FunctionStatementSyntax or MethodDeclarationSyntax or AccessorDeclarationSyntax);
+        SyntaxNode? body = declaration switch
+        {
+            FunctionStatementSyntax function => (SyntaxNode?)function.Body ?? function.ExpressionBody?.Expression,
+            MethodDeclarationSyntax method => (SyntaxNode?)method.Body ?? method.ExpressionBody?.Expression,
+            AccessorDeclarationSyntax accessor => (SyntaxNode?)accessor.Body ?? accessor.ExpressionBody?.Expression,
+            _ => null
+        };
+        if (body is null)
+            return false;
+        if (ContainsAwaitExpressionOutsideNestedFunctions(body))
+            return true;
+
+        var bound = services.GetAsyncBody(tree, body, declaration as AccessorDeclarationSyntax, out var returnType);
+        if (bound is BoundBlockStatement block && returnType is { TypeKind: not TypeKind.Error } &&
+            AsyncReturnTypeUtilities.ExtractAsyncResultType(services, returnType) is { SpecialType: SpecialType.System_Unit or SpecialType.System_Void })
+        {
+            foreach (var statement in block.Statements)
+            {
+                if (statement is BoundReturnStatement { Expression.Type: { TypeKind: not TypeKind.Error } expressionType } &&
+                    services.ClassifyConversion(expressionType, returnType, includeUserDefined: true).Exists)
+                    return true;
+            }
+        }
+
+        return bound is not null && BoundAwaitAnalysis.ContainsAwait(bound);
     }
 
     public ImmutableArray<Diagnostic> GetSyntaxDiagnostics(
@@ -409,92 +216,12 @@ public partial class Compilation
         if (!SyntaxTrees.Contains(syntaxTree))
             throw new ArgumentException("Syntax tree is not part of compilation", nameof(syntaxTree));
 
-        var diagnostics = new List<Diagnostic>();
-
-        cancellationToken.ThrowIfCancellationRequested();
-
-        foreach (var diagnostic in syntaxTree.GetDiagnostics(cancellationToken))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var mapped = ApplyCompilationOptions(diagnostic, analyzerOptions?.ReportSuppressedDiagnostics ?? false, cancellationToken);
-            if (mapped is not null)
-                diagnostics.Add(mapped);
-        }
-
-        return diagnostics.OrderBy(static diagnostic => diagnostic, DiagnosticComparer.Instance).ToImmutableArray();
+        return DiagnosticPolicy.CollectSyntax(syntaxTree, Options, analyzerOptions, cancellationToken, _sourceDiagnosticSuppressionMaps);
     }
 
     internal Diagnostic? ApplyCompilationOptions(
         Diagnostic diagnostic,
         bool reportSuppressedDiagnostics = false,
         CancellationToken cancellationToken = default)
-    {
-        if (!Options.EnableSuggestions &&
-            diagnostic.Properties.ContainsKey(Diagnostics.SuggestionsDiagnosticProperties.OriginalCodeKey) &&
-            diagnostic.Properties.ContainsKey(Diagnostics.SuggestionsDiagnosticProperties.RewrittenCodeKey))
-        {
-            return null;
-        }
-
-        var mappedDiagnostic = diagnostic;
-        var isSuppressed = false;
-
-        var hasConfiguredReport = TryGetReportDiagnostic(diagnostic.Descriptor.Id, out var report);
-
-        if (!diagnostic.Descriptor.IsEnabledByDefault &&
-            (!hasConfiguredReport || report == ReportDiagnostic.Default))
-        {
-            isSuppressed = true;
-        }
-
-        if (hasConfiguredReport)
-        {
-            if (report == ReportDiagnostic.Suppress)
-                isSuppressed = true;
-
-            if (!isSuppressed && report != ReportDiagnostic.Default)
-            {
-                var severity = report switch
-                {
-                    ReportDiagnostic.Error => DiagnosticSeverity.Error,
-                    ReportDiagnostic.Warn => DiagnosticSeverity.Warning,
-                    ReportDiagnostic.Info => DiagnosticSeverity.Info,
-                    ReportDiagnostic.Hidden => DiagnosticSeverity.Hidden,
-                    _ => mappedDiagnostic.Severity
-                };
-
-                if (severity != mappedDiagnostic.Severity)
-                    mappedDiagnostic = mappedDiagnostic.WithSeverity(severity);
-            }
-        }
-
-        if (IsSuppressedInSource(mappedDiagnostic))
-            isSuppressed = true;
-
-        if (isSuppressed)
-            return reportSuppressedDiagnostics ? mappedDiagnostic.WithSuppression(true) : null;
-
-        return mappedDiagnostic;
-
-        bool IsSuppressedInSource(Diagnostic candidate)
-        {
-            var sourceTree = candidate.Location.SourceTree;
-            if (sourceTree is null)
-                return false;
-
-            var suppressionMap = _sourceDiagnosticSuppressionMaps.GetOrAdd(
-                sourceTree,
-                static syntaxTree => SourceDiagnosticSuppressionMap.Create(syntaxTree));
-
-            return suppressionMap.IsSuppressed(candidate);
-        }
-
-        bool TryGetReportDiagnostic(string diagnosticId, out ReportDiagnostic mappedReport)
-        {
-            if (Options.SpecificDiagnosticOptions.TryGetValue(diagnosticId, out mappedReport))
-                return true;
-
-            return Options.SpecificDiagnosticOptions.TryGetValue("*", out mappedReport);
-        }
-    }
+        => DiagnosticPolicy.Apply(diagnostic, Options, reportSuppressedDiagnostics, _sourceDiagnosticSuppressionMaps);
 }

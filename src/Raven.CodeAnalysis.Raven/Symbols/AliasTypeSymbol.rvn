@@ -1,0 +1,36 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.Collections.Immutable.*
+
+internal class AliasTypeSymbol(name: string, underlying: TypeSymbol)
+    : AliasSymbolImplementation(name, underlying), TypeSymbol {
+    private readonly field _type: TypeSymbol = underlying
+
+    val IsNamespace: bool => _type.IsNamespace
+
+    val IsType: bool => _type.IsType
+
+    func GetMembers() -> ImmutableArray<Symbol> => _type.GetMembers()
+
+    func GetMembers(name: string) -> ImmutableArray<Symbol> => _type.GetMembers(name)
+
+    func LookupType(name: string) -> TypeSymbol? => _type.LookupType(name)
+
+    func IsMemberDefined(name: string, out symbol: Symbol?) -> bool => _type.IsMemberDefined(name, out symbol)
+
+    val BaseType: NamedTypeSymbol? => _type.BaseType
+
+    val OriginalDefinition: TypeSymbol? => _type.OriginalDefinition
+
+    val SpecialType: SpecialType => _type.SpecialType
+
+    val TypeKind: TypeKind => _type.TypeKind
+
+    val IsReferenceType: bool => _type.IsReferenceType
+
+    val IsValueType: bool => _type.IsValueType
+
+    val Interfaces: ImmutableArray<NamedTypeSymbol> => _type.Interfaces
+
+    val AllInterfaces: ImmutableArray<NamedTypeSymbol> => _type.AllInterfaces
+}

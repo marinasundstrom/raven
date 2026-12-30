@@ -1,0 +1,31 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : ParamsArgumentServices {
+    func ParamsArgumentServices.ConvertWhole(type: TypeSymbol, value: BoundExpression, syntax: SyntaxNode?) -> BoundExpression? =>
+        if TryClassifyParameterArgument(type, value, out let target, out let conversion) {
+            ApplyConversion(value, target, conversion, syntax)
+        } else {
+            null
+        }
+
+    func ParamsArgumentServices.ShouldConvert(value: BoundExpression) -> bool => ShouldAttemptConversion(value)
+
+    func ParamsArgumentServices.CanSpread(source: TypeSymbol, target: TypeSymbol) -> bool =>
+        IsAssignable(target, source, out _)
+
+    func ParamsArgumentServices.CanConvert(target: TypeSymbol, value: BoundExpression, out conversion: Conversion) -> bool =>
+        IsAssignable(target, value, out conversion)
+
+    func ParamsArgumentServices.MayBeDefault(parameter: ParameterSymbol, type: TypeSymbol, value: BoundExpression,
+        syntax: SyntaxNode?) -> bool => ReportStructUnionArgumentMayBeDefault(parameter, type, value, syntax)
+
+    func ParamsArgumentServices.Apply(value: BoundExpression, type: TypeSymbol, conversion: Conversion,
+        syntax: SyntaxNode?) -> BoundExpression => ApplyConversion(value, type, conversion, syntax)
+
+    func ParamsArgumentServices.ReportMismatch(source: TypeSymbol, target: TypeSymbol, location: Location) =>
+        ReportCannotConvertFromTypeToType(source.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            target.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), location)
+}

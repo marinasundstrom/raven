@@ -60,9 +60,9 @@ public sealed class MethodClauseMacroTests
 
         var clause = tree.GetRoot().DescendantNodes().OfType<MacroClauseSyntax>().First();
         var model = compilation.GetSemanticModel(tree);
-        Assert.IsAssignableFrom<IMacroSymbol>(model.GetSymbolInfo(clause.Name).Symbol);
+        Assert.IsAssignableFrom<MacroSymbol>(model.GetSymbolInfo(clause.Name).Symbol);
         var quantity = clause.Carrier.Expression.DescendantNodes().OfType<IdentifierNameSyntax>().Single();
-        Assert.IsAssignableFrom<IParameterSymbol>(model.GetSymbolInfo(quantity).Symbol);
+        Assert.IsAssignableFrom<ParameterSymbol>(model.GetSymbolInfo(quantity).Symbol);
     }
 
     [Theory]
@@ -176,6 +176,17 @@ public sealed class MethodClauseMacroTests
         var members = tree.GetRoot().DescendantNodes().OfType<InterfaceDeclarationSyntax>().Single().Members;
         Assert.Empty(Assert.IsType<MethodDeclarationSyntax>(members[0]).MacroClauses);
         Assert.IsType<FreestandingMacroMemberDeclarationSyntax>(members[1]);
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("requires ! qty > 0")]
+    [InlineData("requires/* gap */! qty > 0")]
+    [InlineData("Checks.requires ! qty > 0")]
+    public void SeparatedBangDoesNotStartMethodClause(string clause)
+    {
+        var tree = SyntaxTree.ParseText($"class Orders {{ func Place(qty: int) {clause} {{ return }} }}");
+        var method = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().First();
+        Assert.Empty(method.MacroClauses);
     }
 
     [Theory]

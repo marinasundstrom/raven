@@ -11,9 +11,13 @@
     <RavenCompilerHost Condition="'$(RavenCompilerHost)' == '' and '$(RavenSdkRoot)' != '' and Exists('$(RavenSdkRoot)\tools\rvnc\rvnc.dll')">$(RavenSdkRoot)\tools\rvnc\rvnc.dll</RavenCompilerHost>
     <RavenCompilerHost Condition="'$(RavenCompilerHost)' == '' and Exists('$(MSBuildThisFileDirectory)..\tools\$(RavenCompilerFramework)\rvnc.dll')">$(MSBuildThisFileDirectory)..\tools\$(RavenCompilerFramework)\rvnc.dll</RavenCompilerHost>
     <RavenCompilerHost Condition="'$(RavenCompilerHost)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\src\Raven.Compiler\bin\$(RavenBuildConfiguration)\$(RavenCompilerFramework)\rvnc.dll'))</RavenCompilerHost>
+    <RavenCompilerHostDirectory>$([System.IO.Path]::GetDirectoryName('$(RavenCompilerHost)'))</RavenCompilerHostDirectory>
+  </PropertyGroup>
+
+  <!-- Only CLI projects can use the .NET Raven.Core found beside the compiler or SDK. -->
+  <PropertyGroup Condition="'$(RavenMetadataFormat)' == '' or '$(RavenMetadataFormat)' == 'CLI'">
     <RavenCoreTargetFrameworkCandidate Condition="'$(TargetFramework)' != ''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\src\Raven.Core\bin\$(RavenBuildConfiguration)\$(TargetFramework)\Raven.Core.dll'))</RavenCoreTargetFrameworkCandidate>
     <RavenCoreCompilerFrameworkCandidate>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\src\Raven.Core\bin\$(RavenBuildConfiguration)\$(RavenCompilerFramework)\Raven.Core.dll'))</RavenCoreCompilerFrameworkCandidate>
-    <RavenCompilerHostDirectory>$([System.IO.Path]::GetDirectoryName('$(RavenCompilerHost)'))</RavenCompilerHostDirectory>
     <RavenCoreCompilerHostCandidate>$([System.IO.Path]::Combine('$(RavenCompilerHostDirectory)', 'Raven.Core.dll'))</RavenCoreCompilerHostCandidate>
     <RavenCoreReferencePath Condition="'$(RavenCoreReferencePath)' == '' and '$(RavenSdkRoot)' != '' and Exists('$(RavenSdkRoot)\sdk\Raven.Core.dll')">$(RavenSdkRoot)\sdk\Raven.Core.dll</RavenCoreReferencePath>
     <RavenCoreReferencePath Condition="'$(RavenCoreReferencePath)' == '' and '$(TargetFramework)' != '' and Exists('$(MSBuildThisFileDirectory)..\tools\$(TargetFramework)\Raven.Core.dll')">$(MSBuildThisFileDirectory)..\tools\$(TargetFramework)\Raven.Core.dll</RavenCoreReferencePath>
@@ -21,6 +25,9 @@
     <RavenCoreReferencePath Condition="'$(RavenCoreReferencePath)' == '' and Exists('$(MSBuildThisFileDirectory)..\tools\$(RavenCompilerFramework)\Raven.Core.dll')">$(MSBuildThisFileDirectory)..\tools\$(RavenCompilerFramework)\Raven.Core.dll</RavenCoreReferencePath>
     <RavenCoreReferencePath Condition="'$(RavenCoreReferencePath)' == '' and Exists('$(RavenCoreCompilerFrameworkCandidate)')">$(RavenCoreCompilerFrameworkCandidate)</RavenCoreReferencePath>
     <RavenCoreReferencePath Condition="'$(RavenCoreReferencePath)' == '' and Exists('$(RavenCoreCompilerHostCandidate)')">$(RavenCoreCompilerHostCandidate)</RavenCoreReferencePath>
+  </PropertyGroup>
+
+  <PropertyGroup>
     <RavenEmitCoreTypesOnly Condition="'$(RavenEmitCoreTypesOnly)' == ''">false</RavenEmitCoreTypesOnly>
     <RavenUseHostFrameworkReferences Condition="'$(RavenUseHostFrameworkReferences)' == ''">true</RavenUseHostFrameworkReferences>
     <RavenCoreArgument Condition="'$(RavenEmitCoreTypesOnly)' == 'true'">--emit-core-types-only</RavenCoreArgument>
@@ -50,6 +57,7 @@
     <GenerateDocumentationFile Condition="'$(GenerateDocumentationFile)' == ''">$(RavenGenerateDocumentation)</GenerateDocumentationFile>
     <GenerateMarkdownDocumentationFile Condition="'$(GenerateMarkdownDocumentationFile)' == ''">$(RavenGenerateDocumentation)</GenerateMarkdownDocumentationFile>
     <GenerateXmlDocumentationFromMarkdownComments Condition="'$(GenerateXmlDocumentationFromMarkdownComments)' == ''">$(RavenGenerateDocumentation)</GenerateXmlDocumentationFromMarkdownComments>
+    <RavenDocumentationArgument Condition="'$(GenerateDocumentationFile)' != 'true' and '$(GenerateMarkdownDocumentationFile)' != 'true'">--no-docs</RavenDocumentationArgument>
     <TargetsForTfmSpecificBuildOutput>$(TargetsForTfmSpecificBuildOutput);_IncludeRavenXmlDocumentationInPackage</TargetsForTfmSpecificBuildOutput>
     <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);_IncludeRavenMarkdownDocumentationInPackage</TargetsForTfmSpecificContentInPackage>
   </PropertyGroup>
@@ -59,7 +67,6 @@
     <PropertyPageSchema Include="$(CommonXamlResourcesDirectory)CSharp.ProjectItemsSchema.xaml" Condition="'$(CommonXamlResourcesDirectory)' != ''" />
     <ProjectCapability Include="Managed" />
     <Compile Remove="**/*.cs" />
-    <EmbeddedResource Remove="**/*.resx" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(IsCrossTargetingBuild)' != 'true' and '$(RavenEmitCoreTypesOnly)' != 'true' and '$(RavenCoreReferencePath)' != ''">
@@ -116,7 +123,7 @@
     <MakeDir Directories="$(IntermediateOutputPath)" />
     <WriteLinesToFile
       File="$(_RavenCompilerStateFile)"
-      Lines="$(RavenCompilerHost);$(RavenCoreReferencePath);$(_RavenGeneratedFilesOutputPath);@(_RavenCompilerToolchainInput->'%(FullPath)')"
+      Lines="$(RavenCompilerHost);$(AssemblyName);$(RootNamespace);$(RavenDocumentationArgument);$(RavenCoreReferencePath);$(_RavenGeneratedFilesOutputPath);@(EmbeddedResource->'%(FullPath)|%(LogicalName)|%(ManifestResourceName)|%(Link)|%(Access)');@(_RavenCompilerToolchainInput->'%(FullPath)')"
       Overwrite="true"
       WriteOnlyWhenDifferent="true" />
   </Target>
@@ -132,7 +139,7 @@
   <Target
     Name="CoreCompile"
     DependsOnTargets="$(CoreCompileDependsOn)"
-    Inputs="$(MSBuildProjectFullPath);$(RavenCompilerHost);@(_RavenCompilerToolchainInput);@(Compile);@(_RavenCompilerDependency);@(ReferencePath);@(ProjectReference);@(Analyzer);@(SourceGenerator);$(_RavenCompilerStateFile);$(_RavenExternalConstantsStateFile)"
+    Inputs="$(MSBuildProjectFullPath);$(RavenCompilerHost);@(_RavenCompilerToolchainInput);@(Compile);@(EmbeddedResource);@(_RavenCompilerDependency);@(ReferencePath);@(ProjectReference);@(Analyzer);@(SourceGenerator);$(_RavenCompilerStateFile);$(_RavenExternalConstantsStateFile)"
     Outputs="@(IntermediateAssembly)"
     Condition="'$(IsCrossTargetingBuild)' != 'true'">
     <PropertyGroup>
@@ -163,7 +170,7 @@
 
     <Message Importance="High" Text="Raven CoreCompile: $(MSBuildProjectFile) -&gt; @(IntermediateAssembly)" />
     <Exec
-      Command="dotnet &quot;$(RavenCompilerHost)&quot; &quot;$(MSBuildProjectFullPath)&quot; -o &quot;$(_RavenIntermediateOutputPath).&quot; --dependency-file &quot;$(_RavenCompilerDependencyFile)&quot; --generated-files-output-path &quot;$(_RavenGeneratedFilesOutputPath)&quot; $(RavenTargetFrameworkArgument) $(RavenConfigurationArgument) $(RavenOutputTypeArgument) $(_RavenConstantArguments) $(RavenExternalConstantOverridesArgument) --no-project-restore $(RavenFrameworkReferencesArgument) $(RavenTargetCoreLibraryArgument) $(RavenCoreArgument) $(RavenReferenceArguments) $(RavenRuntimeAsyncArgument) $(RavenBuildArgs)"
+      Command="dotnet &quot;$(RavenCompilerHost)&quot; &quot;$(MSBuildProjectFullPath)&quot; -o &quot;$(_RavenIntermediateOutputPath).&quot; --dependency-file &quot;$(_RavenCompilerDependencyFile)&quot; --generated-files-output-path &quot;$(_RavenGeneratedFilesOutputPath)&quot; $(RavenTargetFrameworkArgument) $(RavenConfigurationArgument) $(RavenOutputTypeArgument) $(_RavenConstantArguments) $(RavenExternalConstantOverridesArgument) --no-project-restore $(RavenFrameworkReferencesArgument) $(RavenTargetCoreLibraryArgument) $(RavenCoreArgument) $(RavenReferenceArguments) $(RavenRuntimeAsyncArgument) $(RavenDocumentationArgument) $(RavenBuildArgs)"
       EchoOff="true"
       IgnoreExitCode="true">
       <Output TaskParameter="ExitCode" PropertyName="_RavenCompilerExitCode" />

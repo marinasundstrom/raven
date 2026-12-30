@@ -1,0 +1,101 @@
+namespace Raven.CodeAnalysis.Macros
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class MacroDeclarationTargets {
+    private static readonly field s_targets: ImmutableArray<MacroTarget> = ImmutableArray.Create<MacroTarget>(
+        MacroTarget.Type, MacroTarget.Method, MacroTarget.Property, MacroTarget.Field,
+        MacroTarget.Event, MacroTarget.Parameter, MacroTarget.Accessor, MacroTarget.Constructor)
+
+    private static func GetTargetSyntaxType(compilation: Compilation, target: MacroTarget) -> TypeSymbol {
+        let metadataName = target match {
+            MacroTarget.Type => "Raven.CodeAnalysis.Syntax.BaseTypeDeclarationSyntax"
+            MacroTarget.Method => "Raven.CodeAnalysis.Syntax.MethodDeclarationSyntax"
+            MacroTarget.Property => "Raven.CodeAnalysis.Syntax.PropertyDeclarationSyntax"
+            MacroTarget.Field => "Raven.CodeAnalysis.Syntax.FieldDeclarationSyntax"
+            MacroTarget.Event => "Raven.CodeAnalysis.Syntax.EventDeclarationSyntax"
+            MacroTarget.Parameter => "Raven.CodeAnalysis.Syntax.ParameterSyntax"
+            MacroTarget.Accessor => "Raven.CodeAnalysis.Syntax.AccessorDeclarationSyntax"
+            MacroTarget.Constructor => "Raven.CodeAnalysis.Syntax.ConstructorDeclarationSyntax"
+            _ => "Raven.CodeAnalysis.Syntax.SyntaxNode"
+        }
+        return compilation.GetTypeByMetadataName(metadataName) ?? compilation.ErrorTypeSymbol
+    }
+
+    static func GetAttachedTarget(compilation: Compilation, type: TypeSymbol) -> MacroTarget {
+        if IsSyntaxType(compilation, type, "Raven.CodeAnalysis.Syntax.CaseDeclarationSyntax") {
+            return MacroTarget.Type
+        }
+
+        for target in s_targets {
+            let targetType = GetTargetSyntaxType(compilation, target)
+            if SymbolEqualityComparer.Default.Equals(type, targetType) || SemanticFacts.IsDerivedFrom(type, targetType) {
+                return target
+            }
+        }
+        return MacroTarget.None
+    }
+
+    static func GetInvocationTargets(compilation: Compilation, type: TypeSymbol, syntax: TypeSyntax? = null) -> MacroInvocationTargets {
+        if MacroParameterRoleFacts.IsExpressionSyntaxFacade(type) {
+            return MacroInvocationTargets.Expression
+        }
+
+        if let named: NamedTypeSymbol = type {
+            let arguments = named.TypeArguments
+            if arguments.Length == 1 &&
+                compilation.GetTypeByMetadataName("Raven.CodeAnalysis.Syntax.SyntaxList`1") is NamedTypeSymbol list &&
+                SymbolEqualityComparer.Default.Equals(named.OriginalDefinition, list) &&
+                IsSyntaxType(compilation, arguments[0], "Raven.CodeAnalysis.Syntax.MemberDeclarationSyntax") {
+                return MacroInvocationTargets.NamespaceMember | MacroInvocationTargets.TypeMember
+            }
+
+            if syntax is UnionTypeSyntax {
+                var targets = MacroInvocationTargets.None
+                for member in arguments {
+                    targets |= GetInvocationTargets(compilation, member)
+                }
+                return targets
+            }
+        }
+
+        if let unionSymbol: UnionSymbol = type {
+            var targets = MacroInvocationTargets.None
+            for member in unionSymbol.MemberTypes {
+                targets |= GetInvocationTargets(compilation, member)
+            }
+            if targets != MacroInvocationTargets.None {
+                return targets
+            }
+        }
+
+        if IsSyntaxType(compilation, type, "Raven.CodeAnalysis.Syntax.SyntaxNode", exact: true) {
+            return MacroInvocationTargets.AllSingleNode
+        }
+        if IsSyntaxType(compilation, type, "Raven.CodeAnalysis.Syntax.ExpressionSyntax") {
+            return MacroInvocationTargets.Expression
+        }
+        if IsSyntaxType(compilation, type, "Raven.CodeAnalysis.Syntax.StatementSyntax") {
+            return MacroInvocationTargets.Statement
+        }
+        if IsSyntaxType(compilation, type, "Raven.CodeAnalysis.Syntax.MemberDeclarationSyntax") {
+            return MacroInvocationTargets.NamespaceMember | MacroInvocationTargets.TypeMember
+        }
+        if IsSyntaxType(compilation, type, "Raven.CodeAnalysis.Syntax.TypeSyntax") {
+            return MacroInvocationTargets.Type
+        }
+        if IsSyntaxType(compilation, type, "Raven.CodeAnalysis.Syntax.PatternSyntax") {
+            return MacroInvocationTargets.Pattern
+        }
+        return MacroInvocationTargets.None
+    }
+
+    private static func IsSyntaxType(compilation: Compilation, type: TypeSymbol, metadataName: string, exact: bool = false) -> bool {
+        let category: NamedTypeSymbol = compilation.GetTypeByMetadataName(metadataName) else {
+            return false
+        }
+        return SymbolEqualityComparer.Default.Equals(type, category) || (!exact && SemanticFacts.IsDerivedFrom(type, category))
+    }
+}

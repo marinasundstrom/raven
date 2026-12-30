@@ -1,10 +1,558 @@
 # Raven Changelog
 
-Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
+Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed automatic .NET `Raven.Core.dll` discovery in the repository MSBuild
+  targets so native neoCLR projects no longer import a CLI assembly from
+  the checkout. Default .NET and CLI bridge projects keep core discovery.
+
+- Fixed loading of in-memory Blazor macros when the .NET compiler has
+  isolated ASP.NET Core dependencies for projects targeting different
+  framework versions. Macro discovery can reuse the matching loaded
+  framework assembly without adding target references.
+
+- Restored the ten callable `SymbolExtensions` getters in the Raven
+  compiler library. C# consumers can use the same named arguments for
+  static calls as they do with the C# compiler library.
+
+- Fixed .NET emission of minimal APIs after opening projects that use
+  different ASP.NET Core versions in the same compiler process. A prior
+  metadata lookup could leave `WebApplication` without its matching
+  runtime dependencies.
+
+- **Breaking change** for named calls to synthesized record-class copy
+  constructors. The parameter is now `original`, matching C#. When recompiling
+  against a rebuilt library, change `other:` to `original:` or pass the
+  argument positionally. Explicit constructor parameters and record structs
+  keep their existing names.
+
+- Restored C# receiver parameter names on nine Raven compiler extension
+  methods for text, tokens, documentation IDs and workspaces. Static calls
+  that used the Raven port's generated `self` parameter must use the
+  corresponding C# name or pass the receiver positionally.
+
+- Restored C# extension-call syntax for `TypeSymbol.ResolveMembers(name)`
+  when referencing the Raven-written compiler library.
+
+- Implicit parameterless constructors on abstract classes are now protected
+  in both compilers. Explicit constructor accessibility is unchanged.
+
+- Removed an unintended parameterless constructor from the Raven-written
+  `SemanticModel`. Construction requires a compilation and a syntax tree,
+  as in the C# compiler library.
+
+- Restored the C# compiler library's inheritance metadata in the Raven port.
+  .NET consumers can derive from `CompletionService` and `SyntaxReference`.
+  `SourceText`, `TextLine` and `TextLineCollection` retain their existing
+  constructor restrictions.
+
+- Fixed a .NET host issue where a library loaded for a previous compilation
+  could supply the wrong namespace marker and hide functions from consumers.
+
+- Restored C# named arguments for `TypedConstant.Deconstruct` and
+  `MacroParameterBinding.Deconstruct` in the Raven-written compiler library.
+
+- Fixed duplicate `Deconstruct` diagnostics when a positional record, class
+  or struct declares its own matching method. Overloads with different
+  output types no longer suppress the positional method. Matching methods
+  in a different part of a partial type work in either file order.
+
+- Fixed duplicate .NET closure type names when overloaded methods capture
+  variables in lambdas at the same position in each method's lambda sequence.
+
+- Fixed an assembly emission crash for generic extension properties and
+  indexers on .NET. Their metadata now uses the declaring type's generic
+  parameters for index keys and return values.
+
+- Removed a per-call allocation when the Raven-written compiler checks
+  cached friend assembly access on .NET. Both grants and denials now reuse
+  the cached decision without allocating a lookup callback.
+
+- Fixed duplicate macro contract references when building the standard macros
+  for the Raven-written compiler on .NET. Mixing the host and target contracts
+  could break generic constraint checks or produce an unloadable plugin.
+
+- The Raven-written bound tree walker now visits nested pattern operands in
+  source order and treats variable expressions as leaves, matching C#.
+
+- Fixed unqualified reads of sibling instance properties inside extensions.
+  A missing receiver in a static member now produces a diagnostic during binding.
+
+- Fixed C# discovery of Raven instance extension properties on .NET. Raven
+  emits `ExtensionMarkerAttribute` and still reads older Raven markers.
+
+- Generated Raven syntax factories now match C# when a list slot is optional.
+  The full `SyntaxFactory.TypeParameter` overload takes a non-nullable
+  `SeparatedSyntaxList<TypeParameterConstraintSyntax>` value.
+
+- Built-in analyzer registration now enumerates existing analyzer references
+  at most once per call, preserving the configured order and exclusions.
+
+- Fixed `T()` on .NET when `T` has a `new()` or `struct` constraint.
+  The call invokes the actual parameterless constructor. The neoCLR
+  bridge reports RAVT009 until it supports generic construction.
+
+- Fixed completion inside partially typed `self` and `goto` names. Label
+  suggestions include forward labels outside an inner block, preserve
+  keyword escapes and exclude labels in nested functions.
+
+- Fixed property-pattern completion for nested members, inaccessible
+  getters, and edits inside a member name. Target-typed enum completion
+  now resolves property annotations from their declaring files.
+
+- Fixed qualified alias completion filtering out valid suggestions when
+  editing inside an identifier. Matching stops at the caret and accepting
+  the suggestion replaces the entire identifier.
+
+- Fixed completion treating explicitly generic import names as namespaces
+  or types with a different number of type parameters. Ordinary member
+  completion now respects a value that shadows a type, and type parameter
+  lookup checks enclosing declarations when a method has no matching name.
+
+- Fixed member completion suggesting members of a local after its
+  declaring block had ended.
+
+- Conditional member completion now suppresses suggestions for calls
+  returning `unit` or `void` even when the method symbol is unavailable.
+
+- Member and pipe completion now hide members of a `fileprivate` extension
+  outside its declaring file, even when the member itself is public.
+
+- Fixed type inference in `if` and `if let` expressions when one branch
+  exits early. A `return` or `throw` no longer forces an unrelated conversion
+  on the value produced by the other branch.
+
+- Pipe completion filters stage names up to the caret and preserves existing
+  argument lists. Property suggestions respect setter nullability and are
+  limited to stages without a call argument list.
+
+- Completion after an initializer or assignment operator now offers visible
+  values and preserves the operator. Fixed array lengths no longer replace
+  the suggestion list with a single number. Local functions in the implicit
+  entry point now appear alongside other visible values.
+
+- Attribute argument completion now offers enum members after a leading dot
+  when overloads include a single enum type alongside non-enum alternatives.
+
+- Attribute completion now filters up to the caret when editing an existing
+  name and replaces the whole identifier, preserving any namespace qualifier.
+
+- Member completion now uses the semantic model's constructor and lambda
+  types. Conditional access completion checks the available type arguments
+  before selecting an `Optional` or `Result` payload.
+
+- Async completion now uses the same keyword fallback as synchronous
+  completion when the semantic model is unavailable. Fallback respects the
+  caret and avoids replacing previous identifiers or editing comments and
+  literal text.
+
+- Macro completion preserves the colon when editing a named argument and
+  excludes names used by other arguments. Freestanding macro names are now
+  offered in type-member and namespace declaration syntax.
+
+- Qualified import completion now filters on the prefix before the caret
+  and replaces the whole identifier. The fast path accepts tabs after
+  `import`, and the wildcard no longer hides a type named `__import_wildcard`.
+
+- Import completion now inserts `char` without an unnecessary `@` when
+  the importing file disables the `char` keyword.
+
+- The RAV9012 guard rewrite now uses `.Some(...)` so it works without
+  importing the union cases. It preserves escaped identifiers and skips
+  unsafe renames, writes to the captured local and commented guards.
+  Both nullable actions ignore stale document snapshots.
+
+- Match fixes now add missing arms inside inline and nested matches,
+  preserve local indentation and line endings, and keep comments and
+  closing braces when removing a redundant catch-all.
+
+- .NET runtime compilation and scripting now tolerate a temporary host
+  assembly disappearing after discovery but before metadata loading.
+  Explicitly requested references still report missing files at load time.
+
+- Implementing missing interface members now preserves static properties
+  and local line endings, emits identical stubs only once and avoids a
+  spare blank line before an inline closing brace.
+
+- Fixed false RAV1023 diagnostics between declarations separated by
+  carriage returns. Parsing adjacent line separators now preserves the
+  original text even when the lexer gives them the same token kind.
+
+- Suppressing a warning now adds its ID to an existing preceding
+  `#pragma warning disable-next-line` or equivalent line comment.
+  Earlier warning IDs continue to apply to the same code.
+
+- Removing imports preserves trailing comments, other imports on the
+  same line, and enclosing namespace braces. Bulk removal now includes
+  imports in nested namespaces.
+
+- Fixed a .NET compiler crash when applying `!` to an annotated generic
+  result stored directly as a value type, such as `SortedSet<int>.Min`.
+
+- The explicit cast fix now groups compound expressions so the conversion
+  applies to the whole value. Removing a redundant cast retains comments
+  before its operand.
+
+- Adding an inferred return type to a nested function now annotates the
+  function identified by the diagnostic and leaves its enclosing method alone.
+
+- Removing an unused property preserves comments and line endings around
+  the declaration, including when it is the only member of a type.
+
+- The static member fix now separates `static` from explicit access
+  modifiers. The private member fix handles `private protected` and skips
+  edits that would discard a comment between modifiers.
+
+- The LINQ code fix for `RAV9014` now reuses a trailing argument comma
+  when inserting an error factory and keeps the original method name
+  outside the edit.
+
+- String concatenation fixes and refactorings preserve named string
+  constants, numeric addition, braces and escaped dollar signs. They skip
+  edits that would discard comments or directives.
+
+- Union-case code fixes skip missing or stale rewrite data, preventing a
+  diagnostic type name from replacing a declaration.
+
+- The block-body code fix and refactoring select the closest declaration
+  and preserve CRLF line endings. Both skip edits that would remove comments
+  or directives around the expression.
+
+- Method groups assigned to nullable delegate targets now use the declared
+  delegate type, including event subscriptions and removals. Declaring types
+  can read their field-like events without an emission failure. Invalid event
+  reads report `RAV0201`.
+
+- Converting an ad hoc workspace to a Raven workspace now preserves the
+  project graph, target frameworks, and project and document identities.
+  Saving a document accepts a bare filename. Watching a project with a
+  relative path resolves its directory before subscribing to file changes.
+
+- Workspace builds of Raven compiler plugins now use separate temporary
+  outputs for each build. Failed emission leaves the previous DLL and PDB
+  in place. Nested managed plugin builds resolve MSBuild from the selected
+  .NET SDK without inheriting the host's MSBuild paths.
+
+- Saving an MSBuild workspace project now accepts bare filenames, keeps
+  metadata on existing source and plugin items, and avoids adding duplicate
+  plugin references or sources already included by a simple wildcard.
+  Conditional property groups and explicit metadata dependencies survive saves.
+
+- Opening a workspace project now rejects cyclic source references before
+  publishing the solution. Relative and absolute paths to the same project
+  reuse one workspace project. Source dependencies reuse the evaluation
+  obtained during reference classification.
+
+- Explicit metadata project graphs now report a missing referenced project
+  with its path in `FileNotFoundException.FileName`. Metadata watch discovery
+  reuses project evaluations within a request and asks the provider for each
+  project's inputs once.
+
+- The .NET project loader no longer selects an excluded lower bound or
+  mistakes an upper bound for a minimum version in the NuGet global cache.
+  These ranges use NuGet restore when allowed. Nested restore now escapes
+  project XML values and drains both output streams concurrently.
+
+- When a NuGet assets file lists a runtime-specific target before a matching
+  portable target, the .NET project loader now uses the portable entry for
+  framework-only requests. This prevents missing compile references.
+
+- NuGet framework references now search the user's `~/.dotnet` installation
+  after the configured .NET roots. When the target supplies no version,
+  the project loader selects the latest installed pack and skips malformed
+  version directories.
+
+- The .NET project loader resolves a referenced project's relative
+  `TargetPath` from that project's directory, including when the compiler
+  runs from a different working directory.
+
+- The .NET project loader retries failed extension loads on later requests.
+  Framework attribute generation now checks the workspace's syntax trees,
+  including files recognized by a custom provider.
+
+- `Workspace.ApplyCodeFixes` now publishes the last accepted edit when the
+  iteration limit is reached. Canceled code-fix discovery also stops for
+  empty diagnostic sets.
+
+- Workspace project diagnostics now honor cancellation on cache hits. Project
+  analyzer queries skip non-source documents instead of failing when a file
+  has no syntax tree.
+
+- Canceled workspace document analyzer requests now stop even when the
+  workspace already has a cached result.
+
+- Analyzer queries for mixed local macro documents visit both owned projections
+  and invoke compilation actions once per document.
+
+- Workspace syntax diagnostics now use the authored document, including
+  local macro files, without compiling the project. Canceled document
+  diagnostic requests stop before resolving project references.
+
+- Detached document semantic queries now respect assembly names, project
+  options and references. Removed documents return no model or expanded root.
+  Pre-canceled queries stop before compilation.
+
+- The null-comparison code fix skips edits that would discard a comment or
+  directive. Comments inside the retained operand stay in place.
+
+- Expression-body conversion now finds the nearest local function when the
+  selection is inside a method.
+
+- Converting a conditional to a match now selects the nearest nested conditional
+  and preserves CRLF line endings. Canceled requests stop before invoking providers.
+
+- Fix All now honors cancellation during change collection and before applying
+  the final batch, including cancellation from the last action.
+
+- Failed workspace rebuilds now preserve the last successful document versions
+  in both compilation caches. Adding the same project reference twice is a no-op.
+
+- Concurrent workspace readers now share one project or document object per
+  ID within a solution snapshot. Edits reuse the immutable project index.
+
+- Bootstrap ownership manifests with missing or null disposal interface names
+  now report invalid manifest data instead of a dictionary argument error.
+
+- Document analysis now respects `ConcurrentAnalysis = false` and propagates
+  cancellation even when no analyzers are registered.
+
+- Fixed `ProjectInfo` updates dropping the default namespace and rebuilding
+  unchanged parse options. `ProjectReference` now uses value equality by
+  project ID, including in sets and dictionary keys.
+
+- Aligned workspace implicit source checks with the SDK rules for legacy
+  extensions and hidden directories. Configuration names that normalize
+  to `.` or `..` now fall back to the default configuration.
+
+- Fixed generator discovery when an assembly can load only some types.
+  Analyzer and generator references skip open generic types during discovery
+  and reject null inputs and unusable explicit types at construction.
+
+- Fixed concurrent syntax tree creation returning different trees for the
+  same document snapshot. Unchanged names and paths now retain the existing
+  `DocumentInfo` and its cached tree.
+
+- Fixed `VersionStamp` ordering and equality when timestamps or global tags
+  exceeded the old packed ranges. Creating stamps concurrently now reserves
+  distinct ticks. The numeric display can exceed 64 bits.
+
+- Fixed unsafe `RAV9004` suggestions when another variable in the same
+  declaration is reassigned or captured. Nested functions and lambdas now
+  check their own locals once. The check also covers constructors and operators.
+
+- Fixed a duplicate `RAV9021` on `+=` expressions with string concatenation
+  on the right. The suggestion highlights the concatenation once.
+
+- Fixed member suggestions for generic overloads and constructed types.
+  `RAV9016` now counts calls through delegate fields. `RAV9017` recognizes
+  inherited instance access and distinguishes calls on another receiver.
+
+- Fixed `RAV9011` suggesting target-typed union case syntax for static
+  factory methods and missing members.
+
+- Fixed `RAV9031` for namespace imports used by extension calls and for
+  unused imports of namespaces defined in other source files.
+
+- Fixed unused local and parameter diagnostics for indexed writes and
+  compound assignments. Lambda locals are now reported once, and reading
+  a shadowing declaration leaves the outer declaration eligible for a warning.
+
+- Fixed false `RAV9037` warnings on extraction methods belonging to nested
+  types such as `System.Box.Optional<T>` and `System.Box.Result<T, E>`.
+
+- Fixed `RAV9020` and the redundant accessor refactoring so removing a
+  property or indexer accessor list no longer discards comments inside it.
+
+- Fixed unused-member diagnostics for references through constructed generic
+  types. A generic method overload with a different number of type parameters
+  from an interface member is now checked independently.
+
+- Fixed a false `RAV9033` warning when a function implicitly returns a
+  disposable local, including a parenthesized local.
+
+- Fixed spurious .NET nested type ambiguities after importing extensions
+  on constructed generic types such as `ImmutableArray<int>.Builder`.
+
+- Fixed .NET emission for constructed generic members with by-reference
+  parameters, including `ReadOnlySpan<int>(in value)` and `Span<int>(ref value)`.
+
+- Reduced .NET emission work when no PDB is requested by skipping debugger
+  source lookups and document checksums.
+
+- Fixed a parser bug that could discard a standalone block after a call.
+  An object initializer must open on the same line as the argument list.
+
+- Fixed false errors in document diagnostics for inherited interface
+  properties, methods and conversions across source files.
+
+- Fixed union payload selection when case names differ only by underscores.
+  Exact field names now take precedence over legacy spellings.
+
+- Fixed skipped user-defined conversions between nullable references in
+  arguments and returns. These conversions now report `IsLifted == false`.
+
+- Fixed .NET verification failures when constructor deconstruction assigns
+  readonly fields through implicit or explicit `self`.
+
+- Fixed invalid .NET IL when a lambda captures a struct receiver and reads
+  its fields after the enclosing call returns.
+
+- Fixed invalid .NET IL when returning `null!` or a null-valued conditional
+  block as a reference-constrained generic result.
+
+- Fixed invalid .NET IL for collection spreads in primary constructor base
+  arguments and explicit `base(...)` and `self(...)` initializers.
+
+- Fixed invalid .NET IL when assigning a constructed value with a nested
+  collection spread to a field, property, indexer, array or by-reference parameter.
+
+- Registering additional analyzer operation kinds no longer makes function
+  declarations appear as expression statements.
+
+- Reduced allocations when looking up source namespace members by name.
+
+- Analyzer symbol actions registered for `SymbolKind.Field` now receive enum members.
+
+- Reduced allocations during reflection metadata lookup by keeping assembly
+  and type names separate in the module cache.
+
+- Bound-tree views now show the narrowest source span and its binder when
+  a failed expression also represents an enclosing call.
+
+- Reduced repeated metadata searches for same-named types during namespace
+  import lookup after source declaration.
+
+- `PrintBoundTree` now prints `<no bound nodes>` for an empty view instead
+  of silently returning.
+
+- Fixed `TypeParameterSyntax.Constraints` throwing when constraints were
+  omitted or removed with `WithConstraints(null)`. It now returns an empty list.
+
+- `SyntaxFactory.TokenList` and `SyntaxTokenList.Add` now reject uninitialized
+  tokens with `ArgumentException`. Parser recovery tokens remain valid.
+
+- Fixed a .NET type loading failure for records and unions when a class
+  shares the full name of the optional `IRavenStructuredDisplay` interface.
+
+- Fixed a stack overflow when a neoCLR source-defined `System.Object` declares
+  a class base. The compiler now reports `RAVT003` and rejects emission.
+
+- Fixed RAV1503 for inferred neoCLR string maps when the runtime supplies
+  a checked `HashMap` constructor. The inferred type is `Map<string, V>`.
+
+- Fixed neoCLR emission and import of static extension operators with
+  a matching receiver operand, including receivers on the right of a
+  binary operator.
+
+- Reused string overload candidates during fallback binding and removed
+  recursion when looking up constants under nested conversions.
+
+- Moved mixed-error `Result` chain selection into the neoCLR runtime
+  contract. .NET keeps distinct errors nested. Native neoCLR chains
+  require a unique most specific shared error interface.
+
+- Fixed RAV1503 when an unannotated `if` expression chooses between an
+  interface and a value type implicitly convertible to that interface.
+
+- Fixed a compiler crash when a property pattern used a namespace as its
+  type. Simple and qualified namespace names now produce RAV0103.
+
+- Block binders now allocate the recursion guard for incomplete local
+  declarations only when a lookup needs to retry binding.
+
+- Reduced temporary allocations during block semantic queries. Query
+  scopes now release the binder lock even if snapshot setup or restoration
+  fails.
+
+- Fixed a race where concurrent expression binding on the same block
+  could use another caller's return permissions.
+
 - 2026-12-29: Enum member attributes bind to their field declarations. Native emission preserves them on literal field definitions and imports System.Enum receivers across assemblies.
+
+- Fixed `GetTypeInfo` returning the caller's target as the natural type
+  of a typed macro expansion when queried before diagnostics.
+
+- Fixed generic calls and static member access silently accepting missing
+  or inaccessible qualified type arguments. Diagnostics now point to the
+  failing part of the name.
+
+- Fixed leading-dot members losing their expected type in variadic
+  method and constructor calls, collection literals targeting enumerable
+  interfaces, and grouped equality operands.
+
+- Fixed grouped operands such as `(value) == other` being parsed as casts
+  with missing operands.
+
+- Fixed `try` expressions silently producing an error type when the runtime
+  result union is missing or malformed. RAV1926 now identifies the missing
+  contract. Symbol lookup no longer substitutes a local `Result` type.
+
+- Fixed symbol queries on method references inside explicit delegate casts.
+  They now report the selected overload or constructed generic method, or
+  retain failure candidates when the signature is incompatible.
+
+- Fixed native neoCLR emission rejecting `nameof` in method bodies with
+  NEOMETA001. Portable lowering now emits the resolved string constant.
+
+- Fixed `nameof` accepting incomplete member chains such as
+  `nameof(Console.WriteLine.Missing)`. Constant queries now return the
+  resolved name for valid operands.
+
+- Fixed explicit casts ignoring the requested callable signature for
+  method references. Invalid targets and unmatched overloads now report
+  diagnostics. A reference test such as `null as string` now returns null.
+
+- Fixed invalid .NET code for async functions returning `ValueTask<T>`
+  without an `await`. Returning the payload directly could crash the caller,
+  including when the payload was `unit`.
+
+- Fixed synchronous local functions and lambdas inside async functions
+  accepting `await` and `await for`. Both now report RAV2700 at the nested
+  `await` keyword.
+
+- Native neoCLR emission now identifies unsupported function-valued tuple
+  elements by name with NEOMETA001 instead of a generic metadata failure.
+
+- Fixed target-typed tuple elements rejecting in-range integer constants
+  and accepting method references in non-callable slots.
+
+- Fixed failed indexer reads overlooking accessible extension indexers.
+  RAV0022 now lists their parameter signatures alongside instance indexers.
+
+- Fixed unterminated character literals being bound as string constants
+  during error recovery. The lexer diagnostic is preserved.
+
+- Fixed empty XML and Markdown sidecars when documentation was the first
+  request on a compilation.
+
+- Compiler-supplied default and static constructors now report
+  `IsImplicitlyDeclared` and no longer copy the type's documentation.
+
+- Fixed overload diagnostics being hidden by errors at matching offsets in
+  other syntax trees. Lambda argument checks now detect errors nested inside
+  return expressions.
+
+- Fixed the bound type of lambda bodies that discard an expression result
+  for a completion-only callback. The body now yields `unit` while semantic
+  queries on the expression retain its original type.
+
+- Fixed source links for neoCLR module functions that share a name with
+  local functions. Missing or malformed declaration maps now fall back to
+  file-level lookup.
+
+- The experimental neoCLR backend now emits explicitly static local
+  functions with supported synchronous bodies and no captures.
+
+- Fixed spurious RAV1501 and non-exhaustive match diagnostics when a
+  qualified union case such as `Choice.Some` tests the active variant
+  without unpacking its payload. Constructing the value still requires
+  the payload.
+
+- Fixed a false RAV0174 when a later initializer in a comma-separated
+  declaration reads an earlier binding and an enclosing block declares
+  the same name further down.
 
 - 2026-12-28: Positional records on neoCLR can bind associated types declared by an interface. A mismatched associated argument now reports the receiver’s declared binding and the supplied type (RAV0481).
 
@@ -18,9 +566,60 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 - VS Code propagation inlay hints are opt-in and can be toggled independently of name and inferred-type hints.
 
+- RAV0505 now checks the full metadata name of `System.ObsoleteAttribute`.
+  Unrelated attributes named `Obsolete` or `ObsoleteAttribute` no longer
+  trigger warnings or hide a later obsolete error.
+
+- Extension methods, properties and events now report RAV0332 on
+  `private`, `protected` or `fileprivate` instead of silently publishing
+  the member as public.
+
+- On .NET, getters for `unit` properties now return the property value.
+  Matching a union case with a unit payload no longer throws
+  `InvalidProgramException`. Ordinary unit methods still return `void`.
+
+- A bare union case missing a required payload now reports RAV1501 during
+  binding instead of failing during emission. A single unit payload can
+  still be omitted. Leading-dot generic calls stop after an arity or
+  constraint failure without reporting conversions against open parameters.
+
+- Leading-dot method calls now infer omitted leading type arguments just
+  like qualified calls. An explicit generic call no longer reports a
+  constraint error from a rejected overload when another overload matches.
+
+- Constructor calls with reordered named callbacks now keep an applicable
+  non-generic overload when a generic type shares its name. Expanded
+  `params` callbacks use the delegate element type during constructor inference.
+
+- Rebinding a generic call with an invalid type argument now preserves the
+  constraint diagnostic without adding a spurious missing-overload error.
+
 - 2026-12-28: On .NET, `xml!` resolves scoped XML namespaces and preserves their declarations. `xml!` and `json!` preserve literal dollar signs in generated text, and both macros map splice binding diagnostics to the authored identifier, including XML attribute values and element content.
 
+- Namespace calls now use the selected overload’s declaring type when
+  methods come from multiple containers. An invalid argument preserves
+  candidates from all contributing containers for semantic queries.
+
+- Union case field initializers now use the same case-insensitive name
+  matching as named arguments for target typing. For a field declared
+  `Phase: Phase`, `phase = .Ready` no longer reports `RAV2010`.
+
+- Reordered named arguments now use the matching parameter for target
+  typing when the callable is already known. This fixes incorrect local
+  types for named `out let` and `out var` declarations.
+
+- `stackalloc` now reports `RAV1922` for negative named constants and
+  constant expressions. A parenthesized name before `]` stays a grouped
+  expression, including in allocation counts and index arguments.
+
+- Collection literals now ignore inaccessible `Add` overloads when typing
+  entries. Direct dictionary construction now checks access to the
+  parameterless constructor. The .NET immutable dictionary factory still works.
+
 - 2026-12-28: Renamed the standard `timer!` macro to `stopwatch!`, including its release diagnostic (`STOPWATCH002`). Update existing invocations.
+
+- neoCLR string map literals now select public constructors and the typed
+  `Add` overload by signature. Unrelated overloads no longer capture entries.
 
 - Exhaustive matches can omit cases with a required Never payload on .NET and neoCLR. Native core contracts accept `Panic(string) -> !`, including calls in getter tails. Reachability tests cover imported terminal calls, eager arguments, conditional branches, match arms and short-circuit operands.
 
@@ -28,18 +627,308 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 - 2026-12-28: RavenDoc uses YamlDotNet 18.1.2, which includes the fix for GHSA-r5w3-c3gf-w53h.
 
+- Method-group binding reuses candidate identities across its two caches.
+  Overload resolution reads explicit type arguments from syntax at most
+  once per call, even when the list is empty.
+- Generic pipe targets preserve explicit type arguments with or without
+  parentheses. A partial list fixes the trailing types, and Raven infers
+  the remaining types from the call. Failed extension constraints now
+  report `RAV0320` when no overload applies.
+- A piped value can now supply the first element of a `params` argument
+  alongside explicit arguments. Piping into a property honors the setter's
+  `AllowNull` and `DisallowNull` annotations.
+- Conditional event assignment such as `button?.Clicked = handler` now
+  reports `RAV0201`, explaining that events require `+=` or `-=`.
+- Fixed postfix operator selection in block expressions. A non-final
+  `counter++` or `counter--` statement now prefers a mutating instance
+  operator even when the block supplies a value.
+- Fixed missing getter checks for compound property assignments and missing
+  accessor checks for `++` and `--`. These operators now update writable
+  ref-returning indexers in place and evaluate the indexer once.
+
+- An instance `init` accessor can initialize its declaring type's readonly
+  instance fields. A static constructor can initialize its type's static
+  getter-only auto-properties without exposing a setter.
+- Fixed `with` method selection for imported `With` methods and parameters
+  named exactly like their properties. Inaccessible getters and open generic
+  update or clone methods no longer prevent a valid fallback.
+- Fixed `with` expressions that allowed writes to readonly fields or
+  properties without an accessible setter on record clones. A replacement
+  expression can no longer write an unrelated object's init-only property.
+- Object initializers now reject static members, inaccessible setters
+  and events, and writes to unrelated init-only properties inside value
+  expressions. Compound entries require an accessible getter and report
+  `RAV0154` when the property has none.
+
+- Fixed missing `RAV0905` diagnostics for required members on constructed
+  generic types, their derived types and imported .NET types. Assignments
+  inside a child initializer no longer satisfy a parent's requirements.
+- Fixed spurious `RAV0305` errors for generic constructors when a named
+  argument differs in casing or the target uses a method type parameter.
+  Vector constructors also no longer infer element types from matrices.
+- Fixed incorrect results and invalid .NET IL when comparing a nullable
+  struct with the null literal using `==` or `!=` in either order.
+- Fixed `RAV2200` for untyped lambdas passed to a `params` delegate
+  collection. A single callback and later callbacks in an expanded
+  argument list now receive the element delegate's input types.
+- Fixed callback inference in pipes and extension calls when repeated
+  type parameters in the receiver disagree. The callback no longer
+  inherits the first conflicting type.
+- Fixed generic argument inference retaining partial type bindings after
+  a receiver mismatch or inferring an element type from an array of the
+  wrong rank.
+- Fixed a spurious `RAV1503` on async lambdas when an incompatible
+  `Task<T>` overload appeared before one matching the lambda result.
+- Fixed lambda parameter inference in piped calls to overloaded functions
+  with expanded variadic arguments. A valid call could report `RAV2200`
+  even though its direct equivalent compiled.
+- Fixed lambda parameters that lost an explicit `ref`, `in` or `out`
+  modifier. The inferred delegate now preserves the passing mode, and
+  assignments to `out` parameters no longer produce a read-only error.
+- Fixed lookup of recursive names inside named function expressions.
+  Queries in the body can still find the function after binding or overload
+  resolution, while the name stays local to the expression.
+- Fixed optional arguments with boxed enum defaults. The compiler preserves
+  the enum's underlying integer type, including unsigned 64-bit values above
+  `long.MaxValue` that previously caused an overflow.
+
+- Fixed a null reference when binding an omitted `CallerFilePath` argument
+  on a detached syntax node. The compiler now supplies an empty path.
+
+- Fixed invalid .NET code when a constructor call combined a null argument
+  or omitted null default with another argument that required temporary storage.
+
+- Fixed invalid .NET code when async field tracing was enabled on static
+  methods. Trace labels now preserve literal braces and identify the
+  originating async method even during state machine initialization.
+
+- Fixed .NET fallback emission for `?` in user-defined `MoveNext`
+  methods that resemble async state machines. Earlier operands no longer
+  remain on the stack across a propagation return.
+
+- Fixed .NET `stackalloc` for spans of source-defined structs and invalid
+  code when stack allocation follows an earlier argument or binary operand.
+
+- Fixed invalid .NET code when a later tuple element returns early or
+  enumerates a spread or comprehension. Tuple elements still evaluate
+  once from left to right.
+
+- Fixed .NET emission of conditional calls such as `receiver?.Read([...items])`
+  with spread, comprehension or block arguments. A null receiver skips
+  argument evaluation.
+
+- Fixed overloaded `==` and `!=` on nullable value types. Operators that
+  explicitly accept nullable operands now receive nulls directly.
+
+- Fixed .NET pointer addition evaluating the pointer first in
+  `offset + pointer`. Binary expressions also preserve the left operand
+  when a spread or comprehension on the right needs enumerator cleanup,
+  preventing an `InvalidProgramException`.
+
+- Fixed .NET constructor calls with a `ref` or `out` argument followed
+  by a spread. They now preserve the caller’s storage when lowering saves
+  the arguments in temporaries.
+
+- Fixed expanded .NET `params` collections that lost elements or produced
+  invalid code with span factories and source-defined element types.
+  Spreads into `ImmutableArray<object>` now insert each element.
+
+- Dictionary entries, keyed spreads and dictionary comprehensions now
+  report `RAV1000` for a missing key or value. Previously, `[:]` could
+  compile into an invalid call to `Add`.
+
+- Fixed invalid .NET code when nested spreads run in constructors,
+  dictionary entries, comprehension selectors and assignment values.
+  Calls with a spread now preserve writes to earlier `ref` arguments.
+
+- Fixed .NET spreads and comprehensions that left disposable enumerators
+  open after completion or an exception.
+
+- Fixed invalid .NET code for dictionary literals with struct receivers
+  or non-void `Add` methods. Dictionary spreads now apply implicit
+  conversions to both keys and values.
+
+- Fixed a .NET runtime crash when a collection literal called a
+  mutating `Add` method on a struct, including through a spread.
+
+- The .NET emitter now checks the `IEnumerable<T>` parameter when
+  selecting `CreateRange` for immutable sequence slices and immutable
+  list literals.
+
+- Fixed neoCLR emission for assignments through a `ref` parameter when
+  the assigned value can return early. The return skips the write.
+
+- Fixed a .NET `InvalidProgramException` when assigning through a
+  reference and the right-hand side can return from the method. The
+  destination is evaluated once, including on the early-return path.
+
+- Fixed .NET assignments to nested struct fields. The receiver runs once
+  before the right-hand side, even when the latter returns early or
+  replaces the object containing the struct.
+
+- Fixed .NET async field reads on user types whose names contain
+  `DisplayClass`. Accessing an inherited field on another object now
+  reads that object even after suspension.
+
+- Fixed .NET property and indexer reads and writes through constrained
+  generic array elements. A derived class array viewed as an interface
+  array no longer throws `ArrayTypeMismatchException` during access.
+
+- Fixed portable lowering of interface-constrained calls on instance
+  fields and array elements. The neoCLR interpreter preserves struct
+  element mutations. The tested neoCLR JIT still rejects named struct
+  array addresses.
+
+- Fixed .NET interface calls on generic struct locals, by-value parameters,
+  writable fields and array elements losing mutations between calls.
+
+- Fixed an unwanted compiler dependency in .NET 10 assemblies containing
+  closed classes. Internal compatibility markers no longer override the
+  embedded closed hierarchy attribute.
+
+- Macro fragment hints now report each authored local declaration once
+  and skip parameter declarations in the macro header.
+  Sequence element inference no longer depends on interface order when
+  competing sequence contracts have different element types.
+
 - 2026-12-28: On neoCLR, unions can implement interfaces using named associated-type bindings in the union body, including interfaces imported from another assembly.
 
 - Macro expansion preview headings use the invocation syntax shown in the editor, including freestanding macros such as `html! { ... }`.
 
 - 2026-12-28: Experimental neoCLR project builds load host macro project references and emit classes generated by namespace-member macros. The native-enabled language server also supplies the compiler API when building a host macro project. Show Macro Expansion renders statement expansions such as inline HTML alongside expression expansions. Editor fragments infer the element type of neoCLR iterable collections and display a type hint for the loop variable. Editor diagnostics preserve enclosing locals when a for loop is rebound after a hint request. Statement macros have no expression result type, so the invocation name supports hover.
 
-- On neoCLR, a Result-returning Main prints `FormatError()` for a failure implementing `System.Error`, including its causes and one available stack trace. Other non-null failures use `ToString()`.
+- Integer constant patterns now compare `nint` and `nuint` values at native
+  width on .NET and neoCLR. Invalid integral constants such as `-1` for
+  `nuint` and `256` for `byte` produce RAV2102 during binding.
+- .NET now emits decimal constant fields and optional decimal parameter
+  defaults without crashing. Reflection and separately compiled Raven
+  consumers preserve the sign, scale and all 96 bits of the significand.
+- neoCLR now emits nested `when` guards in patterns, including comparisons
+  against the matched value and Boolean expressions using earlier captures.
 
-- neoCLR builds compose mixed-error Result member chains when the error types share a unique most-specific interface in the System.Error hierarchy. Both failure paths retain their original payload. The cross-boundary fixture also checks propagation of both alternatives in a structural error union.
+- Union case patterns now skip payload getters for bare discards on both
+  .NET and neoCLR. Typed discards still check the payload type.
 
+- On .NET, matching a boxed tuple through `ITuple` now skips indexer
+  calls for bare discards, just as sequence patterns do.
+
+- Tuple patterns preserve declared element types when comparing numeric
+  constants. For example, `(42, 42)` matches `(42L, 42.0)`. Native neoCLR
+  emission now supports fixed-arity structural tuple patterns.
+
+- Numeric constant patterns now match compatible integer literals against
+  floating-point values and, on .NET, nullable integers and decimals.
+  A NaN constant matches a NaN of its type, including boxed and nullable
+  values on .NET.
+
+- Ordered numeric patterns now exclude NaN and missing nullable bounds
+  on .NET. neoCLR supports floating-point comparisons and ranges using
+  the same numeric operators.
+
+- Whole-pattern captures now retain the original struct when a .NET
+  `Deconstruct` method mutates its receiver. neoCLR now supports these
+  captures for supported instance deconstruction patterns.
+
+- Fixed .NET property patterns overwriting a closure's earlier capture
+  when a later value passed the type check but failed a member check.
+
+- Fixed .NET dictionary patterns capturing an invalid value when the
+  dictionary is a struct. A whole-pattern capture now retains the original
+  value even if a lookup mutates its receiver.
+
+- Sequence patterns check the length before indexing and skip discarded
+  positions. .NET matching and deconstruction now read indexable collections
+  directly and copy only selected segments. A failed match stops further reads.
+
+- Fixed a .NET declaration pattern overwriting a value captured by a
+  closure when a later loop iteration failed the type test.
+
+- Fixed .NET union matching and propagation retaining an open extractor
+  method when the runtime carrier has concrete generic arguments.
+
+- Fixed .NET emission so a custom portable PDB filename survives final
+  assembly rewriting. CodeView records the filename without its directory.
+
+- On neoCLR, a Result-returning Main prints `FormatError()` for a failure implementing `System.Error`, including causes and one available stack trace. Other non-null failures use `ToString()`.
+
+- Fixed .NET calls to imported generic methods on generic types when the
+  caller supplies different type parameters for the owner and the method.
+
+- On neoCLR, mixed-error Result member chains preserve both failures at their most specific shared diagnostic interface. The fixture also covers structural union alternatives propagated with `?`.
+
+- Fixed .NET portable PDB alignment for assemblies that declare methods but
+  contain no method bodies. Each declaration now gets an empty debug row.
+
+- Fixed compiler setup failing when an unrelated assembly loaded in the .NET
+  host has unreadable identity metadata. Directly registered assemblies still
+  require a readable identity.
+
+- Fixed .NET P/Invoke emission when `DllImport` omits `EntryPoint`. Imports now
+  use the method name and preserve .NET signature and character set defaults.
+  Unrelated attributes named `DllImportAttribute` remain ordinary attributes.
+
+- Restored internal access for the neoCLR metadata adapter when the Raven
+  compiler assembly supplies the imported Self and associated type contracts.
+
+- Fixed .NET emission dropping methods from classes whose base type has a
+  name such as `Example.System.Enum`.
+
+- Fixed .NET emission adding an enum backing field and sealing ordinary
+  classes that inherit from a user-defined class named `Enum`.
+
+- Fixed .NET closure fields losing nullable annotations and fixed array
+  lengths when capturing parameters or locals.
+
+- Fixed .NET emission failing with an ambiguous match when an imported
+  interface overload differed only in generic arity.
+
+- Fixed .NET emission marking ordinary class methods virtual when their
+  signatures matched private or sealed interface helpers.
+
+- Fixed .NET generic extension markers missing their type parameters.
+  Reflection can now close the marker and read its receiver signature.
+
+- Fixed duplicate .NET extension markers on methods and property accessors.
+  Extension discovery signatures now preserve optional defaults and parameter
+  and return nullability.
+
+- Fixed nested sealed hierarchies losing direct cases when sibling types
+  were discovered. On .NET, hoisted cases from identically named generic
+  hierarchies now retain their enclosing type path in metadata.
+
+- Fixed .NET struct unions sometimes overlapping a managed reference with
+  another payload when two cases used different constructions of the same
+  generic struct. Layout selection now works in either case order.
+
+- Fixed .NET delegate `Invoke` losing nullability, tuple element names
+  and fixed array lengths on parameters and return values.
+
+- .NET extension property emission now checks each accessor independently
+  so a previously registered getter cannot cause the setter to be skipped.
+
+- Fixed .NET collection literals backed by arrays evaluating spreads ahead
+  of ordinary elements and copying later mutations of a shared source array.
+
+- Fixed .NET array reads, writes and element references using the wrong
+  length when evaluating a `System.Index` argument replaced the array variable.
+
+- Fixed open ranges such as `let tail = 2..` consuming the next statement
+  after a newline or semicolon.
+
+- Fixed method groups returned by expression-bodied methods losing their
+  declared delegate type. On .NET, delegate adapters now preserve by-reference
+  arguments when another argument or the result needs boxing.
+
+- Fixed the .NET lambda emitter's open `Func` fallback for 16 inputs plus
+  a result. Lambda and method-group emission now share delegate constructor
+  lookups within each compilation output.
+
+- Fixed .NET 11 runtime async returning incorrect values or throwing when
+  awaiting `Task<int?>`, `ValueTask<int?>` and their configured forms.
+  Await helpers now preserve nullable value types.
+
+- Recognize neoCLR nominal callable declarations without a visibility modifier, recover at the next declaration after a missing arrow, and report RAV0480 in file diagnostics on .NET.
 - 2026-12-27: On neoCLR, named methods bind directly to nominal callable parameters, including bound instance receivers. Closures and async methods can retain nominal callables by value.
-
 - 2026-12-27: Emit and import native TypeDef invocation signatures for generic and non-generic nominal callables on neoCLR. Lambda binding, direct calls and hover use the declared callable identity. Rebuild consumers of the earlier experimental attribute encoding.
 
 - 2026-12-27: Native propagation binds the configured interface’s associated Output and Residual by name. Native emission supports associated interface bounds defined in the same source file as a generic method.
@@ -52,18 +941,251 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 - 2026-12-27: the neoCLR target carries an interface’s `where Self: struct` requirement across assembly boundaries and applies its value-type guarantee to constrained generic callers. Native generic callers can also use an imported closed bound such as `ValueContract<int>`. An unsupported receiver clause or target is diagnosed.
 
+- Fixed match expressions treating `typeof`, `sizeof`, `nameof`, and `default`
+  after `=>` as the start of another arm.
+
+- Fixed .NET script submissions failing when an automatically discovered
+  assembly disappeared after default options were initialized. Explicit
+  references are still passed through unchanged.
+
+- Fixed .NET emission of lifted conversions from nullable source-defined
+  structs. Converting `Measure?` to `int?` now calls the conversion operator
+  only when the source has a value.
+
+- Updated .NET emission for explicit cleanup locals. Exits walk enclosing
+  scopes from the inside out and dispose each scope's locals in reverse
+  declaration order without allocating a temporary array.
+
+- Fixed invalid .NET constructor references in generic method bodies.
+  A `try` expression returning `Result<T[], Exception>` could throw
+  `BadImageFormatException` when invoked.
+
+- Fixed generic async state machines changing rank-one non-vector arrays
+  (`T[*]`) into vectors (`T[]`) when substituting type parameters.
+
+- Fixed enum casts in constant parameter defaults. An out-of-range constant
+  now reports the arithmetic error without a second nonconstant-default error.
+
+- Fixed a .NET compiler crash on unqualified static property reads in
+  compound assignments.
+
+- Fixed the getter name for the embedded .NET `FixedLengthArrayAttribute.Length`
+  property. Reflection now reports `get_Length` instead of `get_Size`.
+
+- Fixed .NET reflection failing to load generic iterator state machine
+  attributes when a source type parameter appeared in the type name.
+
+- Fixed nullable reference annotations on .NET tuple elements beyond the
+  seventh so reflection sees the same nullability as an equivalent C# tuple.
+
+- Fixed .NET attribute arguments declared as `object` losing their enum
+  type or the element type of an empty array.
+
+- Fixed unverifiable .NET code for `System.Array.Length` and implicit
+  property access on user types named `Array`.
+
+- Fixed .NET emission of `where T: struct` on types and methods so reflection
+  reports the `System.ValueType` bound alongside the existing constraint flags.
+
+- Fixed .NET generic method bodies losing concrete aliases beneath signature
+  placeholders or reusing an earlier method's runtime type argument.
+
+- Fixed nested .NET closures losing an enclosing generic parameter binding
+  when both closures use the same runtime type.
+
+- Fixed .NET member builder key comparison when one substitution is
+  uninitialized and the other contains type arguments.
+
+- Reduced temporary allocations during .NET generic type resolution and
+  wide tuple construction.
+
+- Fixed .NET constructor and member builder caches reusing a previous
+  binding of a method type parameter, including inside array arguments.
+
+- Fixed .NET signature lookup missing substituted methods or returning
+  constructors on open generic types. Constructor lookup now preserves
+  by-reference passing when substituting a type parameter.
+
+- Fixed .NET generic member remapping selecting the wrong by-reference
+  overload or losing constructed method arguments when the declaring
+  type changes.
+
+- Fixed .NET carrier extraction throwing on generic method placeholders
+  or selecting a nested case with incompatible generic arity.
+
+- Fixed .NET member remapping missing nested method type parameters
+  and throwing when inspecting signature placeholders.
+
+- Fixed .NET lookup of imported methods and constructors losing generic
+  arguments that appear only on the declaring type.
+
+- Fixed .NET member lookup rejecting renamed generic parameters and throwing
+  on unrelated generic definitions with incompatible arity or constraints.
+
+- Fixed .NET emission of imported generic overloads with different constraints.
+  Raven now checks the selected signature before applying generic arguments.
+
+- Fixed .NET reads and writes through imported `T[*]` fields with nonzero
+  lower bounds. The emitted field reference now retains its array shape.
+
+- Fixed typed reference patterns on .NET accepting null when the input and
+  pattern had the same non-nullable static type.
+
+- Restricted vector operations, including from-end indexing and slicing, to
+  actual vectors. Invalid indexing in a return expression no longer reports
+  an additional conversion error for the receiver.
+
+- Added `ArrayTypeSymbol.IsSZArray`. .NET reflection import now distinguishes
+  vectors from other rank-one arrays and preserves array rank when applying
+  nullable element annotations.
+
+- Fixed .NET generic substitution for swapped owner parameters, method
+  signature placeholders and non-vector rank-one arrays from PE modules.
+
+- Fixed .NET method signature matching for same-named nested types in
+  different owners and for vector versus non-vector rank-one arrays.
+
+- Fixed .NET parameter flags advertising a default constant for
+  `Type.Missing`. Explicit null defaults still carry a constant.
+
 - 2026-12-26: RAV9034 checks ignored System.Result and System.Optional values in default mode, including a carrier left after propagation. Propagation and unwrap-or-fail handle the outer carrier. An ordinary extracted value in non-tail statement position needs no discard. A remaining Result or Optional still requires handling. The native project driver now runs this analyzer before emitting.
+
+- Fixed .NET script continuations loading earlier submissions into the default
+  assembly context. Concurrent runtime compilations no longer inherit script
+  metadata files that can disappear when a session closes.
+
+- Fixed invalid .NET calls when an object initializer precedes an omitted
+  nullable reference argument, and when an async method passes an implicit
+  instance field by reference after awaiting.
+
+- Fixed `RavenCompiler.Compile<TDelegate>` and `compile<TDelegate>!` dropping
+  nested type names such as `List<int>.Enumerator` in .NET delegate signatures.
+
+- Fixed overload lookup dropping methods whose parameter types differ by
+  pointer depth. Calls such as `builder.Append(',', 2)` now select the
+  character overload on .NET.
 
 - 2026-12-26: Method inference can recover a missing type argument from a unique invariant interface bound on .NET and neoCLR. Such candidates participate in normal overload ranking. Native emission retains the method-scoped parameter of an imported unary interface bound.
 
-- 2026-12-26: A record-class `with` update through a base-typed receiver now preserves the runtime subtype and its data on .NET and neoCLR. Record classes declared in another assembly can now be extended and copied through the imported base type. Each derived clone keeps its subtype and calls the parent copy constructor before copying its own fields. Synthesized copy constructors are protected on inheritable classes and private on sealed classes. Use `with { }` to copy from unrelated code and recompile existing record libraries and consumers. A regression test now checks that positional records declared in separate files reuse the inherited property and backing storage in either file order.
+- Fixed array creation queries throwing when projected onto an invocation
+  without arguments. Array lengths, spread operands, dictionary entries and
+  comprehension children now have parent links on typed access.
 
-- 2026-12-26: Added the uninhabited type `!`. Direct .NET method returns use `[DoesNotReturn] void`, generic arguments use `Raven.Never` from Raven.Core, and neoCLR signatures use `System.Never`.
+- Fixed duplicate visits to declaration pattern captures. Typed child queries
+  on composite patterns now establish parent links before traversal.
 
-- 2026-12-26: Native neoCLR tagged interpolations share one template shape with decoded segments and their raw source spelling per site and capture new values in evaluation order.
+- Fixed comparison patterns reporting expression kinds instead of operator
+  tokens when projected with enclosing syntax. Lambda bodies, union case
+  arguments, match children and logical, constant, comparison and `is` pattern
+  operands now have parent links before traversal.
+
+- Fixed missing parent links when reading typed children of loops, tuples,
+  locks, try statements, catch clauses and try expressions. Projecting
+  control flow with only enclosing syntax no longer throws.
+
+- Fixed object initializer entries reporting the entire initializer as their
+  source. Object creation, initializer, assignment and `with` operations now
+  establish parents on typed child access. A `with` query with only enclosing
+  syntax no longer throws.
+
+- Fixed parent links for array and indexer access, stack allocation counts,
+  indexes and ranges. Index and range operations no longer throw when
+  projected with only enclosing syntax.
+
+- Fixed missing operation parent links when reading conditional branches, call
+  receivers, arguments or await operands before traversal. Await queries with
+  only enclosing syntax now return an absent operand without throwing.
+
+- Fixed operator queries throwing when only enclosing syntax is available.
+  Reading an operand or member receiver now establishes its parent before
+  operation tree traversal.
+
+- Fixed .NET type loading when a derived class introduces an interface and
+  inherits its public method or property accessor from a base class,
+  including one compiled in a separate assembly.
+
+- Fixed positional records declaring duplicate storage when the derived
+  record is compiled before its base in another source file.
+
+- Fixed portable record copying when the base type also declares a constructor
+  taking the same type by reference. Only an accessible by-value copy
+  constructor participates in base initialization.
+
+- Fixed missing parent links when analyzers read conditional jump conditions
+  or interpolated string parts before traversing the operation tree.
+
+- 2026-12-26: Record classes declared in another assembly can now be extended and copied through the imported base type. Each derived clone keeps its subtype and calls the parent copy constructor before copying its own fields.
+
+- Fixed invalid casts when declaration and control-transfer operations have
+  only enclosing syntax. Typed child access now establishes the same parent
+  links as operation tree traversal for these nodes.
+
+- Fixed an invalid cast when projecting a bound stack allocation with
+  enclosing syntax. The operation retains its kind, type and source location.
+
+- Fixed duplicate cache-hit counts for `GetSymbolInfo` on previously
+  resolved symbols. Bound-node hits remain separate from symbol mapping hits.
+
+- Fixed `TryGetSymbolInfo` returning unresolved method candidates when a
+  delegate type selects an overload. Macro parameters also no longer hide
+  same-named members in symbol queries.
+
+- Fixed a false RAV0269 when a call forwards an `out` parameter and its
+  result is assigned to a local or discarded. Short-circuited calls still
+  require assignment on paths that skip the call.
+
+- Fixed block namespace functions leaking into executable file scope.
+  Qualified calls and file-local functions with the same signature now
+  resolve independently.
+
+- Fixed loop variable and sequence pattern queries that inferred element types
+  from unrelated types named `IEnumerable` or `IAsyncEnumerable`.
+
+- Fixed symbol lookup for target-typed member names such as `.CPU` when
+  a local has the same name and diagnostics have not run yet.
+
+- Fixed symbol queries that returned a same-named lambda parameter for a
+  member name. `TryGetSymbolInfo` now rejects foreign syntax nodes before
+  lookup and identifies the invalid `node` argument.
+
+- 2026-12-26: The portable emitter constructs reference collection literals with their parameterless constructor and bound addition method, evaluating each ordinary element once in source order. This supports the inferred lists used by the Hebrew calendar formatter.
+
+- 2026-12-26: Native emission accepts virtual slots on direct nested cases of a closed class family, including their synthesized record clone overrides.
+
+- 2026-12-26: Added the uninhabited type `!`. Direct .NET method returns use `[DoesNotReturn] void`, generic arguments use `Raven.Never` from Raven.Core, and neoCLR signatures use `System.Never`. The bootstrap compiler rebuilds the full native core, and the Never sample runs against that image on both the interpreter and JIT. String range access now resolves the declared neoCLR indexer when no slicing helper is present. This clears the six binding errors in the native core source build.
+
+- 2026-12-26: Native neoCLR tagged interpolations share one template shape with decoded segments and their raw source spelling per site and capture new values in evaluation order. The bootstrap instruction deconstruction test covers the optional template-site field.
 - 2026-12-26: On .NET, direct interpolation with holes can select a custom interpolated string handler overload. A trailing constructor `out bool` can skip every append and hole while still calling the receiving method. A FormattableString or IFormattable destination captures the composite format and evaluated arguments for later culture-specific rendering. Paired .NET and neoCLR samples inspect positional arguments and named fields before rendering one capture in invariant and Swedish cultures.
 
-- 2026-12-26: On neoCLR, a target-typed interpolation can capture its parts and original arguments in System.Text.FormattableText (previously InterpolatedText) for deferred rendering and structured logging. Direct interpolation with holes prefers the capture overload when an otherwise equally good string overload exists. Guarded extension calls can skip hole evaluation before capture.
+- Constant queries now reject expressions from another syntax tree before
+  evaluation and consistently identify the invalid `expression` argument.
+
+- 2026-12-26: On neoCLR, a target-typed interpolation can capture its parts and original arguments in System.Text.FormattableText (previously InterpolatedText) for deferred rendering and structured logging. Capture requires an explicit Object provider and a matching assembly. Direct interpolation with holes prefers the capture overload when an otherwise equally good string overload exists. Guarded extension calls can skip hole evaluation before capture.
+
+- Fixed delegate type queries for reordered named callbacks returning
+  another parameter's signature before and after invocation binding.
+
+- Fixed lambda symbol queries losing explicit parameter defaults before
+  the lambda body was bound.
+
+- Fixed nested pattern symbol queries that resolved a missing union case
+  against an enclosing match instead of the value being tested.
+
+- Fixed `GetSymbolInfo` returning a same-named type for an enum constant
+  in a pattern before diagnostics ran.
+
+- Fixed semantic-model extension method lookup for parenthesized receivers
+  such as `(5).Pick(1)` before the containing body has been bound.
+
+- Method macro clauses now require the same adjacent bang as other macro
+  invocations. Spaces and comments between the name and `!` prevent a clause.
+
+- Fixed unverifiable .NET code for indexing read-only spans and iterating
+  spans. Both operations now use the runtime indexer.
+
+- Fixed neoCLR interpolation writer selection when metadata lookup returns
+  a type without an owning assembly. The compiler now falls back to the
+  ordinary string library calls.
 
 - 2026-12-26: Braced interpolation holes accept alignment and format text. neoCLR uses the runtime UTF-8 writer when available. Plain holes preserve ordinary display and left-to-right evaluation.
 
@@ -73,12 +1195,252 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
   The `requires!` example checks its boolean condition before expansion and
   reports type and operand errors at the clause.
 
+- Fixed constructor lookup for interfaces. Querying an invalid call such
+  as `Foo()` when `Foo` is an interface no longer adds a public constructor
+  to the interface symbol.
+
+- Fixed early semantic lookup of local and top-level functions called
+  with explicit type arguments. For example, `Pick<int>(1)` now exposes
+  the constructed generic method even alongside a non-generic overload.
+
+- Fixed semantic queries that could report a definite return type for an
+  ambiguous call when a local function and a top-level function shared
+  a signature. Candidate lookup now preserves both declarations before
+  and after binding.
+
+- Fixed declaration-order-dependent return types in early semantic queries
+  for overloaded method groups and calls inside callbacks. A pipe query
+  now defers to full binding when its result still contains an unresolved
+  type parameter.
+
+- Fixed early semantic queries for generic extension calls such as
+  `5 |> Echo("hello")`. When `Echo<T>(value: T)` returns `T`, the query now
+  infers `string` from the written argument in both pipe and member syntax.
+
+- Fixed semantic model lookup for piped extension calls that omit trailing
+  optional arguments. An otherwise equivalent overload that needs no
+  defaults takes precedence.
+
+- Fixed a semantic model query that reported a common return type for an
+  ambiguous call when the overloads returned unrelated types with the same
+  name in different namespaces.
+
+- Fixed semantic queries throwing when a user-defined `Result.Ok`,
+  `Result.Failure`, `Result.Error` or `Optional.Some` case has multiple fields.
+
+- Fixed a false `RAV0269` when a call writes one `out` parameter and its
+  return value is assigned to another.
+
+- Fixed a crash in overload resolution when the global binder has no
+  semantic model for diagnostic cancellation.
+
+- Fixed invalid .NET IL when a nested conditional call such as
+  `root?.Child?.Touch()` was used as a statement.
+
+- Fixed compilation setup retries reusing error, null and unit symbols
+  from a failed attempt. Concurrent first queries now share a single
+  instance of each symbol.
+
+- Fixed .NET deconstruction of imported `System.ValueTuple` values
+  leaving locals at their default values when no tuple projection was present.
+
+- Fixed a .NET emission crash when a generic call passed a nullable
+  reference type parameter with the same name and position as the called
+  method's parameter, including `Volatile.Read` and `Volatile.Write`.
+
+- Fixed `Compilation.GetEntryPoint` and entry-point diagnostics ignoring
+  cancellation, including when a result was already cached. Top-level program
+  synthesis now identifies a detached compilation unit in its argument error.
+
+- Fixed ordinary and incremental binder lookup reporting a null dictionary key
+  when a detached expression lacked a parent scope. The exception now identifies
+  the syntax node. Explicit parent scopes remain supported internally.
+
+- Fixed cached semantic diagnostic queries ignoring cancellation during
+  nested access. Recursive requests during diagnostic collection now return
+  an empty list when no completed result is available, preserving the
+  non-null API contract.
+
+- Fixed `GetExpandedDeclaration` returning stale syntax when a file read by a
+  nested freestanding macro changed. Querying the expanded root first is optional.
+
+- Fixed unverifiable .NET field reads and writes through generic receivers
+  constrained to a class. Writes update the original object.
+
+- Fixed `RAV1503` on a trailing postfix `match` in an iterator. Its arms
+  can yield elements just like those of a prefix `match`.
+
+- Fixed `AnalyzeDataFlow` rejecting statement ranges in block expressions
+  and omitting initialized locals from assignment sets. Range queries now
+  include reads in local initializers and preserve assignments on entry.
+
+- Fixed control-flow analysis treating the target of a reachable forward
+  `goto` as unreachable. An unreachable jump no longer makes a label in a
+  selected statement range reachable. Duplicate labels now report `RAV2500`
+  on the later declaration and preserve the first jump target.
+
+- Fixed `AnalyzeControlFlow(firstStatement, lastStatement)` walking past the
+  selected range in statement blocks and stopping too early in block
+  expressions. A preceding return now makes the range start unreachable.
+
+- Fixed async method lookup associating an overload with a sibling's state
+  machine when their names and parameter counts matched.
+
+- `SemanticModel.GetMatchExhaustiveness` now rejects foreign syntax before
+  binding and identifies the offending match argument. Concurrent requests
+  for a compilation's `NullTypeSymbol` now return the same instance.
+
+- Fixed `SemanticModel.GetCapturedVariables` reporting the enclosing lambda's
+  captures for a local function declared inside it.
+
+- Fixed functions in namespace blocks losing their namespace when the same
+  file contained executable statements. Qualified calls could report `RAV0234`.
+
+- Fixed neoCLR explicit interface implementations rejecting native `Self` in
+  method results and parameters, properties and indexer parameters. Binding
+  retains the original interface member for metadata.
+
+- Fixed record copy signature checks for primary constructors with a `ref`
+  parameter and for constructors taking a nullable record struct.
+
+- Fixed derived record equality selecting a generic or by-reference `Equals`
+  overload. A constructor taking the record by reference no longer suppresses
+  the copy constructor or breaks `with` during emission.
+
+- Fixed missing `RAV0330` diagnostics when a concrete type nested in an
+  interface omits a required abstract or interface member.
+
+- Fixed missing diagnostics for incomplete partial methods, properties and
+  events in nested types, including classes declared inside interfaces.
+
+- Fixed union diagnostics after an attached macro changes the declaration
+  form. A case-based replacement needs one case (`RAV2116`). A parenthesized
+  replacement needs two variant types (`RAV2117`).
+
+- Fixed attached macros on unions so introduced cases and replacement
+  members participate in binding and diagnostics. Nested unions retain
+  their own generated members. Removing an attributed case no longer
+  causes a missing-symbol exception.
+
+- Fixed `RAV2115` missing a union property with one automatic accessor and
+  one computed accessor. Both accessors must supply implementations.
+
+- Fixed union cases with only by-reference inputs generating an empty
+  `Deconstruct()` method. Only stored payloads contribute outputs.
+
+- Fixed generic union cases so tuple elements and function signatures use
+  the case’s own type parameters. On neoCLR, cases now retain parameters
+  referenced only inside structural tuples and functions.
+
+- Fixed parenthesized partial unions losing alternatives after the first
+  declaration. Each part now contributes its payloads once, including when
+  several parts appear in one file.
+- Fixed partial unions nested in classes so their declarations share one
+  union symbol. Partial unions now use one discriminator field, and a
+  `ToString` override in another part suppresses the generated method.
+
+- Fixed partial declarations so matching generic interfaces no longer
+  report RAV0603 and partial unions no longer report RAV0332 for `partial`.
+  A conflicting `ref` or `readonly` modifier no longer causes diagnostics
+  on later struct parts that agree with the primary declaration.
+  Declaration passes now visit source models in compilation order.
+
+- Fixed early type lookup inside nested interfaces. The first declaration
+  pass now registers their nested types even before diagnostics run.
+
+- Fixed `GetDeclaredSymbol` for enums and their members. Queries now return
+  the registered type and constant fields before and after diagnostics.
+
+- Fixed delegate parameter queries to return the corresponding `Invoke`
+  parameter for both nested and namespace-level delegates.
+
+- Fixed extension method lookup to count the implicit `self` parameter only
+  on instance methods. Generic method type parameters now resolve to their
+  own symbols inside generic extensions.
+
+- Fixed `GetDeclaredSymbol` for operators and conversions in generic extensions
+  so parameter queries preserve the declaring method regardless of query order.
+
+- Fixed semantic queries that could bind a `static init` body to the instance
+  constructor when both initializers were present.
+
+- Early symbol queries now resolve escaped nested namespace names consistently
+  with full declaration binding.
+
+- .NET now emits verifiable null checks for reference-constrained `T?`
+  in `is null` patterns and `??=` assignments.
+
+- Macro replacement lookup now distinguishes repeated occurrences of shared
+  syntax and keeps mappings separate across syntax trees. A generated member
+  can no longer redirect a query for the same syntax in another tree.
+
+- neoCLR source-core builds now resolve escaped module names consistently
+  when declaring types and values. The compiler no longer creates a second
+  namespace named after the escaped spelling.
+
+- With an explicit neoCLR async provider, metadata-name lookup now
+  agrees with special-type lookup for the generic task, its builder and
+  the state-machine interface. A same-named source declaration can no
+  longer substitute for a missing provider.
+
+- Constant argument conversion now uses checked arithmetic when a binder
+  has no semantic model. Both .NET and neoCLR can classify these arguments
+  without a null reference exception.
+
+- Malformed method, function and indexer parameters now preserve skipped
+  tokens and list positions. Semantic queries no longer encounter null
+  parameters when an unexpected token follows a separator.
+
+- A lambda local can shadow a parameter. Earlier references still use the
+  parameter, and later references use the local in both semantic queries
+  and compiled code. Raven continues to issue `RAV0168`.
+
+- Parameters of local functions now report the same `ContainingType` as
+  their declaring method, including functions inside nested types and
+  functions declared alongside top-level statements.
+
+- A top-level local named `args` now shadows the implicit command-line
+  parameter after the declaration. Later references use the local’s type,
+  and the compiler still reports the shadowing warning `RAV0168`.
+
+- `RAV2706` now distinguishes functions, local functions and methods. It names
+  property and indexer accessors using source terms such as `getter for 'Value'`
+  instead of generated names such as `get_Value`.
+
+- `SemanticModel.GetTypeInfo` now resolves target-typed parameter defaults
+  such as `.Ready` and `default` before diagnostics run.
+
+- Constructor delegation cycles across partial declarations now report
+  `RAV0376` on every participating initializer regardless of file query order.
+
+- Constructor initializers now prefer accessible overloads. Explicit and primary
+  base calls report `RAV0500` when only a private constructor matches, preventing
+  a runtime access failure. Same-type delegation can still call private constructors.
+
 - 2026-12-20: Nested dictionary and sequence patterns use the receiver narrowed
   by a type test. Sequence patterns can use inherited count and indexer members.
   Empty sequences match only empty inputs. The neoCLR target supports nested
   map lookups, indexed elements, ignored gaps, extraction and guards. Captured
   segments of neoCLR sequences and rank-one arrays produce ordered, independent
   element arrays.
+
+- Fixed false `RAV0269` diagnostics when a successful match guard, a `for`
+  collection expression or a guaranteed Boolean operand assigns an `out`
+  parameter before a normal exit.
+
+- Fixed async extension getters incorrectly reporting `RAV2704` for valid
+  task-like property types. The compiler now checks the declared return type.
+
+- Fixed shorthand property overrides bypassing checks for missing, nonvirtual
+  or final accessors. The semantic model now links implicit overrides to their
+  base accessors and preserves shorthand interface accessor identity on rebind.
+
+- Fixed partial properties allocating an extra backing field. The implementation
+  now determines storage in either declaration order.
+
+- Fixed partial events synthesizing an unused backing field. Both declaration
+  orders now share the custom accessors. Event declarations no longer report
+  hiding for inaccessible base events or alongside a failed override.
 
 - 2026-12-20: On neoCLR, dictionary entries can target `Map<string, V>` and
   `MutableMap<string, V>` with ordinal string keys. Empty target-typed maps
@@ -88,18 +1450,267 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
   nested call arguments. Elements execute once in source order. A failure skips
   the remaining items and the enclosing call.
 
-- 2026-12-20: Add opt-in VS Code `raven.metadataPolling` for local workspaces
-  that miss file events. Detect reference, project and documentation changes
-  through periodic scans and reuse the language server's watched-file handling.
+- Fixed explicit interface implementations accepting an incompatible member
+  solely because its name was unique. Generic methods now match by type
+  parameter position even when the implementation uses different names.
 
-- 2026-12-20: Refresh the VS Code extension lockfile, including
-  brace-expansion 2.1.8 and semver 7.8.6 for the language client.
-  A clean production audit found no issues. Seven moderate findings
-  remain in packaging dependencies. Existing VSIX files require rebuilding.
+- Fixed the parser dropping the method type parameter list from explicit
+  implementations such as `func Reader<int>.Read<T>(value: T) -> T`.
+
+- Fixed expression-bodied indexers accepting weaker `scoped` contracts than
+  their base or interface getter. Inaccessible indexers and failed overrides
+  no longer trigger spurious hiding warnings.
+
+- Fixed generic partial methods reporting missing parts when type parameter
+  names differed. Both parts now expose the same method and value parameters.
+
+- Fixed method binding in partial types reusing or removing a different
+  file’s preliminary method symbol when offsets or parameter types matched.
+
+- Fixed missing `RAV2812` diagnostics for arrays of ref-like elements nested
+  inside nullable storage types and generic arguments.
+
+- Fixed generic extension accessors retaining the container’s type parameters
+  inside tuple receivers. The receiver now uses the accessor’s type parameters
+  and preserves tuple element names.
+
+- Fixed lost default values on delegate parameters. Calls can omit trailing
+  optional arguments, and .NET consumers can read the defaults on `Invoke`.
+
+- Fixed crashes on untyped delegate parameters. Namespace and nested
+  delegates now agree on writable `ref` and `out` parameters and retain
+  invalid `scoped` diagnostics after symbol queries.
+
+- Fixed a crash when an operator or conversion parameter lacks a type.
+  Raven now reports `RAV0921` at the parameter name and preserves the
+  incomplete signature for semantic queries.
+
+- Fixed missed duplicate method diagnostics (`RAV0111`) when declarations
+  rename generic parameters used directly, in arrays or in generic types.
+  Duplicate source methods now report the diagnostic on later declarations
+  in compilation order.
+
+- Fixed operator pairing across partial declarations. Checked operators,
+  explicit conversions and truth operators now resolve each signature
+  using its own imports and aliases.
+
+- Fixed declared-symbol lookup for static constructors and overloaded indexers.
+  Querying an accessor now returns the same method symbol as the owning
+  indexer, including when queried before diagnostics.
+
+- Fixed invalid .NET IL when a declaration pattern captures an object as
+  a generic type parameter constrained to a reference type.
+
+- Fixed method hiding warnings (`RAV0331`) for generic methods. Renaming
+  a type parameter preserves the signature, while changing the number of
+  type parameters creates a distinct overload.
+
+- Fixed duplicate static constructors in static classes with field
+  initializers, including partial declarations and explicit static initialization.
+
+- Read-only property and indexer overrides can narrow their reference
+  return type on targets supporting covariant returns.
+
+- Fixed sealed class and interface `permits` clauses confusing types with
+  the same short name in different namespaces.
+- Fixed member lookup dropping overloads that differ by value versus
+  by-reference parameters. Inherited generic methods with the same signature
+  now match even when their type parameter names differ.
+- Fixed RAV2110 on a partial match pattern when a later arm covers the
+  remaining values of the same sealed hierarchy leaf.
+- Fixed conditional calls such as `value?.Items<string>()` losing explicit
+  type arguments and incorrectly reporting RAV1501.
+- Fixed a compiler crash when an ordinary or extension indexer parameter
+  lacks a type annotation. Diagnostics now point to the parameter name.
+- Fixed early semantic queries losing init-only accessors, restricted setter
+  visibility, implicit getters, async getters and interface dispatch flags.
+  Event queries now retain accessor modifiers and the backing field created
+  during full binding.
+
+- Fixed `if ready then Start() else Wait()` and the corresponding `if let`
+  form incorrectly reporting RAV1019 before `else`.
+
+- Fixed preliminary member signatures selecting the wrong generic arity
+  when a nested type or namespace contains both `Item` and `Item<T>`.
+  Open generic imports now resolve source types across files on the first
+  semantic query.
+
+- Fixed early member queries losing function parameter types and reporting
+  the element type instead of the collection for variadic parameters.
+
+- Fixed variadic parameter declarations accepting unrelated types named
+  `IEnumerable<T>` as collections. Declarations and calls now agree on the
+  element type.
+
+- Fixed enum parameter defaults reported through the semantic model.
+  `default` now preserves the enum’s underlying integral type.
+
+- Lambda parameters now use the same constant evaluation and conversion
+  checks as named functions. Early semantic queries preserve the default
+  value before the lambda body is bound.
+
+- Fixed `GetDeclaredSymbol` returning the wrong owner for a local function
+  parameter inside a single-parameter lambda.
+
+- Fixed incremental semantic queries selecting an unrelated statement,
+  enclosing block or parent binder after a method moved. Requesting the
+  whole executable body also preserves later statement-only lookups.
+
+- Fixed incremental lambda binding after an edit moves a method. A statement
+  at the lambda's old position in another method can no longer supply its
+  binding context.
+
+- Fixed semantic queries reporting a lambda's provisional return type as
+  the type of the lambda itself. Looking up a callback parameter in a chained
+  call now works before querying the receiver or collecting diagnostics.
+
+- Fixed token-tree macro type and symbol queries missing caller locals
+  inside compound expressions such as `count + 1` and `count.ToString()`.
+
+- Fixed incremental semantic queries losing locals when an edit moved
+  an unchanged method. Reused declarations now point into the updated
+  syntax tree at their new positions.
+
+- Fixed .NET IL verification for reference-constrained generic safe casts
+  and null coalescing, including `value as T ?? fallback()`.
+
+- Fixed portable lowering throwing on detached bodies. Missing bodies
+  and trees outside the compilation now produce a planning failure.
+
+- Fixed nested lambdas losing outer variables when they call a local
+  function or convert it to a delegate. This could produce incorrect
+  results or invalid .NET assemblies.
+
+- Fixed a compiler crash when portable lowering encountered an untyped
+  empty collection in a prepared return. The planner now reports the
+  unsupported expression at its source.
+
+- Portable lowering now rejects incomplete instance field and structural
+  function reads at the access site instead of dereferencing a missing
+  declaring type or receiver.
+
+- Portable delegate calls now enumerate arguments once and report an
+  argument count mismatch at the call site. Function references handle
+  methods without a separate original definition. Static calls avoid
+  unnecessary temporaries for value blocks in the first argument.
+
+- Fixed portable conversion lowering to check the neoCLR erased value
+  carrier against the selected core assembly. An application type named
+  `System.Runtime.Value` no longer qualifies by name alone.
+
+- Portable operator lowering now accepts early returns in unary operands
+  and the first evaluated operand of comparisons when the stack is empty.
+  Checked negation needs target support for checked multiplication to do so.
+
+- Fixed invalid .NET code when the right operand of an eager binary
+  expression returns early. The left operand still runs exactly once.
+
+- Fixed invalid .NET code when a checked integer negation operand returns
+  from its enclosing method. Negating the minimum signed value still overflows.
+
+- Portable lowering now reports missing or ambiguous `System.Index` and
+  `System.Range` construction members at the source expression. It ignores
+  generic factories, by-reference parameters and incorrect return types.
+
+- Fixed neoCLR failure-function lookup so ambiguous namespaces or
+  functions report an unsupported runtime contract instead of throwing.
+
+- Fixed portable lowering of early returns inside the operands of `??`
+  and conditional access on `Optional` and `Result`. A failed member
+  evaluation also releases its temporary payload binding.
+
+- Portable statement lowering reports an untyped expression at its
+  statement and preserves diagnostic details when a type is missing.
+
+- Fixed portable lowering of a deconstruction assignment whose initializer
+  can return from the enclosing method before calling `Deconstruct`.
+
+- Portable assignment lowering now reports an instance field with no
+  containing type as unsupported before evaluating the receiver or value.
+
+- Portable lowering now rejects untyped operator operands before
+  evaluation and skips return-signature analysis for non-unit call
+  results during unit materialization.
+
+- Portable lowering rejects untyped receivers and instance property
+  accessors without a containing type. Nested parentheses around a value
+  receiver no longer repeat the target checks for each level.
+
+- Portable array lowering now reports an untyped index as unsupported
+  instead of throwing while inspecting its type.
+
+- Fixed the scope of output locals declared in the subject of an `if let`
+  or `while let` statement. They remain available after a failed match.
+
+- Fixed .NET interface calls on generic `ref` and assigned `out` parameters
+  that lost mutations to struct receivers by calling a temporary copy.
+
+- Portable union pattern planning now uses the element type of by-reference
+  payloads and reports ambiguous extractors or case properties as unsupported
+  instead of throwing during lookup.
+
+- Portable grapheme comparisons now allow an early return in the left
+  operand at an empty-stack statement boundary. Literal patterns and binary
+  comparisons both decline ambiguous character equality methods.
+
+- Portable pattern lowering now declines ambiguous object or string equality
+  contracts instead of throwing when metadata supplies multiple matches.
+
+- Portable lowering now rejects tuple reads with no matching element before
+  handing the plan to a backend. Tuple writes already enforced this check.
+
+- Portable call lowering now checks that an instance receiver has a known
+  reference type before saving it across an argument block. An untyped
+  receiver no longer triggers a null dereference in that check.
+
+- RAV1508 no longer suggests removing widening casts that determine an
+  inferred variable type or the arithmetic performed before assignment.
+
+- Portable lowering now accepts an early return in the left operand of a
+  shift when evaluation starts with an empty stack. A return in the shift
+  count still requires handling the pending left operand.
+
+- Portable lowering now recognizes a return wrapped in parentheses inside a
+  conversion and preserves conversions that still need to run.
+
+- Portable constructor lowering now rejects mismatched bound `self(...)`
+  arguments and ambiguous implicit base constructor targets before emission.
+
+- On .NET, a lambda returned as `object` now remains a callable delegate.
+  Only a conversion to `Expression<TDelegate>` builds an expression tree.
+
+- Preserve a lambda block’s scope when lowering it as a statement and
+  converting it back to an expression.
+
+- When lowering matches and propagation in async code, retain each branch
+  label’s owner or use the enclosing method or lambda if it was missing.
+
+- Avoid storing the receiver and arguments twice when starting a classic
+  async method with a heap state machine.
+
+- Preserve the original block scope when a classic .NET async method uses
+  a block expression as a statement or return value.
+
+- Fix classic .NET async emission when a catch filter reads a method
+  parameter after `await`. Suspended `try` expressions now retain the
+  operand block’s scope and disposal locals.
+
+- Classic .NET async state machines now release the saved awaiter before
+  calling `GetResult`, including when the call throws.
+
+- Preserve checked conversions in classic .NET async methods when operands
+  move into state-machine fields. After `await`, `checked((byte)value)` now
+  throws `OverflowException` for 256. Rewriting constructor arguments also
+  retains object initializers.
+
+- Fix references to hoisted variables inside match arms and nested patterns
+  in classic .NET async methods and iterators.
 
 - Conditional member access across a line break (`?` followed by a dot) composes
   compatible Result and Optional members once per link. Inner failures and
   absence now flow through the chain. Use explicit `Map` to preserve nesting.
+
+- 2026-12-20: Fix a classic .NET async emission failure when passing a value parameter by address after `await`. Reads and addresses now use the same state-machine field.
 
 - 2026-12-20: Lower conditional chains returning the same Result or
   Optional type in portable emission. Failed links skip member arguments.
@@ -113,9 +1724,633 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
   after the borrowed type rename. The portable emitter uses an array and
   the library's implicit conversion. Empty literals still use default.
 
+- 2026-12-20: Preserve initializer order and fixed storage information when classic .NET async lowering splits a declaration between locals and state-machine fields.
+
+- 2026-12-20: Report invalid arguments inside nested constructor calls. Previously a suppressed conversion error could allow the compiler to emit a null argument.
+
 - 2026-12-20: Rename neoCLR borrowed types to System.Span<T> and
   System.ReadOnlySpan<T>. Rebuild native consumers with matching metadata
   tools and libraries. Slice methods and .NET array copies are unchanged.
+
+- 2026-12-20: Fix duplicate or missing extension arguments during classic .NET async lowering. Generic substitution now preserves propagation reasons and conditional-call flags.
+
+- 2026-12-20: Fix invalid .NET IL when an async lambda reads a captured `self` after suspension. Preserve explicit receivers and static field reads. Auto-property backing fields no longer become captured locals.
+
+- 2026-12-20: Preserve explicit field assignment receivers and receiver address requirements during .NET async iterator lowering. Static assignments no longer acquire an instance receiver.
+
+- 2026-12-20: Preserve block scopes when inserting resume branches in classic .NET async state machines.
+
+- 2026-12-20: Preserve nullable arguments on generic base classes across .NET assembly boundaries so overrides see the declared return type.
+
+- 2026-12-20: Resolve constructor calls against accessible overloads before ranking conversions. A private exact match no longer hides a public applicable overload.
+
+- 2026-12-20: Fix .NET runtime async lowering choosing `DisposeAsync` for a synchronous lambda’s `use` declaration when the enclosing method also declares a resource. The lambda now calls `Dispose`.
+
+- 2026-12-20: Preserve the enclosing block’s scope when .NET async lowering adds a completion path for a suspending `catch` or `finally`.
+
+- 2026-12-20: Route conditional branches that leave a protected block through its awaited `finally` in both .NET async lowering modes.
+
+- 2026-12-15: Fix incorrect return values from synchronous lambdas nested in async methods without suspension. The outer method now wraps only its own returns.
+
+- 2026-12-15: Reject escaping stack-backed and scoped values returned through `match` arms. Ref-safety analysis follows the arm result even when binding wraps it as a required value.
+
+- 2026-12-15: Apply ref-safety checks to implicit suspension in `await for` and asynchronous `yield from`. Preserve catch-pattern locals across awaits in their handler.
+
+- 2026-12-15: Fix async lambda receiver discovery when capture metadata lacks an owner. Lowering now finds `self` and generated closure fields inside body statements while ignoring nested functions.
+
+- 2026-12-15: Bound await analysis now recognizes `await for` as a suspension point before loop lowering, even when the collection and loop body contain no explicit `await`.
+
+- 2026-12-15: Document diagnostics and workspace analyzers now select the requested syntax tree or its own local macro projections. Distinct in-memory trees sharing a path no longer contribute each other’s diagnostics.
+
+- 2026-12-15: .NET metadata import recognizes `nint` and `nuint` in explicit interface names. Private generic math implementations no longer hide public fields such as `UIntPtr.Zero`.
+
+- 2026-12-15: Nonnegative `int` constants convert implicitly to `nuint`. Comparisons between equal native integer types now use predefined operators, avoiding invalid calls to static abstract interface members.
+
+- 2026-12-15: neoCLR conversion classification now requires a known core assembly owner for `System.Runtime.Value`. Missing assembly information on both symbols no longer enables erased-value unboxing.
+
+- 2026-12-15: Nested types such as `System.Container.Nullable<T>` no longer acquire the wrapper conversions of `System.Nullable<T>` merely from their name and namespace.
+
+- 2026-12-15: `Compilation.ClassifyConversion` preserves `IsAlias` across repeated queries involving aliases and their underlying types, including aliases inside managed addresses.
+
+- 2026-12-15: Covariant conversions from arrays, `Span<T>` and `ReadOnlySpan<T>` to `ReadOnlySpan<U>` now reject unconstrained element parameters. Span recognition uses the same top-level `System` type check as generic inference.
+
+- 2026-12-15: Union construction now selects an exact alternative before an earlier widening conversion, including for imported carriers. For `Choice(long | int)`, an `int` retains its `int` alternative.
+
+- 2026-12-15: Explicit union casts now require a matching closed output type. Classification and .NET emission select the same public `TryGetValue(out T)` overload when alternatives share a generic definition.
+
+- 2026-12-15: **neoCLR only** — Native metadata imports now expose marked extension containers with static implicit or explicit conversion operators to shared conversion lookup.
+
+- 2026-12-15: **neoCLR only** — Native record emission now distinguishes the synthesized equality getter from positional storage. Class initializers evaluate once in source order before the base call. Native field stores follow base construction.
+
+- 2026-12-15: Portable lowering now initializes synthesized record struct default constructors without attempting to bind the record declaration as a method body.
+
+- 2026-12-15: Extension conversion lookup now publishes a complete operator set atomically. Recursive queries and unfinished declarations no longer populate the shared cache with provisional results.
+
+- 2026-12-15: User-defined conversion lookup now rejects equally good implicit operators declared on both the source and destination types. Repeated discovery of the same operator still counts once.
+
+- 2026-12-15: Nullable value targets now preserve explicit numeric narrowing and user-defined conversions. On .NET, an explicit cast from `object?` to `T?` for a value type `T` preserves null and checks the boxed type.
+
+- 2026-12-15: **neoCLR only** — Corrected conversion classification for open `ReturnType<T>` results. Conversion to `object` is implicit boxing and conversion back is explicit unboxing, including when `object` is annotated nullable.
+
+- 2026-12-15: Fixed implicit delegate and array variance for generic code. Differing type arguments require a known reference conversion. An unconstrained `T` can no longer make `Func<T>` implicitly convertible to `Func<object>`.
+
+- 2026-12-15: With array covariance enabled, explicit casts and `as` now support reference-array narrowing such as `object[]` to `string[]`. Implicit narrowing and changes of rank remain invalid.
+
+- 2026-12-15: Explicit interface-to-array casts now recognize interfaces implemented by the target array. On .NET, `values as int[]` accepts `IEnumerable<int>` and returns null for a list.
+
+- 2026-12-15: Fixed lifted user-defined `==` and `!=` on nullable value types. Both operands now run once, left to right, even when one has no value.
+
+- 2026-12-15: Fixed unary and binary operator lookup in extensions. A static operator now uses the extension’s declared receiver even when only the right operand has that type.
+
+- 2026-12-15: Compound assignment now accepts distinct right operand types for user-defined operators, string concatenation and pointer offsets. Object initializers preserve the selected operation, including lazy `??=` writes.
+
+- 2026-12-15: Compound assignments through a managed reference now read and write the same element. Both `handle += n` and `*handle += n` update the referenced storage. A computed address is evaluated once.
+
+- 2026-12-15: Conditional field and property assignments now use the same input nullability as direct writes, including imported `AllowNull` and `DisallowNull` metadata.
+
+- 2026-12-15: The .NET reflection importer now exposes field custom attributes through `FieldSymbol.GetAttributes()`, including `AllowNull` and `DisallowNull` on assignment targets.
+
+- 2026-12-15: Compound assignment through a writable reference indexer now evaluates the getter once and updates the returned storage. This includes .NET `Span<T>` and imported `ref` indexers. A `ref readonly` result still rejects assignment.
+
+- 2026-12-15: Generic indexer access now reports RAV0121 when unrelated interface constraints provide equally applicable indexers. This also covers a single constraint inheriting both interfaces.
+
+- 2026-12-15: Ambiguous indexer reads and writes now report RAV0121 once, without retrying lookup or adding a misleading missing-indexer or assignment error.
+
+- 2026-12-15: Array reads and writes now report RAV0021 for a stored `System.Index` in any multidimensional coordinate, just as they do for `^1`. One-dimensional arrays still accept both forms.
+
+- 2026-12-15: Array reads, assignments and compound assignments require one index per dimension. A rank mismatch now reports one RAV0021 diagnostic on the indexed expression.
+
+- 2026-12-15: A conditional call whose target has no value type now reports the non-invocable member or invalid invocation diagnostic instead of attempting nullable lookup on a missing type.
+
+- 2026-12-15: Conditional access on `Result` and `Optional` now matches complete case names and ignores static or by-value `TryGetValue` overloads. A case named `Okay` cannot stand in for `Ok`. Generic metadata names and historical case encodings remain supported.
+
+- 2026-12-15: Postfix `?` now rejects explicit-only residual conversions with RAV1503. Returning a conditional access on `Result` uses the same residual check. Implicit conversions, including widening numeric conversions, remain valid.
+
+- 2026-12-15: Typed guarded declarations now recognize `else` when the initializer continues after `=`, after an infix operator, or across `??` on the next line.
+
+- 2026-12-15: Carrier discovery now skips `FromResidual` overloads that take the residual by reference. Both default .NET discovery and configured runtime contracts require a by-value factory.
+
+- 2026-12-15: Conditional expression binding now restores shadowed locals and removes temporary pattern captures if binding stops during the condition or an early `else` branch.
+
+- 2026-12-15: Dictionary spreads recognize source type parameters constrained to `IEnumerable<KeyValuePair<TKey, TValue>>`. Binding and .NET emission now select the same pair type for inferred and explicitly typed dictionaries.
+
+- 2026-12-15: Spreads and comprehensions recognize `IEnumerable<T>` constraints and preserve generic items on .NET. A generic container that implements only non-generic `IEnumerable` now contributes `object` instead of its unrelated type argument.
+
+- 2026-12-15: Inferred collection literals now report unusable construction providers during binding. A dictionary provider with only a comparer constructor, a private constructor or an inaccessible `Add` method no longer reaches emission as a valid dictionary.
+
+- 2026-12-15: Common-type inference now stops on cyclic base-type metadata and still recognizes shared ancestors encountered before the cycle repeats.
+
+- 2026-12-15: Collection-builder discovery identifies the attribute by metadata name and accepts static `Create` factories whose return type has no separate original definition.
+
+- 2026-12-15: On .NET, `??` between two nullable instances of a source-defined struct now preserves the present value and evaluates the fallback only when needed. This also covers generic structs.
+
+- 2026-12-15: Collection-builder specialization now uses the available named type when metadata omits its original definition. Ordinary elements next to spreads use the same expression conversions as other builder arguments.
+
+- 2026-12-15: Guarded `let`, `val` and `var` declarations now parse property patterns, including a trailing capture of the whole matched value. The capture is available after the guard succeeds.
+
+- 2026-12-15: Fixed-length array literal mismatches now report the declared length as expected and the computed element count as actual in `RAV0133`, including spreads.
+
+- 2026-12-15: A `break` or `continue` that ends a block in a `match` expression now transfers control to the correct loop. The .NET compiler previously failed during emission for retained `for` loops.
+
+- 2026-12-15: Typed `let`, `val` and `var` guards now accept contextual identifiers such as `add`, `remove` and `get`. The parser preserves the `else` clause and the typed binding.
+
+- 2026-12-15: Dictionary spread binding now checks the number of generic arguments on imported `IEnumerable<T>` and `KeyValuePair<TKey, TValue>` contracts before reading them. Malformed contracts follow the existing invalid spread diagnostic path (`RAV2022`).
+
+- 2026-12-15: Collection spreads and comprehensions now infer `T` from an implemented `IEnumerable<T>` even when the imported interface lacks a special-type marker. This matches `params` inference.
+
+- 2026-12-15: Array literals whose known length exceeds 2,147,483,647 elements now report `RAV0385`. Counting constant ranges and fixed-length spreads no longer wraps or throws during binding.
+
+- 2026-12-15: Dictionary comprehensions preserve outer locals in filters, keys and values when their names contain the iteration variable’s name. For example, binding `x` leaves `extra` intact.
+
+- 2026-12-15: A bare generic type pattern such as `Box` now infers `Box<int>` from a nullable `Box<int>?` input, just like `Box box`. Explicit type arguments are preserved.
+
+- 2026-12-15: Target-typed value patterns such as `.Empty` now accept the same static readonly fields and getter-only properties as qualified patterns. Missing members point to the source identifier.
+
+- 2026-12-15: Range patterns now report `RAV1606` at each incompatible endpoint and retain both bounds and upper-bound inclusivity during error recovery.
+
+- 2026-12-15: Declaration patterns preserve explicit type parameters such as `Box<T>` when matching a `Box<int>` input. A bare `Box` still infers `Box<int>`.
+
+- 2026-12-15: Dotted property patterns now match through non-null nullable structs and reject inaccessible members and getters at each step.
+
+- 2026-12-15: Union case patterns now report `RAV2106` when a non-`unit` payload is missing, including `.Ok()` on `Result<int>`. Use `.Ok(_)` to ignore the value. Generic case patterns now honor the declaration’s type parameter mapping when the parameters have been rebound.
+
+- 2026-12-15: Named arguments in sealed hierarchy case patterns now bind by `Deconstruct` parameter name. Reordering arguments with different types no longer causes a false `RAV2102` or captures the wrong value.
+
+- 2026-12-15: Nominal patterns now select a matching `Deconstruct` overload before reporting `RAV1612`. An earlier overload with a different number of outputs no longer causes a false argument-count diagnostic.
+
+- 2026-12-15: Sequence segments now use the parsed integer literal, so `..0x2` consumes two elements. An oversized segment or combined width reports `RAV2001` instead of silently consuming zero elements or crashing the compiler.
+
+- 2026-12-15: Sequence patterns and deconstruction now use the same public instance getters for length and integer indexing. Matching accepts `Length` as well as `Count` and rejects static or inaccessible getters. Directly indexable structs no longer require boxing through an interface.
+
+- 2026-12-15: Dictionary matching and deconstruction now report `RAV1615` for repeated constant keys after built-in numeric conversion. User-defined key conversions no longer cause false duplicate diagnostics.
+
+- 2026-12-15: Match exhaustiveness now rejects recovered deconstruction patterns with missing or extra arguments as proof of full coverage. This prevents a compiler crash on missing arguments and a false exhaustive result on extra arguments.
+
+- 2026-12-15: Struct-union flow checks now use the values reaching loop exits when checking calls, returns and defensive match arms. This fixes missing and spurious `RAV0405`, `RAV0406` and `RAV2103` diagnostics after `loop`.
+
+- 2026-12-15: Match arms now report `RAV2102` on dictionary value patterns that cannot match the dictionary’s value type, including `null` for a non-nullable value.
+
+- 2026-12-15: A match-arm capture that shadows a local no longer hides the outer local in later arms or after the match. This fixes spurious `RAV0103` errors for match statements and both expression forms.
+
+- 2026-12-15: Configured iteration now rejects an inaccessible element property or a malformed iterable without an element type through the existing `RAVT001` diagnostic. Default .NET lookup is unchanged.
+
+- 2026-12-15: On .NET, `await for` and async `yield from` prefer a valid parameterless `GetAsyncEnumerator()` over an overload with optional parameters in either declaration order.
+
+- 2026-12-15: Fixed .NET enumeration pattern lookup accepting inaccessible members and generic advance methods that cannot be called by `for` or `await for`.
+
+- 2026-12-15: Fixed invalid .NET code for decimal range steps that could make a loop skip all its elements.
+
+- 2026-12-15: Range loops now report `RAV2604` for zero-valued constant expressions and named constants in `by` clauses.
+
+- 2026-12-15: Fixed pattern-based `for` loops shadowing source variables such as `__forPattern0` with compiler-generated iteration storage.
+
+- 2026-12-15: Restored pattern scopes after cancelled binding of discarded conditionals and guarded declarations. Guarded declarations now check for conflicting binding keywords once.
+
+- 2026-12-15: Fixed direct `yield` statements and expressions to use the iterator element type when binding constants and collection literals.
+
+- 2026-12-15: Require a return value for a sequence-returning function without its own `yield`, including at `?? return`. A later sequence return no longer receives the iterator-only RAV2711 diagnostic.
+
+- 2026-12-15: Require Boolean conditions in `catch when` guards and an actual exception type in typed handlers. Restore handler-local bindings even when binding is cancelled. Resolve thrown values against the target's exception type.
+
+- 2026-12-15: Limit `if let` and `while let` statement captures to the successful body. Restore shadowed locals before `else` and after the statement, including when binding is cancelled.
+
+- 2026-12-15: Keep `goto`, labeled `break` and `continue` within their function-like body. Semantic queries now return the exact jump target. Check `use … in` jump restrictions only during the explicit resource lifetime.
+
+- 2026-12-15: Scope `use … in` resources to their nested block. Restore shadowed names on exit and discard pending cleanup registrations when block binding is cancelled.
+
+- 2026-12-15: Bind every `let` and `val` initializer in source order when discards and named locals are mixed. Typed discards now use the same target typing and constant conversions as named locals.
+
+- 2026-12-15: Preserve a local constant’s evaluated value when its declaration is queried before diagnostics.
+
+- 2026-12-15: Reuse local declarations when a symbol references the whole declarator and the semantic query uses its identifier.
+
+- 2026-12-15: Keep locals from distinct syntax trees separate during rebinding and type upgrades, even when their paths and source spans match.
+
+- 2026-12-15: Parse top-level sequence assignments such as `[a, b] = pair` without treating their targets as attributes.
+
+- 2026-12-15: Skip script result capture when the final bound expression has no type, avoiding a null dereference during binding.
+
+- 2026-12-15: Script continuations now distinguish overloads whose parameter types differ by generic arguments, array shape or namespace when resolving an earlier submission’s emitted methods.
+
+- 2026-12-15: .NET iterator and async state machines now emit verifiable calls to virtual base members through private compiler-generated methods on the derived class.
+
+- 2026-12-15: Global type lookup now searches each referenced metadata root once on a miss, including when a semantic query suppresses source declaration completion.
+
+- 2026-12-15: Source constraint binding preserves the position of missing type syntax so later failures still report on the correct type after a speculative lookup.
+
+- 2026-12-15: On .NET, constructors that capture `self` in a lambda now initialize readonly properties through the original receiver, producing verifiable assemblies in Debug and Release.
+
+- 2026-12-15: Generic constraint checks now substitute nested array and tuple elements consistently with inference. Inference also substitutes structural unions and neoCLR intersection types. Cancellation during constraint reconstruction propagates to the caller.
+
+- 2026-12-15: Instance binders now use a shared compilation contract for type lookup, unsafe context and accessibility. Generic candidate lookup avoids an intermediate filtered sequence when scanning namespace members.
+
+- 2026-12-15: Type resolution now points to the inner generic name and reports the required argument count (RAV0305) when a nested type such as `Container<Box>` omits arguments for `Box<A, B>`.
+
+- 2026-12-15: On .NET, `left ?? right` now emits valid code when both operands have the same nullable value type. A present value, including zero, skips the fallback.
+
+- 2026-12-15: Recursive type binding now captures the target runtime once per query and shares the same substitutions and import policy across nested type references.
+
+- 2026-12-15: Type lookup collects imports and namespace declarations in one walk of the binder chain. Nested blocks no longer repeat the parent namespace search.
+
+- 2026-12-15: Qualified type annotations now report RAV0305 when a unique generic declaration requires missing arguments. Nested lookup keeps the declaration for diagnostics and scans the requested members once.
+
+- 2026-12-15: Generic and simple type names now share accessible and imported type lookup. The neoCLR binder resolves a single `ReturnType<T>` operand without building a generic argument array.
+
+- 2026-12-15: Simple type lookup now defers arity diagnostics until accessible and imported alternatives have been checked. Generic definition checks reuse the resolved parameter and argument lists.
+
+- 2026-12-15: Fixed false type ambiguity across import scopes. An unparameterized name now selects the sole nongeneric match even when another imported namespace defines a generic type of the same name.
+
+- 2026-12-15: Parenthesized types now skip repeated target normalization and nullable policy checks for each grouping layer.
+
+- 2026-12-15: Union and intersection binding now fills constituent arrays directly. Successful union binding skips diagnostic storage and preserves the existing target-specific representation.
+
+- 2026-12-15: Tuple and function type binding now allocates diagnostic storage only on failure and builds parameter arrays directly. Nested diagnostics retain source order.
+
+- 2026-12-15: Fixed neoCLR pointer type expressions so `*()` uses the same void element as a declaration when the runtime selects `System.Void` as unit. The default .NET target preserves unit.
+
+- 2026-12-15: Fixed generic construction through a non-generic nested class. Members of `Outer<int>.Middle.Inner<string>` now retain the outer `int` substitution.
+
+- 2026-12-15: Fixed generic imports with escaped namespace names, unqualified open types in the current namespace and multiple omitted type arguments. Missing open types now report `RAV2021` instead of being silently skipped.
+
+- 2026-12-15: Generic argument binding no longer resolves `System.Object` as a placeholder for success. Diagnostic storage is allocated only when an argument fails.
+
+- 2026-12-15: Fixed qualified lookup of non-generic types through metadata fallback and preserved ambiguous type candidates from the same scope.
+
+- 2026-12-15: Fixed a .NET `MissingMethodException` when calling imported methods with nested generic parameter or return types containing primitive arguments.
+
+- 2026-12-15: Nested type and method binding now honors enclosing type parameters when imports or substitutions are supplied. Direct cases of generic sealed hierarchies no longer capture root parameters in method bodies.
+
+- 2026-12-15: Predefined type queries now return the compilation error symbol for invalid keyword tokens. Overload resolution recognizes `()` and ignores trivia inside qualified names when recovering explicit type arguments.
+
+- 2026-12-15: Special-type queries made while loading references no longer require a global namespace or retain a provisional result after setup.
+
+- 2026-12-15: Compilation setup now reloads references after a failed attempt so the new module does not retain imported assemblies from the failed metadata session.
+
+- 2026-12-15: Fixed public metadata-name queries during import attempting to complete an unavailable source module. Ported source, macro and reference precedence to Raven.
+
+- 2026-12-15: Fixed provisional reference lookups hiding types loaded later. Ported reference type selection to Raven and removed repeated name splitting and redundant assembly probes.
+
+- 2026-12-15: Fixed .NET metadata, runtime and emission core getters returning null before the first compilation query. Native neoCLR metadata continues to reject reflection core access.
+
+- 2026-12-15: Fixed fresh compilations returning null for Assembly and Module or throwing for ReferencedAssemblySymbols before a semantic query.
+
+- 2026-12-15: Fixed first-query reference lookup throwing before target setup and concurrent global namespace reads observing incomplete reference imports in both compiler sources.
+
+- 2026-12-15: Ported target initialization diagnostics and backend dispatch to Raven, including wrapped missing-member diagnostics.
+
+- 2026-12-15: Ported source validation and compiler plugin preparation to Raven. Plugin emission reuses the signature compilation and builds one combined tree array.
+
+- 2026-12-15: Ported local macro symbol lookup to Raven and removed the match list and per-tree semantic model adapter from C#.
+
+- 2026-12-15: Ported local macro compilation control flow to Raven and removed the retained emission compilation from the C# bootstrap compiler.
+
+- 2026-12-15: Prevented false macro dependency cycles for generated trees and retained equal diagnostic messages from different macro files.
+
+- 2026-12-15: Kept valid local macros available when a sibling declared with a different macro form has a signature error.
+
+- 2026-12-15: Kept local macro diagnostics attached to the current source tree after consumer edits when a broken declaration has a valid sibling.
+
+- 2026-12-15: Fixed instance property dispatch for generic receivers on .NET and enabled indexer lookup through class and interface constraints.
+
+- 2026-12-15: Invalidated incremental semantic results when array covariance, null narrowing or the neoCLR terminal failure contract changes.
+
+- 2026-12-15: Fixed reuse of stale empty diagnostics when the current snapshot reports an error in an owner affected by a nested edit.
+
+- 2026-12-15: Fixed incremental lookups on detached syntax nodes and distinguished transferred diagnostics from results computed in the current snapshot in reuse tests.
+
+- 2026-12-15: Applied implicit constant conversions to simple assignments, including array and indexer writes and conditional assignments.
+
+- 2026-12-15: Fixed invalid .NET delegates created from interface methods on generic receivers, including struct implementations.
+
+- 2026-12-15: Fixed post-edit symbol queries that returned the constructor parameter for a promoted property such as `user.Name`.
+
+- 2026-12-15: Preserved diagnostics when reusing a runnable file and separated diagnostic entries for distinct macro declarations.
+
+- 2026-12-15: Fixed stale type information after removing and rebinding an expression at the same source location.
+
+- 2026-12-15: Kept diagnostic visibility with each selected binding and made invalidation local to the syntax node in the C# and Raven caches.
+
+- 2026-12-15: Fixed cross-document bound node matches and crashes while mapping deeply nested trees or union cases with absent arguments.
+
+- 2026-12-15: Fixed false ambiguity between array values and method group factories in calls such as `ConcurrentDictionary.GetOrAdd`.
+
+- 2026-12-15: Reused the empty semantic access lease for nested queries in the C# and Raven implementations.
+
+- 2026-12-15: Preserved the first cached operation when GetOperation reenters binding for the same node. Unsuccessful queries remain retryable.
+
+- 2026-12-15: Avoid private capture fields for unused primary-constructor parameters and those used only by base calls or instance field and property initializers. This can change struct layout and default equality. Rebuild consumers that rely on layout.
+
+- 2026-12-15: Added typed operation visitor hooks and OperationWalker to both compiler libraries. Operations sharing an interface dispatch by kind.
+
+- 2026-12-15: Fixed accidental notnull constraints seen by C# consumers of Raven generic types and methods on .NET.
+
+- 2026-12-15: Annotated nullable literal and constant-pattern values in the operations API. Ported operation contracts, visitor bases and initial nodes to Raven.
+
+- 2026-12-15: Port operation kinds and binary operator classification to Raven. The C# operation factory now selects the operation and its kind in one pass.
+
+- 2026-12-15: Preserve property and event associations on generic backing fields. Assignments to private `val` and `var` properties through `self` now count toward constructor initialization, avoiding false RAV9006 warnings.
+
+- 2026-12-15: Fix spurious conversion errors on local function returns inside lambdas. The compiler now reports the incompatible expression in the enclosing lambda once.
+
+- 2026-12-15: Port iterator lambda return inference to Raven. Skip type collection during replay and avoid a list for zero or one usable yield.
+
+- 2026-12-15: Share async iterator cancellation checks across methods and lambdas. Resolve the token type once per analysis and avoid allocating candidate arrays.
+
+- 2026-12-15: Port the await-for adapter and avoid repeated compilation and cancellation type lookups during async loop lowering.
+
+- 2026-12-15: Reuse iterator and async state machines across rebinding of the same declaration while retaining the current parameter symbols. Keep unrelated methods with matching signatures separate.
+
+- 2026-12-15: Fix iterator lambdas losing outer parameters and reading default values for captured locals across suspension.
+
+- 2026-12-15: Share iterator body construction between methods and lambdas in the C# and Raven sources. Represent the unused synchronous entry point of an awaited iterator with a Boolean false literal.
+
+- 2026-12-15: Preserve out-argument flags and fixed-local information when rewriting iterator storage.
+
+- 2026-12-15: Fixed .NET iterator emission when a catch filter reads a captured parameter after a yield.
+
+- 2026-12-15: Fixed a leak when an iterator exits a loop over a non-generic .NET enumerator that implements IDisposable at runtime. Async and iterator lowering now use the same acquisition and cleanup rules.
+
+- 2026-12-15: Fixed async returns publishing a result before the enclosing finally block disposed a loop enumerator.
+
+- 2026-12-15: Fixed signed 32-bit and 64-bit iterator ranges that wrapped at the integer limits after a yield. Async and iterator lowering now share range advancement and array traversal.
+
+- 2026-12-15: Unified async and iterator loop control in C# and Raven. A retained loop now keeps its own unlabeled transfers while labeled branches can still reach enclosing loops.
+
+- 2026-12-15: Ported iterator local storage to Raven. The visitor reuses the iterator symbol’s field map and preserves existing fields when revisiting a machine.
+
+- 2026-12-15: Ported iterator suspension and completion to Raven. The C# visitor now preserves the original block scope when rewriting iterator bodies.
+
+- 2026-12-15: Ported iterator resume dispatch to Raven. Both implementations reuse integer comparisons per state machine and preserve the original protected region and local scope during resumption.
+
+- 2026-12-15: Ported iterator construction to Raven. Generic iterators now bind their known constructor and captured fields directly without looking them up by name.
+
+- 2026-12-15: Fixed a spurious RAV1503 when both branches of a conditional return explicitly inside a final `match` arm.
+
+- 2026-12-15: Fixed invalid CLI output when the branches of an interface-valued `if` expression produce different concrete implementations.
+
+- 2026-12-15: Fixed incorrect parameter values after `await` and `yield` when parameter names collided with generated state machine fields.
+
+- 2026-12-15: Ported iterator disposal to Raven. Both compilers now share enclosing cleanup frames across suspension points and avoid copying and sorting the active scopes.
+
+- 2026-12-14: Ported .NET async iterator cancellation selection to Raven. Both implementations reuse token equality lookup and avoid temporary collections during enumerator setup.
+
+- 2026-12-13: Ported .NET iterator helper lowering to Raven and removed intermediate collections from fixed-size helper bodies in both implementations.
+
+- 2026-12-13: Binding and lowering now agree on standard iterator signatures. Nested types named `IAsyncEnumerable<T>` or `IAsyncEnumerator<T>` no longer qualify as standard async iterator interfaces.
+
+- 2026-12-13: Port yield-from lowering to Raven and reuse unchanged blocks in both implementations.
+
+- 2026-12-13: Honor declared optional GetAsyncEnumerator arguments during async iteration and preserve unrelated defaults when forwarding cancellation.
+
+- 2026-12-13: Port await-for expansion to Raven, preserve addressable value-type cursors and place a bound extension receiver in its declared slot.
+
+- 2026-12-13: Fix invalid .NET async state machines when the right operand of an eager binary expression awaits. Preserve left-to-right evaluation and short-circuit behavior.
+
+- 2026-12-13: Honor the runtime disposal contract when expanding synchronous loops inside async methods and lambdas.
+
+- 2026-12-13: Port synchronous loop expansion inside async methods to Raven, reuse scoped transfer destinations and retain incomplete iteration records for recovery.
+
+- 2026-12-13: Prevent overloaded inequality from suppressing disposal of non-null resources, including after async suspension.
+
+- 2026-12-13: Port async fault and cancellation handling to Raven and remove temporary collections from hoisted resource cleanup.
+
+- 2026-12-13: Preserve `Task.CompletedTask` as a result in suspended `Task<Task>` methods and use typed defaults for synthetic async completion.
+
+- 2026-12-13: Decline malformed expression tree conversions with repeated parameter symbols and reuse immutable parameter accesses.
+
+- 2026-12-13: Preserve checked integer addition, subtraction and multiplication in .NET expression trees, including nested unchecked expressions.
+
+- 2026-12-13: Port expression tree lowering, share factory resolution and remove unused per-node tracking.
+
+- 2026-12-13: Port numeric constant folding with shared checks for overflow, division and nested checked expressions.
+
+- 2026-12-13: Port block and conditional lowering and reuse unchanged blocks while preserving resource cleanup.
+
+- 2026-12-13: Port lock lowering and diagnose missing or ambiguous runtime lock operations with RAVT008 before emission.
+
+- 2026-12-13: Align the Raven target contracts with the C# defaults for item and keyed collection literals.
+
+- 2026-12-13: Fix spurious RAV0307 errors when a partial base property has a tuple type and its signature is queried before override binding.
+
+- 2026-12-13: Share dictionary traversal between ordinary and async lowering and reuse unchanged dictionary entries.
+
+- 2026-12-12: Port `with` lowering, reuse the value receiver copy and retain binding errors for unresolved convention calls.
+
+- 2026-12-12: Honor the documented `with` convention order for single-member updates. Valid `Update`, `With`, `Clone` and copy constructor calls no longer report a missing member method. Clone assignments require writable instance members.
+
+- 2026-12-12: Preserve outer initializer entries when a constructor argument lowers to a block. Both compiler sources now visit constructor arguments once and share the expression and local initialization path.
+
+- 2026-12-12: Port invocation lowering to Raven and avoid redundant argument array copies in both compiler sources.
+
+- 2026-12-12: Ported portable loop expansion to Raven and prevented invalid static iterator members from reaching receiver conversion. Ordinary .NET iteration is unchanged.
+
+- 2026-12-12: Ported loop control flow to Raven and fixed restoration of outer transfer destinations after interrupted loop visits in both compiler sources.
+
+- 2026-12-12: Ported indexer and tuple field lowering to Raven. Captured indexers now append the final operation directly to the immutable capture sequence in both implementations.
+
+- 2026-12-12: Preserve block scope flags and handle missing expression types during explicit scope-exit cleanup. The default .NET disposal policy is unchanged.
+
+- 2026-12-12: Grouped `use` declarations now dispose earlier resources when a later initializer or cleanup throws on targets with exception unwinding.
+
+- 2026-12-12: Preserved fixed-address and pinned-local information when rewriting propagated declarations. Avoided revisiting unchanged initializers and loading discarded logical `Void` outputs through parentheses.
+
+- 2026-12-12: Ported propagation through calls, branches, patterns and block tails. Grouping parentheses now preserve the same early-return handling as ungrouped arguments. Calls with indexed arguments avoid copying them to search for propagation.
+
+- 2026-12-12: Fixed a lost overflow check when casting a propagated success value inside a `checked` block. An out-of-range value now throws on .NET and a residual still returns before the cast.
+
+- 2026-12-12: Ported the postfix `?` expression rewriter and removed unused exception storage for empty error cases and incompatible exception conversions.
+
+- 2026-12-12: Ported postfix `?` control flow to Raven and removed redundant temporary assignments and exception locals from lowering when a runtime contract bypasses exception capture.
+
+- 2026-12-12: Fixed postfix `?` union propagation so lowering and fallback emission agree on compatible `TryGetValue` overloads and distinguish closed generic payloads.
+
+- 2026-12-12: Fixed union constructor lookup so closed alternatives with different type arguments remain distinct, including after .NET metadata import.
+
+- 2026-12-12: Unified case construction in lowering and CLI fallback emission. Selected unit constructors now receive the omitted unit value. Static constructors are excluded from empty-case lookup.
+
+- 2026-12-12: Ported match statement and expression lowering to Raven. Both implementations now process arms in one pass and avoid a redundant fallback after a final unguarded discard.
+
+- 2026-12-12: Fixed `match` statements and expressions so a failing guard that reassigns the input variable cannot change the value tested by later arms.
+
+- 2026-12-12: Ported pattern rewriting for `is` and match arms to Raven. Both implementations reuse unchanged pattern nodes and share ten new C# test cases.
+
+- 2026-12-12: Fixed calls to imported covariant overrides that incorrectly selected an inherited method with a broader return type when the override accepted nullable references.
+
+- 2026-12-12: Fix type patterns that confused closed union members such as `List<int>` and `List<string>`. Share `TryGetValue` selection across binding and lowering and port it to Raven.
+
+- 2026-12-12: Share union pattern identity across binding, lowering and exhaustiveness analysis, port the matching rules to Raven and avoid temporary collections when lowering constant patterns.
+
+- 2026-12-12: Stop union case searches at the first match or first distinct pair in C# and Raven, preserving diagnostic order without allocating candidate collections.
+
+- 2026-12-12: Port unqualified union case lookup to Raven and preserve ambiguity between distinct cases with missing original definitions in both implementations.
+
+- 2026-12-12: Report invalid nested type declarations in unions without throwing during diagnostic binding.
+
+- 2026-12-12: Ported imported member lookup to Raven and removed intermediate filtering allocations. Empty import scopes now skip candidate collection when falling back to their parent.
+
+- 2026-12-12: Ported lexical type and namespace lookup to Raven. Direct generic imports now match simple names without allocating a metadata-name substring.
+
+- 2026-12-12: Ported extension search dispatch to Raven. Import and namespace binders now share one implementation and defer creating their five caches until a live lookup.
+
+- 2026-12-12: Shared ordered extension candidate aggregation between namespace and import binders and ported it to Raven. Local candidates retain precedence over inherited duplicates.
+
+- 2026-12-12: Fixed a .NET emission failure when different constructions of a generic source type call the same generic method with identical method type arguments.
+
+- 2026-12-12: Ported declaration-aware extension caching to Raven and shared the policy between namespace and import binders. Name-only lookup now allocates its dictionary on first cacheable use.
+
+- 2026-12-12: Fixed non-generic enumeration of synchronous Raven iterators declared on generic classes. On .NET, calling `IEnumerable.GetEnumerator()` could throw `InvalidOperationException`.
+
+- 2026-12-12: Extension classification now uses provider parameter facts without forcing a complete signature. Static lookup excludes members whose classification depends on an unreadable parameter.
+
+- 2026-12-12: Global, import and namespace binders now share lazy extension lookup. The global binder returns the scope iterator directly.
+
+- 2026-12-12: Extension member lookup reuses checked receiver substitutions for the matching method definition and avoids generic inference for non-generic members of non-generic types.
+
+- 2026-12-12: Instance extension properties now use provider parameter facts like methods. Parameter queries report missing signatures as unavailable and preserve zero-parameter signatures.
+
+- 2026-12-12: Extension receiver inference now discards substitutions from rejected candidates, checks array rank and safely handles missing collection type arguments.
+
+- 2026-12-12: Fixed extension lookup through enclosing types with unrelated names or no static extensions. Shared the traversal for methods and properties in both compiler implementations.
+
+- 2026-12-12: Fixed .NET iterator emission for deconstruction and conditional initializers whose pattern locals survive a yield.
+
+- 2026-12-12: Shared extension candidate collection across namespace and import binders. Empty and single-candidate lookups avoid identity construction, and duplicate-only results avoid allocating an array builder.
+
+- 2026-12-12: Ported the receiver-specific extension caches to Raven. Cache-only queries now skip pending entries and cannot substitute a parent result for an unsearched import or namespace.
+
+- 2026-12-12: Ported extension member lookup to Raven. Default results now expose safe empty collections. Partial cache hits ignore failed outputs and reuse distinct immutable arrays.
+
+- 2026-12-12: Fixed .NET emission of class-constrained generic arguments passed to interfaces, including extension receivers.
+
+- 2026-12-12: Named extension lookup now finds members in differently named nested types and recognizes source extension properties. Metadata-only searches no longer hide source results for the same namespace.
+
+- 2026-12-12: Early metadata lookups no longer hide later source declarations or omit source parts of merged namespaces.
+
+- 2026-12-12: Namespace member enumeration now honors cancellation before semantic model lookup and between members generated by one macro.
+
+- 2026-12-12: Reused source symbols now resolve attributes only against a unique matching declaration when several documents share a path. Unmatched documents no longer trigger replacement model creation.
+
+- 2026-12-12: Ported semantic model storage and local macro projection lookup to Raven. Position-based queries now honor registered generated trees before matching source text. Cached source lookups avoid rescanning the source array.
+
+- 2026-12-12: Ported default constructor synthesis to Raven. Parameterized structs and record structs now expose the zero-initializing constructor during signature declaration. Both compilers inspect existing constructors without forcing declaration completion.
+
+- 2026-12-12: Ported compilation-wide source declaration ordering to Raven. The C# host now reuses the semantic model snapshot provided by the concurrent dictionary, avoiding an extra array copy per pass.
+
+- 2026-12-12: Ported synchronous and asynchronous source declaration access to Raven. Both implementations share the same gate checks and release queued requests when declaration completion is published.
+
+- 2026-12-12: Ported source-type classification and array-shape projection to Raven. Both compilers now require an explicit neoCLR async provider before matching source declarations outside source-core classification.
+
+- 2026-12-12: Ported source Object selection and validation to Raven. Both compilers reuse one declaration snapshot and cache neoCLR source-core metadata names per compilation. .NET retains its imported root.
+
+- 2026-12-12: Ported compilation-scoped symbol registration and declaration lookup. Both implementations now annotate missing lookup results as nullable and use one syntax arity calculation.
+
+- 2026-12-12: Ported method body selection for records, auto-properties, deconstruction and unions. The dispatcher takes its clone name from the target contract.
+
+- 2026-12-12: Ported union and case `ToString()` synthesis to Raven, shared case formatting across both paths and removed unused reflection-based display generation.
+
+- 2026-12-12: Ported union payload formatting and reflection-free display synthesis to Raven. C# and Raven check nullable runtime signatures when selecting string operations.
+
+- 2026-12-12: Fixed invalid CLI exception filter stack usage for typed and untyped guarded catches.
+
+- 2026-12-12: C# and Raven PE assembly symbols now retain the shared lazy metadata index, avoiding a weak-table lookup on each access.
+
+- 2026-12-12: Fixed false RAV2204 diagnostics when an ordinary nested function captures parameters or locals of its enclosing static function expression. The semantic model now attributes these captures to the nested function.
+
+- 2026-12-12: Port union Value, HasValue and TryGetValue synthesis, sharing the nullable payload guard and preserving output initialization on every failure path.
+
+- 2026-12-12: Port union construction, case backing fields and tag selection. Use the containing union’s payload position for a case originating in another union.
+
+- 2026-12-12: Fix record ToString emission when user-defined generic or by-reference PrintMembers overloads coexist with the generated method.
+
+- 2026-12-12: Port record ToString and PrintMembers, reusing the matching StringBuilder.Append(object) overload within each body.
+
+- 2026-12-12: Port typed, boxed and virtual record equality. Resolve the comparer definition once per body and select the by-value object overload.
+
+- 2026-12-12: Preserve synthesized value and by-reference overloads of the same parameter type in both compiler symbol tables.
+
+- 2026-12-12: Port record equality operators and bind generated inequality to the matching equality signature even when other overloads exist.
+
+- 2026-12-12: Port record hashing to Raven, select the matching .NET hash overloads and mark synthesized body temporaries as implicit.
+
+- 2026-12-12: Port record cloning and copying. Reuse declared storage for source records, preserve generic field substitution and terminate inherited deconstruction lookup on invalid cycles.
+
+- 2026-12-12: Fix missing union deconstruction assignments after by-reference inputs and keep record outputs aligned when a getter is absent. Port both body generators and automatic accessors to Raven.
+
+- 2026-12-12: Port synthesized member lookup and property access. Generated calls now check receiver kind, generic arity and parameter passing mode before selecting a runtime overload.
+
+- 2026-12-12: Port synthesized method body caching to Raven. Single-body queries now reject combined views and consistently lower the first published original.
+
+- 2026-12-12: Port entry-point selection to Raven and limit buffering to Main methods in both compilers.
+
+- 2026-12-12: Fix duplicate state-machine emission entries after method rebinding and retain iterator machines for distinct captured receiver types in the C# and Raven implementations.
+
+- 2026-12-12: Port synthesized delegate reuse to Raven and collect method-reference parameter types and reference modes in one pass.
+
+- 2026-12-12: Port array, pointer, generic, intersection, union, tuple and function construction to Raven. Fix first-use unit initialization and parameterless Action metadata fallback.
+
+- 2026-12-12: Fix duplicate source namespace entries and port indexed namespace creation and function discovery to Raven.
+
+- 2026-12-12: Port namespace caching, member promotion and synthesized container reuse to Raven. Move native namespace member identity into the target contract.
+
+- 2026-12-12: Fix duplicate System namespace and Unit entries in source member enumeration. Port unit owner selection and namespace construction to Raven.
+
+- 2026-12-12: Port top-level program selection to Raven and avoid copying global statements when no declaration-only macro needs filtering.
+
+- 2026-12-12: Port per-tree Program, Main and MainAsync synthesis. Reuse source locations and references across synthesized entry-point symbols.
+
+- 2026-12-12: Port namespace member discovery and reuse a single namespace enumeration for unfiltered queries in both implementations.
+
+- 2026-12-12: Infer method type arguments from constructed containing types in C# and Raven, including ImmutableArray<T>.Builder inside dictionaries.
+
+- 2026-12-12: Port the source declaration index and build ordered declaration groups without repeatedly copying immutable arrays.
+
+- 2026-12-12: Initialize the .NET constructor receiver before copying it into a body closure. This fixes invalid IL when local functions capture instance state.
+
+- 2026-12-12: Preserve line breaks after formatted statements in both normalizers, including freestanding macro expansions.
+
+- 2026-12-12: Port file scope classification and function body searches. Reuse syntax-only results for top-level statements and Main discovery.
+
+- 2026-12-12: Port lazy declaration table publication and share completed per-tree declaration maps across compatible snapshots in both implementations.
+
+- 2026-12-12: Preserve earlier explicit macro references across chained Compilation.AddMacroReferences calls and port plugin discovery to Raven.
+
+- 2026-12-12: Port Compilation.AddSyntaxTreesWithLocalMacros and avoid repeated plugin checks, unnecessary declaration copies and helper searches in macro-free files in both compilers.
+
+- 2026-12-12: Resolve constructor calls in static methods when a same-named instance property or field of that type has no receiver. Local and parameter shadowing is preserved.
+
+- 2026-12-12: Port regular and script compilation input construction, annotate nullable assembly names and centralize the existing reference fallback in both implementations.
+
+- 2026-12-12: Port EditorConfigDiagnosticOptions and share configuration discovery and matching for files in the same directory during each load.
+
+- 2026-12-12: Port RavenFileExtensions and avoid allocating extension substrings and capturing predicates in both implementations.
+
+- 2026-12-12: Port analyzer selection and share name matching between enable and disable checks in both implementations.
+
+- 2026-12-12: Port CompilationWithAnalyzersOptions with shared constructor, immutable copy and .NET metadata contracts.
+
+- 2026-12-12: Preserve increment and decrement results used as array indices in .NET statement assignments. This fixes invalid IL in the ported parser when merging lambda parameter attributes.
+
+- 2026-12-12: Keep a grouped name before a line break or closing brace from consuming the following statement as a cast operand.
+
+- 2026-12-12: Port RavenPrelude and OptionalFacts to Raven and share their constant and syntax contracts with C#.
+
+- 2026-12-12: Fold concatenated and interpolated constant strings in the shared binder, preserving runtime calls for nonconstant operands.
+
+- 2026-12-12: Port the .NET script submission runtime with nested execution scopes, typed slots and nullable results.
+
+- 2026-12-12: Port script options and runtime reference discovery to Raven and avoid constructing duplicate file references.
+
+- 2026-12-12: Port .NET target framework resolution to Raven, include user installations and skip repeated roots and unrelated folders during discovery.
+
+- 2026-12-12: Port .NET reference pack discovery and avoid regenerating version patterns for every directory.
+
+- 2026-12-12: Initialize struct storage directly in .NET constructors and synthesized record struct copies.
+
+- 2026-12-12: Prefer matching delegate input types when inferring generic results from overloaded methods such as Path.GetFileName.
+
+- 2026-12-12: Port the code generation debug switches and conditional logging overloads to Raven.
+
+- 2026-12-12: Port declaration lookup to Raven and remove captured predicates in both compilers.
 
 - 2026-12-12: Document neoCLR's 12,288 selected function capacity and matching
   native root probe. The 8,192 generic clone limit, Raven compiler behavior and
@@ -148,12 +2383,140 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
   independently qualified backend correction. Standard newarr and Runtime Contract
   configuration are unchanged; stable Raven main needs no compiler source changes.
 
+- 2026-12-10: Port decimal value-contract rewriting to Raven and share its existing operator-services boundary with C#, preserving target-selected metadata contracts and exact decimal representation.
+
+- 2026-12-10: Preserve null-valued block results across cleanup without widening their CLI stack type to object, keeping string/interface returns verifiable and resource effects ordered.
+
+- 2026-12-10: Preserve the declared interface result type when emitting reference null-coalescing expressions, keeping single evaluation, lazy fallback and verifiable CLI stack joins.
+
+- 2026-12-10: Port the .NET Reflection.Emit type/callable adapters and capability profile to Raven, preserving shared emission contracts and target-owned backend handles.
+
+- 2026-12-10: Stop emitting result bookkeeping after abrupt block expressions. Preserve return/throw cleanup and valid persisted stack bounds for subsequent calls.
+
+- 2026-12-10: Use value-copy semantics for struct `with` expressions, including imported Raven and C# record structs. Preserve the original value, evaluate the receiver once, skip user copy constructors, and require writable instance members. Reference-type copy conventions remain separate. Preserve imported init-only setter signature modifiers so cross-assembly updates resolve at runtime.
+
+- 2026-12-10: Avoid the redundant final lexical type lookup when collecting overloads for an already identified method group. Preserve ordinary symbol lookup and all method-candidate ordering.
+
+- 2026-12-10: Fix cold semantic queries selecting a same-named type's constructor instead of a containing or inherited method. Preserve lazy source-declaration behavior while deferring lexical overload resolution to contextual binding.
+
+- 2026-12-10: Preserve defensive match fallbacks for unnamed enum values, including nullable and nested enum domains. Redundant-fallback diagnostics now consider runtime coverage by preceding arms, while declared-member exhaustiveness remains unchanged. Apply the coverage distinction in both C# and Raven implementations.
+
+- 2026-12-10: Port framework identity/version records to Raven with shared C# contracts. Fix compact .NET Framework monikers, whole-input parsing, unversioned platform suffixes, legacy netcoreapp formatting, revision preservation and recursive fallback formatting in both implementations.
+
+- 2026-12-10: Resolve method calls through a simple receiver sharing its type name using both static and instance candidates. Evaluate a value receiver only when an instance overload is selected, preserving nullable, accessibility and static-context diagnostics.
+
+- 2026-12-10: Parse predefined-type member expressions after match-arm arrows in both compiler implementations. Preserve following-arm recovery and the same behavior in keyword-first and postfix match forms.
+
 - 2026-12-10: Document neoCLR main's integrated managed-reference-local metadata
   dependency, including current extended CLI persistence/loading. Paired main and
   bootstrap compiler consumers pass interpretation in both formats; main's
   existing control also passes JIT. Bootstrap reference locals remain a JIT gap;
   broader record emission and native bootstrap qualification remain open. No
   Raven compiler source/default change or modification to the active port worktree.
+
+- 2026-12-03: Preserve optional-parameter defaults across diagnostic and semantic queries. Give default expressions their own binder and declared target type, preventing valid constructor defaults from becoming cached errors and losing optional metadata during later signature completion. Cover class/record constructors and union cases; target admission policies are unchanged.
+
+- 2026-12-03: Port callable declaration admission, override classification and backend builder contracts to Raven, preserving target capability checks. Keep the unchanged C# body-lowering adapter separate pending its port.
+
+- 2026-12-03: Route record-clone declaration admission through source-container services in preparation for the callable-plan port, preserving the target Runtime Contract and removing a concrete Compilation dependency.
+
+- 2026-12-03: Port complete union declaration discovery to Raven, preserving physical case ownership, uncalled methods/accessors, deduplication and immutable member snapshots before target admission.
+
+- 2026-12-03: Port portable emission capabilities, callable signatures and source type/interface admission plans to Raven. Preserve target-owned admission and explicitly annotate nullable signature failure outputs in both compiler sources.
+
+- 2026-12-03: Admit explicit unchecked conversions between pointers and integer types, including native integers. Preserve implicit rejection and portable target capability checks; checked pointer lowering remains unsupported.
+
+- 2026-12-03: Support all six pointer-to-pointer comparisons in shared C#/Raven operator binding. Compare unsigned native addresses in .NET emission and retain explicit portable-target capability checks, including for different pointer element types.
+
+- 2026-12-03: Port the logical linear-emission value contracts to Raven, preserving record equality, readonly metadata, source locations and compiler-symbol identity while keeping physical backend handles separate.
+
+- 2026-12-03: Port primitive emission signatures and compiler-symbol handle lookup to Raven, retaining backend-owned physical handles. Explicitly annotate failed signature creation as nullable in both implementations.
+
+- 2026-12-03: Correct primary-constructor parameter/member precedence: instance initializers see parameters, explicit members win in member bodies, and constants or macro-generated members no longer acquire competing capture storage. Preserve cold partial-file semantic-query behavior and invalidate primary-constructor syntax caches in both compiler sources when declarations are added.
+
+- 2026-12-03: Port emission value/context models to Raven. Give EmitInfo explicit typed equality and operators in both sources while preserving its existing field comparison; retain EmitContext record-copy behavior and static field metadata.
+
+- 2026-12-03: Correct syntax boundary-token navigation in both compiler sources: skip absent optional tokens, use token width for zero-width filtering, and preserve leading/trailing trivia access and replacement. This restores macro documentation on declarations using ordinary bracket attributes.
+
+- 2026-12-03: Port the opt-in async cancellation protocol helper to Raven, preserving unique eligible-member lookup and removing its temporary candidate array in both implementations. .NET cancellation-propagation defaults are unchanged.
+
+- 2026-12-03: Keep `let ... else` captures out of the failed-match branch while preserving enclosing field lookup; reuse cached local/parameter symbols before contextual argument lookup, retaining declaration identity across query orderings.
+
+- 2026-12-03: Port IL-builder contracts and the reflection emission adapter to Raven. Reject labels/locals owned by another builder and make remaining-label finalization idempotent in both compiler sources.
+
+- 2026-12-03: Port field-initialization planning to Raven and pass the target-owned unit symbol explicitly from .NET, portable and neoCLR callers; preserve initializer order, storage/parameter filtering and constructor delegation through shared contracts.
+
+- 2026-12-03: Port the projected delegate reflection adapter to Raven, preserving definition identity, reflection metadata and non-invocable emission wrappers; share constructor/invoke projection contracts with the C# bootstrap.
+
+- 2026-12-03: Port assembly-reference normalization to Raven with shared C# metadata contracts for scope retargeting, identity/token preservation, proxy replacement, signature wrappers and portable symbols. Preserve the C# bootstrap implementation and annotate intentional Cecil null assignments in both sources.
+
+- 2026-12-03: Copy lone array spreads instead of reusing their source storage for array and enumerable collection targets; preserve single evaluation and independent subsequent mutations.
+
+- 2026-12-03: **Breaking:** remove the special `![...]` collection syntax and its `CollectionExpressionSyntax.ExclamationToken`, `IsMutableByDefault` and `IsImmutableByDefault` API. Untargeted .NET literals now infer mutable `List<T>`/`Dictionary<K,V>`; explicit collection targets retain contextual behavior. neoCLR defaults are owned by its List/Map target contracts, with native construction gaps documented.
+
+- 2026-12-03: Bind array property patterns through ordinary member lookup, including inferred nullable-array receivers. Preserve null/type checks and successful captures; portable array-length patterns require the target array-length capability.
+
+- 2026-12-03: Apply implicit constant conversions to targeted collection elements, accepting in-range integer constants for byte arrays and other collection targets while retaining range checks and rejecting nonconstant or spread-element narrowing.
+
+- 2026-12-03: Recover missing invocation arguments during generic pre-inference, reporting malformed callback syntax as diagnostics instead of crashing analysis or emission.
+
+- 2026-12-03: Port metadata parameter identity, generic-slot and method-proxy helpers to Raven; extract their C# counterparts from the emitter and share value/metadata contracts across implementations.
+
+- 2026-12-03: Preserve resolved runtime type scopes during CLI metadata normalization even when the input has no `System.Private.CoreLib` reference. Unchanged images retain the byte-copy fast path.
+
+- 2026-12-03: Match persisted method generic parameters by their slot kind even before `DeclaringMethod` is available, preserving constructed imported owners and preventing invalid generic call references in ordinary .NET emission.
+
+- 2026-12-03: Retain value-producing expression-block statements in their original binding context, preserving local symbol identity and emitted behavior after operation queries and analyzer traversal.
+
+- 2026-12-03: Complete source constants on their canonical field symbols after forward references resolve, preserving literal metadata, inferred types and runtime values across declaration and analyzer query ordering.
+
+- 2026-12-03: Recover nested type binders using their own declaration symbols, preserving method overrides and runtime dispatch after incremental operation queries.
+
+- 2026-12-03: Preserve contextually bound lambda bodies during capture queries. Treat empty capture sets as valid, preventing capture inspection and unused-local analysis from corrupting sibling getters before emission.
+
+- 2026-12-03: Run one-shot compiler diagnostics and analyzers against the emitting compilation, avoiding duplicate generator execution and full diagnostic binding while preserving workspace analysis isolation and emission validation.
+
+- 2026-12-03: Clear inactive semantic-query and declaration-access depth entries from the execution context, preventing per-query allocation growth as more documents and compilations are visited. Preserve nested scopes and async gate ownership.
+
+- 2026-12-03: Reuse cached invocation symbols before reconstructing available candidates in semantic queries, retaining pipeline handling and provisional callback recovery.
+
+- 2026-12-03: Preserve local and parameter precedence over imported enum constants in target-typed expressions. Keep bound operations and emitted values consistent with lexical symbol lookup for .NET and neoCLR shared binding.
+
+- 2026-12-03: Index syntax type declarations once per compilation snapshot for available-symbol lookup, avoiding repeated whole-tree scans for distinct names while preserving lazy binding, declaration order, arity and snapshot isolation.
+
+- 2026-12-03: Avoid closure and iterator allocations in PE assembly metadata-name lookup in both compiler sources, preserving module order, replacement and first-type selection.
+
+- 2026-12-03: Cache complete PE namespace-container classifications in both compiler sources. Preserve independent language/runtime marker rules, positive short-circuiting and retries for incomplete attribute metadata while avoiding repeated reflection reads and allocations.
+
+- 2026-12-03: Dispose ordinary .NET synchronous `for` enumerators on completion, loop exits and exceptions. Preserve acquisition failure behavior, avoid boxing value-type enumerators, and check runtime disposability for unsealed reference enumerators. Keep selected no-exception runtime cleanup under its existing target policy.
+
+- 2026-12-03: Avoid candidate collection allocations for missing and unique source-namespace type lookups in both compiler implementations. Preserve locking, later member registrations, duplicate handling, source preference and generic arity selection.
+
+- 2026-12-03: Keep syntax-node spans and exterior trivia consistent with missing boundary tokens in both compiler implementations. Prevent spans from extending beyond full spans, retain trivia on missing tokens, and compute spans from green-tree widths without allocating red children.
+
+- 2026-12-03: Classify namespace member containers before duplicate suppression, avoiding recursive symbol hashing for ordinary types and allocating the duplicate set only when needed. Preserve synthesized-container precedence and promoted-member lookup.
+
+- 2026-12-03: Defer property and indexer arrow bodies during member-signature declaration. Retain their executable binders for later semantic queries, diagnostics and emission, avoiding premature body binding and declaration re-entry. Recover deferred accessor owners for classes, records, unions and extensions, including `init` and overloaded indexers, through the shared binder.
+
+- 2026-12-03: Index global import syntax once per compilation snapshot instead of rescanning every source tree during namespace and compilation-unit binding. Preserve directive order, duplicate locations, ordinal redundancy checks and fresh imports after source changes; macro-only trees remain outside the consumer import scope.
+
+- 2026-12-03: Acquire semantic access for document diagnostics before collecting diagnostics or invalidating macro state, preventing inverted declaration/diagnostic lock ordering with concurrent symbol queries. Honor cancellation for cached document diagnostics as for ordinary semantic queries.
+
+- 2026-12-03: Collect type-resolution scopes once per query, avoiding repeated global-root enumeration and intermediate import lists while preserving import precedence, namespace identity and declaration-state freshness. Keep reference-assembly iteration strongly typed to avoid boxing. Shared compiler behavior and the default .NET target are unchanged.
+
+- 2026-12-02: Implement `IEquatable<SyntaxList<TNode>>` and use typed nullable equality in both compiler sources, preserving list identity and null behavior without boxing each comparison. Compute source namespace metadata names once, and extend inherited binder lookup scopes only when needed without mutating parent scopes or caching across semantic states.
+
+- 2026-12-02: Keep ordinary type-name formatting from querying union classification and binding source attributes unnecessarily. Union member expansion still applies when requested for a union symbol; the correction is shared by the C# and Raven implementations.
+
+- 2026-12-02: Compute imported namespace metadata names once per symbol in both compiler sources, preserving namespace identity and lazy member loading while avoiding repeated ancestry walks and allocations during binding.
+
+- 2026-12-02: Resolve visible local and parameter argument symbols before contextual method-group lookup in `GetSymbolInfo`, avoiding repeated imported-function searches and unrelated declaration completion during analyzer and editor queries. Contextual method-group binding remains the fallback when no visible value is available.
+
+- 2026-12-02: Supply the Raven compiler port's missing `ClosedHierarchyAttribute` counterpart, preserving the C# constructor, permitted-type array and class/interface metadata contract. neoCLR uses the contract for both hierarchy kinds; .NET native closed-interface support is not implied.
+
+- 2026-12-02: Clarify that the Raven source port primarily covers the Raven.CodeAnalysis compiler library. Defer language-server and surrounding-project translation while allowing supporting fixes there; retain NeoCLR consistency work and .NET defaults.
+
+- 2026-12-02: Reconcile main's extended-metadata and compiler fixes with the Raven port's renamed symbol API and target-service architecture. Mirror character-provider normalization in Raven and retain .NET defaults. Continue encountered neoCLR metadata gaps within porting/parity stabilization; merge the port back into main after the complete port and validation gates.
 
 - 2026-12-02: Record scoped generic ancestry qualification in neoCLR: 319 metadata/generic/variance/inheritance tests pass and the fixture matches CLR behavior. Production consumers now reach a cycle/depth rejection; integration remains incomplete pending reconciliation. No Raven compiler source or default change.
 
@@ -1174,6 +3537,2064 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
   and properties. Validate compiler-produced attributes through symbol import and
   the native JSON consumer. Named type arguments, generic attribute declarations
   and CLI blob projection remain unqualified.
+
+- Port runtime-unit projection to Raven and fix both implementations to preserve
+  pinned-local metadata and project event signatures to the selected unit type.
+  Keep CLI no-result returns and type-wrapper semantics intact.
+
+- Port explicit-reference assembly resolution for final PE writing to Raven,
+  retaining identity matching, fallback and per-writer cache ownership. Reuse the
+  requested full identity within each resolution call in both implementations.
+
+- Port target composition and configuration diagnostics to Raven behind an internal
+  per-compilation service contract. Preserve .NET defaults, neoCLR native-input
+  restrictions, semantic-provider identity and metadata reuse ownership.
+
+- Port .NET compilation-service composition to Raven with explicit metadata and
+  emission dependencies shared by both implementations. Preserve lazy setup,
+  metadata reuse ownership and the default .NET target.
+
+- Port semantic-reference dispatch and compilation references to Raven, retaining
+  native-only input rejection, composite CLI dispatch, provider failure propagation,
+  compilation ownership and equality. The reference-provider contract is unchanged.
+
+- Port CLI runtime contracts and their .NET/neoCLR policies to Raven behind an
+  internal semantic-services boundary. Preserve configuration validation, target
+  capabilities, special-type mappings, normalization, slice helpers and runtime
+  introspection member selection; .NET remains the default target.
+
+- Parse qualified property patterns in control-flow headers, including negated
+  and generic type heads, without mistaking the member clause for the statement
+  body. Apply the correction to both C# and Raven parsers and retain empty-body
+  and identifier-only-body behavior.
+
+- Resolve static fields and properties through a same-named type when the simple
+  receiver also names a value of that exact type, extending the enum-constant
+  rule without evaluating the instance getter. Preserve ordinary lookup for
+  differently typed values and qualified instance receivers.
+
+- Port compilation options, .NET defaults and the experimental neoCLR profile to
+  Raven with shared option-copy and runtime-failure policy contracts. Fix
+  `WithTargetCoreAssemblyName` ignoring its explicit unit-contract argument in
+  both implementations; omitted/null arguments preserve the existing selection.
+
+- Port compiler performance instrumentation to Raven, preserving atomic updates,
+  volatile reads, conditional recorder metadata and snapshot value semantics.
+  Shared contracts cover disabled behavior, concurrent increments and resets.
+
+- Port .NET emitter validation and option dispatch to Raven behind an explicit
+  compilation-service contract, preserving target diagnostics, rejection ordering,
+  core identity selection and caller-owned stream behavior.
+
+- Port emission options and backend contracts to Raven, preserving defensive core
+  identity copies, copy-time validation and lazy resource snapshots.
+
+- Separate .NET metadata lifecycle from emitter composition and port that lifecycle
+  to Raven. Preserve lazy reference loading and metadata-session reuse while keeping
+  hosts, projectors and semantic symbols local to each compilation.
+
+- Port .NET host runtime services to Raven, preserving assembly registration,
+  host-local cache ownership and runtime type resolution. Align nullable input
+  annotations with existing registration behavior and reuse the assembly name
+  within each registration call in both sources.
+
+- Port host runtime assembly-path selection to Raven with shared filesystem tests.
+  Compute each framework candidate's filename once and use a local value tuple
+  in both implementations, preserving exact-version and fallback ordering.
+
+- Port the .NET semantic metadata loader and file/image metadata references to
+  Raven behind an explicit host-registration contract. Preserve reference equality,
+  session reuse and per-loader symbol ownership; avoid repeated linear fallback
+  path membership checks in both implementations.
+
+- Port the reflection type loader to Raven, preserving host services, symbol
+  caches, nullable metadata and tuple names. Extract its existing interface
+  declaration record into matching standalone source files, and retain implemented
+  interfaces under enclosing nullable contexts without losing nullable arguments.
+
+- Apply value-aware constant conversions to return values and expression-bodied
+  methods, accepting in-range integer constants for narrower return types while
+  retaining range checks and rejecting nonconstant narrowing.
+
+- Parse tuple-element array allocations such as `(string?, int)[](count)` as
+  type invocations, preserving tuple shape and default-initialized storage.
+
+- Separate reflection-loader host and target policies behind matching C#/Raven
+  service contracts, retaining compilation-owned selection and loader-owned caches.
+
+- Preserve full assembly identities and closed generic arguments in reflection
+  cache keys, and reuse successfully resolved closed nested types. Port reflection
+  identity and nested generic helpers to Raven alongside the C# bootstrap sources.
+
+- Port PE module/assembly ownership and friend-assembly access to Raven. Keep
+  reference discovery behind a provider contract; refresh global namespaces when
+  modules change and continue assembly type lookup after a module miss.
+
+- Port imported named types, arrays, union cases and companions to Raven behind
+  reflection provider contracts. Preserve lazy resolution and share extension
+  classification and safe attribute retrieval with the C# bootstrap compiler.
+
+- Support existing fields, properties and indexers in deconstruction assignments,
+  preserving ordinary write restrictions and receiver/index, conversion and store
+  ordering. Update both C# and Raven parsers.
+
+- Port union import metadata and backing-field helpers to Raven, preserving
+  provider validation and legacy case-name compatibility.
+
+- Preserve block-expression indexer arguments in discarded assignments, fixing
+  invalid CLI code for by-ref and ordinary indexers.
+
+- Isolate imported named-type runtime policy behind a reflection provider contract
+  and port shared special-type classification to Raven, preserving .NET defaults
+  and the existing neoCLR CLI tuple compatibility rule.
+
+- Port closed-hierarchy metadata reading to Raven. Preserve nested generic type
+  arguments and escaped commas when importing legacy permitted-subtype names.
+
+- Port imported namespace lookup to Raven behind explicit provider/module
+  contracts. Retry failed metadata loads instead of caching an incomplete
+  namespace, and reuse qualified namespace names within each load in both sources.
+
+- Port imported method symbols to Raven behind a reflection method-resolution
+  contract, preserving lazy metadata/signature behavior. Read reflected async
+  return types once per classification in both implementations.
+
+- Port symbol lookup-identity helpers to Raven, preserving signature-free provider
+  declaration keys and shared nominal/structural type-key behavior.
+
+- Recognize imported init-only setters consistently through both PE method
+  constructor paths. Share method-kind classification with the Raven port and
+  require the full `IsExternalInit` modifier metadata name.
+
+- Port imported parameter symbols to Raven, preserving defaults, ref/scoped flags
+  and target-specific bootstrap callback transport. Fix built-in reference equality
+  between types connected by a standard reference conversion in both compilers.
+
+- Port imported property symbols to Raven behind a reflection resolution contract.
+  Fix sequence patterns and deconstruction on interfaces whose count property is
+  inherited, including `IList<T>` and `IReadOnlyList<T>`.
+
+- Port imported event symbols to Raven behind a reflection event-resolution
+  contract, retaining accessor references and explicit-interface matching.
+
+- Port imported field symbols to Raven behind a reflection field-resolution
+  contract, preserving type caching, runtime lookup retries and metadata flags.
+
+- Port the PE symbol base and documentation adapter to Raven behind reflection
+  host contracts; preserve member IDs, cached documentation and union fallback.
+
+- Dispatch source type parameters to `VisitTypeParameter` in both visitor forms
+  and both compiler implementations, preserving default visitor fallback.
+
+- Port imported generic-parameter symbols to Raven behind contextual reflection
+  resolver and method-identity contracts, retaining generated visitor dispatch.
+
+- Port PE assembly-state caching and extension-container discovery to Raven; fix
+  nested conversion containers being dropped during file-backed metadata lookup
+  in both implementations.
+
+- Preserve the original instance when nested lambdas create child closures, and
+  capture escaped `@self` parameters as ordinary parameters.
+
+- Accept `nameof(...)` constant patterns in both parsers, including pattern
+  combinators, property patterns and match arms.
+
+- Fix query-order-dependent property override errors when an intermediate source
+  base has not yet resolved its own base type. Preserve virtual/interface dispatch.
+
+- Extract and port the immutable PE type/namespace index to Raven, preserving
+  lookup ordering, generic arity and assembly-host cache ownership.
+
+- Diagnose forbidden names in function-type parameter lists and preserve their
+  source text/comments during recovery in both C# and Raven parsers.
+
+- Port extension-property accessor grouping to Raven, preserving CLR signature
+  matching and record equality while avoiding repeated parameter reflection.
+
+- Fix generic type names longer than 20 lookahead tokens being misparsed, including
+  nested generic, named-tuple and function-type arguments, in both compiler sources.
+
+- Port PE parameter-conversion shortcuts to Raven and let unproven conversions
+  fall back to full symbol analysis instead of rejecting valid candidates.
+
+- Port CLR overload-priority reading to Raven behind a shared, independently tested
+  helper; preserve virtual base-definition lookup and metadata-only fallback.
+
+- Port PE accessibility mapping to Raven and fix imported properties/events being
+  classified by only their first accessor. Preserve individual accessor restrictions.
+
+- Port PE explicit-interface name formatting to Raven with shared CLR reflection
+  coverage for constructed/nested generics and array shapes.
+
+- Port the lazy documentation entry cache using a Raven function-type factory,
+  preserving independent modes, immutable snapshots and thread-safe initialization.
+
+- Fix initializer lambdas sharing a generated identity and executing the wrong
+  callback body; apply declaration-aware naming in both C# and Raven implementations.
+
+- Fix initializer lambdas losing their lexical containing type, causing private
+  primary-parameter captures to fail at runtime or use the wrong generic context.
+
+- Port documentation symbol collection to Raven, preserving lazy traversal,
+  filtering and source-before-macro duplicate precedence.
+
+- Port external documentation file writing and rendering to Raven behind explicit
+  entry inputs, preserving Markdown sidecar schema and XML rendering behavior.
+
+- Allow a final variadic parameter after optional parameters, matching C# parameter
+  ordering while preserving the restriction on ordinary required parameters.
+
+- Port documentation-comment validation to Raven behind explicit parse options,
+  retaining semantic-model integration and existing diagnostic behavior.
+
+- Complete the Raven documentation-ID builder port with compiler-symbol identities,
+  preserving source extension names and explicit .NET/neoCLR namespace ownership.
+
+- Port reflection-based documentation IDs to Raven, separating CLR reflection
+  helpers from compiler-symbol identity policy and preserving existing encodings.
+
+- Port the format-neutral documentation model and loader to Raven. **Breaking API
+  behavior:** RavenDocumentation now uses value equality and hashing over provenance
+  and ordered content in both implementations, replacing reference equality.
+
+- Port documentation display formatting to Raven, preserving XML fallback,
+  Markdown sections and encoded documentation links under shared C# tests.
+
+- Port Markdown documentation classification to Raven. Fix link-like text inside
+  inline code being highlighted as a link, in both implementations.
+
+- Port documentation record models, XML/Markdown structure extraction and plain-text
+  conversion to Raven, with shared value-semantics and rendering contracts.
+
+- Discover user-defined conversions on nullable reference types, preserving their
+  annotated signatures and null-input behavior (including XAttribute-to-string casts).
+
+- Port the external documentation cache to Raven behind a PE identity adapter,
+  preserving fingerprint invalidation and lazy physical union-case fallback.
+
+- Port Markdown sidecar loading, locale fallback, front matter and filename hashing
+  to Raven. Fix empty front-matter blocks remaining in rendered body text after a
+  compiler writer/parser round trip, in both implementations.
+
+- Port XML documentation sidecar reading and Markdown formatting to Raven, with
+  shared coverage for lookup, malformed inputs and rendering. Annotate failed
+  member lookups as nullable while preserving the existing fallback behavior.
+
+- Port submission locals, synthesized macros and structural-function properties
+  to Raven. Preserve state forwarding and documentation fallback; correct the
+  structural Function getter's symbol kind to PropertyGet in both compilers.
+
+- Port synthesized default value constructors, namespace-member containers and
+  delegate types to Raven using intrinsic type services. Preserve lazy Unit lookup,
+  delegate signatures and target-specific documentation identities; namespace
+  containers now carry the identity policy explicitly instead of Compilation.
+
+- Port synthesized Program, Main, MainAsync and entry-point bridge symbols to Raven
+  through EntryPointServices. Correct the implicit Program symbol to expose the
+  consistent static-class shape (static, abstract and closed) in both compilers.
+
+- Run class field and stored-property initializers before base constructors, matching
+  C# semantics and making derived values visible to base-constructor virtual calls.
+  Apply the same ordering to the portable constructor plan used by neoCLR.
+
+- Port entry-point signature analysis to Raven behind explicit services, keeping
+  .NET startup bridges and target-owned startup distinct. Reject multidimensional
+  String-array entry-point parameters; only rank-one `string[]` is supported.
+
+- Port union case lookup and generic projection to Raven. Honor declared cases
+  and canonical-definition fallback through the shared union-symbol API rather
+  than PE-specific checks; annotate failed lookup outputs as nullable.
+
+- Port source and constructed macro declarations and their synthesized nominal
+  owner to Raven, using existing declaration services and preserving parameter
+  roles, invocation ordinals, attached targets and generated visitor dispatch.
+
+- Port the alias-symbol family to Raven. Fix aliases losing logical-module
+  identity, field ref-kind/association, method association and property definition,
+  index-parameter, mutability and extension/interface metadata in both compilers.
+
+- Port native Self method/property adapters to Raven using the existing runtime
+  Self services contract, with shared tests for substitution, parameter metadata
+  and accessor caching. Preserve default .NET behavior and nullable ownership.
+
+- Port null and unit symbols to Raven behind an internal intrinsic-type service
+  contract. Preserve .NET defaults, target-owned unit resolution, lazy lookup and
+  symbol identity, with shared C# contracts for both implementations.
+
+- Port error recovery symbols and the invalid-tuple metadata marker to Raven,
+  retaining symbol identity and recovery behavior. Remove their unused Compilation
+  dependency in both source implementations and cover them with shared C# tests.
+
+- Port synthesized and constructed extension-property symbols to Raven with
+  shared C# tests. Constructed properties retain the original definition,
+  documentation provider and declared recovery type.
+- Fix nullable numeric relational comparisons: mixed nullable/non-nullable
+  operands bind, paired nullable operands return `bool`, and .NET execution
+  returns false when either operand is null. Preserve operand evaluation order,
+  numeric promotion, unsigned comparisons, decimal operators and NaN behavior.
+
+- Port the standard framework-projection catalog loader and lookup layer to Raven,
+  embedding the same catalog JSON as the C# compiler. Keep concrete Compilation/PE
+  adapters separate from shared service-based lookup and resolution. Annotate
+  unsuccessful descriptor lookup as nullable in both implementations.
+
+- Raven projects now emit raw `EmbeddedResource` items on .NET, honoring evaluated
+  conditions, `LogicalName`, `ManifestResourceName`, `Link`, and `Access` metadata.
+  Resource content and metadata changes invalidate incremental builds. Invalid
+  access, duplicate names and unsupported `.resx` inputs are reported instead of
+  silently dropping items. Compilation-option snapshot updates preserve resource
+  and generated-files settings; driver resource I/O failures preserve previous outputs.
+  Native neoCLR project emission forwards resource requests
+  to the backend's explicit unsupported-resource diagnostic.
+
+- Add managed manifest-resource emission through `EmitOptions.WithManifestResources`
+  (.NET only), with lazy `ResourceDescription` stream providers in C# and Raven.
+  Preserve payloads through PE/core-reference rewriting and PDB emission. Native
+  neoCLR backends explicitly reject resources until native metadata/loader support
+  exists.
+
+- Port framework projection resolution to Raven behind explicit type-lookup and
+  signature-validation services, retaining bridge-ID checks, generic construction,
+  failure reporting and projected adapter identity with shared C# tests.
+
+- Port framework projection signature formatting to Raven and fix signature
+  identity for nested generic types and rank-one non-vector arrays in both
+  implementations. Preserve nested names/argument ownership and distinguish
+  `T[*]` from `T[]` during exact catalog matching.
+
+- Port framework projection catalog reading and data models to Raven, preserving
+  JSON deserialization, duplicate-ID filtering, record semantics and caller-owned
+  stream lifetime with shared C# tests against both implementations.
+
+- Port extension-receiver lookup and projected method symbols to Raven, sharing
+  method classification with existing C# extension properties and verifying
+  provider precedence, generic receiver mapping and projection metadata.
+
+- Port extension-receiver type substitution to Raven. Fix recursive substitution
+  through unions, intersections, tuples and structural functions in both sources,
+  and preserve nullable ABI projections when substituting an underlying type.
+
+- Port expression-dependent constant conversion classification to Raven, keeping
+  compilation/binder policy behind an explicit service contract and preserving
+  ordinary conversion behavior with shared C# parity tests.
+
+- Port numeric constant evaluation to Raven with shared C# parity tests. Fix
+  character constant conversions in both implementations, including checked
+  overflow diagnostics and unchecked unsigned 16-bit wrapping.
+
+- Port the overload resolution pipeline to Raven, including candidate enumeration,
+  inference/applicability coordination, constraint-failure tracking and logging,
+  with shared C# tests against both implementations.
+
+- Port overload candidate selection to Raven and fix declaration-order-dependent
+  ambiguity loss. Compare the remaining candidate set after priority filtering;
+  replacing one provisional best candidate no longer discards other tied methods.
+
+- Port overload argument evaluation to Raven with shared conversion/scoring,
+  by-reference storage and callback compatibility tests. Keep expression conversion
+  context and unit/void runtime policy behind explicit services.
+
+- Port overload applicability orchestration to Raven, preserving argument mapping,
+  defaults, parameter-collection expansion and scoring behind explicit evaluation
+  services, with shared C# parity coverage.
+
+- Port method-group and async-delegate compatibility to Raven. Require invariant
+  by-reference storage types for method references and share signature validation
+  with binding. Honor concrete async callback return shapes, including
+  `ValueTask`/`ValueTask<T>`, during applicability, binding and replay.
+
+- Port overload specificity to Raven behind explicit conversion and target-policy
+  services. Compare every argument occurrence even when bound expressions are
+  reused; recognize framework delegate/span/collection types by namespace
+  identity, restoring array inference for read-only collection interfaces.
+
+- Reject lambda-to-expression-tree conversions for unrelated types named
+  `Expression<T>`; share framework expression-type recognition across binding,
+  conversions, overload resolution, semantic queries and lowering, and port it
+  to Raven.
+
+- Port generic method inference orchestration to Raven, preserving receiver
+  inference, partial explicit type arguments, constraints and cancellation.
+
+- Fix false missing-return diagnostics for discarded `if` and `if let` branches
+  inside match arms, preserving explicit returns through synthetic unit tails.
+
+- Fix null-coalescing assignment on nullable `ref`/`out` value parameters so its
+  null guard reads the stored value once instead of generating invalid code.
+
+- Port method-group inference and candidate argument construction to Raven behind
+  scoped services, preserving candidate rollback, ref kinds and existing bounds.
+
+- Port params argument inference and collection-element recognition to Raven,
+  preserving speculative bounds, collection-expression inference and spreads.
+  Fix enumerable metadata fallback recognition to use namespace identity instead
+  of the default short display name.
+
+- Port selected-callback type inference to Raven, retaining exact parameter
+  evidence, async result normalization and provisional-return fallback.
+
+- Port async-return utilities and bound-body return collection to Raven behind
+  shared symbol services, preserving task shapes and runtime generator capability checks.
+
+- Preserve adjacent from-end index syntax during normalization in both compilers;
+  `^1` no longer becomes the invalid `^ 1`. Binary XOR spacing is unchanged.
+
+- Port generic receiver-based method construction to Raven using the shared
+  inference services, preserving original-method identity and failure behavior.
+
+- Port overload conversion ranking and descriptions to Raven; include interfaces
+  inherited through class bases in inheritance-distance comparisons in both compilers.
+
+- Port overload-priority lookup to Raven, preserving source/metadata precedence,
+  provider fallbacks and least-derived override behavior.
+
+- Port runtime Self helpers behind target-owned services and preserve fixed array
+  lengths during Self substitution in both compiler implementations.
+
+- Port method-constraint validation to Raven behind runtime constraint services,
+  retaining binder-owned lazy resolution and existing neoCLR Self policy.
+
+- Port recursive type-inference matching behind shared conversion and special-type
+  services; fix a null-definition crash when comparing named parameters with arrays
+  in both implementations.
+
+- Preserve whitespace before keyword-led prefix operators during normalization,
+  preventing `if !condition` from becoming macro-like `if!condition` in both compilers.
+
+- Port inference type normalization and substitution to Raven, preserving
+  constraint reconstruction fallback and making failed lookup nullability explicit.
+
+- Port structural function symbols to Raven, preserving Invoke signatures and
+  substitution while sharing declaration services with the C# implementation.
+
+- Extract and port overload signature comparison to Raven, preserving generic
+  specificity and using the shared structural-function identity contract.
+
+- Port overload-resolution results and constraint-failure data to Raven, retaining
+  the result's readonly-struct shape and existing success/ambiguity semantics.
+
+- Use positional primary constructors for BoundArgument in C# and Raven, with
+  matching deconstruction and immutable-copy behavior. Internal named callers
+  now use the promoted member names.
+
+- Extract and port overload argument mapping to Raven, preserving named,
+  optional, extension-receiver and variadic placement. Give BoundArgument
+  explicit readonly record-struct value semantics in both implementations.
+
+- Port overload-resolution log records and the text logger to Raven, preserving
+  diagnostic formatting, synchronized writes and explicit writer ownership.
+
+- Port per-candidate type-inference bounds to Raven behind conversion services,
+  preserving lower/upper/exact evidence, nullable annotation precedence and
+  independent speculative copies.
+
+- Port lazy method-parameter queries and provider-backed conversion scoring to
+  Raven, preserving unavailable-provider results and avoiding eager signature
+  materialization.
+
+- Port scoped-resource disposal matching and invocation construction to Raven
+  behind runtime-contract and type-lookup services, preserving ordinary .NET
+  disposal and configured protocol behavior.
+
+- Port awaitable-pattern discovery to Raven, preserving member selection,
+  accessibility filtering and failure details. Give its immutable discovery
+  result explicit record-struct value semantics in both implementations.
+
+- Port match exhaustiveness evaluation to Raven, preserving finite-domain,
+  union, nullable, enum and closed-hierarchy coverage behind shared conversion
+  services. Recognize semantic null types through their type-kind contract in
+  both compiler implementations.
+
+- Bind discarded trailing conditionals in statement blocks for their effects,
+  including partial `else if let` branches inside match arms. Preserve the
+  intrinsic invocation type returned by semantic-model queries.
+
+- Port deconstruction and property bound patterns, their subpattern value record,
+  and match-case display to Raven, preserving capture order, closed-hierarchy
+  membership and C# symbol equality semantics.
+
+- Port numeric pattern coverage to Raven and isolate exhaustiveness evaluation
+  behind canonical-null-type and conversion services. Numeric fallback now
+  recognizes a later catch-all with a guaranteed-true guard, including after
+  ranges whose endpoints are runtime values.
+
+- Port nested union-pattern coverage and composite case/positional bound nodes
+  to Raven, preserving finite-domain limits, collective coverage, closed bound
+  hierarchies and ordered capture traversal with shared C# parity tests.
+
+- Bind trailing iterator `match` statements as control flow rather than implicit
+  returns of the enumerable, including when the first `yield` is inside an arm.
+- Preserve collection-builder contextual typing for constructor arguments when
+  a generated record copy constructor is also a candidate, including spread
+  collections passed to `ImmutableArray` record properties.
+
+- Port compact macro-declaration lowering and source replacement to Raven,
+  preserving parameter metadata, capabilities, expansion contributions and
+  syntax-tree settings behind the shared declared-symbol service contract.
+
+- Port method-shaped macro lowering to Raven behind a declared-symbol service
+  contract. Remove the authored `Expand` method by syntax identity when replacing
+  it with the executor entry point, avoiding duplicate methods from fresh wrappers.
+
+- Preserve nested block-expression values inside lambdas, including prefix and
+  postfix increment results used by conditional expressions.
+
+- Keep constructor-injected macro contract implementations in ordinary runtime
+  source instead of automatically moving them into the local macro partition.
+  Automatic candidates need an implicit or declared parameterless constructor;
+  explicit `[LocalMacro]` helpers retain their existing partition behavior.
+
+- Extract and port macro-lowering syntax helpers to Raven, preserving generated
+  names, capability forwarders, attributes and expansion-contribution rewriting.
+  Semantic lowering remains in the maintained C# entry point for the next slice.
+
+- Port macro signature-help routing, parameter normalization and active-argument
+  selection to Raven behind host contracts for macro resolution and constructed
+  local parameter bindings. Preserve named arguments and generic display text.
+
+- Port embedded-language projection lookup to Raven behind explicit host services
+  for syntax snapshots and fragment parser contexts. Preserve authored offsets,
+  nested lookup, provider validation, cancellation and optional failure isolation.
+
+- Emit synthesized nullable-value null literals using their declared storage type
+  when no conversion type is present, preventing invalid CLI code in lifted
+  struct equality guards discovered during the macro token-info port.
+
+- Port macro token-information processing to Raven behind tooling services for
+  fragment lookup and symbol creation. Contributed token snapshots now honor
+  cancellation before returning, matching streamed-token behavior in both sources.
+
+- Port macro completion routing and result normalization to Raven behind tooling
+  host services. Preserve body-relative coordinates, provider ownership, ordering,
+  deduplication, cancellation and failure isolation. Port `CompletionItem` as an
+  open record class, retaining its C# copy, equality and inheritance contracts.
+
+- Port macro fragment-region discovery to Raven behind explicit tooling host
+  services, preserving provider precedence, ordering, failure isolation and
+  cancellation behavior.
+
+- Support bare `throw` in catch bodies, preserving the caught exception and its
+  stack, including suspending async handlers and finally blocks. Reject invalid contexts with
+  `RAV1029`; expose a nullable syntax/operation operand for rethrow. Keep the
+  C# and Raven parser and bound-node sources aligned.
+- Resolve state-machine attribute constructors within their metadata context,
+  avoiding reflection-context mismatch failures for async compilation.
+
+- Fix .NET emission of relational patterns over source-defined enums, including
+  nullable enum inputs, by mapping comparer members while source types are still
+  under construction.
+
+- Port macro expansion execution and syntax contextualization behind host services.
+  Fix statement and namespace-member recognition to use immutable syntax identity
+  and position instead of red-node reference equality, in both compiler sources.
+
+- Port macro semantic validation behind explicit resolution services, preserving
+  target, carrier, body, argument and local-resolution diagnostics. Unsupported
+  expression-header arguments now report their source location safely when no
+  parenthesized argument list exists, in both compiler sources.
+
+- Accept integer constant zero as an implicit enum conversion, including nullable
+  enum destinations, method arguments and enum operators. Preserve rejection of
+  nonconstant integers, nonzero integers and floating-point zero. The conversion
+  and binding rules are shared by .NET and neoCLR target policies. Recognize
+  predefined native-integer operators in both compiler sources and emit folded
+  native-integer constants through the .NET and portable backends.
+
+- Port macro registration, visibility and name resolution to Raven using syntax
+  tree inputs. Compilation wrappers and symbol synthesis remain in the C# host
+  partial; failed symbol lookup now has an explicitly nullable output contract.
+
+- Port `MacroReference` loading, snapshots and caching to Raven. Fix stale plugin
+  images after atomic file replacement by loading current bytes in both sources;
+  explicitly listed dependency changes also create fresh loaded images. Provider
+  `Assembly.Location` is now empty for file references; `MacroReference.Display`
+  retains the original path. Missing image dependencies now report missing
+  assemblies instead of an uninitialized-array null-reference failure.
+
+- Extract and port macro export discovery and provider creation to Raven,
+  retaining manifest validation and constructor-failure details. Correct loader
+  errors/docs to reflect existing support for non-public parameterless constructors.
+
+- Port compiler-owned macro definition classification and normalized descriptor
+  construction to Raven, preserving carrier precedence and parameter contracts.
+
+- Port macro parameter-role classification to Raven, preserving reflection and
+  symbol rules, context kinds and lowered type names. Compilation-dependent
+  known-type lookup remains in the C# host partial with explicit nullable output.
+
+- Port the method macro executor adapter to Raven, retaining compiled invokers,
+  argument conversion/defaults, injected inputs and expansion result handling.
+
+- Include normal-form `params` arguments when comparing overload specificity
+  and preserve better conversion targets over inheritance distance. Derived arrays now select an
+  applicable normal-form array overload over its enumerable alternative,
+  including `Expression.Call` with nullable `params` metadata.
+
+- Port method-based macro discovery and parameter classification to Raven.
+  Failed method lookup now explicitly exposes a nullable output annotated with
+  `NotNullWhen(true)` in both sources, preserving its existing runtime behavior.
+
+- Port the erased macro executor contract and execution context to Raven,
+  preserving metadata defaults, argument selection, conversions and context casts.
+
+- Port freestanding macro contexts to Raven, preserving invocation carriers,
+  diagnostics and observed file dependencies. Attached and freestanding C# host
+  constructors now share the real semantic argument adapter.
+
+- Port attached macro context syntax, arguments and diagnostics to Raven behind
+  argument services, retaining the C# public constructor and real semantic host.
+
+- Port local macro syntax classification and source partitioning to Raven,
+  preserving transitive helper selection, namespace envelopes and source offsets.
+
+- Port macro signature-help snapshots to Raven. **Breaking API behavior:**
+  `MacroSignatureHelp` and `MacroSignatureParameter` are now sealed record classes
+  in both sources, retaining internal constructors and getter-only properties.
+
+- Prefer an already-declared source type over its bootstrap metadata counterpart
+  during imported type lookup, including early declaration completion. This fixes
+  false generic-arity errors when source and referenced assemblies share types.
+
+- Port macro declaration attributes and definition descriptors to Raven.
+  **Breaking API behavior:** `MacroDefinitionDescriptor` is now a sealed record
+  class in both sources, retaining getter-only properties and its internal
+  constructor. Equality uses the stored definition and immutable-array values.
+
+- Port compiler-plugin assembly metadata discovery to Raven, preserving marker
+  matching, assembly/reference identities and empty results for unreadable images.
+
+- Port macro argument validation and value conversion to Raven, preserving
+  positional/named argument diagnostics, optional arguments, typed-expression
+  constraints, syntax identity and invariant-culture constant conversions.
+
+- Port macro parameter descriptors, type-name formatting and expression-facade
+  reflection to Raven. **Breaking API behavior:** `MacroParameterDescriptor` is
+  now a sealed record class in both sources, with value equality over its stored
+  fields and the existing internal constructor and getter-only properties.
+
+- Port macro input snapshot lookup to Raven. **Breaking API behavior:**
+  `MacroInputSnapshot` is now a sealed record class in both sources, retaining
+  getter-only properties and the stored immutable arrays' equality semantics.
+  Token/fragment boundaries and most-specific-region ordering are unchanged.
+
+- Port macro editor provider contracts and the completion-item record to Raven,
+  preserving authored body coordinates, optional results and init-only metadata.
+
+- Port the base macro-definition contract and carrier/body enums to Raven,
+  preserving default identity naming, expression compatibility and enum values.
+
+- Resolve object members such as `GetType()` and `ToString()` in default
+  interface bodies through the same lookup used for explicit receivers.
+
+- Port macro execution argument/result wrappers to Raven. **Breaking API behavior:**
+  both wrappers are now sealed record classes in C# and Raven. Equality retains
+  identity semantics for the wrapped mutable objects; constructor visibility,
+  getter-only properties and null-result normalization are unchanged.
+
+- Port macro executor parameter metadata, attributes and weak-cache reflection
+  helpers to Raven. **Breaking API behavior:** `MacroExecutorParameter` is now
+  a sealed record class in both sources, with value equality over its normalized
+  immutable fields; constructor and getter-only property shapes are preserved.
+
+- Port macro expansion results, their cache entry and the contribution builder
+  to Raven, preserving mutable result objects, ordered snapshots, node/member
+  selection and file-dependency invalidation.
+
+- Port macro syntax inspection and literal construction to Raven. In both
+  compiler sources, `MacroSyntax.StringLiteral` now escapes dollar signs so
+  generated text containing `$name` or `${expression}` stays a literal when
+  reparsed instead of becoming interpolation.
+
+- Ignore explicit interface implementations when selecting class property or
+  indexer override targets, preventing declaration-order-dependent rejection
+  of a same-name virtual property override.
+
+- Port token-tree macro context parsing, projections, origin mapping, diagnostics,
+  token metadata and fragment semantic requests to Raven. An internal semantic
+  service contract preserves the C# host constructors and public host properties.
+
+- Preserve value receivers when a property, field, parameter or local shares a
+  namespace name. Qualified type lookup no longer turns such property chains
+  into type receivers and emits invalid conditional-access code.
+
+- Resolve imported types by matching generic arity when a same-name declaration
+  has a different arity, including constructor calls and static receivers.
+  Preserve same-arity shadowing and ambiguous-import diagnostics.
+
+- Allow public classes, structs and records to implement less-visible interfaces,
+  matching C# accessibility rules. Interface inheritance and class base types
+  retain their accessibility checks.
+
+- Port the macro token-stream wrapper to Raven behind an internal fragment-parser
+  contract, retaining context-owned parsing and cursor advancement.
+
+- Port sequence element inference to Raven and match canonical sequence interface
+  identities instead of simple names. Unrelated `IEnumerable<T>`/`IAsyncEnumerable<T>`
+  types no longer supply spurious element types to macro fragments and completion.
+  Explicit runtime iteration contracts select their own nominal interfaces.
+
+- Port macro argument value/type evaluation to Raven behind an internal semantic
+  service contract. Preserve public SemanticModel constructors and lazy evaluation;
+  parameter validation now requests constraint resolution and conversions through
+  the same compiler-owned contract.
+
+- Port the constant evaluator to Raven. Floating-point constants outside decimal's
+  representable range (including NaN and infinity) now fail conversion without
+  throwing from the binder, in both compiler sources.
+- Keep type-pattern captures on the same line as their type. A following member's
+  modifier is no longer consumed as a capture after an expression-bodied member.
+
+- Port macro fragment/editor payloads and classification enums to Raven.
+  **Breaking API behavior:** `MacroFragmentLocal`, `MacroFragmentRegion`,
+  `MacroFragmentSemanticInfo`, `MacroFragmentInferredTypeAnnotation`,
+  `MacroEmbeddedLanguageProjection` and `MacroTokenInfo` are sealed record classes
+  in both sources, retaining constructors and getter-only properties.
+
+- Resolve multi-segment namespace qualifiers before nested-type probing, avoiding
+  premature explicit-interface diagnostics during recursive partial-class base binding.
+
+- Port freestanding macro invocation projections and macro file-input tracking to
+  Raven, preserving carrier selection, dependency snapshots and read-result value semantics.
+
+- Track `out` assignments across returning `match` and `if` expression branches,
+  including guards and forwarded calls. Reject branches that can return without
+  assigning the parameter; throwing branches do not require assignment.
+
+- Port macro token-input providers and the Raven lexer-backed token cursor.
+  **Breaking API behavior:** `MacroKeyword` and `MacroTokenStreamContext` are sealed
+  record classes in both sources, retaining their validation and stored properties.
+
+- Port macro context diagnostics, unique names and authored source-origin mapping
+  to Raven. **Breaking API behavior:** `MacroSyntaxParseResult<TSyntax>` is now a
+  sealed record class in both sources, with stored-field equality and its existing
+  constructor and getter-only properties.
+
+- Preserve captured values returned from block expressions on .NET; the block-result
+  optimization no longer reads an uninitialized local slot instead of its closure field.
+
+- Preserve contextual return types through parentheses, including nullable-value
+  lambda branches that previously reported invalid null conversions.
+
+- Port macro token-stream and value-object foundations to Raven. **Breaking API
+  behavior:** `MacroExpansionDiagnostic` and `Macros.ExpressionSyntax<T>` are
+  sealed records in both sources, comparing their stored payloads by value while
+  retaining their existing constructors and getter-only properties.
+
+- Port macro naming and synthesized macro implementation types to Raven, using
+  declaration services for canonical base-type lookup.
+
+- Port closure-frame construction to Raven and use declaration services for
+  canonical base-type lookup, preserving naming and generic constraints. Validate
+  missing owner context explicitly in both sources.
+
+- Preserve override identity and base-reference dispatch for expression-bodied
+  indexer getters, including nonvirtual/final base-member validation.
+
+- Diagnose ineffective `open` modifiers on methods, properties, indexers and
+  events; overridable members use `virtual`. Applies to both target selections.
+
+- Port namespace traversal and source-namespace lookup to Raven, preserving lazy
+  type-only discovery and explicitly annotating nullable receivers in both sources.
+
+- Port source union, case and companion symbols to Raven with shared C# contracts.
+  Correct virtual-member modifiers in the Raven named-type port so derived union
+  symbols preserve C# override behavior.
+
+- Port source methods, lambdas, local-function capture analysis and synthesized
+  async/iterator state-machine types to Raven. Preserve declaration-owned runtime
+  policy and capture publication; give state-machine data structs explicit record
+  value semantics in both maintained sources.
+
+- Exclude explicit interface implementations from unqualified class-member
+  lookup, preventing same-named forwarding properties from binding recursively.
+
+- Diagnose missing commas in tuple types and preserve their syntax list during
+  recovery, preventing crashes in subsequent type binding in both compilers.
+
+- Isolate state-machine type factories and configured async policy behind a
+  shared service contract in preparation for the Raven source-method port.
+
+- Port async-iterator cancellation selection to Raven and use the existing
+  attribute/type lookup contract instead of a concrete compilation dependency.
+
+- Port source named types and their array-provider implementation to Raven,
+  retaining declaration completion, member identity, generic construction,
+  interface caches, record facts and closed-hierarchy state.
+
+- Allow ordinary and explicit interface properties with the same simple name,
+  and explicit properties for different interfaces, without false duplicate
+  diagnostics. Repeated qualified identities remain errors.
+
+- Isolate source-type completion and runtime projections behind declaration
+  services, preparing source named types for the Raven port. Annotate absent
+  base types and preserve signature-placeholder replacement through a contract.
+
+- Fix Raven syntax-reflection lazy getters to return cached values after
+  assignment, restoring C# parity for property groups and slot counts.
+
+- Route source-method return attributes through declaration services and port
+  their selection and validation to Raven without changing target behavior.
+
+- Port constructed named types, methods and substituted member wrappers to Raven,
+  preserving generic substitution, nested ownership and declaration-aware caches.
+
+- Fix whitespace normalization of property patterns, interpolated strings and
+  `out _`; avoid repeated ancestor scans when formatting large types. Apply the
+  fixes to both compiler sources.
+
+- Port callable return projections to Raven and expose callable reconstruction
+  through an internal substitution contract, preserving existing signatures.
+
+- Port generic substitution rules to Raven, preserving tuple/composition
+  normalization, owner equivalence and containing-type substitutions. Keep nested
+  type construction in its factory and annotate failed substitution lookups.
+
+- Port nominal tuple projection and nested tuple storage layout to Raven. Remove
+  the projection's unused PE-import inheritance and annotate its optional owner.
+
+- Port structural tuple symbols to Raven, retaining native shape, named element
+  aliases, ownership and visitor contracts.
+
+- Port structural union and intersection type construction to Raven, preserving
+  normalization, nominal bounds and member lookup contracts.
+
+- Decouple constructed-type cache policy and extension facts from concrete source
+  symbol classes while preserving live union and union-case member lookup.
+
+- Port substituted named-type parameters to Raven. Fix arbitrary-sized interface
+  caches and reference-type classification after class-constraint substitution
+  in both implementations.
+
+- Diagnose unit-valued null-coalescing assignments in value-returning arrow bodies
+  instead of emitting a method that falls through to a runtime exception.
+
+- Port source assemblies, modules and namespaces behind compilation-owned services.
+  Avoid repeated enumeration when resolving a referenced metadata type.
+
+- Port merged namespace symbols to Raven, preserving member grouping, parent
+  inference, documentation merging, extension lookup and generated visitor dispatch.
+
+- Port module namespace resolution and source-first type selection to Raven,
+  preserving module ownership, arity preference and ambiguity behavior.
+
+- Port source type parameters and reference-type constraint traversal to Raven,
+  preserving compilation-owned target policy for synthetic function members.
+
+- Port source fields, properties and events to Raven. Fix event visitor dispatch,
+  stale synthesized attribute caches and DebuggerBrowsable enum constant classification
+  in both maintained implementations.
+
+- Port source locals, function-value locals, parameters and labels to Raven,
+  preserving ref-safety inference, default values and generated visitor dispatch.
+
+- Port SourceSymbol attribute/documentation lifecycle to Raven behind internal
+  compilation-owned declaration services, retaining caches and deferred source-core behavior.
+
+- Exclude abstract symbol families across partial declarations from generated
+  concrete visitor dispatch, for both C# and Raven output.
+
+- Port source attribute declaration selection and ownership filtering to Raven,
+  keeping concrete source classification and binding/cache ownership in SourceSymbol.
+
+- Preserve multiline fluent member-access chains in match-arm expressions while
+  distinguishing new dot-prefixed patterns and guarded arms.
+
+- Port general attribute-usage validation to Raven behind compilation-owned
+  declaration/attribute services, retaining shared C# contract coverage.
+
+- Distinguish readonly receivers from readonly returned references when assigning
+  through indexers: permit writable `Span<T>`/readonly-struct ref indexers and
+  reject custom `ref readonly` indexers using return-value metadata.
+
+- Fix `nameof(Type.InstanceMember)` lookup, including imported, qualified, generic
+  and inherited members, while preserving accessibility and runtime access rules.
+
+- Port caller-information attribute validation to Raven behind compilation-owned
+  type, conversion and bound-attribute services, preserving diagnostic behavior.
+
+- Port conditional attribute inheritance, omission and declaration checks to Raven,
+  using an internal resolved-override contract instead of a concrete source-method dependency.
+
+- Fix invalid emitted programs for list patterns over value-type collections
+  such as `ImmutableArray<T>`, including nested property captures, iterator
+  bodies and whole-value captures. Preserve the original struct value and use
+  the appropriate interface or value receiver for count/indexer access. Both
+  parsers also accept whole-pattern captures in `let ... else` declarations.
+
+- Fix reflected attribute import in both compilers: select constructors by their
+  declared metadata parameter types rather than arity, and preserve enum constant
+  kind for scalar, array and named arguments, including UInt64-backed values.
+
+- Port reflected attribute import to Raven behind an internal type-resolution
+  contract, keeping reflection metadata ownership in `ReflectionTypeLoader`.
+
+- Fix attribute bitwise constant folding in both compiler implementations:
+  retain Boolean and declared integral/enum storage types and handle UInt64
+  high-bit values without overflowing an Int64 conversion.
+
+- Port attribute-data construction and constant extraction to Raven, retaining
+  shared tests for arrays, conversions, enum fields, bitwise folding and named arguments.
+
+- Port source documentation collection and merging to Raven with shared C#
+  coverage; explicitly annotate its existing nullable syntax input in both versions.
+
+- **Breaking API behavior:** `ExtensionInvocationLoweringTrace` is now a sealed
+  record class with standard stored-member equality. Its positional primary
+  constructor uses PascalCase parameter names and init-only properties, adding
+  deconstruction support. Port lowering trace entries,
+  the sink and concurrent log to Raven; use primary constructors for the log in
+  both implementations while retaining its existing overloads.
+
+- Port the ordered Release optimization pipeline to Raven behind an internal
+  source-assembly policy/type-provider contract, preserving Debug behavior and
+  the existing pattern, Boolean and control-flow pass order.
+
+- Port local branch optimization to Raven with shared C# contracts for label
+  identity, condition preservation and block metadata. It remains outside the
+  Release pipeline pending scope-exit disposal analysis.
+
+- Port conditional-call rewriting to Raven, retaining early omission of receiver
+  and argument effects and sharing C# contracts with the bootstrap implementation.
+
+- Port element-type lookup to Raven and use array/by-reference type contracts
+  in both implementations, preserving immediate element identity and explicit
+  nullable input behavior.
+
+- Preserve field-only property storage through constructed/nested type wrappers,
+  including substituted generic field types for reads and writes.
+
+- Register deeply nested source types before CLI emission, fixing missing member
+  builders for helpers nested inside other helper classes.
+
+- Port the existing block-local unreachable-code optimizer to Raven with shared
+  C# coverage for transfers, source labels and retained block metadata. It remains
+  outside the Release pipeline pending resumable-entry analysis.
+
+- Port Boolean expression optimization to Raven, sharing the existing canonical
+  type-provider contract and C# parity tests for short-circuit evaluation rules,
+  literal comparisons and recursive rewriting.
+
+- Complete partial base-type headers before override validation, preserving
+  each part's imports and primary-constructor base initialization.
+
+- Resolve qualified `nameof` operands through local/parameter receivers and
+  retain constructor-initializer scope for semantic-model queries.
+
+- Port the pattern optimizer and constant-pattern representation to Raven with
+  shared C# coverage for recursive simplification, constant extraction, retained
+  designators and guarded alternative evaluation.
+
+- Port the control-flow optimizer to Raven with shared C# contracts for literal
+  branch folding, conservative condition handling and scopeless empty statements.
+
+- Preserve a single-value body after a type test in conditional/loop headers,
+  rather than recovering it as a property pattern with a missing colon.
+
+- Preserve block scope metadata during implicit-return rewriting. Port the helper
+  to Raven and annotate its intentionally absent candidate output in both sources.
+
+- Fix generic iterator emission by giving synthesized states their own type
+  parameters and constraints, constructing them with caller arguments, and
+  mapping generic references during state-body emission.
+
+- Generate Raven bound-tree rewriters from the shared node models while retaining
+  C# output. Port handwritten traversal and symbol rewriting with the same
+  identity, lazy enumeration and null-slot behavior.
+
+- Fix bound-tree symbol-list rewriting for iterator inputs of unknown length:
+  preserve null slots and single enumeration without requiring builder capacity
+  to equal the final count.
+
+- Port bound-node control-flow facts and legacy CLI terminal-fault recognition to
+  Raven. Make absent assignment operands explicit in both helper signatures,
+  preserving shared evaluation and target policy.
+
+- Isolate legacy neoCLR CLI namespace-function ownership behind an internal
+  provider contract, preserving exact runtime marker and terminal-fault rules.
+
+- Separate bound-node construction from concrete compilation behind an internal
+  type-provider contract. Annotate intentional null literal values and absent
+  static-property assignment operands consistently in C# and Raven.
+
+- Require method-level extension metadata instead of treating all static methods
+  in an extension container as extensions. Count explicit receiver arguments in
+  static extension calls, preserving overload selection and lambda inference for
+  APIs such as `ImmutableArray.CreateRange` and `Enumerable.Select`.
+
+- Separate bound-function delegate compatibility from concrete compilation services
+  through matching internal C# and Raven contracts, preserving conversion and
+  array-construction behavior.
+
+- Give literal type wrappers explicit value equality and nullable constant metadata,
+  and separate their construction from compiler/source-declaration state.
+
+- Stabilize by-reference type wrappers: allow detached elements, validate null
+  inputs, avoid recursive visitor dispatch, and align value equality and hashing.
+
+- Format bound invocations of methods without a containing type without throwing.
+
+- Keep nullable use-site symbols independent of source-declaration binding,
+  preserving ownership, nullable ABI projection, and metadata attribute behavior.
+
+- Preserve parenthesized bitwise union/intersection expressions before newlines;
+  do not interpret the following statement as a composite-type cast operand.
+
+- Make binary operator lookup consume literal and nullable representation contracts
+  and recognize error types by kind, preserving concrete compiler-symbol behavior.
+
+- Isolate binary operator lookup from concrete Compilation services, preserving
+  conversion classification, nullable construction, and target-owned runtime Self projection.
+
+- Honor MSBuild documentation opt-outs through compiler-driver project re-evaluation.
+  Add `rvnc --no-docs` and track the setting for incremental builds.
+
+- Visit `with` expression receivers and assignment values during bound-tree
+  traversal, including assignment nodes visited as roots.
+
+- Validate default method-group candidates and null delegate-creation inputs
+  before reading their state.
+
+- Include stack-allocation count expressions in bound-tree traversal so
+  analyses see the expressions that determine allocation size.
+
+- Annotate the missing left receiver of static bound field assignments as
+  nullable and make assignment traversal respect that shared contract.
+
+- Preserve bound-tree traversal through initializer roots, lock bodies, and catch
+  patterns and guards. Validate pointer member receivers before dereferencing them.
+
+- Isolate built-in unary operator type resolution behind an internal provider
+  contract implemented by Compilation, preserving target-owned canonical types
+  and existing lookup behavior for the Raven port.
+
+- Generate Raven concrete-symbol visitor partials from the same symbol model as
+  C#, with explicit symbol selection and isolated output ownership.
+
+- Annotate optional pointer-type assembly and module owners as nullable, matching
+  the referenced element type and the shared symbol contract.
+
+- Visit address storage and fixed local address initializers during bound-tree
+  traversal without duplicating shared receivers. Annotate optional address-type
+  assembly and module owners as nullable.
+
+- Separate internal symbol member registration from concrete source and PE
+  containers, preserving constructor timing and container-owned member policies.
+
+- Port the complete type-normalization and common-type inference helper to Raven,
+  retaining nominal/interface, nullable, diagnostic and generic union behavior.
+
+- Fix .NET nested-lambda captures of outer lambda parameters and locals: use a
+  separate frame per invocation, preserve enclosing environments and generic
+  parameter mappings, and retain independent values in returned closures.
+
+- Separate declaration-owned union type-parameter mappings from concrete source
+  symbols and port union argument projection to Raven with shared contract tests.
+
+- Fix malformed generic-declaration recovery in both compiler sources: invalid
+  tokens retain missing parameter nodes and skipped trivia, preserving separated
+  list shape and source text and preventing declaration-binding crashes.
+
+- Port union/case discovery and diagnostic naming to Raven with shared C#
+  contract coverage, separating interface-based helpers from carrier construction.
+
+- **Breaking:** Remove the `I` prefix from operation interfaces (`IOperation` →
+  `Operation`, `IArgumentOperation` → `ArgumentOperation`). Concrete operation
+  classes use the `Implementation` suffix and abstract bases use `Base`.
+
+- Import framework types in generated Raven bound-node files so delegate
+  parameters such as `Func<T>` resolve in update signatures.
+
+- Generate bound-node updates from primary-constructor state in both C# and
+  Raven, ignoring longer convenience constructors. Raven bound-node output also
+  imports syntax types needed by initializer update signatures.
+
+- Preserve nonvirtual dispatch for explicit base property and indexer access,
+  including compound assignments and increments. This prevents overriding
+  getters that read their base property from recursively calling themselves.
+
+- Preserve all child operands when walking nullable-value, base, array-allocation,
+  index, range and dereference bound expressions. Annotate the shared bound
+  expression type as nullable for namespace expressions that have no value type.
+
+- Allow defensive conditional access on non-nullable reference types, preserving
+  nullable results and short-circuit evaluation. Non-nullable value types still
+  require ordinary access.
+
+- Close the compiler-owned bound-node families in C# and Raven, with final leaves
+  and generated direct-child permits in the Raven port. Visitors and walkers
+  remain extensible; .NET remains the default target.
+
+- Preserve explicit sealed-hierarchy permits across partial declarations and
+  validate cross-file children after their inheritance shapes are resolved.
+  Symbol queries and diagnostics now agree regardless of source-file order.
+
+- Generate Raven bound-node updates with generic collection types in scope.
+  Annotate the bound-block constructor's existing null-to-empty input contract
+  explicitly in both compiler implementations.
+
+- Include both operands' variable bindings when inspecting a bound `and` pattern.
+  Bound-tree walkers also visit range endpoints, guards and nested union-member
+  patterns when entered through an expression.
+
+- Dispatch bound discard patterns and discard designators to their typed visitor
+  overrides through both `Visit` and `Accept`.
+
+- Prefer a declared enum member such as `.Equals` over an inherited static
+  method of the same name in target-typed member access and match patterns.
+
+- Recognize integral `!= value` patterns during exhaustiveness checks. A match
+  with `!= 0` and `0` covers the full integer domain.
+
+- Report closed upper bounds with `..=` in missing numeric match cases and
+  escape character endpoints that would otherwise produce invalid source.
+- Give match exhaustiveness results and options typed value equality. Results
+  compare the flags and the ordered text of the missing cases.
+
+- Check numeric match exhaustiveness across the full signed and unsigned 64-bit
+  domains. Strict comparisons at an endpoint no longer wrap around.
+
+- Preserve constructed type arguments for concrete sealed roots and cases reached
+  through intermediate base types or interfaces during pattern coverage analysis.
+
+- Treat an uninitialized permitted-subtype list as empty during sealed case lookup.
+
+- Stop following cyclic type aliases when checking pattern compatibility and exhaustiveness.
+
+- Follow forwarded type-parameter bounds and compatible interface variance
+  when checking a named generic constraint.
+
+- Stop revisiting cyclic type-parameter bounds during interface implementation
+  queries and continue checking the remaining constraints.
+
+- Terminate inheritance queries on repeated base types and cyclic type-parameter
+  constraints while continuing to check independent bounds.
+
+- Forward enclosing variables through calls and delegate conversions between
+  local functions. On .NET, nested functions preserve per-call captured storage
+  and can use type parameters declared by enclosing methods.
+
+- Parse an exception filter immediately following an untyped `catch`, as in
+  `catch when enabled { ... }`.
+
+- Preserve writes through `ref` and `out` to locals captured by .NET closures.
+
+- Resolve a compatible array passed to a generic collector in normal form, including
+  nullable array parameters imported from .NET.
+
+- Load .NET metadata references from relative paths, including references created
+  from PE bytes and written to a caller-supplied path.
+
+- Preserve logical element names across .NET tuple imports and exports, including
+  wide tuples, nested generic signatures and property or event metadata. Report
+  unusable name lists when the affected member is referenced.
+
+- Resolve completion-only callbacks such as `Task.Run(() => { state.Value = 42 })`
+  using the target's unit return convention when both callback signatures
+  otherwise match.
+
+- Construct range endpoints against the supplied .NET reference assemblies, including inclusive and from-end indices.
+
+- Track assignments to forwarded `out` parameters separately on the true and
+  false paths of short-circuit conditions, including loop exits.
+
+- Supply caller member names, source paths, line numbers and argument expressions
+  for omitted optional arguments on source and imported methods. Diagnose invalid
+  caller attributes on parameter declarations.
+
+- Bind field and property initializer queries in their declaration context. Report
+  incompatible field assignments and expose the expression type before conversion.
+
+- Preserve the declared method parameter and its default value when querying a
+  constructor, operator or conversion before collecting diagnostics.
+
+- Fix .NET indexer emission when compiling against framework reference assemblies.
+  Reflection can discover and invoke the emitted default member.
+
+- Preserve enclosing generic arguments on references to nested .NET types, including collection builders and nested types that declare additional arguments.
+
+- Preserve generic parameter ownership and nested primitive types when emitting
+  references to imported .NET methods and tuple fields.
+
+- Allow extension method calls on nullable values when the selected method accepts
+  a nullable receiver. This restores calls to imported .NET extensions on `T?`.
+
+- Preserve core-library identity for nullable value types in imported CLI member
+  signatures, including operators on externally declared structs. Normalize and
+  retain assembly references used by newly created method and field signatures.
+
+- Preserve resolved generic storage types when reporting constraint violations,
+  matching C# semantic-model behavior. Avoid poisoning cross-file property
+  signatures before their type arguments' base declarations are complete.
+
+- Add Raven-owned conversion and semantic-result value types with shared C# tests
+  for equality, record inheritance/copying, symbol ownership and readonly metadata.
+
+- Accept a single element as a named collector argument, matching normal and
+  expanded `params` overload resolution in C#. Infer generic collector elements
+  when normal form is inapplicable, including a single scalar or a collection
+  supplied as one array element. Preserve duplicate-name rejection for spreads.
+
+- Keep existing warning suppressions active after a `disable-next-line` directive
+  expires. A subsequent matching `restore` re-enables the warning.
+
+- Resolve external enum defaults from explicit compilation references when
+  writing PE metadata, including references whose file names differ from their
+  assembly identities. Applies to normal and retargeted emission.
+
+- Allow interface type patterns and explicit reference casts for open or abstract
+  classes whose derived runtime objects may implement the interface. Closed
+  classes still require an implementation.
+
+- Preserve parentheses around structural unions nested in intersection type
+  displays, avoiding ambiguous neoCLR signatures.
+
+- Preserve imported static factories beside same-named local types, including
+  consistent invocation results before and after requesting diagnostics.
+
+- Keep imported `System.Enum` classified as a reference-type base class, fixing
+  corrupted enum receiver values in inherited instance calls such as `ToString`
+  and `HasFlag`. Concrete enums retain value semantics.
+
+- Normalize union content nullability through the internal nullable-type contract,
+  preserving underlying-type and pattern-domain behavior for alternate symbol providers.
+
+- Emit readonly backing fields for get-only and init-only auto-properties, matching
+  C# metadata while preserving constructor/init assignment. Writable properties and
+  custom `field` accessor bodies retain mutable storage.
+
+- Preserve enclosing logical `&&`/`||` operators after literal, named, comparison
+  and range patterns, including unparenthesized control-flow conditions.
+
+- Fix unqualified constructor expressions selecting unrelated global types instead
+  of the containing type or a nearer namespace declaration. Preserve local values,
+  aliases, import precedence and generic arity selection in shared target binding.
+
+- Emit intermediate member and method receivers before conditional extension
+  calls after lowering, preserving null short-circuiting and single evaluation.
+
+- Recognize imported core `Nullable<T>` across reflection contexts, restoring
+  nullable-value equality, conditional access and generic substitution for imported
+  members. Preserve the open generic definition and reject user-defined namesakes.
+
+- Fix preliminary member signatures missing types in enclosing namespaces,
+  which could incorrectly reject valid property overrides depending on declaration
+  and semantic-query order. The shared fix applies to .NET and neoCLR binding.
+
+- Route symbol formatting and metadata-identity helpers through internal read-only
+  representation contracts in preparation for the Raven compiler port.
+
+- Add `DiagnosticsGenerator --raven-reporters` for Raven diagnostic reporting
+  helpers, preserving existing C# output and the separate Raven catalog mode.
+
+- Consider expanded arguments for nullable `params` containers during overload
+  selection, matching single-candidate calls for both source and imported methods.
+
+- Apply in-range integer constant conversions to method and constructor arguments,
+  including imported methods and expanded `params` arguments, while preserving
+  ordinary literal types and rejecting nonconstant narrowing.
+
+- Preserve explicit generic constructor type arguments when overload resolution
+  fails, reporting incompatible arguments instead of silently inferring another type.
+
+- Make diagnostic non-reporting scope disposal idempotent, including concurrent
+  disposal, so repeated disposal cannot prematurely resume another active scope.
+
+- Give immutable `TypeInfo` results record-class value equality and record display,
+  preserving their reference-type representation, constructor and stored properties.
+
+- Preserve implicit zero-argument constructors on structs and record structs with
+  other constructors. `self()` zeroes storage without emitting a physical default
+  constructor; the explicit constructor still runs its field initializers.
+
+- Resolve unqualified struct override calls through imported virtual-slot chains,
+  avoiding false ambiguity between a `ToString` override and inherited members.
+
+- Make `SymbolInfo` a readonly record struct with typed equality and equality
+  operators, preserving constructor behavior, display text and field equality.
+
+- Preserve conditional pattern variables when generic argument inference rebinds
+  nested calls, without exposing those variables in the else branch.
+
+- Report `Conversion.None` as neither implicit nor explicit. `Conversion` is now
+  a readonly value type implementing `IEquatable<Conversion>`, retaining its custom
+  symbol-aware equality, hashing and operators.
+
+- Bind escaped `@field` and backtick `field` names as ordinary identifiers,
+  including inside accessors, without synthesizing unintended property storage.
+
+- Emit local functions inside interface default bodies as executable helpers,
+  rather than abstract interface members imposed on implementing types.
+
+- Allow explicit reference conversions and typed property patterns between unrelated
+  interfaces, preserving runtime interface checks and rejecting implicit conversions.
+
+- Separate symbol equality from concrete type implementations through internal
+  identity contracts, preserving nullable, structural, generic and Unit identity.
+
+- Keep by-reference and nullable type wrappers out of namespace declarations;
+  constructing a type use no longer changes source or imported namespace members.
+
+- Complete source enum constants during cold member lookup, preserving source
+  ownership over bootstrap metadata in optional defaults and collection arguments.
+
+- Consider overrides in every partial declaration when checking early abstract
+  member obligations, including generated and handwritten syntax-node parts.
+
+- Give immutable `AsyncInvestigationOptions` record value equality in the C# and
+  Raven implementations, preserving its reference storage, defaults and factories.
+
+- Give synthesized record-class copy constructors C#-compatible accessibility:
+  private for closed records and protected for inheritable records. Mark copies
+  with `SetsRequiredMembers` only when the record or a base has required members;
+  allow synthesized constructors to emit the marker without a source declaration.
+
+- Preserve nullable value arguments when inferring unconstrained generic `T?`
+  parameters. Cold semantic queries now defer incomplete inferred candidates to
+  ordinary binding, agreeing with queries made after diagnostics.
+
+- Support readonly record structs and emit C#-compatible readonly/generated-member
+  metadata. Import readonly instance methods separately from ref-readonly returns.
+  Mark immutable union carriers/cases and their generated storage readonly.
+- Diagnose ignored binding prefixes in union case parameter lists (`RAV0342`);
+  case payload members remain getter-only.
+
+- Treat unconstrained generic nullable annotations substituted with value types as
+  identity conversions, preserving actual nullable-value wrapping. This fixes
+  emitted equality for records containing generic union values.
+
+- Honor authored typed record equality through object/interface calls and generated
+  operators, including union record payloads. Generate the C#-compatible virtual
+  EqualityContract and typed equality hierarchy for reference records.
+
+- Allow record body storage and additional constructors. Generated equality,
+  hashing and copies include private instance fields and property backing fields.
+- **Breaking:** align generated record display with C# (`Name { Value = text }`):
+  print public readable properties/fields, omit private state and string quotes,
+  and support `PrintMembers` customization. Empty records no longer synthesize
+  a zero-parameter `Deconstruct`. Full C# record compatibility remains in progress.
+
+- Keep exact source member lookup available after incremental edits without
+  forcing compilation-wide declaration completion.
+
+- Preserve the distinction between CLR vectors and rank-one multidimensional
+  arrays when matching imported method, property and event signatures.
+
+- Terminate reflection identity comparisons of generic definitions across load
+  contexts, while preserving definition and constructed-argument distinctions.
+
+- Keep indexed type lookup from recursively binding unrelated member signatures,
+  fixing partial generic overrides that depended on file or semantic-query order.
+  Qualified expression lookup still completes source members for constructor selection.
+
+- Give `MacroParameterBinding` record-class value semantics, init-only data and
+  deconstruction while preserving its reference-type storage and string output.
+
+- Port sixteen symbol, special-type and macro classification enums to the Raven
+  compiler implementation, with C# metadata and implementation-ownership parity tests.
+
+- Add opt-in Raven symbol visitor output to BoundNodeGenerator while preserving
+  its default C# generation mode.
+
+- Match generic interface implementations by method parameter position and arity
+  during CLI emission, including inherited contracts and renamed type parameters.
+
+- Keep imported union constructor xrefs on a visible constructor overload page
+  when one exists, avoiding order-dependent links between that page and the union.
+
+- Make `TypedConstant` a readonly record struct with typed equality, equality
+  operators, init-only data properties, and deconstruction. Preserve existing
+  factory behavior, array storage equality, and `ToString()` output; avoid
+  reboxing array payloads when changing the associated type.
+
+- Evaluate enum bitwise constant initializers using their underlying integral
+  type, including combined flags and width-correct complements.
+
+- Avoid unused-expression and immutable-collection result warnings when nested
+  conditional results feed expression-bodied members or enclosing returned values.
+
+- Emit lambdas in default interface bodies as methods of their closure classes,
+  without incorrectly assigning abstract interface method flags.
+
+- Bind collection-builder spreads through their span factory before emission,
+  supporting source-defined element types. Preserve explicitly supplied span
+  arguments to `params` factories instead of emitting a default value.
+
+- Infer non-nullable whole-value captures for successful property patterns,
+  including empty patterns and nullable value-type inputs.
+
+- Resolve inherited interface properties and methods inside default interface
+  bodies by unqualified name, preserving generic substitutions and diamond
+  inheritance on the shared .NET/neoCLR semantic path. Emit expression-bodied
+  interface property/indexer getters with their default implementations rather
+  than abstract CLI methods.
+
+- Preserve every namespace/module segment in `MacroSymbol.CanonicalName` for
+  source macro declarations. Nested macros now report `Outer.Inner.Identity`
+  instead of `Inner.Identity` on both .NET and neoCLR semantic paths.
+
+- **Breaking change:** Rename Raven symbol interfaces without the `I` prefix (`Symbol`, `TypeSymbol`,
+  `MethodSymbol`, and related contracts) across both targets and compiler clients.
+  Concrete implementation names now disambiguate their roles. This is a source
+  and binary API break: update references such as `ISymbol` → `Symbol`,
+  `ITypeSymbol` → `TypeSymbol` and `IMethodSymbol` → `MethodSymbol`, then rebuild
+  consumers. Symbol semantics and the default .NET target are unchanged.
+
+- Port documentation comments and tags to Raven. Both compiler implementations
+  now compare immutable comment contents and ordered tags by value; blank-line
+  trimming avoids repeated list shifts without changing normalization results.
+
+- Port symbol display configuration to Raven and give both implementations value
+  equality across all display options while preserving clone-based customization.
+- Lower field and storage-property initializers before CLI emission, preserving
+  object-initializer assignments in static and instance constructors.
+
+- Store iterator pattern bindings in the hoisted fields read across `yield` resumes.
+
+- Infer enclosing generic type parameters from ordinary recursive-call arguments
+  without treating unresolved callback hints as inference evidence.
+
+- Keep iterator `out` and `ref` accesses on the hoisted storage used by yields.
+
+- Resolve enclosing static members from nested types and keep local-function
+  parameters ahead of later enclosing local declarations.
+- Infer lambda return type parameters nested inside generic/array return shapes.
+- Traverse tuple elements during capture analysis, preserving captured locals.
+- Leave protected regions correctly for loop `break` and `continue`, including
+  execution of `finally` blocks.
+- Preserve open generic array delegate signatures during persisted .NET emission.
+- Emit Raven quoter wrappers with same-line opening braces; retain C# formatting.
+
+- Preserve original source spans and line positions for detached parsed-fragment
+  diagnostics, and return directly attached diagnostics for nonrecursive queries.
+- Diagnose missing closing braces in type declarations.
+- Allow static local functions to call static siblings without exposing captured
+  enclosing locals or nonstatic local functions.
+
+- Retain source-tree ownership and parse diagnostics on compilation units returned
+  by `SyntaxFactory.ParseCompilationUnit`, including source-backed diagnostic locations.
+- Include zero-width diagnostic markers at queried span boundaries, so missing
+  delimiters at EOF remain visible through node and token diagnostic queries.
+
+- Count syntax-tree printer depth from zero so finite `MaxDepth` values retain
+  the requested number of descendant levels, including trivia and structured trivia.
+
+- Preserve recovery diagnostics on internal node-only parsing results and honor
+  the statement parser entry point's `consumeFullText` option.
+
+- Allow the declaring call to initialize `out let` and `out val` locals,
+  while still rejecting later assignment or writable by-reference use.
+- Infer newly declared output locals from the selected overload, including
+  overloaded metadata APIs and generic calls; do not read them during preliminary
+  input-type inference or use their unknown output types to break overload ties.
+
+- Dispatch requested name syntax through the name parser before general
+  expressions, preserving qualified-name nodes instead of member-access nodes.
+
+- Diagnose missing closing delimiters in tuple, collection and array expressions
+  while retaining missing tokens and the original source.
+- Retain definite `out` assignments performed in a `while` condition for both
+  the body and normal exit, preserving short-circuit checks.
+
+- Give local functions declaration-scoped symbol identity so same-signature
+  helpers in different methods retain their own bodies and capture frames.
+
+- Keep a parenthesized condition separate from a following line-broken statement
+  body instead of speculatively consuming the body as a cast operand. Same-line
+  casts in conditions remain supported.
+
+- Parse explicit-interface indexers written as `Interface.self[...]` and record
+  their property/accessor implementation links, including expression-bodied getters.
+- Preserve unexpected tokens in type-member accessor lists during recovery instead
+  of silently dropping source text.
+
+- Exclude local function declarations from enclosing unreachable-statement results
+  and warnings, while analyzing their own bodies independently.
+
+- Diagnose missing delimiters in positional, sequence, dictionary, member and
+  nominal deconstruction patterns while preserving the source and missing tokens.
+
+- Keep pattern combinators outside comparison/range operands and constant
+  expressions, including `> 1 and < 10`; parenthesized operands retain ordinary
+  expression operators.
+- Recognize forwarded `out` assignments performed in an `if` condition before
+  either branch, including unary negation, while retaining short-circuit checks.
+
+- Preserve unexpected tokens in extension members and accessor lists as skipped
+  syntax during recovery, retaining source text and diagnostics.
+
+- Preserve and diagnose unexpected tokens in global import blocks, including
+  unterminated blocks, instead of silently discarding their source text.
+
+- Emit captureless lambdas in generic methods with correctly owned closure type
+  parameters, keeping enclosing-type and method parameters distinct.
+- Evaluate enum initializers through shared constant evaluation, including metadata
+  constants. Allow a member at the underlying maximum; diagnose overflow only
+  when a subsequent member needs an out-of-range implicit value.
+
+- Preserve misplaced import and alias directives at their original source positions
+  as skipped syntax instead of reordering the syntax tree during recovery.
+- Give self-only local functions their lexical method closure before defining
+  hidden parameters, preventing incompatible frames when sibling functions call them.
+
+- Support relational comparisons between values of the same enum type, preserving
+  signed and unsigned underlying representations. Portable lowering supports the
+  same comparisons for its currently admitted `int`-backed enums.
+
+- Resolve inherited instance properties and fields in property patterns using shared
+  member lookup, including nested paths and members imported from .NET assemblies.
+
+- Recover from unexpected enum-member tokens without repeating the same input;
+  preserve skipped source and report a diagnostic. Missing syntax tokens now retain
+  their missing state when copied with trivia, diagnostics, annotations or raw kind.
+
+- Recognize `extern` in macro-declaration modifier lookahead and preserve extern
+  macro declarations at compilation-unit and namespace scope.
+
+- Store an attached-macro `#` on its attribute list, preserving `#[A]` source
+  order, token positions, formatting, completion and macro-preview selection.
+
+- Report the missing closing bracket in unterminated attribute lists.
+
+- Keep return-type attribute lists after the arrow token in syntax trees, preserving
+  source text and child positions for clauses such as `-> [A] string`.
+
+- Do not require returning or throwing match arms to convert a nonexistent value
+  to the enclosing function return type.
+
+- Preserve explicit return expressions when reparsing a final conditional inside
+  a statement-form match arm as a block value.
+
+- Preserve the original instance receiver in iterator bodies, including field
+  reads/writes and instance member calls across yields.
+
+- Preserve diagnostics and previously attached annotations when adding annotations
+  to syntax nodes; adding an empty annotation collection preserves node identity.
+
+- Report the missing `)` in incomplete `new(` generic constraints instead of
+  incorrectly requesting an operator.
+
+- Emit property patterns over nullable collections of source-defined types using
+  the existing input local when no separate object temporary is needed. Patterns
+  such as `items is { Count: > 0 }` no longer fail during emission.
+
+- Preserve the value of a final `if`/`if let` with an `else` inside a block
+  expression. Nested conditionals now supply the block result without extra
+  parentheses; explicitly terminated and non-final conditionals remain statements.
+
+- Preserve an absent last token when delegating through a parser context. Token
+  boundary checks before the first consumed token no longer throw merely because
+  the parent context has no last token yet.
+
+- Emit captured local accesses in generic methods against the constructed closure
+  type. Generic methods that share locals with callbacks no longer fail at runtime
+  with `BadImageFormatException`.
+
+- Export collection-parameter metadata for non-array `params` collectors when
+  supported by the selected framework, allowing expanded C# calls to Raven
+  methods, constructors and delegates. Recognize collection-parameter metadata
+  when importing .NET libraries, including cold overload candidate checks.
+
+- Count guaranteed `out` assignments in local-variable initializers when checking
+  normal method exits. Conditional short-circuit calls still do not establish
+  definite assignment.
+
+- Honor parenthesized pattern grouping, including `not (A or B)`, rather than
+  interpreting an unnamed single grouped pattern as positional deconstruction.
+  Preserve grouping in `ParenthesizedPatternSyntax`; `(pattern,)` remains an
+  explicit one-element positional pattern and retains its required separator.
+
+- Accept writable `ref` arguments for read-only `in` parameters during overload
+  resolution, including numeric .NET `Volatile.Read` overloads.
+
+- Preserve unconstrained generic parameter representation through nullable
+  annotations during emission. Generic record equality now compares both value
+  and reference payloads without generating invalid boxed arguments.
+- Emit conditional access returning source-defined enum values through mapped
+  nullable constructors, including null-coalescing fallbacks.
+
+- Emit conversions to imported `System.Nullable<T>` operator parameters using the
+  same nullable representation as conversion classification. Value-type equality
+  operators with nullable parameters no longer fail during emission.
+- Syntax reflection helpers recognize tokens in concretely typed syntax lists and
+  separated lists, including separators; token-list lookup requires membership.
+
+- Emit null coalescing over nullable source-defined structs, including generic
+  structs, using constructed nullable accessors. This avoids an unsupported
+  reflection lookup while preserving single evaluation and fallback short-circuiting.
+- Preserve ordinary static-class private access in methods explicitly marked with
+  `ExtensionAttribute`. Such methods can call their own private helpers without
+  gaining access to private members of the receiver.
+
+- Keep abstract properties free of synthesized backing storage. Their metadata
+  contains abstract accessors without a backing field, and initialization analysis
+  no longer warns that the abstract contract needs a value.
+
+- Exclude inaccessible base methods and fields from hiding diagnostics. Derived
+  types can reuse private base implementation names without spurious `RAV0331`
+  warnings; accessible base members still require explicit hiding intent.
+
+- Respect contravariant, covariant and invariant generic inference bounds in
+  either parameter order. A comparer that accepts nullable strings no longer
+  makes an otherwise non-null string type argument nullable. This also preserves
+  the element types in dictionary-copy and string-normalization pipelines.
+  Cold symbol queries inside their callbacks bind the enclosing executable body
+  and agree with queries made after diagnostics.
+
+- Preserve nullable generic arguments on imported CLI interface declarations,
+  including inherited and constructed interfaces. StringComparer now retains its
+  nullable comparer contract. Metadata projection uses the loaded image snapshot;
+  Interfaces exposes declared edges and AllInterfaces includes inherited edges.
+
+- Resolve enum constants through a simple name that also denotes a value of the
+  same enum type, including property assignments and optional parameter defaults.
+  Such access does not evaluate the same-named property getter.
+
+- Include arrays' base and interface contracts in common-type inference.
+  Coalescing an `IEnumerable<T>?` with a `T[]` fallback now preserves the
+  generic enumerable contract, in either operand order.
+
+- Reconcile nullable `JsonSerializer.Deserialize<T>` results explicitly in
+  Raven.Core's Optional and Result converters while preserving default/null
+  payloads and existing case selection.
+
+- Prefer delegate hints with a compatible explicit lambda parameter count
+  during invocation argument binding. Conditional-access calls such as
+  `values?.Select(value => value)` no longer retain diagnostics from indexed
+  overloads that are not selected.
+
+- Retain nullable and non-nominal operands during common-type inference. Mixed
+  `string`/`object?` lambda returns infer `object?`; array operands no longer
+  disappear from the common-type search.
+
+- Infer an empty collection branch's target from the other `if` branch when no
+  surrounding target is available, in either branch order. Preserve pattern
+  scope, explicit targets and runtime branch evaluation.
+
+- Preserve nullable generic uses inherited from CLI declaration contexts. LINQ
+  `FirstOrDefault<string>()` now retains its nullable result, while `First<string>()`
+  and value-type invocation results retain their existing non-nullable behavior.
+  Interface signature matching ignores annotation-only value substitutions while
+  retaining genuine nullable-value parameter distinctions.
+
+- Preserve generic contracts in common-interface inference, including interface
+  operands themselves. Prefer a unique most-specific shared interface and retain
+  the class/object fallback for incomparable contracts. Reference `if` branches
+  now use the same nominal inference rule.
+
+- Expose implicit parameterless constructors for imported value types without a
+  declared one and zero-initialize their values. Preserve explicit constructor
+  bodies, initializers and generic constructor identity across semantic queries.
+
+- Preserve imported CLI init accessor kinds, rejecting ordinary writes to C# init
+  properties while retaining object-initializer and derived-constructor access.
+
+- Honor init-property assignment on `self`/`base` during constructors, initializer
+  blocks and init accessors, including inherited and metadata properties. Invoke
+  init setters for assignment and updates while retaining construction-only writes.
+
+- Separate syntax-tree creation, navigation and diagnostics from parsing in the
+  C# bootstrap to support the direct Raven runtime port, preserving existing APIs.
+
+- Preserve external diagnostic locations' supplied source spans and include file
+  and line information in their equality and hashing.
+
+- Suppress implicit default constructors when another partial declaration supplies
+  an instance or primary constructor, preserving the combined type's constructor
+  contract and avoiding spurious zero-argument base-call diagnostics.
+
+- Preserve inheritance modifiers on preliminary property accessors and admit
+  later partial base signatures before override lookup, avoiding query-order
+  dependent rejection of valid property overrides.
+
+- Dispatch green missing-expression nodes to visitor defaults without recursively
+  re-entering `Visit`, for generic and non-generic visitors.
+
+- Resolve enclosing namespace types and relative namespace names from dotted
+  namespace declarations, preserving lexical type/import precedence before global
+  fallback. This also restores ordinary access to enclosing framework namespaces.
+
+- Recognize explicit reference casts from nullable sources using their underlying
+  nominal relationship, preserving C# null/identity/invalid-cast behavior. Keep
+  nullable-reference narrowing explicit, including conversion to `object`.
+
+- Preserve nullable tokens and trivia in the base syntax rewriter. Present nullable
+  tokens now dispatch to the ordinary token override; absent tokens remain absent.
+
+- Keep namespace-qualified constructor lookup source-owned during declaration
+  binding, avoiding bootstrap metadata accessibility errors that depended on
+  whether diagnostics or symbol queries ran first.
+
+- Preserve array-valued attribute constants of arbitrary length without throwing
+  during semantic queries or emission, including expanded `params` arguments.
+
+- Bind .NET nullable value wrapper APIs such as `GetValueOrDefault`, `HasValue`
+  and `Value` through an explicit target contract. Resolve the generic nullable
+  special type correctly and preserve its receiver representation during calls.
+
+- Recognize known reference types through source and metadata class constraints,
+  including chained parameters, while keeping interface/value/enum constraints
+  distinct. Class-constrained suppressed-null returns now bind correctly.
+
+- Infer tuple element names from identifier and member-access expressions, with
+  duplicate/reserved-name fallback and explicit target names preserved, for both
+  .NET and neoCLR tuple representations.
+
+- Recognize implicit reference conversions from generic parameters through class
+  constraints and chained type-parameter constraints to their effective base types.
+
+- Expose annotation-only generic struct return values as unlifted invocation
+  results, fixing `FirstOrDefault(predicate)` while preserving genuine nullable
+  value results and method-signature annotations.
+
+- Prefer a derived class's same-signature method over its inherited declaration
+  during overload selection, retaining inherited overloads with other parameters.
+
+- Clarify required typed-list elements and nullable green-rewriter copy buffers
+  in both compiler sources, preserving existing list access and rewrite behavior.
+
+- Compute green-list spans across empty boundary slots without throwing; lists
+  containing only empty slots have empty spans in both compiler sources.
+
+- Make required structured-trivia child-slot assumptions explicit in the C# and
+  Raven sources, preserving existing directive and skipped-token behavior.
+
+- Align green syntax-list child annotations with existing nullable-slot behavior
+  in both compiler sources, preserving required arrays and empty-slot traversal.
+
+- Compare synchronous lambda result conversions when selecting callable
+  overloads, fixing numeric LINQ selector choices. Infer callback inputs from
+  ordinary arguments per overload, including static extension-method calls.
+
+- Align default-token and green trivia-list nullability annotations with runtime
+  behavior in both compiler sources; retain checked non-null trivia slots and
+  compute trivia-list width once during construction.
+
+- Keep imported and qualified types source-owned in preliminary method
+  signatures when a bootstrap assembly defines the same metadata names, avoiding
+  false override diagnostics during declaration completion.
+
+- Preserve collector behavior for nullable `params` arrays and collection
+  interfaces, including empty/expanded calls and normal-form null arguments.
+  Nullable array collectors now retain .NET parameter-array metadata.
+
+- Preserve source ownership of qualified non-generic aliases during ordinary
+  declaration setup as well as suppressed namespace lookup, preventing bootstrap
+  metadata types from leaking into Raven override signatures.
+
+- Align green-node slot and token-trivia nullable annotations with their existing
+  null-as-empty behavior in both compiler sources. Preserve the green-list
+  constructor's null-item-array rejection.
+
+- Allow `null!` with an available reference target in returns, typed initializers,
+  assignments and arguments, preserving null at runtime. Cold semantic queries
+  resolve the contextual suppression type instead of reporting an untyped null.
+
+- Allow ordinary value copies from scoped references into `ref`/`out` storage,
+  including assigned `out` parameters. Continue rejecting scoped ref-like values
+  that would escape through those assignments.
+
+- Require `!` to be attached to every freestanding macro name. Whitespace or
+  comments before the bang preserve ordinary syntax, including `if !foo()`;
+  `if! foo()` remains an expression-header macro candidate.
+
+- Compare and hash nullable types structurally through their underlying types,
+  preserving alias identity in nullable arrays and generic signatures. Overrides
+  using aliased nullable array parameters now match their base declarations.
+
+- Keep member, invocation and index chains within conditional access, preserving
+  single receiver evaluation and skipping branch arguments when null. Parentheses
+  terminate the chain. Nullable and carrier binding share chain traversal, and
+  operations expose the implicit nullable conditional receiver explicitly. Correct
+  Optional input/output payload metadata and preserve carrier payload locals
+  across nested emission so mapped chains can change their payload type.
+
+- Correct trailing-trivia spans to include leading-trivia width and let
+  `SyntaxNode.FindTrivia` find trailing trivia instead of treating it as token text.
+
+- Resolve qualified type aliases to matching source declarations during early
+  declaration binding, even when the bootstrap assembly contains the same type.
+  Preserve source assembly ownership independently of source-file order.
+
+- Validate all node/separator slots in `IsSoundSeparatedList`, accepting valid
+  multi-node lists and trailing separators. `GetSeparator` now retrieves trailing
+  separators while retaining bounds checks for empty lists and invalid indices.
+
+- Port encoded-string literal payloads to Raven and give both compiler codebases
+  record value semantics: text, encoding and interpolation state determine equality
+  and hashing, including equality of tokens holding independently created payloads.
+
+- Add explicit `--raven-syntax-tree <directory>` generator output, assembling Raven
+  nodes, factories, hierarchies, kinds/facts, visitors and rewriters in both tool
+  codebases. C# output remains the default. Escape dollar signs in generated Raven
+  token literals so token factories and facts preserve text instead of interpolating it.
+
+- Generate Raven red syntax factories in both node-generator implementations,
+  preserving automatic defaults and XML-defined overloads, aliases and summaries.
+  Shared C# tests execute generated factories on .NET; production output remains C#.
+
+- Discover source extension methods, properties and indexers on cold semantic
+  queries after adding import trees, including anonymous and attributed extension
+  declarations. Lookup completes candidate files without requiring full diagnostics
+  or declaring unrelated ordinary types.
+
+- Add Raven red-node declaration output to both node-generator implementations,
+  retaining typed constructors, cached children/lists, positions, updates and
+  visitor dispatch. Production generation continues to emit C#.
+
+- Resolve qualified source types during lazy declaration binding instead of
+  treating their temporary absence from metadata lookup as a missing type. This
+  preserves constructor delegation in generated, multi-file syntax hierarchies.
+  Bind explicit initializers after declaration binders are ready and retain their
+  declaration diagnostics across rebinding.
+
+- Emit generic null patterns correctly for reference, value and nullable-value
+  type arguments, including nullable reference bounds. Generic `is null` and
+  `is not null` no longer attempt to use Nullable<T> members on a type parameter.
+
+- Preserve nominal base and interface relationships through nullable reference
+  generic bounds. Explicit casts to `T` constrained by `Base?` and interface
+  membership queries on `T : IMarker?` now retain their underlying relationships.
+
+- Declare matching source-base signatures before override validation, including
+  methods in later partial declarations. Valid derived overrides no longer depend
+  on whether another semantic query has already discovered the base method.
+
+- Preserve unchanged green syntax lists and dispatch their tokens/trivia through
+  concrete rewrite hooks. Changed lists retain annotations and diagnostics, remove
+  deleted nodes, and preserve item order.
+
+- Generate Raven syntax rewriter partial methods in both compiler tool codebases,
+  including optional children, typed visits and syntax-runtime list hooks. Shared
+  C# tests execute identity-preserving and replacing rewrites on generated nodes.
+
+- Emit generic and non-generic Raven syntax visitor partial classes from both
+  generator implementations, preserving transitive node dispatch and default
+  visitor callbacks. C# output remains available.
+
+- Report delegate signature accessibility errors even when declaration completion
+  reuses previously discovered runtime members, preserving their symbol identity.
+
+- Refresh virtual/override flags when rebinding a reused expression-bodied
+  property getter. Generated hierarchies no longer intermittently fail to load
+  because an abstract property override was emitted as a nonvirtual method.
+
+- Begin Raven green-node and factory source output in both generator implementations,
+  with shared C# tests compiling and executing a generated hierarchy. Preserve C#
+  output and explicitly annotate nullable green slots in both output paths.
+- Fix generic override matching and direct-call candidate suppression, support
+  covariant reference-return dispatch on capable CLI targets, preserve nullable
+  reference membership in nominal constraints, and target-type constructor
+  initializer arguments. These gaps were exposed by generated Raven syntax nodes.
+
+- Preserve nullable target types when binding conditional branches. Expressions
+  such as `let value: int? = if flag { 7 } else { null }` now retain the selected
+  value; nullable property initializers no longer emit invalid CLI programs.
+
+- Initialize captured `for` variables before each loop-body execution in CLI
+  output, keeping direct reads and immediate callbacks in agreement for array,
+  span, range and enumerator loops.
+
+- Preserve ordinary negated conditions such as `if !flag` during macro
+  lookahead. Keyword macro aliases require an adjacent bang (`if!(...)`);
+  whitespace or comments before the bang retain the keyword's language meaning.
+
+- Infer abstract common base classes for conditional branches, supply collection
+  elements as one argument to non-params `ReadOnlySpan<T>` builder factories, and
+  infer callback inputs from ordinary arguments after overload shape filtering.
+  These fixes were exposed by the Raven green-node-generator translation.
+
+- Preserve captured local storage across synchronous iterator resumptions in CLI
+  output. Keep nested callable bodies independent of iterator lowering, avoiding
+  missing-local emission failures when iterator callbacks capture loop variables.
+
+- Account for the hidden closure argument when emitting captured local-function
+  parameter metadata. Authored values, defaults, `ref` and `out` parameters now
+  use their correct argument positions in CLI output.
+
+- Emit public XML signatures against selected framework reference assemblies,
+  avoiding leaked `System.Private.Xml`/`System.Private.Xml.Linq` dependencies in
+  C# consumers of Raven libraries.
+
+- Preserve separate collection element types in serialized syntax-generator
+  models, so element-type changes affect generator input hashes. Normalize
+  inline `SeparatedList<T>` types as well as `List<T>`.
+
+- Capture the enclosing instance for local-function `self`, unqualified fields,
+  properties and method calls. Preserve static boundaries instead of emitting
+  instance access without a receiver.
+
+- Bind and validate the emitting compilation even when workspace or analyzer
+  diagnostics are supplied from another compilation. Preserve those diagnostics
+  without duplicating compiler diagnostics, and reject source errors before
+  entering either target backend.
+
+- Emit the declaring-type required-member marker alongside required properties
+  and fields, avoiding malformed required-member metadata in C# consumers.
+  Imported constructors recognize only the actual `SetsRequiredMembers`
+  attribute, rather than treating unrelated attributes as that contract.
+
+- Support implicit `Index` access through integer indexers with `Length` or
+  `Count`, including `List<T>[^1]`, assignment and compound mutation. Preserve
+  explicit overload priority, single evaluation, value receiver storage and
+  semantic-model indexer identity. Portable lowering now supports captured
+  managed-reference locals under its existing target capability.
+
+- Resolve nested types in containing-type declarations and member signatures.
+  Preserve trailing range-expression values in expression blocks, honor unsigned
+  constant operand conversions, and retain definite `out` assignment from the
+  always-evaluated left operand of short-circuit expressions. Accept literal
+  patterns at newline, semicolon and end-of-file boundaries.
+
+- Add `T[](count)` array allocation with default-initialized elements, a single
+  evaluation of the count, known-length type inference, and semantic
+  array-creation operations. .NET remains
+  the default target; shared portable lowering also represents the allocation.
+
+- Restore conditional-compilation state when rewinding lexer checkpoints, so
+  rereading an active branch after scanning `#else` does not disable its text.
+
+- Accept nullable reference operands in `as` casts. The shared binder now tests
+  reference compatibility independently of nullability; native portable emission
+  returns null for null or mismatched references and evaluates the operand once.
+
+- Support `init(...) : self(...)` constructor delegation, with ordinary overload
+  resolution, cycle diagnostics and single execution of instance initializers.
+  Preserve the annotation constructor overloads in the Raven port. Semantic
+  symbol queries resolve both `self` and `base` initializer targets.
+- Port syntax annotations and lexer interfaces to Raven with shared C# contract
+  tests, preserving constructor signatures, equality and metadata shape.
+
+- Port conditional-directive expression evaluation, directive metadata and kind
+  to Raven, retaining the same C# tests against both implementations.
+- Preserve a record class's runtime type when copying through a base-typed `with`
+  expression. Emit the clone contract needed by C# consumers, and include the
+  same synthesized copy operation in neoCLR native declaration planning.
+
+- Complete field initializers on their canonical symbols when full binding
+  revisits declarations, preserving calls to later-declared factory methods
+  instead of emitting stale recovery defaults.
+
+- Emit the .NET extension-container attribute for explicitly attributed extension
+  methods, including partial types, so C# consumers discover them. Avoid duplicate
+  attributes when the container is explicitly marked.
+
+- Support `out _` arguments with separate temporary storage after overload
+  selection. Output discards do not contribute generic inference or prefer an
+  output type; `ref _` and `in _` remain invalid.
+
+- Port identifier and operator syntax facts to Raven. Extend the retained node
+  generator with Raven keyword, token-text, precedence and node-classification
+  output from the shared models, preserving the C# output mode.
+
+- Port string-literal decoding helpers to Raven and fix `\0` decoding in both
+  implementations. Add shared escape, Unicode scalar and consumed-width tests.
+- Support range slicing of .NET `Span<T>` and `ReadOnlySpan<T>` through the target
+  runtime contract, preserving storage aliasing and single receiver/range evaluation.
+  Retain stack, local-reference and scoped origins through ref-like calls and
+  result blocks so slicing cannot bypass lifetime diagnostics.
+- Keep an earlier nested local visible when an enclosing block declares the same
+  name later; retain use-before-declaration errors within the local's own scope.
+
+- Generate the Raven compiler diagnostic catalog from the same XML model as C#,
+  retaining lazy descriptor creation, IDs, messages and lookup contracts. Add
+  shared C# catalog tests and cross-assembly checks for every descriptor field.
+  Normalize an unnecessary C# escape in the shared XML and quote model text
+  explicitly in each output language, preserving existing C# diagnostic text.
+
+- Bind null-coalescing assignment (`??=`) with lazy right-hand-side evaluation,
+  skipped setters for existing values, and single evaluation of receiver/index
+  locations. Preserve assignment's `unit` result, including nested statement-only
+  blocks consumed as expressions.
+
+- Port resource-backed localizable strings and implement current-UI-culture
+  resource lookup in both compiler codebases. Give literal and resource-backed
+  strings explicit, culture-stable equality and hashing; retain reference identity
+  by default for custom localizable-string implementations.
+
+- Emit parameter-array metadata for array collectors so C# consumers can use
+  omitted or expanded arguments on Raven methods, constructors and delegates.
+  Preserve collector flags on delegate signatures and avoid duplicate runtime
+  members during repeated declaration completion.
+- Port diagnostic primitives alongside C# and share their C# contract tests.
+  Make descriptor ID equality explicit with typed equality and matching operators
+  in both implementations, retaining the existing ID-only hash/equality policy.
+
+- Preserve source type identity during import binding when referenced assemblies
+  expose the same namespace and metadata name. Declaration-time lookup uses source
+  declarations instead of replacing them with provisional metadata symbols.
+
+- Generate the Raven compiler port's `SyntaxKind` enum from the shared syntax
+  model using the retained C# node generator, with cross-assembly name/value checks.
+  Port the lexer token value type and reuse C# tests for its constructor and value
+  contracts. The production C# syntax-kind output and token API are unchanged.
+
+- Port the lexer input boundary, `SeekableTextSource`, to Raven and fix bounded
+  buffering in both implementations: preserve unread lookahead and live checkpoints
+  while trimming consumed history. Validate constructor inputs and reuse C# tests.
+- Apply Raven's public-by-default member convention throughout the compiler port;
+  keep private implementation details explicit and preserve API accessibility.
+
+- Port `AnsiColor` and `AnsiExtensions` alongside their C# implementations. Expand
+  shared text tests for ANSI sequences, stream encoding/disposal, checksums and
+  line enumeration; retain C# tests against both implementations.
+
+- Diagnose malformed extension storage declarations without crashing when a
+  synthesized property has no accessors. Retain its declared type during recovery;
+  valid accessor-based types and generic substitutions keep their existing behavior.
+
+- Enable the side-by-side Raven `SourceText`, `TextLine` and `TextLineCollection`
+  implementations. Reuse the existing C# snapshot tests against both assemblies,
+  covering edits, change ranges, readers, line collections, writes and cancellation.
+
+- Resolve normalized core-library type scopes from all available selected
+  framework declarations, including `MemoryExtensions` and `LazyInitializer`.
+  This fixes `TypeLoadException` in Raven snapshot edits, writes and lazy lines
+  when executing against .NET reference-assembly builds.
+
+- Emit `DefaultMemberAttribute` for ordinary instance indexers so C# consumers
+  can use `[]` on Raven classes and structs. Preserve explicitly authored metadata
+  and exclude extension and explicit-interface-only indexers from synthesis.
+
+- Support string range slices on .NET, including stored ranges, inclusive and
+  from-end bounds, with single receiver/bound evaluation and UTF-16 offsets.
+  Runtime member selection is owned by the target contract; native string
+  slicing remains an implementation gap.
+
+- Preserve enclosing generic arguments in nested member signatures when a generic
+  method returns a nested type. `ImmutableArray.CreateBuilder<int>()` now exposes
+  `Add(int)` and an `ImmutableArray<int>` result through the compiler symbol API
+  and emits runnable calls.
+
+- Give `FileLinePositionSpan`, `TextChange` and `TextChangeRange` record value
+  semantics in both compiler codebases, with shared equality, hashing,
+  deconstruction and copy coverage. Replace mutable `NoChanges` caches with
+  immutable empty collections. Define matching line-span display strings in both
+  implementations; retain custom change display strings and coordinate validation.
+
+- Prefer an applicable overload requiring no omitted arguments when supplied
+  parameter types are equivalent and conversions otherwise tie. Preserve genuine
+  ambiguity when both candidates need defaults. This fixes ordinary
+  `StreamReader(stream, encoding)` construction encountered in the Raven port.
+
+- Make `LinePositionSpan` a positional record struct in both maintained compiler
+  codebases, with value equality, deconstruction and init-only coordinate
+  properties. C# uses `readonly record struct` to preserve value-object intent.
+  Constructor parameter names now match the `Start` and `End` properties.
+
+- Emit collection API scopes using their selected reference-assembly declarations,
+  so C# consumers of Raven libraries can use `List<T>` and enumeration interfaces
+  without referencing `System.Private.CoreLib`. Retain runtime behavior coverage.
+- Preserve constructed generic interface identity and static explicit members in
+  CLI metadata import. Ordinary numeric constant access such as `int.MaxValue`
+  now excludes private explicit interface properties instead of reporting an
+  accessibility error; add symbol and lookup regressions discovered by the port.
+- Start the .NET-hosted Raven compiler source port with text coordinates and
+  line lookup, retaining the C# implementation and linking shared C# tests into
+  separate parity projects. Keep public type names and direct translations;
+  record implementation identity independently of runtime target coverage.
+- Reject `TextSpan` construction when `start + length` cannot fit in `int`,
+  preventing negative wrapped end positions. Apply the fix to both the C# and
+  Raven implementations with shared boundary regression tests.
 
 - 2026-10-31: Enable public concrete static interface helpers and properties on
   nongeneric interfaces for the native neoCLR target. Preserve direct-call bodies

@@ -1,0 +1,87 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static partial class SynthesizedMethodBodyFactory {
+    internal static func CreateUnionValuePropertyGetterBody(services: SynthesizedExpressionServices,
+        method: MethodSymbol, unionSymbol: SourceUnionSymbol) -> BoundBlockStatement {
+        let statements = ImmutableArray.CreateBuilder<BoundStatement>()
+        let objectType = services.GetSpecialType(SpecialType.System_Object)
+        let resultType = method.ReturnType
+        let returnsObject = SymbolEqualityComparer.Default.Equals(resultType, objectType)
+        for candidate in unionSymbol.DeclaredCaseTypes {
+            let item: SourceUnionCaseTypeSymbol = candidate else {
+                continue
+            }
+            let payload = UnionFieldUtilities.GetRequiredPayloadField(unionSymbol, item)
+            statements.Add(CreateUnionValueBranch(services, method, unionSymbol, item.Ordinal, payload, objectType, returnsObject))
+        }
+
+        if statements.Count == 0 {
+            let fields = GetUnionPayloadFields(unionSymbol)
+            for index in 0..fields.Length {
+                statements.Add(CreateUnionValueBranch(services, method, unionSymbol, index, fields[index], objectType, returnsObject))
+            }
+        }
+
+        statements.Add(BoundReturnStatement(CreateNullLiteral(services)))
+        return BoundBlockStatement(statements.DrainToImmutable())
+    }
+
+    private static func CreateUnionValueBranch(services: BinaryOperatorServices, method: MethodSymbol,
+        unionSymbol: SourceUnionSymbol, ordinal: int, payload: FieldSymbol, objectType: TypeSymbol,
+        returnsObject: bool) -> BoundIfStatement {
+        let access = BoundFieldAccess(BoundSelfExpression(method.ContainingType!), payload)
+        let boxed = CreateConversion(services, access, objectType)
+        let value = if returnsObject then boxed else CreateConversion(services, boxed, method.ReturnType)
+        return BoundIfStatement(CreateUnionTagEquality(services, method, unionSymbol, ordinal), BoundReturnStatement(value))
+    }
+
+    internal static func CreateUnionHasValuePropertyGetterBody(services: SynthesizedExpressionServices,
+        method: MethodSymbol, unionSymbol: SourceUnionSymbol) -> BoundBlockStatement =>
+        BoundBlockStatement([BoundReturnStatement(CreateUnionHasValueCheck(services, method, unionSymbol))])
+
+    private static func CreateUnionHasValueCheck(services: SynthesizedExpressionServices, method: MethodSymbol,
+        unionSymbol: SourceUnionSymbol) -> BoundExpression {
+        let property = unionSymbol.GetMembers("Value").OfType<PropertySymbol>()
+            .FirstOrDefault(static func(candidate) => candidate.GetMethod is not null)
+            ?? throw InvalidOperationException("Union '${unionSymbol.Name}' is missing synthesized Value property.")
+        return CreateBinaryExpression(services, SyntaxKind.NotEqualsToken,
+            CreateSelfPropertyGetterAccess(method, property), CreateNullLiteral(services))
+    }
+
+    internal static func CreateUnionTryGetValueBody(services: SynthesizedExpressionServices,
+        method: MethodSymbol, unionSymbol: SourceUnionSymbol, target: ParameterSymbol) -> BoundBlockStatement {
+        let output = BoundParameterAccess(target)
+        let targetType = target.GetByRefElementType()
+        let unit = services.GetSpecialType(SpecialType.System_Unit)
+        let initialize = BoundAssignmentStatement(BoundByRefAssignmentExpression(
+            output, targetType, BoundDefaultValueExpression(targetType), unit))
+        let failure = BoundReturnStatement(CreateBoolLiteral(services, false))
+        let payload: FieldSymbol = FindUnionPayload(unionSymbol, targetType, out let ordinal) else {
+            return BoundBlockStatement([initialize, failure])
+        }
+
+        let access = BoundFieldAccess(BoundSelfExpression(method.ContainingType!), payload)
+        let converted = CreateConversion(services, access, targetType)
+        let success = BoundBlockStatement([
+            BoundAssignmentStatement(BoundByRefAssignmentExpression(output, targetType, converted, unit)),
+            BoundReturnStatement(CreateBoolLiteral(services, true))
+        ])
+        let body: BoundStatement = if UnionContentNullability.IsNullableContentType(payload.Type) {
+            BoundIfStatement(CreateUnionHasValueCheck(services, method, unionSymbol), success)
+        } else {
+            success
+        }
+
+        return BoundBlockStatement([
+            initialize,
+            BoundIfStatement(CreateUnionTagEquality(services, method, unionSymbol, ordinal), body),
+            failure
+        ])
+    }
+}

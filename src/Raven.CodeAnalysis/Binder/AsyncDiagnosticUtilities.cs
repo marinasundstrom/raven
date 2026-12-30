@@ -1,6 +1,3 @@
-using System;
-using System.Linq;
-
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 
@@ -8,50 +5,75 @@ namespace Raven.CodeAnalysis;
 
 internal static class AsyncDiagnosticUtilities
 {
-    public static string GetAsyncMemberDescription(IMethodSymbol methodSymbol)
+    internal static void AnalyzeBody(Compilation compilation, DiagnosticBag diagnostics, SyntaxNode bodySyntax,
+        SourceMethodSymbol asyncMethod, BoundBlockStatement bound)
     {
-        var kind = methodSymbol.MethodKind switch
+        var containsAwait = AsyncLowerer.ContainsAwait(bound) ||
+            Compilation.ContainsAwaitExpressionOutsideNestedFunctions(bodySyntax);
+        asyncMethod.SetContainsAwait(containsAwait);
+
+        if (containsAwait)
         {
-            MethodKind.Function => "local function",
-            MethodKind.LambdaMethod => "lambda expression",
-            MethodKind.PropertyGet or MethodKind.PropertySet => "accessor",
-            MethodKind.Ordinary => "method",
-            MethodKind.Constructor => "constructor",
-            _ => "function",
-        };
-
-        var display = methodSymbol.ToDisplayString(SymbolDisplayFormat.RavenShortErrorMessageFormat);
-
-        if (string.IsNullOrWhiteSpace(display) ||
-            display == "<lambda>" ||
-            (methodSymbol.MethodKind == MethodKind.LambdaMethod && display.Contains(">b__", StringComparison.Ordinal)))
-            return kind;
-
-        return $"{kind} '{display}'";
+            RefSafetyDiagnosticReporter.ReportLocalsAcrossAwait(bound, diagnostics);
+            RefSafetyDiagnosticReporter.ReportParametersAcrossAwait(asyncMethod, diagnostics);
+        }
+        else if (!(asyncMethod.IsIterator &&
+                    AsyncReturnTypeUtilities.TryGetRuntimeIterator(compilation, asyncMethod.ReturnType, out _, out _)))
+        {
+            ReportLacksAwait(diagnostics, asyncMethod, bodySyntax);
+        }
     }
 
-    public static Location GetAsyncKeywordLocation(IMethodSymbol methodSymbol, SyntaxNode fallback)
+    internal static void ReportLacksAwait(DiagnosticBag diagnostics, MethodSymbol method, SyntaxNode fallback)
     {
-        var syntax = methodSymbol.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax();
-        if (syntax is not null)
+        var references = method.DeclaringSyntaxReferences;
+        var syntax = references.IsDefaultOrEmpty ? fallback : references[0].GetSyntax();
+        var modifiers = syntax switch
         {
-            if (TryGetAsyncKeyword(syntax) is { } asyncToken && asyncToken.Kind == SyntaxKind.AsyncKeyword && !asyncToken.IsMissing)
-                return asyncToken.GetLocation();
+            MethodDeclarationSyntax member => member.Modifiers,
+            FunctionStatementSyntax function => function.Modifiers,
+            AccessorDeclarationSyntax accessor => accessor.Modifiers,
+            _ => SyntaxTokenList.Empty,
+        };
 
-            return syntax.GetLocation();
+        diagnostics.ReportAsyncLacksAwait(Describe(method, syntax), GetKeywordLocation(modifiers, syntax));
+    }
+
+    private static string Describe(MethodSymbol method, SyntaxNode syntax)
+    {
+        // Source functions may share the ordinary method representation.
+        if (syntax is AccessorDeclarationSyntax accessor)
+        {
+            var role = accessor.Keyword.Kind == SyntaxKind.GetKeyword ? "getter" : "setter";
+            return accessor.Parent?.Parent switch
+            {
+                PropertyDeclarationSyntax property => $"{role} for '{property.Identifier.ValueText}'",
+                IndexerDeclarationSyntax => $"indexer {role}",
+                _ => "accessor",
+            };
+        }
+
+        var kind = syntax switch
+        {
+            FunctionStatementSyntax { Parent: GlobalStatementSyntax } => "function",
+            FunctionStatementSyntax => "local function",
+            MethodDeclarationSyntax => "method",
+            _ when method.MethodKind == MethodKind.Constructor => "constructor",
+            _ => "function",
+        };
+        var display = method.ToDisplayString(SymbolDisplayFormat.RavenShortErrorMessageFormat);
+        return string.IsNullOrWhiteSpace(display) ? kind : $"{kind} '{display}'";
+    }
+
+    private static Location GetKeywordLocation(SyntaxTokenList modifiers, SyntaxNode fallback)
+    {
+        for (var i = 0; i < modifiers.Count; i++)
+        {
+            var token = modifiers[i];
+            if (token.Kind == SyntaxKind.AsyncKeyword && !token.IsMissing)
+                return token.GetLocation();
         }
 
         return fallback.GetLocation();
-    }
-
-    private static SyntaxToken? TryGetAsyncKeyword(SyntaxNode syntax)
-    {
-        return syntax switch
-        {
-            MethodDeclarationSyntax method => method.Modifiers.FirstOrDefault(m => m.Kind == SyntaxKind.AsyncKeyword),
-            FunctionStatementSyntax function => function.Modifiers.FirstOrDefault(m => m.Kind == SyntaxKind.AsyncKeyword),
-            AccessorDeclarationSyntax accessor => accessor.Modifiers.FirstOrDefault(m => m.Kind == SyntaxKind.AsyncKeyword),
-            _ => null,
-        };
     }
 }

@@ -1,0 +1,48 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : PipelineServices {
+    func PipelineServices.Ordinary(expression: ExpressionSyntax) -> BoundExpression => match expression {
+        MemberAccessExpressionSyntax member => BindMemberAccessExpression(member)
+        MemberBindingExpressionSyntax binding => BindMemberBindingExpression(binding)
+        IdentifierNameSyntax identifier => BindIdentifierName(identifier)
+        GenericNameSyntax generic => BindTypeSyntaxAsExpression(generic)
+        _ => BindExpression(expression)
+    }
+
+    func PipelineServices.TypeArguments(generic: GenericNameSyntax) -> ImmutableArray<TypeSymbol>? {
+        let types = MethodCandidates.TypeArguments(self, generic)
+        return if types.IsDefault then null else types
+    }
+
+    func PipelineServices.Group(receiver: BoundExpression?, methods: ImmutableArray<MethodSymbol>,
+        location: Location) -> BoundExpression => BindMethodGroup(receiver, methods, location)
+
+    func PipelineServices.Remember(lambda: FunctionExpressionSyntax, type: NamedTypeSymbol) =>
+        DelegateTargets.Set(lambda, [type])
+
+    func PipelineServices.FilterExtensions(methods: ImmutableArray<MethodSymbol>,
+        arguments: SeparatedSyntaxList<ArgumentSyntax>, receiver: BoundExpression) -> ImmutableArray<MethodSymbol> =>
+        FilterInvocationCandidatesForArgumentBinding(methods, arguments, receiver)
+
+    func PipelineServices.Record(expression: ExpressionSyntax, methods: ImmutableArray<MethodSymbol>,
+        index: int, receiver: TypeSymbol?) =>
+        RecordLambdaTargets(expression, methods, index, extensionReceiverImplicit: true, receiverType: receiver)
+
+    func PipelineServices.Arguments(arguments: SeparatedSyntaxList<ArgumentSyntax>, method: MethodSymbol?,
+        receiver: BoundExpression) -> BoundArgument[]? {
+        var failed: bool = false
+        let bound = if let selected: MethodSymbol = method {
+            BindInvocationArguments(arguments, selected, receiver, out failed)
+        } else {
+            BindInvocationArguments(arguments, out failed)
+        }
+        return if failed then null else bound
+    }
+
+    func PipelineServices.Accessible(method: MethodSymbol, location: Location) -> bool =>
+        EnsureMemberAccessible(method, location, GetSymbolKindForDiagnostic(method))
+}

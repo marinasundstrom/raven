@@ -1,0 +1,118 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import System.Runtime.CompilerServices.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class FieldMetadataEmission {
+    internal static func Define(host: TypeGenerator, owner: TypeBuilder, symbol: FieldSymbol) -> FieldBuilder {
+        var attributes = match symbol.DeclaredAccessibility {
+            Accessibility.Public => FieldAttributes.Public
+            Accessibility.Internal => FieldAttributes.Assembly
+            Accessibility.ProtectedAndProtected => FieldAttributes.Family
+            Accessibility.ProtectedOrInternal => FieldAttributes.FamORAssem
+            Accessibility.ProtectedAndInternal => FieldAttributes.FamANDAssem
+            _ => FieldAttributes.Private
+        }
+
+        let constant: object? = if symbol.IsConst { symbol.GetConstantValue() } else { null }
+        if constant is decimal {
+            attributes |= FieldAttributes.Static | FieldAttributes.InitOnly
+        } else if symbol.IsConst {
+            attributes |= FieldAttributes.Static | FieldAttributes.Literal | FieldAttributes.HasDefault
+        } else {
+            if symbol.IsReadOnly {
+                attributes |= FieldAttributes.InitOnly
+            }
+            if symbol.IsStatic {
+                attributes |= FieldAttributes.Static
+            }
+        }
+
+        let type = symbol.Type
+        let builder = owner.DefineField(symbol.Name, ResolveType(host, owner, type), attributes)
+        if owner.IsExplicitLayout && host.TypeSymbol is SourceUnionSymbol {
+            if UnionFieldUtilities.IsTagFieldName(symbol.Name) {
+                builder.SetOffset(UnionFieldUtilities.TagFieldOffset)
+            } else if UnionFieldUtilities.IsPayloadFieldName(symbol.Name) {
+                builder.SetOffset(UnionFieldUtilities.PayloadFieldOffset)
+            }
+        }
+
+        if let number: decimal = constant {
+            builder.SetCustomAttribute(DecimalConstantMetadata.Attribute(number))
+        } else if symbol.IsConst {
+            builder.SetConstant(constant)
+        }
+
+        let codeGen = host.CodeGen
+        ApplyTypeAttributes(codeGen, builder, type)
+        codeGen.ApplyCustomAttributes(symbol.GetAttributes(), builder.SetCustomAttribute)
+        return builder
+    }
+
+    internal static func ApplyTypeAttributes(codeGen: CodeGenerator, builder: FieldBuilder, type: TypeSymbol) {
+        codeGen.ApplyNullableAttribute(type, builder.SetCustomAttribute)
+        if let tupleNames: CustomAttributeBuilder = codeGen.CreateTupleElementNamesAttribute(type) {
+            builder.SetCustomAttribute(tupleNames)
+        }
+        if let fixedLength: CustomAttributeBuilder = codeGen.CreateFixedLengthArrayAttribute(type) {
+            builder.SetCustomAttribute(fixedLength)
+        }
+    }
+
+    private static func ResolveType(host: TypeGenerator, owner: TypeBuilder, type: TypeSymbol) -> Type {
+        if type.Equals(host.TypeSymbol, SymbolEqualityComparer.Default) {
+            return owner
+        }
+
+        let resolved = host.ResolveClrType(type)
+        if resolved is TypeBuilder {
+            return resolved
+        }
+
+        let named: NamedTypeSymbol = type else {
+            return resolved
+        }
+        if !named.IsGenericType {
+            return resolved
+        }
+
+        let arguments = named.TypeArguments
+        if arguments.IsDefaultOrEmpty {
+            return resolved
+        }
+
+        let definition: TypeSymbol = named.ConstructedFrom else {
+            return resolved
+        }
+
+        try {
+            let types = Type[](arguments.Length)
+            for i in 0..arguments.Length {
+                types[i] = host.ResolveClrType(arguments[i])
+            }
+
+            let runtimeDefinition = if host.Compilation.Options.TargetCoreAssemblyName is null &&
+                definition.SpecialType == SpecialType.System_Runtime_CompilerServices_AsyncTaskMethodBuilder_T {
+                typeof(AsyncTaskMethodBuilder<int>).GetGenericTypeDefinition()
+            } else {
+                host.ResolveClrType(definition)
+            }
+            if runtimeDefinition.IsGenericTypeDefinition || runtimeDefinition.ContainsGenericParameters {
+                return runtimeDefinition.MakeGenericType(types)
+            }
+
+            if resolved.IsGenericType && resolved.ContainsGenericParameters {
+                return resolved.GetGenericTypeDefinition().MakeGenericType(types)
+            }
+        } catch {
+            // Some runtime type parameters cannot be materialized during type definition.
+        }
+
+        return resolved
+    }
+}

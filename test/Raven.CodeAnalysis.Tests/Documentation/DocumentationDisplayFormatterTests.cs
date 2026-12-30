@@ -2,6 +2,7 @@ using Raven.CodeAnalysis.Documentation;
 
 namespace Raven.CodeAnalysis.Tests.Documentation;
 
+[Trait("Target", "Shared")]
 public sealed class DocumentationDisplayFormatterTests
 {
     [Fact]
@@ -122,4 +123,56 @@ let result: Result<int, string> = Ok(42)
         formatted.Split("```raven", StringSplitOptions.None).Length.ShouldBe(2);
         formatted.ShouldNotContain("**Remarks**");
     }
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void EmptyDocumentationDoesNotProduceDisplayText(string content)
+    {
+        Assert.Null(DocumentationDisplayFormatter.FormatForMarkdown(null));
+        Assert.Null(DocumentationDisplayFormatter.FormatForMarkdown(DocumentationComment.Create(DocumentationFormat.Markdown, content)));
+    }
+
+    [Theory]
+    [InlineData("<summary>")]
+    [InlineData("<unknown>Unrecognized</unknown>")]
+    public void UnrenderableXmlFallsBackToFencedSource(string content)
+    {
+        var comment = DocumentationComment.Create(DocumentationFormat.Xml, content);
+        Assert.Equal("```xml\n" + content + "\n```", DocumentationDisplayFormatter.FormatForMarkdown(comment));
+    }
+
+    [Fact]
+    public void XmlParagraphsAndInlineReferencesPreserveDisplayStructure()
+    {
+        var comment = DocumentationComment.Create(DocumentationFormat.Xml,
+            "<summary>First.<para>Second <see cref='T:Example'/> and <paramref name='item'/>.</para>Third <see href='https://example.test'>label</see>.</summary>");
+        Assert.Equal("First.\n\nSecond `Example` and `item`.\n\nThird [label](https://example.test).",
+            DocumentationDisplayFormatter.FormatForMarkdown(comment));
+    }
+
+    [Fact]
+    public void XmlNamedSectionsFilterEmptyEntries()
+    {
+        var comment = DocumentationComment.Create(DocumentationFormat.Xml,
+            "<summary>Summary.</summary><typeparam name='T'>Type.</typeparam><param name='item'>Input.</param>" +
+            "<param name='empty'></param><param>Unnamed.</param><returns>Output.</returns>" +
+            "<exception cref='T:Failure'>Fails.</exception>");
+        var result = DocumentationDisplayFormatter.FormatForMarkdown(comment)!;
+        Assert.Contains("**Type Parameters**\n\n- `T`: Type.", result);
+        Assert.Contains("**Parameters**\n\n- `item`: Input.", result);
+        Assert.Contains("**Returns**\n\nOutput.", result);
+        Assert.Contains("**Exceptions**\n\n- `Failure`: Fails.", result);
+        Assert.DoesNotContain("empty", result);
+        Assert.DoesNotContain("Unnamed", result);
+    }
+
+    [Fact]
+    public void MarkdownLinksEncodeTargetAndDisplayLabelSeparately()
+    {
+        var comment = DocumentationComment.Create(DocumentationFormat.Markdown, "See [A & B](xref:T:Example<T>).");
+        Assert.Equal("See `A & B`.", DocumentationDisplayFormatter.FormatForMarkdown(comment));
+        Assert.Equal("See [A & B](raven-doc:///xref.md?target=T%3AExample%3CT%3E&label=A%20%26%20B).",
+            DocumentationDisplayFormatter.FormatForMarkdown(comment, linkXrefs: true));
+    }
+
 }

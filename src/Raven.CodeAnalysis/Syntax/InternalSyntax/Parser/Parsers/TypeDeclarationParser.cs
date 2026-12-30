@@ -150,7 +150,11 @@ internal class TypeDeclarationParser : SyntaxParser
                 }
             }
 
-            ConsumeTokenOrMissing(SyntaxKind.CloseBraceToken, out closeBraceToken);
+            if (!ConsumeTokenOrMissing(SyntaxKind.CloseBraceToken, out closeBraceToken))
+            {
+                AddDiagnostic(DiagnosticInfo.Create(CompilerDiagnostics.CharacterExpected,
+                    GetSpanOfPeekedToken(), "}"));
+            }
         }
 
         var terminatorToken = ConsumeOptionalTypeTerminator();
@@ -235,14 +239,31 @@ internal class TypeDeclarationParser : SyntaxParser
         return CreateSkippedToken(skippedTokens, span);
     }
 
+    internal static bool IsNominalCallableStart(ParseContext context, SyntaxToken token)
+    {
+        if (token.Kind != SyntaxKind.IdentifierToken || token.GetValueText() != "type" || !CanTokenBeIdentifier(context.PeekToken(1)))
+            return false;
+
+        var kind = context.PeekToken(2).Kind;
+        return kind == SyntaxKind.LessThanToken || kind == SyntaxKind.EqualsToken && context.PeekToken(3).Kind == SyntaxKind.OpenParenToken;
+    }
+
     internal NominalCallableDeclarationSyntax ParseNominalCallable(SyntaxList attributes, SyntaxList modifiers)
     {
         var keyword = ReadToken();
         var name = ReadIdentifierToken();
         var parameters = PeekToken().Kind == SyntaxKind.LessThanToken ? ParseTypeParameterList() : null;
-        var equals = ExpectToken(SyntaxKind.EqualsToken);
+        if (!ConsumeTokenOrMissing(SyntaxKind.EqualsToken, out var equals))
+            AddDiagnostic(DiagnosticInfo.Create(CompilerDiagnostics.CharacterExpected, GetSpanOfPeekedToken(), "="));
+
         var inputs = ParseParameterList();
         var result = new TypeAnnotationClauseSyntaxParser(this).ParseReturnTypeAnnotation();
+        if (result is null)
+        {
+            AddDiagnostic(DiagnosticInfo.Create(CompilerDiagnostics.CharacterExpected, GetSpanOfPeekedToken(), "->"));
+            result = ArrowTypeClause(MissingToken(SyntaxKind.ArrowToken), SyntaxList.Empty, IdentifierName(MissingToken(SyntaxKind.IdentifierToken)));
+        }
+
         var constraints = new ConstrainClauseListParser(this).ParseConstraintClauseList();
         TryConsumeTerminator(out var terminator);
         return NominalCallableDeclaration(attributes, modifiers, keyword, name, parameters, equals, inputs, result, constraints, terminator);
@@ -359,8 +380,10 @@ internal class TypeDeclarationParser : SyntaxParser
                     if (current.IsKind(SyntaxKind.GreaterThanToken) || current.IsKind(SyntaxKind.EndOfFileToken))
                         break;
 
-                    ReadToken();
-                    continue;
+                    // Keep a parameter node for the separator already inserted above.
+                    // Preserve the invalid token as trivia on its missing identifier.
+                    var skipped = new SyntaxTrivia(new SkippedTokensTrivia(new SyntaxList([ReadToken()])));
+                    identifier = identifier.WithLeadingTrivia(identifier.LeadingTrivia.Add(skipped));
                 }
 
                 parameters.Add(TypeParameter(attributeLists, varianceKeyword, identifier, colonToken, constraints));
@@ -832,9 +855,17 @@ internal class TypeDeclarationParser : SyntaxParser
         if (PeekToken().IsKind(SyntaxKind.ColonToken))
         {
             var colonToken = ReadToken();
-            ConsumeTokenOrMissing(SyntaxKind.BaseKeyword, out var baseKeyword);
-            var argumentList = new ExpressionSyntaxParser(this).ParseArgumentListSyntax();
-            initializer = BaseConstructorInitializer(colonToken, baseKeyword, argumentList);
+            if (ConsumeToken(SyntaxKind.SelfKeyword, out var selfKeyword))
+            {
+                var argumentList = new ExpressionSyntaxParser(this).ParseArgumentListSyntax();
+                initializer = SelfConstructorInitializer(colonToken, selfKeyword, argumentList);
+            }
+            else
+            {
+                ConsumeTokenOrMissing(SyntaxKind.BaseKeyword, out var baseKeyword);
+                var argumentList = new ExpressionSyntaxParser(this).ParseArgumentListSyntax();
+                initializer = BaseConstructorInitializer(colonToken, baseKeyword, argumentList);
+            }
         }
 
         var token = PeekToken();
@@ -1028,30 +1059,42 @@ internal class TypeDeclarationParser : SyntaxParser
         if (ConsumeToken(SyntaxKind.SelfKeyword, out var selfToken))
             return (null, selfToken);
 
-        var checkpoint = CreateCheckpoint();
-        var typeName = new NameSyntaxParser(this).ParseTypeName();
-
-        if (typeName is QualifiedNameSyntax qualifiedName)
+        if (PeekToken(1).Kind is SyntaxKind.DotToken or SyntaxKind.LessThanToken)
         {
-            SyntaxToken identifierToken = qualifiedName.Right switch
+            var checkpoint = CreateCheckpoint();
+            var names = new NameSyntaxParser(this);
+            NameSyntax qualifier = names.ParseUnqualifiedName();
+            while (ConsumeToken(SyntaxKind.DotToken, out var dot))
             {
-                IdentifierNameSyntax identifierName => identifierName.Identifier,
-                GenericNameSyntax genericName => genericName.Identifier,
-                _ => default
-            };
+                // A generic segment belongs to the interface only if another dot follows.
+                // Leave the final type parameter list for the method declaration parser.
+                if (PeekToken(1).Kind is SyntaxKind.DotToken or SyntaxKind.LessThanToken)
+                {
+                    var segment = CreateCheckpoint();
+                    var next = names.ParseUnqualifiedName();
+                    if (PeekToken().IsKind(SyntaxKind.DotToken))
+                    {
+                        qualifier = QualifiedName(qualifier, dot, next);
+                        continue;
+                    }
+                    segment.Rewind();
+                }
 
-            if (identifierToken != default)
-            {
-                identifierToken = ToIdentifierToken(identifierToken);
-                UpdateLastToken(identifierToken);
+                SyntaxToken member;
+                if (ConsumeToken(SyntaxKind.SelfKeyword, out var qualifiedSelf))
+                {
+                    member = ToIdentifierToken(qualifiedSelf);
+                    UpdateLastToken(member);
+                }
+                else
+                {
+                    member = CanTokenBeIdentifier(PeekToken()) ? ReadIdentifierToken() : MissingToken(SyntaxKind.IdentifierToken);
+                }
 
-                var explicitInterfaceName = (TypeSyntax)qualifiedName.Left;
-                var explicitInterfaceSpecifier = ExplicitInterfaceSpecifier(explicitInterfaceName, qualifiedName.DotToken, identifierToken);
-                return (explicitInterfaceSpecifier, Token(SyntaxKind.None));
+                return (ExplicitInterfaceSpecifier(qualifier, dot, member), Token(SyntaxKind.None));
             }
+            checkpoint.Rewind();
         }
-
-        checkpoint.Rewind();
 
         SyntaxToken identifier;
         if (CanTokenBeIdentifier(PeekToken()))
@@ -1249,17 +1292,14 @@ internal class TypeDeclarationParser : SyntaxParser
                 if (current.IsKind(SyntaxKind.CloseBraceToken) || current.IsKind(SyntaxKind.EndOfFileToken))
                     break;
 
-                var tokenText = string.IsNullOrEmpty(current.Text)
-                    ? current.Kind.ToString()
-                    : current.Text;
-
-                AddDiagnostic(
-                    DiagnosticInfo.Create(
-                        CompilerDiagnostics.UnexpectedTokenInIncompleteSyntax,
-                        GetSpanOfPeekedToken(),
-                        tokenText));
-
-                ReadToken();
+                var span = GetSpanOfPeekedToken();
+                var skipped = CreateSkippedToken([ReadToken()], span);
+                var accessor = (AccessorDeclarationSyntax)accessorList[accessorList.Count - 1];
+                var keyword = accessor.Keyword.WithLeadingTrivia(
+                    skipped.LeadingTrivia.AddRange(accessor.Keyword.LeadingTrivia));
+                accessorList[accessorList.Count - 1] = accessor.Update(accessor.Kind,
+                    accessor.AttributeLists, accessor.Modifiers, keyword, accessor.Body,
+                    accessor.ExpressionBody, accessor.TerminatorToken);
             }
         }
 
@@ -1418,8 +1458,9 @@ internal class TypeDeclarationParser : SyntaxParser
                     if (current.IsKind(SyntaxKind.CloseParenToken) || current.IsKind(SyntaxKind.EndOfFileToken))
                         break;
 
-                    ReadToken();
-                    continue;
+                    // Preserve the parameter slot after its separator, including skipped text.
+                    var skipped = new SyntaxTrivia(new SkippedTokensTrivia(new SyntaxList([ReadToken()])));
+                    name = name.WithLeadingTrivia(name.LeadingTrivia.Add(skipped));
                 }
 
                 parameterList.Add(Parameter(attributeLists, Token(SyntaxKind.None), accessibilityKeyword, scopedKeyword, refKindKeyword, varParamsKeyword, bindingKeyword, name, null, typeAnnotation, dotDotDotToken, defaultValue));
@@ -1686,8 +1727,9 @@ internal class TypeDeclarationParser : SyntaxParser
                     if (current.IsKind(SyntaxKind.CloseBracketToken) || current.IsKind(SyntaxKind.EndOfFileToken))
                         break;
 
-                    ReadToken();
-                    continue;
+                    // Preserve the parameter slot after its separator, including skipped text.
+                    var skipped = new SyntaxTrivia(new SkippedTokensTrivia(new SyntaxList([ReadToken()])));
+                    name = name.WithLeadingTrivia(name.LeadingTrivia.Add(skipped));
                 }
 
                 parameterList.Add(Parameter(attributeLists, Token(SyntaxKind.None), Token(SyntaxKind.None), scopedKeyword, refKindKeyword, varParamsKeyword, bindingKeyword, name, null, typeAnnotation, dotDotDotToken, defaultValue));

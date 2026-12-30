@@ -1,0 +1,147 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface ArgumentConversionServices : ParamsArgumentServices, CallerInfoBindingServices {
+    func Optional(parameter: ParameterSymbol, callSyntax: SyntaxNode?) -> BoundExpression
+
+    func Interpolate(syntax: InterpolatedStringExpressionSyntax, value: BoundExpression,
+        parameters: ImmutableArray<ParameterSymbol>, converted: BoundExpression[], index: int, out handler: bool) -> BoundExpression
+
+    func DeclareOut(syntax: ArgumentSyntax, type: TypeSymbol) -> BoundExpression
+
+    func Discard(type: TypeSymbol, syntax: SyntaxNode?) -> LocalSymbol
+
+    func BindLambda(lambda: BoundFunctionExpression, type: TypeSymbol) -> BoundExpression
+
+    func Replay(lambda: BoundFunctionExpression, type: NamedTypeSymbol) -> BoundFunctionExpression?
+
+    func HasLambdaErrors(lambda: BoundFunctionExpression) -> bool
+
+    func Classify(type: TypeSymbol, value: BoundExpression, out target: TypeSymbol, out conversion: Conversion) -> bool
+
+    func RememberDelegate(syntax: SyntaxNode, value: BoundDelegateCreationExpression) -> unit
+}
+
+internal static class ArgumentConversion {
+    internal static func Convert(host: ArgumentConversionServices, diagnostics: DiagnosticBag,
+        parameters: ImmutableArray<ParameterSymbol>, arguments: IReadOnlyList<BoundArgument>,
+        callSyntax: SyntaxNode?, receiverParameter: ParameterSymbol?, receiverSyntax: SyntaxNode?) -> BoundExpression[] {
+        if parameters.IsEmpty {
+            return Array.Empty<BoundExpression>()
+        }
+
+        let converted = BoundExpression[](parameters.Length)
+        if !OverloadArgumentMapper.TryMapArguments(parameters, arguments, false, out let mapped, out let expanded, out let paramsIndex) {
+            // Recover by position without retaining any partial named mapping.
+            Array.Clear(mapped)
+            let limit = Math.Min(arguments.Count, parameters.Length)
+            for i in 0..limit {
+                mapped[i] = arguments[i]
+            }
+        }
+
+        for i in 0..parameters.Length {
+            let parameter = parameters[i]
+            let argument: BoundArgument = mapped[i] else {
+                converted[i] = if i == paramsIndex {
+                    ParamsArgumentBinding.Bind(host, diagnostics, parameter, expanded)
+                } else {
+                    CallerInfoBinding.Create(host, parameter, parameters, mapped, receiverParameter, receiverSyntax,
+                        expanded, paramsIndex, callSyntax) ?? host.Optional(parameter, callSyntax)
+                }
+                continue
+            }
+
+            var value = argument.Expression
+            if let interpolation: InterpolatedStringExpressionSyntax = argument.DirectInterpolation {
+                value = host.Interpolate(interpolation, value, parameters, converted, i, out let handler)
+                if handler {
+                    converted[i] = value
+                    continue
+                }
+            }
+
+            let syntax = ParamsArgumentBinding.ArgumentSyntaxNode(argument)
+            if parameter.RefKind == RefKind.Out && value is BoundAddressOfExpression address {
+                if address.IsUntypedOutDeclaration && argument.Syntax is ArgumentSyntax declaration {
+                    converted[i] = host.DeclareOut(declaration, parameter.GetByRefElementType())
+                    continue
+                }
+                if address.IsOutDiscard {
+                    let local = host.Discard(parameter.GetByRefElementType(), syntax ?? callSyntax)
+                    converted[i] = BoundAddressOfExpression(BoundLocalAccess(local))
+                    continue
+                }
+            }
+
+            converted[i] = Single(host, diagnostics, value, parameter, syntax, ordinary: true)
+        }
+        return converted
+    }
+
+    internal static func Single(host: ArgumentConversionServices, diagnostics: DiagnosticBag,
+        input: BoundExpression, parameter: ParameterSymbol, syntax: SyntaxNode?, ordinary: bool) -> BoundExpression {
+        ReportNullable(diagnostics, parameter, input, syntax)
+        if parameter.RefKind is RefKind.Ref or RefKind.Out or RefKind.In {
+            return input
+        }
+
+        let type = parameter.Type
+        var value = input
+        if ordinary && value is BoundFunctionExpression lambda {
+            value = host.BindLambda(lambda, type)
+            // A catch-all delegate parameter keeps the inferred concrete signature.
+            if type is NamedTypeSymbol named && OverloadSpecificity.IsSystemDelegateLike(named) &&
+                value is BoundFunctionExpression { DelegateType: NamedTypeSymbol { TypeKind: TypeKind.Delegate } inferred } bound {
+                value = host.Replay(bound, inferred) ?? bound
+            }
+        }
+
+        if !host.ShouldConvert(value) || type.TypeKind == TypeKind.Error || value.Type is not TypeSymbol source {
+            return value
+        }
+        if ordinary && value is BoundFunctionExpression function && host.HasLambdaErrors(function) {
+            return value
+        }
+
+        if !host.Classify(type, value, out let target, out let conversion) {
+            if let location: Location = syntax?.GetLocation() ?? parameter.Locations.FirstOrDefault() {
+                host.ReportMismatch(source, type, location)
+            }
+            return BoundErrorExpression(type, null, BoundExpressionReason.TypeMismatch)
+        }
+
+        if host.MayBeDefault(parameter, type, value, syntax) {
+            return BoundErrorExpression(type, null, BoundExpressionReason.ArgumentBindingFailed)
+        }
+
+        let result = host.Apply(value, target, conversion, syntax)
+        // Semantic queries on the argument must see the selected overload.
+        if ordinary && syntax is SyntaxNode node && value is BoundMethodGroupExpression && result is BoundDelegateCreationExpression selected {
+            host.RememberDelegate(node, selected)
+        }
+        return result
+    }
+
+    private static func ReportNullable(diagnostics: DiagnosticBag, parameter: ParameterSymbol, value: BoundExpression, syntax: SyntaxNode?) {
+        if parameter.RefKind == RefKind.Out {
+            return
+        }
+
+        let source = if value is BoundAddressOfExpression { Storage: BoundExpression storage } then storage.Type else value.Type
+        if source is not ({ TypeKind: TypeKind.Null } or { IsNullable: true }) || NullableMetadataFacts.ParameterAllowsNullInput(parameter) {
+            return
+        }
+
+        let target = if parameter.Type is RefTypeSymbol reference then reference.ElementType else parameter.Type
+        DiagnosticBagExtensions.ReportCannotAssignNullToType(diagnostics,
+            target.ToDisplayStringForDiagnostics(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            syntax?.GetLocation() ?? parameter.Locations.FirstOrDefault() ?? Location.None)
+    }
+}

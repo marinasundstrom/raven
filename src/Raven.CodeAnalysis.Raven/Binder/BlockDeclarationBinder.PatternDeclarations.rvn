@@ -1,0 +1,72 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal abstract partial class BlockDeclarationBinder {
+    protected abstract func HasUnreachableEndPoint(block: BlockStatementSyntax) -> bool
+
+    protected abstract func BindPatternAssignment(patternSyntax: PatternSyntax, right: BoundExpression,
+        node: SyntaxNode, declarationBindingKeywordKind: SyntaxKind = SyntaxKind.None) -> BoundExpression
+
+    protected func BindPatternDeclarationAssignmentStatement(syntax: PatternDeclarationAssignmentStatementSyntax) -> BoundStatement {
+        let keyword = syntax.BindingKeyword
+        if !BlockDeclarationSyntax.IsDeclarationBindingKeyword(keyword.Kind) {
+            DiagnosticBagExtensions.ReportLeftOfAssignmentMustBeAVariablePropertyOrIndexer(_diagnostics, keyword.GetLocation())
+            return BoundExpressionStatement(ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation))
+        }
+
+        CheckPatternBindingKeyword(keyword, syntax.Left)
+        if let alternative: ElseClauseSyntax = syntax.ElseClause {
+            return BindLetElseStatement(syntax, alternative)
+        }
+
+        let target: TypeSymbol? = if syntax.Left is VariablePatternSyntax { Designation: TypedVariableDesignationSyntax typed } {
+            BindTypeSyntaxAndReport(typed.TypeAnnotation.Type)
+        } else {
+            null
+        }
+        let right = BindExpressionWithTargetType(syntax.Right, target)
+        let bound = BindPatternAssignment(syntax.Left, right, syntax, keyword.Kind)
+        return if let assignment: BoundAssignmentExpression = bound {
+            BoundAssignmentStatement(assignment)
+        } else {
+            BoundExpressionStatement(bound)
+        }
+    }
+
+    private func BindLetElseStatement(syntax: PatternDeclarationAssignmentStatementSyntax,
+        alternative: ElseClauseSyntax) -> BoundStatement {
+        let condition = BindProvisionalPattern(syntax, BindExpression(syntax.Right))
+        let failure = alternative.Statement
+        let body = BindStatement(failure)
+        if !IsEarlyExitStatement(failure) && !(failure is BlockStatementSyntax block && HasUnreachableEndPoint(block)) {
+            DiagnosticBagExtensions.ReportLetElseClauseMustNotCompleteNormally(_diagnostics, alternative.GetLocation())
+        }
+
+        RegisterConditionLocals(condition.Pattern)
+        return BoundIfStatement(condition, BoundBlockStatement([]), body)
+    }
+
+    private func BindProvisionalPattern(syntax: PatternDeclarationAssignmentStatementSyntax,
+        input: BoundExpression) -> BoundIsPatternExpression {
+        // Keep captures provisional until the failure branch has been bound.
+        let scope = EnterBlockScope()
+        try {
+            return BindPatternTest(syntax.BindingKeyword, syntax.Left, input)
+        } finally {
+            ExitBlockScope(scope)
+        }
+    }
+
+    private static func IsEarlyExitStatement(statement: StatementSyntax) -> bool => match statement {
+        ReturnStatementSyntax or ThrowStatementSyntax or BreakStatementSyntax or ContinueStatementSyntax => true
+        MacroExpansionStatementSyntax expansion => expansion.Keyword.ValueText == "expand"
+        ExpressionStatementSyntax { Expression: MacroExpansionExpressionSyntax expansion } => expansion.Keyword.ValueText == "expand"
+        BlockStatementSyntax block when block.Statements.Count > 0 =>
+            IsEarlyExitStatement(block.Statements[block.Statements.Count - 1])
+        IfStatementSyntax { ElseClause: ElseClauseSyntax alternative } test =>
+            IsEarlyExitStatement(test.ThenStatement) && IsEarlyExitStatement(alternative.Statement)
+        _ => false
+    }
+}

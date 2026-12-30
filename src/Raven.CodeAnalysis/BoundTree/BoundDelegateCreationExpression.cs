@@ -5,21 +5,21 @@ namespace Raven.CodeAnalysis;
 
 internal sealed partial class BoundDelegateCreationExpression : BoundExpression
 {
-    public BoundDelegateCreationExpression(BoundMethodGroupExpression methodGroup, ITypeSymbol delegateType)
-        : base(delegateType, methodGroup.SelectedMethod, methodGroup.Reason)
+    public BoundDelegateCreationExpression(BoundMethodGroupExpression methodGroup, TypeSymbol delegateType)
+        : base(delegateType, (methodGroup ?? throw new ArgumentNullException(nameof(methodGroup))).SelectedMethod, methodGroup.Reason)
     {
-        MethodGroup = methodGroup ?? throw new ArgumentNullException(nameof(methodGroup));
+        MethodGroup = methodGroup;
     }
 
     public BoundMethodGroupExpression MethodGroup { get; }
 
     public BoundExpression? Receiver => MethodGroup.Receiver;
 
-    public ImmutableArray<IMethodSymbol> Methods => MethodGroup.Methods;
+    public ImmutableArray<MethodSymbol> Methods => MethodGroup.Methods;
 
-    public IMethodSymbol? Method => MethodGroup.SelectedMethod;
+    public MethodSymbol? Method => MethodGroup.SelectedMethod;
 
-    public ITypeSymbol DelegateType => Type;
+    public TypeSymbol DelegateType => Type ?? throw new InvalidOperationException("A bound delegate creation must have a type.");
 
-    public override ITypeSymbol? GetConvertedType() => MethodGroup.DelegateType ?? DelegateType;
+    public override TypeSymbol? GetConvertedType() => MethodGroup.DelegateType ?? DelegateType;
 }

@@ -1,0 +1,169 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import System.Runtime.CompilerServices.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface LambdaBindingServices {
+    val Functions: FunctionExpressionServices { get; }
+
+    val Counters: LambdaReplayInstrumentation { get; }
+
+    func HasErrors(lambda: BoundFunctionExpression) -> bool
+
+    func HasBinding(syntax: SyntaxNode) -> bool
+
+    func BindBody(unbound: BoundUnboundFunctionExpression, type: NamedTypeSymbol) -> BoundFunctionExpression?
+}
+
+internal class LambdaBinding(private val host: LambdaBindingServices) {
+    private val _cache = Dictionary<ReplayKey, BoundFunctionExpression>()
+
+    internal func Accepts(parameter: ParameterSymbol, lambda: BoundFunctionExpression) -> bool {
+        let type: NamedTypeSymbol = Unwrap(parameter.Type) else {
+            return false
+        }
+        if Replay(lambda, type) is not null {
+            return true
+        }
+
+        // Keep a candidate of matching arity when body errors would otherwise
+        // cause a second, misleading overload diagnostic.
+        return host.HasErrors(lambda) && type.GetDelegateInvokeMethod() is MethodSymbol invoke &&
+            invoke.Parameters.Length == lambda.Parameters.Count()
+    }
+
+    private static func Unwrap(type: TypeSymbol) -> TypeSymbol =>
+        if let nullable: NullableTypeSymbol = type then nullable.UnderlyingType else type
+
+    internal func Bind(expression: BoundExpression, target: TypeSymbol) -> BoundExpression {
+        let lambda: BoundFunctionExpression = expression match {
+            BoundFunctionExpression direct => direct
+            BoundConversionExpression { Expression: BoundFunctionExpression inner, IsExplicit: false } => inner
+            _ => return expression
+        }
+
+        let type = Unwrap(target)
+        if ExpressionTreeTypes.TryGetDelegateType(type, out let candidate) && candidate is NamedTypeSymbol signature {
+            let bound = Replay(lambda, signature) ?? {
+                // Replay already checked compatibility for a fully bound lambda.
+                if lambda.Unbound is null || !lambda.IsCompatibleWithDelegate(signature, host.Functions) {
+                    return expression
+                }
+                lambda
+            }
+            if let source: SourceLambdaSymbol = bound.Symbol {
+                source.MarkExpressionTreeLambda()
+            }
+            return BoundConversionExpression(bound, type, Conversion(isImplicit: true, isReference: true))
+        }
+
+        return if let NamedTypeSymbol { TypeKind: TypeKind.Delegate } directType = type {
+            Replay(lambda, directType) ?? expression
+        } else {
+            expression
+        }
+    }
+
+    internal func Replay(lambda: BoundFunctionExpression, target: NamedTypeSymbol) -> BoundFunctionExpression? {
+        let counters = host.Counters
+        counters.RecordReplayAttempt()
+        var type = target
+        if type.TypeKind != TypeKind.Delegate {
+            if !ExpressionTreeTypes.TryGetDelegateType(type, out let candidate) || candidate is not NamedTypeSymbol signature {
+                counters.RecordReplayFailure()
+                return null
+            }
+            type = signature
+        }
+
+        let syntax = GetSyntax(lambda)
+        let key = ReplayKey(syntax, type)
+        if let node: FunctionExpressionSyntax = syntax {
+            if _cache.TryGetValue(key, out let cached) {
+                if HasBodyBindings(node) {
+                    counters.RecordCacheHit()
+                    counters.RecordReplaySuccess()
+                    return cached
+                }
+                _cache.Remove(key)
+            }
+            counters.RecordCacheMiss()
+        }
+
+        let rebound: BoundFunctionExpression? = if let unbound: BoundUnboundFunctionExpression = lambda.Unbound {
+            counters.RecordBindingInvocation()
+            let bound = host.BindBody(unbound, type)
+            if bound is null {
+                counters.RecordBindingFailure()
+            } else {
+                counters.RecordBindingSuccess()
+            }
+            bound
+        } else if lambda.IsCompatibleWithDelegate(type, host.Functions) {
+            lambda
+        } else {
+            null
+        }
+        let result: BoundFunctionExpression = rebound else {
+            counters.RecordReplayFailure()
+            return null
+        }
+
+        counters.RecordReplaySuccess()
+        if syntax is not null {
+            _cache[key] = result
+        }
+        return result
+    }
+
+    private static func GetSyntax(lambda: BoundFunctionExpression) -> FunctionExpressionSyntax? {
+        if let unbound: BoundUnboundFunctionExpression = lambda.Unbound {
+            return unbound.Syntax
+        }
+        if let symbol: LambdaSymbol = lambda.Symbol {
+            for reference in symbol.DeclaringSyntaxReferences {
+                if let syntax: FunctionExpressionSyntax = reference.GetSyntax() {
+                    return syntax
+                }
+            }
+        }
+        return null
+    }
+
+    internal static func BodySyntax(syntax: FunctionExpressionSyntax) -> SyntaxNode =>
+        (syntax.Body as SyntaxNode) ?? (syntax.ExpressionBody as SyntaxNode) ?? syntax
+
+    private func HasBodyBindings(syntax: FunctionExpressionSyntax) -> bool {
+        let body = BodySyntax(syntax)
+        if !host.HasBinding(body) {
+            return false
+        }
+
+        // Semantic queries on leaves must still work after a replay cache hit.
+        for child in body.DescendantNodes() {
+            if child is IdentifierNameSyntax or MemberAccessExpressionSyntax && !host.HasBinding(child) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private readonly struct ReplayKey(private val Syntax: FunctionExpressionSyntax?,
+        private val Type: NamedTypeSymbol) : IEquatable<ReplayKey> {
+        func Equals(other: ReplayKey) -> bool =>
+            ReferenceEquals(Syntax, other.Syntax) && SymbolEqualityComparer.Default.Equals(Type, other.Type)
+
+        override func Equals(obj: object?) -> bool => obj is ReplayKey other && Equals(other)
+
+        override func GetHashCode() -> int =>
+            HashCode.Combine(RuntimeHelpers.GetHashCode(Syntax), SymbolEqualityComparer.Default.GetHashCode(Type))
+
+        static func ==(left: ReplayKey, right: ReplayKey) -> bool => left.Equals(right)
+
+        static func !=(left: ReplayKey, right: ReplayKey) -> bool => !left.Equals(right)
+    }
+}

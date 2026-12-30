@@ -5,10 +5,10 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 
 public class RecordInheritanceExecutionTests
 {
-    [Theory]
+    [Theory, Trait("Target", "DotNet")]
     [InlineData(true)]
     [InlineData(false)]
-    public void PositionalRecordInAnotherFileReusesInheritedStorage(bool derivedFirst)
+    public void DotNet_PositionalRecordInAnotherFileReusesInheritedStorage(bool derivedFirst)
     {
         var parent = SyntaxTree.ParseText("public open record Reading(Station: int)", path: "Reading.rvn");
         var child = SyntaxTree.ParseText("public record Measured(Station: int, Value: int) : Reading(Station)", path: "Measured.rvn");
@@ -28,6 +28,59 @@ public class RecordInheritanceExecutionTests
         var sample = Activator.CreateInstance(measured, 3, 17);
         Assert.Equal(3, station.GetValue(sample));
         Assert.Equal(17, measured.GetProperty("Value")!.GetValue(sample));
+    }
+
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNet_DerivedFirstRecordReusesStorageThroughIntermediateFile()
+    {
+        var root = SyntaxTree.ParseText("public open record Reading(Station: int)", path: "Reading.rvn");
+        var middle = SyntaxTree.ParseText("public open record Sample(Station: int, Time: int) : Reading(Station)", path: "Sample.rvn");
+        var leaf = SyntaxTree.ParseText("""
+            public record Measured(Station: int, Time: int, Value: int) : Sample(Station, Time)
+            """, path: "Measured.rvn");
+        var compilation = Compilation.Create("ThreeRecords", [leaf, middle, root],
+            TestMetadataReferences.Default, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join("\n", result.Diagnostics));
+
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var measured = loaded.Assembly.GetType("Measured")!;
+        var sample = measured.BaseType!;
+        var instance = Activator.CreateInstance(measured, 3, 5, 17);
+        foreach (var (name, owner, value) in new[] { ("Station", sample.BaseType!, 3), ("Time", sample, 5), ("Value", measured, 17) })
+        {
+            var property = measured.GetProperty(name)!;
+            Assert.Equal(owner, property.DeclaringType);
+            Assert.Equal(value, property.GetValue(instance));
+            Assert.Single(owner.GetFields(System.Reflection.BindingFlags.DeclaredOnly |
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance));
+        }
+    }
+
+    [Fact, Trait("Target", "DotNet")]
+    public void RecordSynthesis_DotNetCloneSkipsByRefConstructor()
+    {
+        var tree = SyntaxTree.ParseText("""
+            open record Entity(Id: int) {
+                init(ref other: Entity) : self(0) { }
+            }
+            record Item(Id: int, Name: string) : Entity(Id)
+            public class Probe {
+                static func Run() -> bool {
+                    let original: Entity = Item(42, "first")
+                    let copy = original with { }
+                    return copy.Id == 42 && copy is Item && !System.Object.ReferenceEquals(original, copy)
+                }
+            }
+            """);
+        var compilation = Compilation.Create("RecordCopyOverload", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var emitted = compilation.Emit(image);
+        Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        Assert.Equal(true, loaded.Assembly.GetType("Probe")!.GetMethod("Run")!.Invoke(null, null));
     }
 
     [Theory]
@@ -103,8 +156,8 @@ public class RecordInheritanceExecutionTests
         Assert.Equal(true, loaded.Assembly.GetType("Probe")!.GetMethod("Run")!.Invoke(null, null));
     }
 
-    [Fact]
-    public void WithOnBaseTypedRecordCopiesDerivedStateBeforeUpdating()
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNet_WithOnBaseTypedRecordCopiesDerivedStateBeforeUpdating()
     {
         var tree = SyntaxTree.ParseText("""
             open record Reading(Station: int)
@@ -156,7 +209,7 @@ public class RecordInheritanceExecutionTests
                         && first != unrelated && unrelated != first && first != root && root != first
                         && first.GetHashCode() == same.GetHashCode()
                         && contract.Equals(same) && !contract.Equals(changed)
-                        && Leaf("x").ToString() == "Leaf { Id = 7, Name = \"x\" }"
+                        && Leaf("x").ToString() == "Leaf { Id = 7, Name = x }"
                 }
             }
             """);

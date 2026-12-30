@@ -1,0 +1,106 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public class GeneratorDriver {
+    private static readonly field s_generatorFailure = DiagnosticDescriptor.Create(
+        "RVNGEN001",
+        "Source generator failure",
+        "A source generator failed while producing source.",
+        string.Empty,
+        "Source generator '{0}' failed: {1}",
+        "SourceGeneration",
+        DiagnosticSeverity.Error)
+
+    private readonly field _generators: ImmutableArray<ISourceGenerator>
+
+    private field _runResult: GeneratorDriverRunResult
+
+    private readonly field _generatedFilesOutputPath: string?
+
+    private init(generators: ImmutableArray<ISourceGenerator>, generatedFilesOutputPath: string? = null) {
+        _generators = generators
+        _generatedFilesOutputPath = generatedFilesOutputPath
+        _runResult = GeneratorDriverRunResult([], [], [])
+    }
+
+    static func Create(params generators: ISourceGenerator[]) -> GeneratorDriver =>
+        Create(generators, null)
+
+    static func Create(generators: ISourceGenerator[], generatedFilesOutputPath: string?) -> GeneratorDriver {
+        ArgumentNullException.ThrowIfNull(generators, nameof(generators))
+        if generators.Any(static func(generator) => generator is null) {
+            throw ArgumentException("Generators cannot contain null.", nameof(generators))
+        }
+
+        return GeneratorDriver(generators.ToImmutableArray(), generatedFilesOutputPath)
+    }
+
+    func RunGeneratorsAndUpdateCompilation(compilation: Compilation, out outputCompilation: Compilation,
+        out diagnostics: ImmutableArray<Diagnostic>, cancellationToken: CancellationToken = default) -> GeneratorDriver {
+        ArgumentNullException.ThrowIfNull(compilation, nameof(compilation))
+
+        let results = ImmutableArray.CreateBuilder<GeneratorRunResult>(_generators.Length)
+        let allSources = ImmutableArray.CreateBuilder<GeneratedSourceResult>()
+        let allDiagnostics = ImmutableArray.CreateBuilder<Diagnostic>()
+
+        for generator in _generators {
+            cancellationToken.ThrowIfCancellationRequested()
+            let generatorType = generator.GetType()
+            let generatorName = generatorType.FullName ?? generatorType.Name
+            let context = GeneratorExecutionContext(compilation, cancellationToken)
+            var exception: Exception? = null
+            try {
+                generator.Initialize(GeneratorInitializationContext(cancellationToken))
+                generator.Execute(context)
+            } catch (OperationCanceledException) when cancellationToken.IsCancellationRequested {
+                throw
+            } catch (Exception ex) {
+                exception = ex
+                context.ReportDiagnostic(Diagnostic.Create(s_generatorFailure, Location.None, generatorName, ex.Message))
+            }
+
+            let sources = context.GetGeneratedSources(generatorName, _generatedFilesOutputPath)
+            let generatorDiagnostics = context.GetDiagnostics()
+            allSources.AddRange(sources)
+            allDiagnostics.AddRange(generatorDiagnostics)
+            results.Add(GeneratorRunResult(generator, sources, generatorDiagnostics, exception))
+        }
+
+        let generatedSources = allSources.ToImmutable()
+        diagnostics = allDiagnostics.ToImmutable()
+        let updated = if generatedSources.IsEmpty {
+            compilation
+        } else {
+            compilation.AddSyntaxTrees(generatedSources.Select(static func(source) => source.SyntaxTree).ToArray())
+        }
+        outputCompilation = updated.WithGeneratorDiagnostics(diagnostics)
+
+        let driver = GeneratorDriver(_generators, _generatedFilesOutputPath)
+        driver._runResult = GeneratorDriverRunResult(results.MoveToImmutable(), diagnostics, generatedSources)
+        return driver
+    }
+
+    func GetRunResult() -> GeneratorDriverRunResult => _runResult
+}
+
+public readonly record struct GeneratedSourceResult(
+    HintName: string,
+    SourceText: SourceText,
+    SyntaxTree: SyntaxTree)
+
+public readonly record struct GeneratorRunResult(
+    Generator: ISourceGenerator,
+    GeneratedSources: ImmutableArray<GeneratedSourceResult>,
+    Diagnostics: ImmutableArray<Diagnostic>,
+    Exception: Exception?)
+
+public readonly record struct GeneratorDriverRunResult(
+    Results: ImmutableArray<GeneratorRunResult>,
+    Diagnostics: ImmutableArray<Diagnostic>,
+    GeneratedSources: ImmutableArray<GeneratedSourceResult>)

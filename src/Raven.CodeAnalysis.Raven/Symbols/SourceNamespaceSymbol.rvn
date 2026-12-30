@@ -1,0 +1,182 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal partial class SourceNamespaceSymbol : SourceSymbol, NamespaceSymbol, SymbolMemberContainer {
+    private readonly field _members: List<Symbol> = List<Symbol>()
+
+    private readonly field _membersGate: object = object()
+
+    private readonly field _containingModule: SourceModuleSymbol? = null
+
+    private field _metadataName: string? = null
+
+    init(containingModule: SourceModuleSymbol, name: string, containingSymbol: Symbol,
+        containingType: NamedTypeSymbol?, containingNamespace: NamespaceSymbol?, locations: Location[], declaringSyntaxReferences: SyntaxReference[])
+        : base(SymbolKind.Namespace, name, containingSymbol, containingType, containingNamespace, locations, declaringSyntaxReferences) {
+        _containingModule = containingModule
+    }
+
+    init(name: string, containingSymbol: Symbol, containingNamespace: NamespaceSymbol?, locations: Location[], declaringSyntaxReferences: SyntaxReference[])
+        : base(SymbolKind.Namespace, name, containingSymbol, null, containingNamespace, locations, declaringSyntaxReferences) {
+    }
+
+    override val ContainingAssembly: AssemblySymbol => ContainingModule.ContainingAssembly!
+
+    override val ContainingModule: ModuleSymbol => _containingModule ?? ContainingSymbol!.ContainingModule!
+
+    val IsModule: bool => ContainingAssembly is SourceAssemblySymbol { Services.NamespacesRepresentModules: true } ||
+        DeclaringSyntaxReferences.Any(func(reference) => match reference.GetSyntax() {
+            NamespaceDeclarationSyntax declaration => declaration.NamespaceKeyword.Kind == SyntaxKind.ModuleKeyword
+            FileScopedNamespaceDeclarationSyntax declaration => declaration.NamespaceKeyword.Kind == SyntaxKind.ModuleKeyword
+            _ => false
+        })
+
+    val IsNamespace: bool => true
+
+    val IsType: bool => false
+
+    val IsGlobalNamespace: bool => ContainingNamespace is null
+
+    override val MetadataName: string => if IsGlobalNamespace {
+        ""
+    } else {
+        ToMetadataName()
+    }
+
+    private func EnsureSourceDeclarationsDeclared() {
+        let sourceAssembly: SourceAssemblySymbol = ContainingAssembly else {
+            return
+        }
+        sourceAssembly.Services.EnsureSourceDeclarations(respectNamespaceLookupSuppression: true)
+    }
+
+    func SymbolMemberContainer.AddMember(member: Symbol) => AddMember(member)
+
+    internal func AddMember(member: Symbol) {
+        lock _membersGate {
+            _members.Add(member)
+        }
+    }
+
+    func GetMembers() -> ImmutableArray<Symbol> {
+        lock _membersGate {
+            return _members.ToImmutableArray()
+        }
+    }
+
+    func GetMembers(name: string) -> ImmutableArray<Symbol> {
+        lock _membersGate {
+            var first: Symbol? = null
+            var multiple: ImmutableArray<Symbol>.Builder? = null
+            for member in _members {
+                if member.Name != name {
+                    continue
+                }
+
+                if let matches: ImmutableArray<Symbol>.Builder = multiple {
+                    matches.Add(member)
+                } else if let previous: Symbol = first {
+                    let matches = ImmutableArray.CreateBuilder<Symbol>(2)
+                    matches.Add(previous)
+                    matches.Add(member)
+                    multiple = matches
+                } else {
+                    first = member
+                }
+            }
+
+            if let matches: ImmutableArray<Symbol>.Builder = multiple {
+                return matches.DrainToImmutable()
+            }
+
+            return if let single: Symbol = first {
+                ImmutableArray.Create<Symbol>(single)
+            } else {
+                ImmutableArray<Symbol>.Empty
+            }
+        }
+    }
+
+    func LookupNamespace(name: string) -> NamespaceSymbol? {
+        lock _membersGate {
+            return _members.OfType<NamespaceSymbol>().FirstOrDefault(func(ns) => ns.Name == name)
+        }
+    }
+
+    func LookupType(name: string) -> TypeSymbol? {
+        EnsureSourceDeclarationsDeclared()
+        return LookupTypeDeclared(name)
+    }
+
+    internal func LookupTypeDeclared(name: string) -> TypeSymbol? {
+        var first: NamedTypeSymbol? = null
+        var multiple: List<TypeSymbol>? = null
+        lock _membersGate {
+            for member in _members {
+                let candidate: NamedTypeSymbol = member else {
+                    continue
+                }
+                if candidate.Name != name {
+                    continue
+                }
+                if let previous: NamedTypeSymbol = first {
+                    let candidates = if let existing: List<TypeSymbol> = multiple {
+                        existing
+                    } else {
+                        let created = List<TypeSymbol>()
+                        created.Add(previous)
+                        multiple = created
+                        created
+                    }
+                    candidates.Add(candidate)
+                } else {
+                    first = candidate
+                }
+            }
+        }
+        return if let candidates: List<TypeSymbol> = multiple {
+            TypeLookupUtilities.SelectBestTypeByName(candidates)
+        } else {
+            first
+        }
+    }
+
+    override func ToString() -> string => if IsGlobalNamespace {
+        "<global>"
+    } else {
+        ToMetadataName()
+    }
+
+    // The base constructor registers this symbol with its parent. Keep identity
+    // available during registration as well as after construction.
+    func ToMetadataName() -> string {
+        if let cachedName: string = _metadataName {
+            return cachedName
+        }
+        let metadataName = ComputeMetadataName()
+        _metadataName = metadataName
+        return metadataName
+    }
+
+    private func ComputeMetadataName() -> string {
+        let parts = Stack<string>()
+        var current: NamespaceSymbol = self
+        while !current.IsGlobalNamespace {
+            parts.Push(current.Name)
+            current = current.ContainingNamespace!
+        }
+        return string.Join(".", parts)
+    }
+
+    func IsMemberDefined(name: string, out symbol: Symbol?) -> bool {
+        lock _membersGate {
+            symbol = _members.FirstOrDefault(func(m) => m.Name == name)
+        }
+        return symbol is not null
+    }
+}

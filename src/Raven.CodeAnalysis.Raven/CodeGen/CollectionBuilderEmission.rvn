@@ -1,0 +1,127 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+
+// Expanded params collections can reach emission without a bound factory.
+// Use symbols because source element types may still be under construction.
+internal readonly struct CollectionBuilderEmission(private val host: ExpressionGenerator) : CollectionBuilderLookup {
+    func LookupBuilder(metadataName: string) -> NamedTypeSymbol? => host.Compilation.GetTypeByMetadataName(metadataName)
+
+    internal static func TryEmit(host: ExpressionGenerator, target: NamedTypeSymbol, node: BoundCollectionExpression?) -> bool {
+        if node?.CollectionSymbol is MethodSymbol {
+            return false
+        }
+
+        let emission = CollectionBuilderEmission(host)
+        let factory: CollectionFactory = CollectionBuilderDiscovery.Find(emission, target) else {
+            return false
+        }
+
+        let elements = node?.Elements ?? Array.Empty<BoundExpression>()
+        let items: IReadOnlyList<BoundExpression> = elements as IReadOnlyList<BoundExpression> ?? elements.ToArray()
+        let spread = items.Any(item => item is BoundSpreadElement)
+        let element = CollectionBuilderBinding.ElementType(target)
+        for member in factory.Builder.GetMembers(factory.Method) {
+            if member is not MethodSymbol { IsStatic: true } candidate ||
+                !AccessibilityUtilities.IsAccessible(candidate, host.MethodSymbol) {
+                continue
+            }
+            let method: MethodSymbol = Close(candidate, target) else {
+                continue
+            }
+
+            let parameters = method.Parameters
+            let packed = parameters.Length == 1 && element is TypeSymbol item &&
+                emission.TryPack(item, parameters[0].Type, items, spread)
+            if packed || (!spread && emission.TryArguments(method, items)) {
+                host.ILGenerator.Emit(OpCodes.Call, host.GetMethodInfo(method))
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func Close(candidate: MethodSymbol, target: NamedTypeSymbol) -> MethodSymbol? {
+        var method = candidate
+        if !candidate.TypeParameters.IsEmpty {
+            if candidate.TypeParameters.Length != target.TypeArguments.Length {
+                return null
+            }
+            method = candidate.Construct(target.TypeArguments.ToArray())
+        }
+        return if SymbolEqualityComparer.Default.Equals(method.ReturnType, target) then method else null
+    }
+
+    private func TryPack(element: TypeSymbol, parameter: TypeSymbol, items: IReadOnlyList<BoundExpression>, spread: bool) -> bool {
+        if parameter.Name == "ReadOnlySpan" &&
+            SymbolEqualityComparer.Default.Equals(host.Compilation.SpanElement(parameter), element) {
+            CollectionLiteralEmission.Emit(host, BoundCollectionExpression(parameter, items))
+            return true
+        }
+
+        // An array is assignable to object, but a scalar factory would insert it as one item.
+        if SymbolEqualityComparer.Default.Equals(parameter, element) ||
+            parameter is not ArrayTypeSymbol && (!spread || !ParameterCollectionTypes.TryGetElementType(parameter, out _)) {
+            return false
+        }
+
+        let array = host.Compilation.CreateArrayTypeSymbol(element)
+        let conversion = host.Compilation.ClassifyConversion(array, parameter, includeUserDefined: false)
+        if !conversion.IsImplicit || !(conversion.IsIdentity || conversion.IsReference) {
+            return false
+        }
+
+        ArrayLiteralEmission.Emit(host, element, items)
+        return true
+    }
+
+    private func TryArguments(method: MethodSymbol, items: IReadOnlyList<BoundExpression>) -> bool {
+        let parameters = method.Parameters
+        var count = parameters.Length
+        var rest: ArrayTypeSymbol? = null
+        if count > 0 && parameters[count - 1].IsVarParams &&
+            parameters[count - 1].Type is ArrayTypeSymbol { IsSZArray: true } array {
+            rest = array
+            count -= 1
+        }
+        if items.Count < count || (rest is null && items.Count != count) {
+            return false
+        }
+
+        // Validate the entire signature before writing any instructions.
+        var converted: BoundExpression[]? = null
+        for i in 0..items.Count {
+            let destination = if i < count then parameters[i].Type else rest!.ElementType
+            let source: TypeSymbol = items[i].Type else {
+                return false
+            }
+            if SymbolEqualityComparer.Default.Equals(source, destination) {
+                continue
+            }
+
+            let conversion = host.Compilation.ClassifyConversion(source, destination)
+            if !conversion.IsImplicit {
+                return false
+            }
+            if !conversion.IsIdentity {
+                let buffer = converted ?? items.ToArray()
+                buffer[i] = BoundConversionExpression(items[i], destination, conversion)
+                converted = buffer
+            }
+        }
+
+        let values: IReadOnlyList<BoundExpression> = converted ?? items
+        for i in 0..count {
+            host.EmitExpression(values[i])
+        }
+        if let tail: ArrayTypeSymbol = rest {
+            let remaining: IEnumerable<BoundExpression> = if count == 0 then values else values.Skip(count)
+            ArrayLiteralEmission.Emit(host, tail.ElementType, remaining)
+        }
+        return true
+    }
+}

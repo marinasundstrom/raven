@@ -1,0 +1,100 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Threading.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private field _rootBinderCreated: bool
+
+    private field _isCreatingRootBinder: bool
+
+    private field _rootBinderThreadId: int
+
+    internal val RootBinderCreated: bool => Volatile.Read(ref _rootBinderCreated)
+
+    internal func EnsureRootBinderCreated() =>
+        EnsureRootBinderCreatedCore(ensureSourceDeclarations: true)
+
+    private func EnsureRootBinderCreatedCore(ensureSourceDeclarations: bool) {
+        let setup = Compilation.Options.PerformanceInstrumentation.Setup
+        setup.RecordEnsureRootBinderCreatedCall()
+        if RootBinderCreated {
+            return
+        }
+
+        let thread = Environment.CurrentManagedThreadId
+        lock _bindingSetupGate {
+            while _isCreatingRootBinder && _rootBinderThreadId != thread {
+                Monitor.Wait(_bindingSetupGate)
+            }
+
+            if _rootBinderCreated || _isCreatingRootBinder {
+                return
+            }
+
+            _isCreatingRootBinder = true
+            _rootBinderThreadId = thread
+            try {
+                _ = GetBinderCore(SyntaxTree.GetRoot(), null, ensureSourceDeclarations)
+                Volatile.Write(ref _rootBinderCreated, true)
+                setup.RecordRootBinderCreated()
+            } finally {
+                _rootBinderThreadId = 0
+                _isCreatingRootBinder = false
+                Monitor.PulseAll(_bindingSetupGate)
+            }
+        }
+    }
+
+    private func EnsureBindingReady() =>
+        EnsureBindingReadyCore(ensureSourceDeclarations: true)
+
+    private func EnsureBindingReadyForSemanticQuery() =>
+        EnsureBindingReadyCore(ensureSourceDeclarations: false)
+
+    private func EnsureBindingReadyCore(ensureSourceDeclarations: bool) {
+        if !Compilation.SourceDeclarationsDeclared {
+            Compilation.EnsureSourceDeclarationsDeclared()
+        } else if !DeclarationsComplete {
+            EnsureDeclarations()
+        }
+
+        if !RootBinderCreated {
+            EnsureRootBinderCreatedCore(ensureSourceDeclarations)
+        }
+    }
+
+    private func GetDeclaredTypeSymbol(node: SyntaxNode) -> SourceNamedTypeSymbol {
+        let declaration = if node is BaseTypeDeclarationSyntax generated &&
+            TryGetMacroContainingTypeSyntax(generated, out let containing) && containing is BaseTypeDeclarationSyntax owner {
+            owner
+        } else {
+            node
+        }
+
+        if Compilation.TryGetDeclaredTypeSymbol(declaration, out let existing) && existing is SourceNamedTypeSymbol declared {
+            return declared
+        }
+
+        if Compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed &&
+            TryDeclareAvailableSourceTypeSymbol(declaration, out let available) && available is SourceNamedTypeSymbol shallow {
+            return shallow
+        }
+
+        // Reentrant binding can reach this model before its declarations have been materialized.
+        EnsureDeclarations()
+        if Compilation.TryGetDeclaredTypeSymbol(declaration, out let resolved) && resolved is SourceNamedTypeSymbol symbol {
+            return symbol
+        }
+
+        if declaration is BaseTypeDeclarationSyntax { Parent: TypeDeclarationStatementSyntax } localType &&
+            localType.FirstAncestorOrSelf<BlockStatementSyntax>() is BlockStatementSyntax block &&
+            GetBinder(block) is BlockBinder scope {
+            return EnsureLocalTypeDeclarationBound(localType, scope)
+        }
+
+        throw InvalidOperationException("Type symbol not declared for syntax node '${declaration}'.")
+    }
+}

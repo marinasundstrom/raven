@@ -54,3 +54,34 @@ containing type.
   covers parameter behavior, method selection, custom operators, and callable
   objects.
 * [Interfaces](interfaces.md) covers interface inheritance and implementation.
+
+### Constructor accessibility
+
+If a non-static class declares no instance constructor, the compiler
+provides a parameterless one. It is protected on an abstract class and
+public on a concrete class. A static constructor does not suppress it.
+An explicit constructor keeps its declared accessibility.
+
+For an ordinary constructor call, overload resolution ranks constructors
+accessible at the call site. A private exact match cannot hide an accessible
+overload that accepts the argument through an implicit conversion. If only
+a private constructor matches, the call reports an accessibility error.
+
+### Struct constructor delegation
+
+A struct or record struct with parameterized constructors retains its implicit
+parameterless value constructor unless an explicit parameterless constructor is
+declared. Calling that implicit constructor zero-initializes the value. An explicit
+constructor delegating with `: self()` performs this initialization before its own
+field initializers and body. This follows C# value-type construction semantics.
+
+### Type names shared with values in static data access
+
+A simple name that denotes both a type and a value of that same type can select
+static fields and properties through the type meaning. For example, a property
+`PerformanceInstrumentation: PerformanceInstrumentation` does not prevent
+`PerformanceInstrumentation.Disabled` from selecting the type's static property.
+The instance property getter is not evaluated. This also covers enum constants.
+Different value types and qualified value receivers such as
+`self.PerformanceInstrumentation` retain ordinary value lookup. This rule does not
+change method overload selection or constructor-invocation syntax.

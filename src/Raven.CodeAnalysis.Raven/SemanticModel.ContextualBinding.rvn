@@ -1,0 +1,196 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Concurrent.*
+import System.Diagnostics.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private readonly field _functionExpressionDelegateTypeCache = ConcurrentDictionary<FunctionExpressionSyntax, TypeSymbol>()
+
+    private readonly field _functionExpressionRebindInProgress = ConcurrentDictionary<SyntaxNode, byte>()
+
+    private func BindContextualRootForSemanticQuery(contextualRoot: SyntaxNode) -> BoundNode {
+        if let globalStatement: GlobalStatementSyntax = contextualRoot {
+            if let unit: CompilationUnitSyntax = globalStatement.SyntaxTree?.GetRoot() {
+                EnsureTopLevelCompilationUnitBound(unit)
+            }
+
+            let statement = globalStatement.Statement
+            return TryGetCachedBoundNode(statement) ??
+                BindNodeWithCurrentDiagnosticMode(GetBinderForIncrementalSemanticQuery(statement), statement)
+        }
+
+        if let compilationUnit: CompilationUnitSyntax = contextualRoot {
+            EnsureTopLevelCompilationUnitBound(compilationUnit)
+            return TryGetCachedBoundNode(compilationUnit) ?? CreateSyntheticTopLevelBlock(compilationUnit)
+        }
+
+        if contextualRoot is ExpressionSyntax expression && IsMemberInitializerExpression(expression) {
+            let initializer = expression.Parent!
+            let declaration = initializer.Parent!
+            let parentBinder = GetBinder(declaration)
+            let initializerBinder = BlockBinder(parentBinder.ContainingSymbol!, parentBinder)
+            CacheBinder(initializer, initializerBinder)
+            if IsCollectingBindingDiagnosticsForCurrentFlow {
+                return BindMemberInitializerForSemanticQuery(expression, declaration, initializerBinder)
+            }
+            use diagnosticScope = initializerBinder.Diagnostics.CreateNonReportingScope()
+            return BindMemberInitializerForSemanticQuery(expression, declaration, initializerBinder)
+        }
+
+        EnsureEnclosingFunctionExpressionContextForSemanticQuery(contextualRoot)
+        let contextualBinder = GetBinderForIncrementalSemanticQuery(contextualRoot)
+        if TryGetNearestBlockBinder(contextualBinder, out let nearest) && nearest is BlockBinder blockBinder {
+            blockBinder.EnsurePrecedingStatementContextForSemanticQuery(contextualRoot)
+        }
+        return BindNodeWithCurrentDiagnosticMode(contextualBinder, contextualRoot)
+    }
+
+    private func BindMemberInitializerForSemanticQuery(expression: ExpressionSyntax, declaration: SyntaxNode,
+        initializerBinder: BlockBinder) -> BoundNode {
+        let targetType: TypeSymbol? = match GetDeclaredSymbol(declaration) {
+            FieldSymbol fieldSymbol => fieldSymbol.Type
+            PropertySymbol property => property.Type
+            _ => null
+        }
+        let value = if let target: TypeSymbol = targetType {
+            initializerBinder.BindExpressionWithTargetTypeForSemanticQuery(expression, target, applyAssignmentConversion: false)
+        } else {
+            initializerBinder.BindExpression(expression)
+        }
+        CacheBoundNode(expression, value, initializerBinder)
+        return value
+    }
+
+    private func EnsureEnclosingFunctionExpressionContextForSemanticQuery(contextualRoot: SyntaxNode) {
+        var ancestor = contextualRoot.Parent
+        while let current: SyntaxNode = ancestor {
+            ancestor = current.Parent
+            let functionExpression: FunctionExpressionSyntax = current else {
+                continue
+            }
+            if object.ReferenceEquals(GetFunctionExpressionRebindRoot(functionExpression), contextualRoot) {
+                continue
+            }
+            TryGetContextualBoundFunctionExpression(functionExpression, out _)
+            break
+        }
+    }
+
+    private func ClearCachedSemanticState(node: SyntaxNode) {
+        ClearCachedBinding(node, clearDelegateType: true)
+        for child in node.DescendantNodes() {
+            ClearCachedBinding(child, clearDelegateType: true)
+        }
+
+        // A body edit can retain the enclosing lambda's target delegate.
+        var ancestor = node.Parent
+        while let current: SyntaxNode = ancestor {
+            if current is CompilationUnitSyntax {
+                break
+            }
+            ClearCachedBinding(current, clearDelegateType: false)
+            ancestor = current.Parent
+        }
+    }
+
+    private func ClearCachedBinding(node: SyntaxNode, clearDelegateType: bool) {
+        RemoveCachedBoundNode(node)
+        if node is not CompilationUnitSyntax {
+            RemoveCachedBinder(node)
+        }
+        if clearDelegateType && node is FunctionExpressionSyntax function {
+            _functionExpressionDelegateTypeCache.TryRemove(function, out _)
+        }
+    }
+
+    private static func IsLikelyStaleFunctionBodyNode(node: BoundNode) -> bool {
+        if node is BoundErrorExpression or BoundExpression { Type: { TypeKind: TypeKind.Error } } {
+            return true
+        }
+        let function: BoundFunctionExpression = node else {
+            return false
+        }
+        if function.DelegateType?.TypeKind == TypeKind.Error || function.ReturnType?.TypeKind == TypeKind.Error {
+            return true
+        }
+        for parameter in function.Parameters {
+            if parameter.Type is null or { TypeKind: TypeKind.Error } {
+                return true
+            }
+        }
+        return false
+    }
+
+    internal func TryGetContextualBoundFunctionExpression(functionExpression: FunctionExpressionSyntax,
+        [NotNullWhen(true)] out boundFunction: BoundFunctionExpression?) -> bool {
+        if TryGetCachedBoundNode(functionExpression) is BoundFunctionExpression cachedFunction &&
+            !IsLikelyStaleFunctionBodyNode(cachedFunction) {
+            boundFunction = cachedFunction
+            return true
+        }
+
+        let contextualRoot = GetFunctionExpressionRebindRoot(functionExpression)
+        if !object.ReferenceEquals(contextualRoot, functionExpression) {
+            if TryGetCachedBoundNode(contextualRoot) is BoundNode contextualBoundRoot &&
+                TryFindBoundNodeBySyntax(contextualBoundRoot, functionExpression, out let cachedNode) &&
+                cachedNode is BoundFunctionExpression cachedContextualFunction {
+                if !IsLikelyStaleFunctionBodyNode(cachedContextualFunction) {
+                    CacheBoundNode(functionExpression, cachedContextualFunction, GetBinderForIncrementalSemanticQuery(functionExpression))
+                    boundFunction = cachedContextualFunction
+                    return true
+                }
+                ClearCachedSemanticState(contextualRoot)
+            }
+
+            if TryRebindContextualFunctionExpression(functionExpression, contextualRoot, out boundFunction) {
+                return true
+            }
+        }
+
+        if TryGetContextualBindingRoot(functionExpression, out let fallbackRoot) &&
+            !object.ReferenceEquals(fallbackRoot, functionExpression) &&
+            !object.ReferenceEquals(fallbackRoot, contextualRoot) {
+            return TryRebindContextualFunctionExpression(functionExpression, fallbackRoot, out boundFunction)
+        }
+
+        boundFunction = null
+        return false
+    }
+
+    private func TryRebindContextualFunctionExpression(functionExpression: FunctionExpressionSyntax,
+        contextualRoot: SyntaxNode, [NotNullWhen(true)] out boundFunction: BoundFunctionExpression?) -> bool {
+        boundFunction = null
+        if !_functionExpressionRebindInProgress.TryAdd(contextualRoot, 0) {
+            return false
+        }
+
+        try {
+            let reboundRoot = BindContextualRootForSemanticQuery(contextualRoot)
+            if TryGetCachedBoundNode(functionExpression) is BoundFunctionExpression cached &&
+                !IsLikelyStaleFunctionBodyNode(cached) {
+                TryUpgradeFunctionExpressionSymbolFromBoundFunction(functionExpression, cached, out _)
+                boundFunction = cached
+                return true
+            }
+
+            if TryFindBoundNodeBySyntax(reboundRoot, functionExpression, out let reboundNode) &&
+                reboundNode is BoundFunctionExpression reboundLambda {
+                if IsLikelyStaleFunctionBodyNode(reboundLambda) {
+                    ClearCachedSemanticState(contextualRoot)
+                    return false
+                }
+
+                CacheBoundNode(functionExpression, reboundLambda, GetBinderForIncrementalSemanticQuery(functionExpression))
+                TryUpgradeFunctionExpressionSymbolFromBoundFunction(functionExpression, reboundLambda, out _)
+                boundFunction = reboundLambda
+                return true
+            }
+            return false
+        } finally {
+            _functionExpressionRebindInProgress.TryRemove(contextualRoot, out _)
+        }
+    }
+}

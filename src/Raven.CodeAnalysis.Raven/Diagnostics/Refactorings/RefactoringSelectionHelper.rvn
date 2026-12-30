@@ -1,0 +1,36 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import System.Diagnostics.CodeAnalysis.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal static class RefactoringSelectionHelper {
+    static func TryGetSelectedNode(context: CodeRefactoringContext,
+        [NotNullWhen(true)] out syntaxTree: SyntaxTree?,
+        [NotNullWhen(true)] out root: SyntaxNode?,
+        [NotNullWhen(true)] out node: SyntaxNode?) -> bool {
+        node = null
+        syntaxTree = context.Document.GetSyntaxTreeAsync(context.CancellationToken).GetAwaiter().GetResult()
+        root = syntaxTree?.GetRoot(context.CancellationToken)
+        let selectedRoot: SyntaxNode = root else {
+            return false
+        }
+        let span = selectedRoot.FullSpan
+        if span.Length == 0 {
+            return false
+        }
+        let position = Math.Clamp(context.Span.Start, span.Start, span.End - 1)
+        node = selectedRoot.FindToken(position).Parent
+        return node is not null
+    }
+
+    static func IntersectsSelection(context: CodeRefactoringContext, candidateSpan: TextSpan) -> bool {
+        let selection = context.Span
+        if selection.Length == 0 {
+            return candidateSpan.Start <= selection.Start && selection.Start <= candidateSpan.End
+        }
+        return selection.Start < candidateSpan.End && candidateSpan.Start < selection.End
+    }
+}

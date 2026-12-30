@@ -1,0 +1,165 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface MemberReceiverServices : ImplicitMemberServices {
+    func ReceiverSymbol(identifier: IdentifierNameSyntax, name: string) -> Symbol?
+
+    func PrepareReceiver(type: TypeSymbol, name: string) -> TypeSymbol
+
+    func ReceiverMethods(name: string, type: TypeSymbol, location: Location, isStatic: bool) -> ImmutableArray<MethodSymbol>
+
+    func RememberType(syntax: ExpressionSyntax, receiver: BoundTypeExpression) -> ()
+
+    func ReadMember(receiver: BoundExpression, name: SimpleNameSyntax, preferMethods: bool,
+        allowEventAccess: bool, lookup: TypeSymbol?) -> BoundExpression
+
+    func CheckNullableReceiver(receiver: BoundExpression, syntax: ExpressionSyntax) -> ()
+}
+
+internal static class MemberReceiverBinding {
+    internal static func Bind(host: MemberReceiverServices, syntax: MemberAccessExpressionSyntax,
+        preferMethods: bool, allowEventAccess: bool, deferNullableMethodGroupCheck: bool) -> BoundExpression {
+        if syntax.IsKind(SyntaxKind.PointerMemberAccessExpression) {
+            return Pointer(host, syntax, preferMethods, allowEventAccess, null)
+        }
+
+        // A nested type or union case can consume the whole access.
+        if host.Scope.TryBindMemberAccessExpressionAsType(syntax, out let type) && type.TypeKind != TypeKind.Error {
+            if !host.CheckMember(type, syntax.Name.GetLocation()) {
+                return BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.Inaccessible)
+            }
+            return UnionCaseValueBinding.FromType(type, null) ?? BoundTypeExpression(type)
+        }
+
+        if let member: BoundExpression = SameNamed(host, syntax, preferMethods, allowEventAccess) {
+            return member
+        }
+
+        let receiver = Receiver(host, syntax.Expression)
+        if receiver is BoundErrorExpression {
+            return receiver
+        }
+
+        let receiverType = receiver.Type
+        if receiverType is TypeSymbol boundType && boundType.ContainsErrorType() {
+            return BoundErrorExpression(boundType, receiver.Symbol, BoundExpressionReason.OtherError)
+        }
+
+        if syntax.OperatorToken.Kind == SyntaxKind.ArrowToken {
+            return Pointer(host, syntax, preferMethods, allowEventAccess, receiver)
+        }
+
+        let lookup = if let source: TypeSymbol = receiverType {
+            host.Scope.Compilation.GetNullableValueMemberLookupType(source, syntax.Name.Identifier.ValueText)
+        } else {
+            null
+        }
+        let result = host.ReadMember(receiver, syntax.Name, preferMethods, allowEventAccess, lookup)
+        if lookup == null && receiverType?.IsNullable == true &&
+            !(result is BoundMethodGroupExpression group &&
+                (deferNullableMethodGroupCheck || group.Methods.All(static func(method) => AcceptsNullableExtensionReceiver(method)))) {
+            host.CheckNullableReceiver(receiver, syntax.Expression)
+        }
+        return result
+    }
+
+    // Names also implement TypeSyntax. Preserve the value interpretation for them.
+    private static func Receiver(host: MemberReceiverServices, syntax: ExpressionSyntax) -> BoundExpression {
+        if syntax is TypeSyntax type && syntax is not NameSyntax {
+            return host.TypeExpression(type)
+        }
+        return host.BindValue(syntax, null)
+    }
+
+    internal static func AcceptsNullableExtensionReceiver(method: MethodSymbol) -> bool =>
+        method.IsExtensionMethod && !method.Parameters.IsDefaultOrEmpty && method.Parameters[0].Type.IsNullable
+
+    private static func SameNamed(host: MemberReceiverServices, syntax: MemberAccessExpressionSyntax,
+        preferMethods: bool, allowEventAccess: bool) -> BoundExpression? {
+        let type: NamedTypeSymbol = SameNamedType(host, syntax) else {
+            return null
+        }
+
+        let name = syntax.Name.Identifier.ValueText
+        let lookup = host.PrepareReceiver(type, name)
+        if preferMethods {
+            let location = syntax.Name.GetLocation()
+            let methods = host.ReceiverMethods(name, lookup, location, true)
+            if !methods.IsDefaultOrEmpty {
+                // Only evaluate the value if overload selection picks an instance method.
+                let instances = host.ReceiverMethods(name, lookup, location, false)
+                return host.MethodGroup(type, methods.AddRange(instances), location)
+            }
+        }
+
+        if !SymbolQuery(name, lookup, IsStatic: true).Lookup(host.Scope)
+            .Any(static func(member) => member is FieldSymbol or PropertySymbol) {
+            return null
+        }
+
+        let receiver = BoundTypeExpression(type)
+        host.RememberType(syntax.Expression, receiver)
+        return host.ReadMember(receiver, syntax.Name, preferMethods, allowEventAccess, null)
+    }
+
+    internal static func SameNamedType(host: MemberReceiverServices, syntax: MemberAccessExpressionSyntax) -> NamedTypeSymbol? {
+        let id: IdentifierNameSyntax = syntax.Expression else {
+            return null
+        }
+        let name = id.Identifier.ValueText
+        return MatchingType(host, name, host.ReceiverSymbol(id, name))
+    }
+
+    internal static func MatchingType(host: MemberReceiverServices, name: string, symbol: Symbol?) -> NamedTypeSymbol? {
+        let declared: TypeSymbol? = symbol match {
+            LocalSymbol local => local.Type
+            ParameterSymbol parameter => parameter.Type
+            FieldSymbol storage => storage.Type
+            PropertySymbol property => property.Type
+            _ => null
+        }
+        let source: TypeSymbol = declared else {
+            return null
+        }
+        // Nullable references keep their static type. Nullable values do not.
+        let value = if source.GetNullableAbiProjection() == NullableAbiProjection.AnnotatedUnderlyingType {
+            source.GetNonNullableType()
+        } else {
+            source
+        }
+        let candidate: NamedTypeSymbol = host.Scope.LookupType(name) else {
+            return null
+        }
+        return if SymbolEqualityComparer.Default.Equals(value, candidate) then candidate else null
+    }
+
+    internal static func Pointer(host: MemberReceiverServices, syntax: MemberAccessExpressionSyntax,
+        preferMethods: bool, allowEventAccess: bool, boundReceiver: BoundExpression?) -> BoundExpression {
+        let receiver = boundReceiver ?? Receiver(host, syntax.Expression)
+        if receiver is BoundErrorExpression {
+            return receiver
+        }
+        if !host.UnsafeAllowed {
+            host.Scope.Diagnostics.ReportPointerOperationRequiresUnsafe(syntax.OperatorToken.GetLocation())
+            return host.InvalidAddress(BoundExpressionReason.UnsupportedOperation)
+        }
+
+        let pointer: PointerTypeSymbol = receiver.Type else {
+            let display = (receiver.Type ?? host.ErrorType).ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+            host.Scope.Diagnostics.ReportPointerMemberAccessRequiresPointer(display, syntax.OperatorToken.GetLocation())
+            return host.InvalidAddress(BoundExpressionReason.TypeMismatch)
+        }
+
+        let target = pointer.PointedAtType
+        let dereferenced = BoundDereferenceExpression(receiver, target)
+        let result = host.ReadMember(dereferenced, syntax.Name, preferMethods, allowEventAccess, target)
+        if syntax.IsKind(SyntaxKind.PointerMemberAccessExpression) && result is BoundMemberAccessExpression member {
+            return BoundPointerMemberAccessExpression(receiver, member.Member, member.Reason)
+        }
+        return result
+    }
+}

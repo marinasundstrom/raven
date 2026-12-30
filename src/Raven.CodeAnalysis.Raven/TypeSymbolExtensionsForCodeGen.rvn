@@ -1,0 +1,572 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.CodeGen.*
+import Raven.CodeAnalysis.Symbols.*
+
+public static class TypeSymbolExtensionsForCodeGen {
+    internal static func GetClrType(typeSymbol: TypeSymbol, codeGen: CodeGenerator) -> Type =>
+        ResolveType(typeSymbol, codeGen, false, RuntimeTypeUsage.Signature)
+
+    internal static func GetClrTypeTreatingUnitAsVoid(typeSymbol: TypeSymbol, codeGen: CodeGenerator) -> Type =>
+        ResolveType(typeSymbol, codeGen, true, RuntimeTypeUsage.Signature)
+
+    internal static func ResolveType(typeSymbol: TypeSymbol, codeGen: CodeGenerator, treatUnitAsVoid: bool,
+        usage: RuntimeTypeUsage) -> Type =>
+        GetClrTypeInternal(typeSymbol, codeGen, treatUnitAsVoid, usage, true,
+            HashSet<TypeSymbol>(ReferenceEqualityComparer.Instance))
+
+    private static func ContainsEmittedType(type: Type) -> bool {
+        if type is TypeBuilder or GenericTypeParameterBuilder {
+            return true
+        }
+
+        if type.HasElementType && type.GetElementType() is Type element {
+            return ContainsEmittedType(element)
+        }
+
+        return type.IsConstructedGenericType &&
+            (ContainsEmittedType(type.GetGenericTypeDefinition()) || ContainsEmittedArgument(type.GetGenericArguments()))
+    }
+
+    private static func ContainsEmittedArgument(arguments: Type[]) -> bool {
+        for argument in arguments {
+            if ContainsEmittedType(argument) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    // Keep references to target-only types in their metadata context.
+    private static func TryGetTargetMetadataType(symbol: TypeSymbol) -> Type? {
+        if symbol is TupleTypeSymbol tuple && tuple.UnderlyingTupleType is NamedTypeSymbol underlying {
+            return TryGetTargetMetadataType(underlying)
+        }
+
+        if symbol is NullableTypeSymbol nullable &&
+            nullable.GetNullableAbiProjection() != NullableAbiProjection.NullableValueType {
+            return TryGetTargetMetadataType(nullable.UnderlyingType)
+        }
+
+        if symbol is ArrayTypeSymbol array && TryGetTargetMetadataType(array.ElementType) is Type element {
+            return RuntimeTypeSubstitution.MakeArray(array, element)
+        }
+
+        if let imported: PENamedTypeSymbol = symbol {
+            return imported.GetTypeInfo()
+        }
+
+        if symbol is ConstructedNamedTypeSymbol constructed &&
+            constructed.ConstructedFrom is NamedTypeSymbol definition &&
+            TryGetTargetMetadataType(definition) is Type generic {
+            let symbols = constructed.GetAllTypeArguments()
+            // A nongeneric companion case may have a generic union carrier.
+            if !generic.IsGenericTypeDefinition {
+                return if symbols.Length == 0 {
+                    generic
+                } else {
+                    null
+                }
+            }
+
+            let arguments = Type[](symbols.Length)
+            for i in 0..symbols.Length {
+                let argument: Type = TryGetTargetMetadataType(symbols[i]) else {
+                    return null
+                }
+                arguments[i] = argument
+            }
+
+            return generic.MakeGenericType(arguments)
+        }
+
+        return null
+    }
+
+    private static func UsesMetadata(special: SpecialType) -> bool {
+        return special == SpecialType.None ||
+            ((int)special >= (int)SpecialType.System_ValueTuple_T1 && (int)special <= (int)SpecialType.System_ValueTuple_TRest) ||
+            special is SpecialType.System_Threading_Tasks_Task_T or SpecialType.System_Runtime_CompilerServices_AsyncTaskMethodBuilder_T or
+                SpecialType.System_Runtime_CompilerServices_AsyncTaskMethodBuilder or SpecialType.System_Runtime_CompilerServices_IAsyncStateMachine
+    }
+
+    // Keep the definition open until the caller applies the explicit arguments.
+    // Only the arguments should see the active method's generic slots.
+    private static func DefinitionUsage(usage: RuntimeTypeUsage) -> RuntimeTypeUsage =>
+        if usage == RuntimeTypeUsage.MethodBody then RuntimeTypeUsage.Signature else usage
+
+    private static func GetClrTypeInternal(typeSymbol: TypeSymbol, codeGen: CodeGenerator, treatUnitAsVoid: bool,
+        usage: RuntimeTypeUsage, isTopLevel: bool, visiting: HashSet<TypeSymbol>) -> Type {
+        ArgumentNullException.ThrowIfNull(typeSymbol, nameof(typeSymbol))
+        ArgumentNullException.ThrowIfNull(codeGen, nameof(codeGen))
+
+        if !visiting.Add(typeSymbol) {
+            return ResolveCycleFallback(typeSymbol, codeGen, treatUnitAsVoid, usage, isTopLevel)
+        }
+
+        try {
+            let compilation = codeGen.Compilation
+            if usage != RuntimeTypeUsage.CustomAttribute && codeGen.UsesTargetMetadata && UsesMetadata(typeSymbol.SpecialType) &&
+                TryGetTargetMetadataType(typeSymbol) is Type metadata {
+                return metadata
+            }
+
+            if typeSymbol.TypeKind == TypeKind.Error {
+                return GetSpecialClrType(SpecialType.System_Object, compilation)
+            }
+
+            if typeSymbol.IsAlias && typeSymbol is AliasSymbol alias && alias.UnderlyingSymbol is TypeSymbol target {
+                return GetClrTypeInternal(target, codeGen, treatUnitAsVoid, usage, isTopLevel, visiting)
+            }
+
+            if let constructed: ConstructedNamedTypeSymbol = typeSymbol {
+                return ResolveConstructed(constructed, codeGen, treatUnitAsVoid, usage, visiting)
+            }
+
+            if let nullable: NullableTypeSymbol = typeSymbol {
+                let underlying = GetClrTypeInternal(nullable.UnderlyingType, codeGen, treatUnitAsVoid, usage, false, visiting)
+                if nullable.GetNullableAbiProjection() != NullableAbiProjection.NullableValueType {
+                    return underlying
+                }
+
+                // Both the definition and its argument must belong to the same metadata context.
+                if codeGen.UsesTargetMetadata &&
+                    TryGetTargetMetadataType(nullable.UnderlyingType) is Type metadataUnderlying &&
+                    TryGetTargetMetadataType(compilation.GetSpecialType(SpecialType.System_Nullable_T)) is Type metadataNullable {
+                    return metadataNullable.MakeGenericType(metadataUnderlying)
+                }
+
+                return ResolveRuntimeTypeOrThrow(compilation, "System.Nullable`1").MakeGenericType(underlying)
+            }
+
+            if let imported: PENamedTypeSymbol = typeSymbol {
+                if let runtime: Type = compilation.DotNetHostRuntime.ResolveRuntimeType(imported) {
+                    return runtime
+                }
+
+                if imported.SpecialType != SpecialType.None {
+                    return GetSpecialClrType(imported.SpecialType, compilation)
+                }
+
+                let metadataName = ((NamedTypeSymbol)imported).ToFullyQualifiedMetadataName()
+                throw InvalidOperationException("Unable to resolve runtime type for metadata symbol: ${metadataName}")
+            }
+
+            if let parameter: TypeParameterSymbol = typeSymbol {
+                if codeGen.RuntimeTypeMap.TryResolveTypeParameter(parameter, usage, out let resolved) && resolved is Type active {
+                    return active
+                }
+
+                if let fallback: Type = ResolveParameterFallback(parameter, codeGen) {
+                    return fallback
+                }
+
+                let original = parameter.OriginalDefinition as TypeParameterSymbol
+                let originalType = original?.GetType()?.Name ?? "<null>"
+                let originalContaining = original?.ContainingSymbol?.ToString() ?? "<null>"
+                throw InvalidOperationException(
+                    "Unable to resolve runtime type for type parameter: ${parameter.Name}, in ${parameter.ContainingSymbol} " +
+                    "[symbolType=${parameter.GetType().Name}, ordinal=${parameter.Ordinal}, " +
+                    "originalType=${originalType}, originalContaining=${originalContaining}]")
+            }
+
+            if let array: ArrayTypeSymbol = typeSymbol {
+                let element = GetClrTypeInternal(array.ElementType, codeGen, treatUnitAsVoid, usage, false, visiting)
+                return RuntimeTypeSubstitution.MakeArray(array, element)
+            }
+
+            if let reference: RefTypeSymbol = typeSymbol {
+                return GetClrTypeInternal(reference.ElementType, codeGen, treatUnitAsVoid, usage, false, visiting).MakeByRefType()
+            }
+
+            if let address: AddressTypeSymbol = typeSymbol {
+                return GetClrTypeInternal(address.ReferencedType, codeGen, treatUnitAsVoid, usage, false, visiting).MakeByRefType()
+            }
+
+            if let pointer: PointerTypeSymbol = typeSymbol {
+                // A pointer to unit always has the native void-pointer signature.
+                let element = if pointer.PointedAtType.SpecialType == SpecialType.System_Unit {
+                    GetSpecialClrType(SpecialType.System_Void, compilation)
+                } else {
+                    GetClrTypeInternal(pointer.PointedAtType, codeGen, treatUnitAsVoid, usage, false, visiting)
+                }
+                return element.MakePointerType()
+            }
+
+            if let tuple: TupleTypeSymbol = typeSymbol {
+                let elements = tuple.TupleElements
+                let types = Type[](elements.Length)
+                for i in 0..elements.Length {
+                    types[i] = GetClrTypeInternal(elements[i].Type, codeGen, treatUnitAsVoid, usage, false, visiting)
+                }
+                return GetValueTupleClrType(types, compilation)
+            }
+
+            if typeSymbol is NullTypeSymbol {
+                return GetSpecialClrType(SpecialType.System_Object, compilation)
+            }
+
+            if typeSymbol.SpecialType == SpecialType.System_Unit {
+                return ResolveUnitRuntimeType(typeSymbol, codeGen, treatUnitAsVoid, isTopLevel)
+            }
+
+            if let literal: LiteralTypeSymbol = typeSymbol {
+                return GetClrTypeInternal(literal.UnderlyingType, codeGen, treatUnitAsVoid, usage, false, visiting)
+            }
+
+            if typeSymbol is NamedTypeSymbol named && named.IsGenericType && !named.IsUnboundGenericType &&
+                named.ConstructedFrom is NamedTypeSymbol definition && !object.ReferenceEquals(named, definition) {
+                let generic = GetClrTypeInternal(definition, codeGen, treatUnitAsVoid, DefinitionUsage(usage), false, visiting)
+                if !generic.IsGenericTypeDefinition && !generic.ContainsGenericParameters {
+                    return generic
+                }
+
+                return generic.MakeGenericType(ResolveArguments(named.TypeArguments, codeGen, treatUnitAsVoid, usage, visiting))
+            }
+
+            if typeSymbol.SpecialType != SpecialType.None {
+                return GetSpecialClrType(typeSymbol.SpecialType, compilation)
+            }
+
+            if let owner: NamedTypeSymbol = typeSymbol {
+                if codeGen.TryEnsureRuntimeTypeForSymbol(owner, out let built) && built is Type runtimeType {
+                    if usage == RuntimeTypeUsage.MethodBody {
+                        return ConstructMethodBodyType(owner, runtimeType, codeGen, treatUnitAsVoid, visiting)
+                    }
+                    return runtimeType
+                }
+
+                let name = owner.ToFullyQualifiedMetadataName()
+                for synthesized in compilation.GetSynthesizedAsyncStateMachineTypes() {
+                    if synthesized.ToFullyQualifiedMetadataName() == name &&
+                        codeGen.TryEnsureRuntimeTypeForSymbol(synthesized, out let synthesizedType) &&
+                        synthesizedType is Type machine {
+                        return machine
+                    }
+                }
+
+                return compilation.DotNetHostRuntime.ResolveRuntimeType(name) ??
+                    throw InvalidOperationException("Unable to resolve runtime type for symbol: ${name}")
+            }
+
+            throw NotSupportedException("Unsupported type symbol: ${typeSymbol}")
+        } finally {
+            visiting.Remove(typeSymbol)
+        }
+    }
+
+    private static func ResolveConstructed(symbol: ConstructedNamedTypeSymbol, codeGen: CodeGenerator,
+        treatUnitAsVoid: bool, usage: RuntimeTypeUsage, visiting: HashSet<TypeSymbol>) -> Type {
+        let definition: NamedTypeSymbol = symbol.ConstructedFrom else {
+            throw InvalidOperationException("Constructed type is missing its original definition.")
+        }
+
+        let generic = GetClrTypeInternal(definition, codeGen, treatUnitAsVoid, DefinitionUsage(usage), false, visiting)
+        let explicitArguments = symbol.GetExplicitTypeArgumentsForInference()
+        let direct = symbol.TypeArguments
+        let all = symbol.GetAllTypeArguments()
+        let preferred = SelectRuntimeTypeArguments(generic, explicitArguments, direct, all)
+        if CodeGenFlags.PrintDebug {
+            DebugUtils.PrintDebug("[CodeGen:Type] Resolve constructed type ${symbol} from ${definition} (explicitArgs=${explicitArguments.Length}, allArgs=${all.Length}, chosen=${preferred.Length})")
+        }
+
+        var selected = preferred
+        var arguments: Type[] = Type.EmptyTypes
+        try {
+            arguments = ResolveArguments(preferred, codeGen, treatUnitAsVoid, usage, visiting)
+        } catch (InvalidOperationException ex) when ex.Message.StartsWith("Unable to resolve runtime type for type parameter:", StringComparison.Ordinal) {
+            // Explicit metadata arguments can retain method slots after substitution.
+            if direct.IsDefaultOrEmpty || direct.Length != preferred.Length {
+                throw
+            }
+
+            selected = direct
+            arguments = ResolveArguments(direct, codeGen, treatUnitAsVoid, usage, visiting)
+            if CodeGenFlags.PrintDebug {
+                DebugUtils.PrintDebug("[CodeGen:Type] Fallback normalized arguments for ${symbol} (normalizedCount=${direct.Length})")
+            }
+        }
+
+        if CodeGenFlags.PrintDebug {
+            let names = string[](selected.Length)
+            let runtimeNames = string[](arguments.Length)
+            for i in 0..selected.Length {
+                names[i] = selected[i].ToDisplayString()
+                runtimeNames[i] = arguments[i].FullName ?? arguments[i].ToString()
+            }
+            let source = string.Join(", ", names)
+            let runtime = string.Join(", ", runtimeNames)
+            DebugUtils.PrintDebug("[CodeGen:Type] Projected runtime type ${generic} with args [${source}] -> [${runtime}]")
+        }
+
+        if (!generic.IsGenericTypeDefinition && !generic.ContainsGenericParameters) || arguments.Length == 0 {
+            return generic
+        }
+
+        try {
+            return generic.MakeGenericType(arguments)
+        } catch (ArgumentException) when codeGen.UsesTargetMetadata && ContainsEmittedArgument(arguments) {
+            // A metadata definition and a source builder only need a persisted signature.
+            return Type.MakeGenericSignatureType(generic, arguments)
+        }
+    }
+
+    private static func ResolveArguments(symbols: ImmutableArray<TypeSymbol>, codeGen: CodeGenerator,
+        treatUnitAsVoid: bool, usage: RuntimeTypeUsage, visiting: HashSet<TypeSymbol>) -> Type[] {
+        let arguments = Type[](symbols.Length)
+        for i in 0..symbols.Length {
+            arguments[i] = GetClrTypeInternal(symbols[i], codeGen, treatUnitAsVoid, usage, false, visiting)
+        }
+        return arguments
+    }
+
+    internal static func GetRuntimeTypeArguments(symbol: NamedTypeSymbol, runtimeDefinition: Type) -> ImmutableArray<TypeSymbol> {
+        let constructed = (symbol as ConstructedNamedTypeSymbol) ?? ConstructedNamedTypeSymbol(symbol, symbol.TypeArguments)
+        return SelectRuntimeTypeArguments(runtimeDefinition, constructed.GetExplicitTypeArgumentsForInference(),
+            symbol.TypeArguments, constructed.GetAllTypeArguments())
+    }
+
+    private static func SelectRuntimeTypeArguments(definition: Type, explicitArguments: ImmutableArray<TypeSymbol>,
+        direct: ImmutableArray<TypeSymbol>, all: ImmutableArray<TypeSymbol>) -> ImmutableArray<TypeSymbol> {
+        if definition.IsGenericTypeDefinition || definition.ContainsGenericParameters {
+            let arity = definition.GetGenericArguments().Length
+            if !explicitArguments.IsDefaultOrEmpty && explicitArguments.Length == arity {
+                return explicitArguments
+            }
+            if !direct.IsDefaultOrEmpty && direct.Length == arity {
+                return direct
+            }
+            if !all.IsDefaultOrEmpty && all.Length == arity {
+                return all
+            }
+        }
+
+        if !explicitArguments.IsDefaultOrEmpty {
+            return explicitArguments
+        }
+        if !direct.IsDefaultOrEmpty {
+            return direct
+        }
+
+        return if all.IsDefaultOrEmpty {
+            ImmutableArray<TypeSymbol>.Empty
+        } else {
+            all
+        }
+    }
+
+    private static func ResolveCycleFallback(symbol: TypeSymbol, codeGen: CodeGenerator, treatUnitAsVoid: bool,
+        usage: RuntimeTypeUsage, isTopLevel: bool) -> Type {
+        if CodeGenFlags.PrintDebug {
+            DebugUtils.PrintDebug("[CodeGen:Type] Cycle fallback for ${symbol}")
+        }
+
+        if symbol.SpecialType != SpecialType.None {
+            return GetSpecialClrType(symbol.SpecialType, codeGen.Compilation)
+        }
+
+        if let parameter: TypeParameterSymbol = symbol {
+            if codeGen.TryGetRuntimeTypeForTypeParameter(parameter, out let cached) && cached is Type active {
+                return active
+            }
+            if let fallback: Type = ResolveParameterFallback(parameter, codeGen) {
+                return fallback
+            }
+        }
+
+        if let named: NamedTypeSymbol = symbol {
+            if codeGen.TryEnsureRuntimeTypeForSymbol(named, out let built) && built is Type runtime {
+                if usage == RuntimeTypeUsage.MethodBody {
+                    return ConstructMethodBodyType(named, runtime, codeGen, treatUnitAsVoid, null)
+                }
+                return runtime
+            }
+
+            if named.ConstructedFrom is NamedTypeSymbol definition && !object.ReferenceEquals(definition, named) &&
+                codeGen.TryEnsureRuntimeTypeForSymbol(definition, out let resolved) && resolved is Type original {
+                return original
+            }
+        }
+
+        return ResolveUnitRuntimeType(symbol, codeGen, treatUnitAsVoid, isTopLevel)
+    }
+
+    private static func ResolveParameterFallback(symbol: TypeParameterSymbol, codeGen: CodeGenerator) -> Type? {
+        if symbol.OwnerKind != TypeParameterOwnerKind.Type {
+            return null
+        }
+        let containing: NamedTypeSymbol = symbol.DeclaringTypeParameterOwner else {
+            return null
+        }
+
+        let runtime = GetClrTypeTreatingUnitAsVoid(containing, codeGen)
+        if !runtime.IsGenericType || symbol.Ordinal < 0 {
+            return null
+        }
+
+        let arguments = runtime.GetGenericArguments()
+        if symbol.Ordinal < arguments.Length {
+            let result = arguments[symbol.Ordinal]
+            if CodeGenFlags.PrintDebug {
+                DebugUtils.PrintDebug("[CodeGen:TypeParam] Fallback resolved ${symbol.Name} from constructed containing type ${runtime} => ${result}")
+            }
+            return result
+        }
+
+        if !runtime.IsGenericTypeDefinition {
+            let definition = runtime.GetGenericTypeDefinition()
+            let slots = definition.GetGenericArguments()
+            if symbol.Ordinal < slots.Length {
+                let result = slots[symbol.Ordinal]
+                if CodeGenFlags.PrintDebug {
+                    DebugUtils.PrintDebug("[CodeGen:TypeParam] Fallback resolved ${symbol.Name} from generic definition ${definition} => ${result}")
+                }
+                return result
+            }
+        }
+
+        return null
+    }
+
+    private static func ConstructMethodBodyType(symbol: NamedTypeSymbol, runtime: Type, codeGen: CodeGenerator,
+        treatUnitAsVoid: bool, visiting: HashSet<TypeSymbol>?) -> Type {
+        if !symbol.IsGenericType || symbol.TypeArguments.IsDefaultOrEmpty ||
+            (!runtime.IsGenericTypeDefinition && !runtime.ContainsGenericParameters) {
+            return runtime
+        }
+
+        let definition = if runtime.IsGenericTypeDefinition {
+            runtime
+        } else {
+            runtime.GetGenericTypeDefinition()
+        }
+        let symbols = GetRuntimeTypeArguments(symbol, definition)
+        let seen = visiting ?? HashSet<TypeSymbol>(ReferenceEqualityComparer.Instance)
+        return definition.MakeGenericType(ResolveArguments(symbols, codeGen, treatUnitAsVoid, RuntimeTypeUsage.MethodBody, seen))
+    }
+
+    private static func GetSpecialClrType(specialType: SpecialType, compilation: Compilation) -> Type {
+        let name = match specialType {
+            SpecialType.System_Object => "System.Object"
+            SpecialType.System_Enum => "System.Enum"
+            SpecialType.System_MulticastDelegate => "System.MulticastDelegate"
+            SpecialType.System_Delegate => "System.Delegate"
+            SpecialType.System_ValueType => "System.ValueType"
+            SpecialType.System_Void => "System.Void"
+            SpecialType.System_Boolean => "System.Boolean"
+            SpecialType.System_Char => "System.Char"
+            SpecialType.System_SByte => "System.SByte"
+            SpecialType.System_Byte => "System.Byte"
+            SpecialType.System_Int16 => "System.Int16"
+            SpecialType.System_UInt16 => "System.UInt16"
+            SpecialType.System_Int32 => "System.Int32"
+            SpecialType.System_UInt32 => "System.UInt32"
+            SpecialType.System_Int64 => "System.Int64"
+            SpecialType.System_UInt64 => "System.UInt64"
+            SpecialType.System_Decimal => "System.Decimal"
+            SpecialType.System_Single => "System.Single"
+            SpecialType.System_Double => "System.Double"
+            SpecialType.System_String => "System.String"
+            SpecialType.System_IntPtr => "System.IntPtr"
+            SpecialType.System_UIntPtr => "System.UIntPtr"
+            SpecialType.System_Array => "System.Array"
+            SpecialType.System_Type => "System.Type"
+            SpecialType.System_DateTime => "System.DateTime"
+            SpecialType.System_Collections_IEnumerable => "System.Collections.IEnumerable"
+            SpecialType.System_Collections_Generic_IEnumerable_T => "System.Collections.Generic.IEnumerable`1"
+            SpecialType.System_Collections_Generic_IList_T => "System.Collections.Generic.IList`1"
+            SpecialType.System_Collections_Generic_ICollection_T => "System.Collections.Generic.ICollection`1"
+            SpecialType.System_Collections_IEnumerator => "System.Collections.IEnumerator"
+            SpecialType.System_Collections_Generic_IEnumerator_T => "System.Collections.Generic.IEnumerator`1"
+            SpecialType.System_Nullable_T => "System.Nullable`1"
+            SpecialType.System_Runtime_CompilerServices_IsVolatile => "System.Runtime.CompilerServices.IsVolatile"
+            SpecialType.System_IDisposable => "System.IDisposable"
+            SpecialType.System_TypedReference => "System.TypedReference"
+            SpecialType.System_ArgIterator => "System.ArgIterator"
+            SpecialType.System_RuntimeArgumentHandle => "System.RuntimeArgumentHandle"
+            SpecialType.System_RuntimeFieldHandle => "System.RuntimeFieldHandle"
+            SpecialType.System_RuntimeMethodHandle => "System.RuntimeMethodHandle"
+            SpecialType.System_RuntimeTypeHandle => "System.RuntimeTypeHandle"
+            SpecialType.System_IAsyncResult => "System.IAsyncResult"
+            SpecialType.System_AsyncCallback => "System.AsyncCallback"
+            SpecialType.System_Runtime_CompilerServices_AsyncVoidMethodBuilder => "System.Runtime.CompilerServices.AsyncVoidMethodBuilder"
+            SpecialType.System_Runtime_CompilerServices_AsyncTaskMethodBuilder => "System.Runtime.CompilerServices.AsyncTaskMethodBuilder"
+            SpecialType.System_Runtime_CompilerServices_AsyncTaskMethodBuilder_T => "System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1"
+            SpecialType.System_Runtime_CompilerServices_AsyncStateMachineAttribute => "System.Runtime.CompilerServices.AsyncStateMachineAttribute"
+            SpecialType.System_Runtime_CompilerServices_IteratorStateMachineAttribute => "System.Runtime.CompilerServices.IteratorStateMachineAttribute"
+            SpecialType.System_Runtime_CompilerServices_IAsyncStateMachine => compilation.RuntimeAsyncStateMachineTypeName
+            SpecialType.System_Threading_Tasks_Task => "System.Threading.Tasks.Task"
+            SpecialType.System_Threading_Tasks_Task_T => "System.Threading.Tasks.Task`1"
+            SpecialType.System_Runtime_InteropServices_WindowsRuntime_EventRegistrationToken => "System.Runtime.InteropServices.WindowsRuntime.EventRegistrationToken"
+            SpecialType.System_Runtime_InteropServices_WindowsRuntime_EventRegistrationTokenTable_T => "System.Runtime.InteropServices.WindowsRuntime.EventRegistrationTokenTable`1"
+            SpecialType.System_Exception => "System.Exception"
+            SpecialType.System_ValueTuple_T1 => "${compilation.RuntimeTupleTypeName}`1"
+            SpecialType.System_ValueTuple_T2 => "${compilation.RuntimeTupleTypeName}`2"
+            SpecialType.System_ValueTuple_T3 => "${compilation.RuntimeTupleTypeName}`3"
+            SpecialType.System_ValueTuple_T4 => "${compilation.RuntimeTupleTypeName}`4"
+            SpecialType.System_ValueTuple_T5 => "${compilation.RuntimeTupleTypeName}`5"
+            SpecialType.System_ValueTuple_T6 => "${compilation.RuntimeTupleTypeName}`6"
+            SpecialType.System_ValueTuple_T7 => "${compilation.RuntimeTupleTypeName}`7"
+            SpecialType.System_ValueTuple_TRest => "${compilation.RuntimeTupleTypeName}`8"
+            SpecialType.System_Unit => "System.Void"
+            _ => throw NotSupportedException("Unsupported special type: ${specialType}")
+        }
+        return ResolveRuntimeTypeOrThrow(compilation, name)
+    }
+
+    internal static func GetValueTupleClrType(elementClrTypes: Type[], compilation: Compilation) -> Type {
+        let name = compilation.RuntimeTupleTypeName
+        let count = elementClrTypes.Length
+        if count == 0 {
+            return ResolveRuntimeTypeOrThrow(compilation, name)
+        }
+
+        // Build the innermost group first. Every outer group holds seven items and Rest.
+        var offset = ((count - 1) / 7) * 7
+        let size = count - offset
+        let definition = ResolveRuntimeTypeOrThrow(compilation, "${name}`${size}")
+        if offset == 0 {
+            return definition.MakeGenericType(elementClrTypes)
+        }
+
+        let tail = Type[](size)
+        Array.Copy(elementClrTypes, offset, tail, 0, size)
+        var tuple = definition.MakeGenericType(tail)
+        let outer = ResolveRuntimeTypeOrThrow(compilation, "${name}`8")
+        while offset > 0 {
+            offset -= 7
+            let arguments = Type[](8)
+            Array.Copy(elementClrTypes, offset, arguments, 0, 7)
+            arguments[7] = tuple
+            tuple = outer.MakeGenericType(arguments)
+        }
+
+        return tuple
+    }
+
+    private static func ResolveRuntimeTypeOrThrow(compilation: Compilation, metadataName: string) -> Type =>
+        compilation.DotNetHostRuntime.ResolveRuntimeType(metadataName) ??
+            throw InvalidOperationException("Type '${metadataName}' not found in runtime assemblies.")
+
+    private static func ResolveUnitRuntimeType(symbol: TypeSymbol, codeGen: CodeGenerator,
+        treatUnitAsVoid: bool, isTopLevel: bool) -> Type {
+        let compilation = codeGen.Compilation
+        if treatUnitAsVoid && isTopLevel {
+            return GetSpecialClrType(SpecialType.System_Void, compilation)
+        }
+
+        let unit = compilation.UnitTypeSymbol
+        if symbol is UnitTypeSymbol || SymbolEqualityComparer.Default.Equals(symbol, unit) ||
+            (symbol is NamedTypeSymbol named && named.OriginalDefinition is TypeSymbol original &&
+                SymbolEqualityComparer.Default.Equals(original, unit)) {
+            return codeGen.UnitType ?? throw InvalidOperationException("Unit type was not emitted.")
+        }
+
+        return GetSpecialClrType(SpecialType.System_Void, compilation)
+    }
+}

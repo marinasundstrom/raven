@@ -1,0 +1,13 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+
+internal interface LinearIndexEmitter {
+    val FailureContract: RuntimeFailureContract? { get; }
+
+    val FailureNamespace: NamespaceSymbol { get; }
+
+    func IndexValue(expression: BoundExpression) -> bool
+
+    func RejectIndex(detail: string, expression: BoundExpression) -> bool
+}

@@ -1,0 +1,143 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Macros.*
+
+internal partial class SourceMacroSymbol : SourceSymbol, MacroDeclarationSymbol {
+    private field _targets: MacroTarget = default
+
+    private field _targetName: string? = null
+
+    private field _targetParameter: ParameterSymbol? = null
+
+    private field _isAttached: bool = false
+
+    private field _invocationTargets: MacroInvocationTargets = MacroInvocationTargets.Expression
+
+    private field _parameterBindings: ImmutableArray<MacroParameterBinding> = []
+
+    init(services: SourceDeclarationServices, name: string, returnType: TypeSymbol,
+        containingSymbol: Symbol, containingNamespace: NamespaceSymbol,
+        locations: Location[], declaringSyntaxReferences: SyntaxReference[], declaredAccessibility: Accessibility)
+        : base(SymbolKind.Macro, name, containingSymbol, containingType: null,
+            containingNamespace, locations, declaringSyntaxReferences, declaredAccessibility) {
+        DefinitionType = SynthesizedMacroDefinitionTypeSymbol(services, name, containingNamespace, locations, declaringSyntaxReferences, declaredAccessibility)
+        ExpandMethod = SourceMethodSymbol("Expand", returnType, ImmutableArray<SourceParameterSymbol>.Empty,
+            DefinitionType, DefinitionType, containingNamespace, locations, declaringSyntaxReferences,
+            isStatic: false, methodKind: MethodKind.Ordinary, declaredAccessibility: Accessibility.Public)
+    }
+
+    override val MetadataName: string => Name
+
+    override val IsStatic: bool => true
+
+    override val CanBeReferencedByName: bool => true
+
+    val ApplicationKind: MacroApplicationKind => (if _isAttached {
+        MacroApplicationKind.Attached
+    } else {
+        MacroApplicationKind.Freestanding
+    })
+
+    val InvocationTargets: MacroInvocationTargets => (if _isAttached {
+        MacroInvocationTargets.None
+    } else {
+        _invocationTargets
+    })
+
+    val ExpressionResultType: TypeSymbol? => (if ReturnType is NamedTypeSymbol { TypeArguments.Length: 1 } namedType && MacroParameterRoleFacts.IsExpressionSyntaxFacade(namedType) {
+        namedType.TypeArguments [0]
+    } else {
+        null
+    })
+
+    val MacroKind: MacroKind => (if _isAttached {
+        MacroKind.AttachedDeclaration
+    } else {
+        MacroKind.Freestanding
+    })
+
+    val Targets: MacroTarget => _targets
+
+    val TargetName: string? => _targetName
+
+    val TargetParameter: ParameterSymbol? => _targetParameter
+
+    val DefinitionType: NamedTypeSymbol { get; }
+
+    internal val SourceExpandMethod: SourceMethodSymbol =>(SourceMethodSymbol) ExpandMethod
+
+    val ExpandMethod: MethodSymbol { get; }
+
+    val ReturnType: TypeSymbol => ExpandMethod.ReturnType
+
+    val Parameters: ImmutableArray<ParameterSymbol> => ExpandMethod.Parameters
+
+    val TypeParameters: ImmutableArray<TypeParameterSymbol> => DefinitionType.TypeParameters
+
+    val TypeArguments: ImmutableArray<TypeSymbol> => DefinitionType.TypeArguments
+
+    val ParameterBindings: ImmutableArray<MacroParameterBinding> => _parameterBindings
+
+    val OriginalDefinition: MacroDeclarationSymbol => self
+
+    func Construct(params typeArguments: TypeSymbol[]) -> MacroDeclarationSymbol {
+        if typeArguments.Length != DefinitionType.Arity {
+            throw ArgumentException("Macro '${Name}' expects ${DefinitionType.Arity} type arguments but received ${typeArguments.Length}.", nameof(typeArguments))
+        }
+        return (if typeArguments.Length == 0 {
+            self
+        } else {
+            ConstructedMacroDeclarationSymbol(self, typeArguments.ToImmutableArray())
+        })
+    }
+
+    internal func SetReturnType(returnType: TypeSymbol) {
+        SourceExpandMethod.SetReturnType(returnType)
+    }
+
+    internal func SetInvocationTargets(invocationTargets: MacroInvocationTargets) {
+        _invocationTargets = invocationTargets
+    }
+
+    internal func SetParameters(parameters: ImmutableArray<SourceParameterSymbol>) {
+        SourceExpandMethod.SetParameters(parameters)
+        let bindings = ImmutableArray.CreateBuilder<MacroParameterBinding>(parameters.Length)
+        var invocationOrdinal = 0
+        for declarationOrdinal in 0..parameters.Length {
+            let parameter = parameters [declarationOrdinal]
+            let source = match parameter.MacroRole {
+                MacroParameterRole.SyntaxInput => MacroParameterSource.SyntaxInput
+                MacroParameterRole.Context => MacroParameterSource.Context
+                MacroParameterRole.TokenBody => MacroParameterSource.TokenBody
+                MacroParameterRole.AttachedTarget => MacroParameterSource.AttachedTarget
+                MacroParameterRole.DeclarationInput => MacroParameterSource.DeclarationInput
+                _ => MacroParameterSource.Value
+            }
+            let acceptsInvocationArgument = source is MacroParameterSource.Value or MacroParameterSource.SyntaxInput
+            let argumentOrdinal: int? = if acceptsInvocationArgument {
+                invocationOrdinal
+            } else {
+                null
+            }
+            if acceptsInvocationArgument {
+                invocationOrdinal += 1
+            }
+            bindings.Add(MacroParameterBinding(parameter, source, declarationOrdinal, argumentOrdinal))
+        }
+        _parameterBindings = bindings.MoveToImmutable()
+    }
+
+    internal func SetTypeParameters(typeParameters: ImmutableArray<TypeParameterSymbol>) {
+        ((SourceNamedTypeSymbol)DefinitionType).SetTypeParameters(typeParameters)
+    }
+
+    internal func SetTarget(targets: MacroTarget, targetParameter: SourceParameterSymbol) {
+        _isAttached = true
+        _targets = targets
+        _targetName = targetParameter.Name
+        _targetParameter = targetParameter
+    }
+}

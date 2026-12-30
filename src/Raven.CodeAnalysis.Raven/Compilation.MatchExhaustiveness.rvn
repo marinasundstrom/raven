@@ -1,0 +1,8 @@
+namespace Raven.CodeAnalysis
+
+public open partial class Compilation : MatchExhaustivenessServices {
+    private field _nullTypeSymbol: Raven.CodeAnalysis.Symbols.NullTypeSymbol?
+
+    val NullTypeSymbol: TypeSymbol => GetIntrinsicSymbol(ref _nullTypeSymbol,
+        static func(compilation) => Raven.CodeAnalysis.Symbols.NullTypeSymbol(compilation))
+}

@@ -1,0 +1,98 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class StorageAddressEmission {
+    internal static func TryEmit(host: ExpressionGenerator, expression: BoundExpression) -> EmitInfo {
+        return expression match {
+            BoundDereferenceExpression dereference => {
+                // The reference already addresses the original storage.
+                host.EmitPreservedValue(dereference.Reference)
+                EmitInfo.ForAddress()
+            }
+            BoundPointerMemberAccessExpression { Member: FieldSymbol member } pointer => {
+                host.EmitPreservedValue(pointer.PointerReceiver)
+                ReceiverAddressEmission.EmitFieldAddress(host, member)
+                EmitInfo.ForAddress(member)
+            }
+            BoundLocalAccess local => VariableAccessEmission.EmitLocal(host, local.Local, address: true)
+            BoundParameterAccess parameter => {
+                VariableAccessEmission.EmitParameterAddress(host, parameter.Parameter)
+                EmitInfo.ForAddress(parameter.Parameter)
+            }
+            BoundSelfExpression when !host.MethodSymbol.IsStatic && host.MethodSymbol.ContainingType?.IsValueType == true => {
+                host.ILGenerator.Emit(OpCodes.Ldarg_0)
+                EmitInfo.ForAddress()
+            }
+            BoundFieldAccess access => {
+                Field(host, access.Receiver, access.Field)
+                EmitInfo.ForAddress(access.Field)
+            }
+            BoundMemberAccessExpression { Member: FieldSymbol member } when ReceiverAddressEmission.TryEmit(host, expression) =>
+                EmitInfo.ForAddress(member)
+            BoundArrayAccessExpression element => {
+                ArrayAccessEmission.Address(host, element)
+                EmitInfo.ForAddress()
+            }
+            _ => EmitInfo.None
+        }
+    }
+
+    internal static func Emit(host: ExpressionGenerator, address: BoundAddressOfExpression) {
+        match address.Symbol {
+            LocalSymbol local => {
+                if VariableAccessEmission.TryLoadCapture(host, local, address: true) {
+                    return
+                }
+
+                let slot = if let existing: IILocal = host.GetLocal(local) {
+                    existing
+                } else {
+                    let created = host.ILGenerator.DeclareLocal(host.ResolveClrType(local.Type))
+                    created.SetLocalSymInfo(local.Name)
+                    host.AddLocal(local, created)
+                    created
+                }
+                host.ILGenerator.Emit(OpCodes.Ldloca, slot)
+            }
+            ParameterSymbol parameter => VariableAccessEmission.EmitParameterAddress(host, parameter)
+            FieldSymbol member => Field(host, address.Receiver, member)
+            TypeSymbol => {
+                if host.MethodSymbol.IsStatic {
+                    throw NotSupportedException("Cannot take the address of 'self' in a static context.")
+                }
+                host.ILGenerator.Emit(OpCodes.Ldarg_0)
+            }
+            null when address.Storage is BoundArrayAccessExpression element => ArrayAccessEmission.Address(host, element)
+            _ => throw NotSupportedException("Cannot take address of: ${address.Symbol}")
+        }
+    }
+
+    private static func Field(host: ExpressionGenerator, receiver: BoundExpression?, member: FieldSymbol) {
+        let owner = member.ContainingType
+        if !member.IsStatic {
+            if receiver is null || (owner?.IsValueType == true && receiver is (BoundSelfExpression or BoundBaseExpression)) {
+                if host.MethodSymbol.IsStatic {
+                    throw NotSupportedException("Cannot take address of instance field '${member.Name}' in a static context.")
+                }
+                host.ILGenerator.Emit(OpCodes.Ldarg_0)
+            } else if owner?.IsReferenceType == true {
+                ReceiverAddressEmission.EmitReferenceOwner(host, receiver, member)
+            } else if let value: BoundExpression = receiver {
+                if !ReceiverAddressEmission.TryEmitValue(host, value, value.Type, owner) {
+                    host.EmitPreservedValue(value)
+                    ReceiverAddressEmission.SpillValue(host, value.Type, owner)
+                }
+            }
+        }
+        ReceiverAddressEmission.EmitFieldAddress(host, member)
+    }
+
+    internal static func Load(host: ExpressionGenerator, node: BoundDereferenceExpression) {
+        host.EmitPreservedValue(node.Reference)
+        IndirectAccessEmission.Load(host, node.ElementType)
+    }
+}

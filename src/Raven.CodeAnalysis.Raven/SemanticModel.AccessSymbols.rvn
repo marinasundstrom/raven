@@ -1,0 +1,248 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private static func IsLikelyTypeIdentifier(name: string) -> bool =>
+        !string.IsNullOrEmpty(name) && char.IsUpper(name[0])
+
+    private static func IsLikelyTypeExpression(expression: ExpressionSyntax) -> bool {
+        var current = expression
+        while let access: MemberAccessExpressionSyntax = current {
+            current = access.Expression
+        }
+
+        return current is SimpleNameSyntax name && IsLikelyTypeIdentifier(name.Identifier.ValueText)
+    }
+
+    private func ShouldUseDirectTypeMemberFastPath(expression: ExpressionSyntax) -> bool {
+        if !IsLikelyTypeExpression(expression) {
+            return false
+        }
+
+        if !TryGetAvailableSymbolInfo(expression, out let info) || GetNamedTypeFromAvailableSymbol(info.Symbol) is not null {
+            return true
+        }
+
+        for candidate in info.CandidateSymbols {
+            if GetNamedTypeFromAvailableSymbol(candidate) is not null {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private func TryGetPatternConstantValueSymbolInfo(node: SyntaxNode, out info: SymbolInfo) -> bool {
+        info = SymbolInfo.None
+        let identifier: IdentifierNameSyntax = node else {
+            return false
+        }
+
+        let pattern: PatternSyntax = FindConstantValuePattern(identifier) else {
+            return false
+        }
+
+        BindPatternOwner(pattern)
+        if TryGetCachedBoundNode(pattern) is not BoundConstantPattern { Expression: BoundExpression value } {
+            return false
+        }
+
+        info = value.GetSymbolInfo()
+        if !HasSymbolInfo(info) {
+            return false
+        }
+
+        info = ProjectBackingFieldSymbolsToAssociatedProperty(node, info)
+        return HasSymbolInfo(info)
+    }
+
+    private static func FindConstantValuePattern(identifier: IdentifierNameSyntax) -> PatternSyntax? {
+        // A qualified pattern can be parsed as a type name or a value expression.
+        // Only the terminal identifier denotes the constant.
+        let head: ExpressionSyntax = identifier.Parent match {
+            QualifiedNameSyntax qualified when IsSameSyntaxNode(qualified.Right, identifier) => qualified
+            MemberAccessExpressionSyntax access when IsSameSyntaxNode(access.Name, identifier) => access
+            _ => identifier
+        }
+
+        return head.Parent match {
+            DeclarationPatternSyntax declaration when IsUndesignatedDeclarationPattern(declaration) &&
+                IsSameSyntaxNode(declaration.Type, head) => declaration
+            ConstantPatternSyntax constant when IsSameSyntaxNode(constant.Expression, head) => constant
+            _ => null
+        }
+    }
+
+    private static func IsUndesignatedDeclarationPattern(pattern: DeclarationPatternSyntax) -> bool =>
+        pattern.Designation match {
+            null => true
+            SingleVariableDesignationSyntax single => single.Identifier.IsMissing || single.Identifier.Kind == SyntaxKind.None
+            _ => false
+        }
+
+    private func BindPatternOwner(pattern: PatternSyntax) -> unit {
+        if let owner: SyntaxNode = FindPatternOwner(pattern) {
+            _ = GetBoundNode(owner)
+        }
+    }
+
+    private func TryGetAvailableMemberAccessSymbolInfo(node: SyntaxNode, out info: SymbolInfo) -> bool {
+        info = default
+        let access: MemberAccessExpressionSyntax = (node match {
+            MemberAccessExpressionSyntax direct => direct
+            IdentifierNameSyntax identifier when identifier.Parent is MemberAccessExpressionSyntax parent &&
+                IsSameSyntaxNode(parent.Name, identifier) => parent
+            _ => null
+        }) else {
+            return false
+        }
+
+        let name: IdentifierNameSyntax = access.Name else {
+            return false
+        }
+
+        let text = name.Identifier.ValueText
+        var members = ImmutableArray<Symbol>.Empty
+        if IsLikelyTypeExpression(access.Expression) &&
+            TryResolveAvailableTypeExpression(access.Expression, out let resolved) && resolved is NamedTypeSymbol type {
+            members = LookupAvailableMembers(type, text)
+        }
+
+        if members.IsDefaultOrEmpty {
+            let receiver: TypeSymbol = TryGetAvailableReceiverType(access.Expression) else {
+                return false
+            }
+
+            if receiver.TypeKind == TypeKind.Error ||
+                receiver.GetNonNullableType() is not TypeSymbol { TypeKind: not TypeKind.Error } actual {
+                return false
+            }
+
+            members = LookupAvailableMembers(actual, text)
+            if members.IsDefaultOrEmpty {
+                return false
+            }
+        }
+
+        info = CreateAvailableMemberAccessSymbolInfo(node, members)
+        StoreSymbolMapping(node, info)
+        if !object.ReferenceEquals(node, access) {
+            StoreSymbolMapping(access, info)
+        }
+
+        if let member: Symbol = info.Symbol {
+            StoreNodeInterestSymbolDescriptor(node, member)
+        }
+
+        return true
+    }
+
+    private func CreateAvailableMemberAccessSymbolInfo(node: SyntaxNode, members: ImmutableArray<Symbol>) -> SymbolInfo {
+        let selected = if members.Length == 1 then members[0] else
+            members.FirstOrDefault(static func(member) => member is PropertySymbol or FieldSymbol or EventSymbol)
+        let info = if let member: Symbol = selected then SymbolInfo(member, members) else SymbolInfo(CandidateReason.MemberGroup, members)
+        return ProjectBackingFieldSymbolsToAssociatedProperty(node, info)
+    }
+
+    private func TryGetInvokedExpressionSymbolInfo(boundInvocationRoot: BoundNode, invokedName: SimpleNameSyntax,
+        out info: SymbolInfo) -> bool {
+        info = default
+        let name = invokedName.Identifier.ValueText
+        if boundInvocationRoot is BoundInvocationExpression { Receiver: BoundExpression receiver } {
+            let receiverInfo = receiver.GetSymbolInfo()
+            if receiverInfo.Symbol is Symbol symbol && string.Equals(symbol.Name, name, StringComparison.Ordinal) {
+                info = receiverInfo
+                return true
+            }
+        }
+
+        if !TryFindBoundNodeBySyntax(boundInvocationRoot, invokedName, out let bound) ||
+            bound is not BoundExpression expression {
+            return false
+        }
+
+        let invokedInfo = expression.GetSymbolInfo()
+        if !HasSymbolInfo(invokedInfo) || (invokedInfo.Symbol is Symbol target &&
+            !string.Equals(target.Name, name, StringComparison.Ordinal)) {
+            return false
+        }
+
+        info = invokedInfo
+        return true
+    }
+
+    private func TryGetContextualArgumentSymbolInfo(identifier: IdentifierNameSyntax, out info: SymbolInfo) -> bool {
+        info = default
+        if identifier.Parent is not ArgumentSyntax argument || !IsSameSyntaxNode(argument.Expression, identifier) ||
+            argument.Parent is not ArgumentListSyntax list || list.Parent is not InvocationExpressionSyntax invocation {
+            return false
+        }
+
+        if !TryLookupAvailableFunctionDeclarations(identifier, identifier.Identifier.ValueText, true, out let methods) ||
+            methods.IsDefaultOrEmpty {
+            return false
+        }
+
+        if !TryBindInterestRegion(invocation, out let region) || region is not BoundExpression root ||
+            !TryFindBoundNodeBySyntax(root, identifier, out let bound) || bound is not BoundExpression expression {
+            return false
+        }
+
+        let contextual = expression.GetSymbolInfo()
+        if !HasSymbolInfo(contextual) {
+            return false
+        }
+
+        info = contextual
+        return true
+    }
+
+    private func TryResolveAvailableTypeExpression(expression: ExpressionSyntax,
+        [NotNullWhen(true)] out type: NamedTypeSymbol?) -> bool {
+        type = null
+        if let name: SimpleNameSyntax = expression {
+            let text = name.Identifier.ValueText
+            if !IsLikelyTypeIdentifier(text) {
+                return false
+            }
+
+            var candidate: NamedTypeSymbol? = null
+            if TryLookupAvailableTypeFromBinder(name, out let resolved) &&
+                resolved is NamedTypeSymbol { TypeKind: not TypeKind.Error } named {
+                candidate = named
+            } else {
+                let arity = if let generic: GenericNameSyntax = name then generic.TypeArgumentList.Arguments.Count else 0
+                if !TryLookupAvailableNamedType(text, arity, out candidate) || candidate is null {
+                    return false
+                }
+            }
+
+            if !TryConstructAvailableNamedType(name, candidate, out let result) || result is not NamedTypeSymbol constructed {
+                return false
+            }
+
+            type = constructed
+            return true
+        }
+
+        type = Compilation.SymbolLookup.GetTypeByMetadataNameMetadataOnly(expression.ToString())
+        if type is not null {
+            return true
+        }
+
+        if expression is not MemberAccessExpressionSyntax access || access.Name is not SimpleNameSyntax member {
+            return false
+        }
+
+        let arity = if let generic: GenericNameSyntax = member then generic.TypeArgumentList.Arguments.Count else 0
+        let metadataName = access.Expression.ToString() + "." + GetMetadataTypeName(member.Identifier.ValueText, arity)
+        type = Compilation.SymbolLookup.GetTypeByMetadataNameMetadataOnly(metadataName)
+        return type is not null
+    }
+}

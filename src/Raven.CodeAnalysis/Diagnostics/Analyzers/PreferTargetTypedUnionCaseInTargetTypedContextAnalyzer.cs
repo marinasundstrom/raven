@@ -40,59 +40,54 @@ public sealed class PreferTargetTypedUnionCaseInTargetTypedContextAnalyzer : Dia
         if (invocation.Expression is ReceiverBindingExpressionSyntax)
             return;
 
-        IMethodSymbol? method;
-        try
-        {
-            method = context.SemanticModel.GetSymbolInfo(invocation).Symbol as IMethodSymbol;
-        }
-        catch (NotSupportedException)
-        {
-            return;
-        }
-
-        if (method is null)
-            return;
-
+        MethodSymbol? method = null;
         var arguments = invocation.ArgumentList.Arguments;
         for (var i = 0; i < arguments.Count; i++)
         {
             var argument = arguments[i];
-            if (!TryGetTargetParameter(method, arguments, i, out var parameter))
+            if (UnionCaseAccess.GetMember(argument.Expression) is null)
+                continue;
+
+            if (method is null)
+            {
+                try
+                {
+                    method = context.SemanticModel.GetSymbolInfo(invocation, context.CancellationToken).Symbol as MethodSymbol;
+                }
+                catch (NotSupportedException)
+                {
+                    return;
+                }
+                if (method is null)
+                    return;
+            }
+
+            if (GetTargetParameter(method, argument, i) is not { } parameter)
                 continue;
 
             if (!TryCreateSuggestion(argument.Expression, parameter.Type, context.SemanticModel, out var suggestion))
                 continue;
 
-            var properties = SuggestionsDiagnosticProperties.CreateRewriteSuggestion(
-                suggestion.OriginalExpressionText,
-                suggestion.RewrittenExpressionText);
-
-            var diagnostic = new Diagnostic(
-                Descriptor,
-                suggestion.Location,
-                [suggestion.TargetUnionTypeText],
-                properties: properties);
-
-            context.ReportDiagnostic(diagnostic);
+            Report(context, suggestion);
         }
     }
 
     internal static bool TryCreateSuggestion(
         ExpressionSyntax expression,
-        ITypeSymbol targetType,
+        TypeSymbol targetType,
         SemanticModel semanticModel,
         out Suggestion suggestion)
     {
         suggestion = default;
 
-        if (!TryGetUnionCaseAccess(expression, out var access))
+        if (UnionCaseAccess.GetMember(expression) is not { } member)
             return false;
 
         var targetUnion = targetType.TryGetUnion();
         if (targetUnion is null)
             return false;
 
-        var qualifiedType = semanticModel.GetTypeInfo(access.MemberAccess.Expression).Type;
+        var qualifiedType = semanticModel.GetTypeInfo(member.Expression).Type;
         if (qualifiedType is null || qualifiedType.TypeKind == TypeKind.Error)
             return false;
 
@@ -103,7 +98,10 @@ public sealed class PreferTargetTypedUnionCaseInTargetTypedContextAnalyzer : Dia
         if (!SymbolEqualityComparer.Default.Equals(qualifiedUnion, targetUnion))
             return false;
 
-        var rewritten = access.TargetTypedExpressionText;
+        if (!UnionCaseAccess.IsCase(qualifiedUnion, member))
+            return false;
+
+        var rewritten = UnionCaseAccess.Rewrite(expression, member);
         var original = expression.ToString().TrimEnd();
 
         if (string.Equals(original, rewritten, StringComparison.Ordinal))
@@ -121,7 +119,7 @@ public sealed class PreferTargetTypedUnionCaseInTargetTypedContextAnalyzer : Dia
     {
         suggestion = default;
 
-        if (!TryGetUnionCaseAccess(expression, out _))
+        if (UnionCaseAccess.GetMember(expression) is null)
             return false;
 
         var typeInfo = semanticModel.GetTypeInfo(expression);
@@ -151,66 +149,38 @@ public sealed class PreferTargetTypedUnionCaseInTargetTypedContextAnalyzer : Dia
             if (!TryCreateSuggestion(declarator.Initializer.Value, targetType, context.SemanticModel, out var suggestion))
                 continue;
 
-            var properties = SuggestionsDiagnosticProperties.CreateRewriteSuggestion(
-                suggestion.OriginalExpressionText,
-                suggestion.RewrittenExpressionText);
-
-            var diagnostic = new Diagnostic(
-                Descriptor,
-                suggestion.Location,
-                [suggestion.TargetUnionTypeText],
-                properties: properties);
-
-            context.ReportDiagnostic(diagnostic);
+            Report(context, suggestion);
         }
     }
 
-    private static bool TryGetTargetParameter(
-        IMethodSymbol method,
-        SeparatedSyntaxList<ArgumentSyntax> arguments,
-        int argumentIndex,
-        out IParameterSymbol parameter)
+    private static void Report(SyntaxNodeAnalysisContext context, Suggestion suggestion)
     {
-        parameter = default!;
+        var properties = SuggestionsDiagnosticProperties.CreateRewriteSuggestion(
+            suggestion.OriginalExpressionText,
+            suggestion.RewrittenExpressionText);
 
-        var argument = arguments[argumentIndex];
-        if (argument.NameColon is not null)
-        {
-            var name = argument.NameColon.Name.Identifier.ValueText;
-            var named = method.Parameters.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
-            if (named is null)
-                return false;
+        var diagnostic = new Diagnostic(
+            Descriptor,
+            suggestion.Location,
+            [suggestion.TargetUnionTypeText],
+            properties: properties);
 
-            parameter = named;
-            return true;
-        }
-
-        if (argumentIndex >= method.Parameters.Length)
-            return false;
-
-        parameter = method.Parameters[argumentIndex];
-        return true;
+        context.ReportDiagnostic(diagnostic);
     }
 
-    private static bool TryGetUnionCaseAccess(ExpressionSyntax expression, out UnionCaseAccess access)
+    private static ParameterSymbol? GetTargetParameter(MethodSymbol method, ArgumentSyntax argument, int index)
     {
-        access = default;
+        var parameters = method.Parameters;
+        if (argument.NameColon is not { } label)
+            return index < parameters.Length ? parameters[index] : null;
 
-        if (expression is InvocationExpressionSyntax invocation &&
-            invocation.Expression is MemberAccessExpressionSyntax invocationMember)
+        var name = label.Name.Identifier.ValueText;
+        foreach (var parameter in parameters)
         {
-            var targetTyped = "." + invocationMember.Name + invocation.ArgumentList;
-            access = new UnionCaseAccess(invocationMember, targetTyped);
-            return true;
+            if (string.Equals(parameter.Name, name, StringComparison.OrdinalIgnoreCase))
+                return parameter;
         }
-
-        if (expression is MemberAccessExpressionSyntax memberAccess)
-        {
-            access = new UnionCaseAccess(memberAccess, "." + memberAccess.Name);
-            return true;
-        }
-
-        return false;
+        return null;
     }
 
     internal readonly record struct Suggestion(
@@ -218,8 +188,4 @@ public sealed class PreferTargetTypedUnionCaseInTargetTypedContextAnalyzer : Dia
         string OriginalExpressionText,
         string RewrittenExpressionText,
         string TargetUnionTypeText);
-
-    private readonly record struct UnionCaseAccess(
-        MemberAccessExpressionSyntax MemberAccess,
-        string TargetTypedExpressionText);
 }

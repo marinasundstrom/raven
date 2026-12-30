@@ -1,0 +1,52 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal readonly record struct AsyncMethodAnalysis(val RequiresStateMachine: bool, val ContainsAwait: bool) {
+    internal static func Analyze(services: StateMachineServices, method: SourceMethodSymbol, body: BoundBlockStatement) -> AsyncMethodAnalysis {
+        ArgumentNullException.ThrowIfNull(method, nameof(method))
+        ArgumentNullException.ThrowIfNull(body, nameof(body))
+        if !method.IsAsync {
+            return AsyncMethodAnalysis(false, false)
+        }
+
+        let awaits = method.ContainsAwait || BoundAwaitAnalysis.ContainsAwait(body) || HasAwaitInDeclaringSyntax(method)
+        method.SetContainsAwait(awaits)
+        return Create(services, awaits)
+    }
+
+    internal static func Analyze(services: StateMachineServices, lambda: SourceLambdaSymbol, body: BoundBlockStatement) -> AsyncMethodAnalysis {
+        ArgumentNullException.ThrowIfNull(lambda, nameof(lambda))
+        ArgumentNullException.ThrowIfNull(body, nameof(body))
+        if !lambda.IsAsync {
+            return AsyncMethodAnalysis(false, false)
+        }
+
+        let awaits = BoundAwaitAnalysis.ContainsAwait(body)
+        lambda.SetContainsAwait(awaits)
+        return Create(services, awaits)
+    }
+
+    private static func Create(services: StateMachineServices, awaits: bool) -> AsyncMethodAnalysis
+        => AsyncMethodAnalysis((awaits || services.UseHeapAsyncStateMachines) && !services.IsRuntimeAsyncEnabled, awaits)
+
+    private static func HasAwaitInDeclaringSyntax(method: SourceMethodSymbol) -> bool {
+        for reference in method.DeclaringSyntaxReferences {
+            let body: SyntaxNode? = reference.GetSyntax() match {
+                MethodDeclarationSyntax declaration => declaration.Body ?? declaration.ExpressionBody?.Expression
+                FunctionStatementSyntax function => function.Body ?? function.ExpressionBody?.Expression
+                _ => null
+            }
+            let syntax: SyntaxNode = body else {
+                continue
+            }
+            if Compilation.ContainsAwaitExpressionOutsideNestedFunctions(syntax) {
+                return true
+            }
+        }
+
+        return false
+    }
+}

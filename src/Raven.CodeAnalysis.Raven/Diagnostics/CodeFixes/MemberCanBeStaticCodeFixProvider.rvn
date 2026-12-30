@@ -1,0 +1,39 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public class MemberCanBeStaticCodeFixProvider : CodeFixProvider {
+    private static readonly field FixableIds: ImmutableArray<string> =
+        ImmutableArray.Create<string>(MemberCanBeStaticAnalyzer.DiagnosticId)
+
+    override val FixableDiagnosticIds: IEnumerable<string> => FixableIds
+
+    override func GetFixAllProvider() -> FixAllProvider => WellKnownFixAllProviders.BatchFixer
+
+    override func RegisterCodeFixes(context: CodeFixContext) {
+        let diagnostic = context.Diagnostic
+        if !string.Equals(diagnostic.Id, MemberCanBeStaticAnalyzer.DiagnosticId, StringComparison.OrdinalIgnoreCase) ||
+            !diagnostic.Location.IsInSource {
+            return
+        }
+
+        let root: SyntaxNode = context.Document.SyntaxTree?.GetRoot(context.CancellationToken) else {
+            return
+        }
+        let node: SyntaxNode = root.FindNode(diagnostic.Location.SourceSpan, getInnermostNodeForTie: true) else {
+            return
+        }
+        let declaration: MethodDeclarationSyntax = node.FirstAncestorOrSelf<MethodDeclarationSyntax>() else {
+            return
+        }
+        if let change: TextChange = MemberModifierCodeFixHelper.CreateMakeStaticChange(declaration) {
+            context.RegisterCodeFix(CodeAction.CreateTextChange(
+                "Make method static", context.Document.Id, change, nameof(MemberCanBeStaticCodeFixProvider)))
+        }
+    }
+}

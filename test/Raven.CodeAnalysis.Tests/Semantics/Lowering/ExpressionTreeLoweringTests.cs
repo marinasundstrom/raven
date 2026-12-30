@@ -13,6 +13,24 @@ namespace Raven.CodeAnalysis.Semantics.Lowering.Tests;
 public sealed class ExpressionTreeLoweringTests : CompilationTestBase
 {
     [Fact]
+    [Trait("Target", "DotNet")]
+    public void UnrelatedExpressionTypeDoesNotAcceptLambdaConversion()
+    {
+        const string source = """
+import System.*
+namespace Example
+class Expression<T> {}
+class C {
+    static func Build() -> Expression<System.Func<int, bool>> {
+        return (x: int) => x > 0
+    }
+}
+""";
+        var (compilation, _) = CreateCompilation(source);
+        Assert.Contains(compilation.GetDiagnostics(), d => d.Id == "RAV1503");
+    }
+
+    [Fact]
     public void Lowerer_LambdaToExpressionTree_RewritesToExpressionFactoryCalls()
     {
         const string source = """
@@ -38,7 +56,7 @@ class C {
             .DescendantNodes()
             .OfType<MethodDeclarationSyntax>()
             .Single(m => m.Identifier.Text == "Build");
-        var methodSymbol = Assert.IsAssignableFrom<IMethodSymbol>(model.GetDeclaredSymbol(methodSyntax));
+        var methodSymbol = Assert.IsAssignableFrom<MethodSymbol>(model.GetDeclaredSymbol(methodSyntax));
 
         var boundBody = Assert.IsType<BoundBlockStatement>(model.GetBoundNode(methodSyntax.Body!));
         var localDeclaration = boundBody.Statements
@@ -92,7 +110,7 @@ static class Helpers {
             .DescendantNodes()
             .OfType<MethodDeclarationSyntax>()
             .Single(m => m.Identifier.Text == "Build");
-        var methodSymbol = Assert.IsAssignableFrom<IMethodSymbol>(model.GetDeclaredSymbol(methodSyntax));
+        var methodSymbol = Assert.IsAssignableFrom<MethodSymbol>(model.GetDeclaredSymbol(methodSyntax));
 
         var boundBody = Assert.IsType<BoundBlockStatement>(model.GetBoundNode(methodSyntax.Body!));
         var localDeclaration = boundBody.Statements

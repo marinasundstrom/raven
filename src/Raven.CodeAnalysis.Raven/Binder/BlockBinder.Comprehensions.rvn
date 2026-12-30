@@ -1,0 +1,196 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : DictionaryExpressionServices, CollectionLengthServices {
+    func DictionaryExpressionServices.InterfaceProvider(key: TypeSymbol, value: TypeSymbol) -> NamedTypeSymbol? =>
+        if let definition: NamedTypeSymbol = Compilation.GetTypeByMetadataName("System.Collections.Generic.Dictionary`2") {
+            (NamedTypeSymbol)definition.Construct(key, value)
+        } else {
+            null
+        }
+
+    func DictionaryExpressionServices.ConvertCollection(expression: BoundExpression, target: NamedTypeSymbol,
+        syntax: SyntaxNode, inferred: bool) -> BoundExpression {
+        if inferred {
+            if IsAssignable(target, expression, out let inferredConversion) {
+                return ApplyConversion(expression, target, inferredConversion, syntax)
+            }
+            ReportCollectionConversion(syntax, expression.Type!, target)
+            return ErrorExpression(reason: BoundExpressionReason.TypeMismatch)
+        }
+
+        let conversion = Compilation.ClassifyConversion(expression.Type!, target)
+        return if conversion.Exists && conversion.IsImplicit {
+            ApplyConversion(expression, target, conversion, syntax)
+        } else {
+            expression
+        }
+    }
+
+    func DictionaryExpressionServices.InvalidDictionary(syntax: SyntaxNode, destination: string?) -> BoundExpression {
+        if let name: string = destination {
+            ReportCannotConvertFromTypeToType("dictionary entry", name, syntax.GetLocation())
+        }
+        return ErrorExpression(reason: BoundExpressionReason.TypeMismatch)
+    }
+
+    func DictionaryExpressionServices.BindPart(syntax: ExpressionSyntax, target: TypeSymbol?) -> BoundExpression =>
+        if target is TypeSymbol { TypeKind: not TypeKind.Error } type {
+            BindExpressionWithTargetType(syntax, type)
+        } else {
+            BindExpression(syntax)
+        }
+
+    func DictionaryExpressionServices.ConvertPart(syntax: ExpressionSyntax, expression: BoundExpression, target: TypeSymbol) -> BoundExpression {
+        let source: TypeSymbol = expression.Type else {
+            return expression
+        }
+        if target.TypeKind == TypeKind.Error || source.TypeKind == TypeKind.Error || !ShouldAttemptConversion(expression) {
+            return expression
+        }
+
+        if IsAssignable(target, source, out let conversion) {
+            return ApplyConversion(expression, target, conversion, syntax)
+        }
+
+        ReportCollectionConversion(syntax, source, target)
+        return expression
+    }
+
+    func DictionaryExpressionServices.CheckSpread(syntax: ExpressionSyntax, source: TypeSymbol, target: TypeSymbol) {
+        if !IsAssignable(target, source, out _) {
+            ReportCollectionConversion(syntax, source, target)
+        }
+    }
+
+    private func ReportCollectionConversion(syntax: SyntaxNode, source: TypeSymbol, target: TypeSymbol) =>
+        ReportCannotConvertFromTypeToType(
+            source.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            target.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            syntax.GetLocation())
+
+    func DictionaryElementServices.BindElementType(syntax: ExpressionSyntax) -> TypeSymbol? => BindExpression(syntax).Type
+
+    func DictionaryElementServices.ReportConflict(left: TypeSymbol, right: TypeSymbol, syntax: SyntaxNode) =>
+        ReportCannotConvertFromTypeToType(
+            left.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            right.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            syntax.GetLocation())
+
+    func CollectionLengthServices.EndpointValue(expression: BoundExpression) -> object? {
+        if let literal: BoundLiteralExpression = expression {
+            return literal.Value
+        }
+        let status = BoundNumericConstantEvaluator.Evaluate(expression,
+            func(node) => IsCheckedContext(RequiredSemanticModel.GetSyntax(node), defaultValue: true), out let value)
+        return if status == BoundNumericConstantEvaluator.Status.Constant then value else null
+    }
+
+    val ComprehensionSourceServices.ErrorType: TypeSymbol => Compilation.ErrorTypeSymbol
+
+    val ComprehensionSourceServices.HasDictionaryEntryType: bool =>
+        Compilation.GetTypeByMetadataName("System.Collections.Generic.KeyValuePair`2") is NamedTypeSymbol
+
+    func ComprehensionSourceServices.BindRange(syntax: RangeExpressionSyntax) -> ComprehensionSource {
+        let (source, element) = BindIterationRange(syntax)
+        return ComprehensionSource(source, element)
+    }
+
+    func ComprehensionSourceServices.CacheRange(syntax: RangeExpressionSyntax, range: BoundExpression) =>
+        CacheBoundNode(syntax, range)
+
+    func ComprehensionSourceServices.BindSource(syntax: ExpressionSyntax) -> BoundExpression {
+        let source = BindExpressionWithoutTargetType(syntax)
+        return if HasExpressionErrors(source) then AsErrorExpression(source) else source
+    }
+
+    val CollectionElementServices.ObjectType: TypeSymbol => Compilation.GetSpecialType(SpecialType.System_Object)
+
+    func CollectionElementServices.CommonType(left: TypeSymbol, right: TypeSymbol) -> TypeSymbol? =>
+        if TryInferBestCommonType(left, right, out let common) then common else null
+
+    func ComprehensionSourceServices.ArrayType(element: TypeSymbol) -> TypeSymbol => Compilation.CreateArrayTypeSymbol(element)
+
+    func ComprehensionSourceServices.BindCollectionBody(syntax: CollectionComprehensionElementSyntax, item: TypeSymbol,
+        target: TypeSymbol?) -> ComprehensionBody =>
+        BindComprehensionBody(self, syntax, syntax.BindingKeyword, syntax.Target, item, syntax.Condition, syntax.Selector, target)
+
+    func ComprehensionSourceServices.BindDictionaryBody(syntax: DictionaryComprehensionElementSyntax,
+        item: TypeSymbol, key: TypeSymbol?, value: TypeSymbol?) -> ComprehensionBody =>
+        BindComprehensionBody(self, syntax, syntax.BindingKeyword, syntax.Target, item, syntax.Condition,
+            syntax.KeySelector, key, syntax.ValueSelector, value)
+
+    val ComprehensionServices.Declarations: BlockDeclarationState => _declarationState
+
+    func ComprehensionServices.CreateIterationLocal(name: string?, type: TypeSymbol, syntax: SyntaxNode) -> LocalSymbol =>
+        CreateTempLocal(name ?? "__item${_tempCounter++}", type, syntax)
+
+    func ComprehensionServices.Register(syntax: IdentifierNameSyntax, local: LocalSymbol) {
+        RegisterLocalForCurrentLookup(syntax.Identifier.ValueText, local)
+        OnComprehensionTargetBound(syntax, local)
+    }
+
+    func ComprehensionServices.BindPatternFilter(keyword: SyntaxToken, syntax: PatternSyntax, local: LocalSymbol) -> BoundExpression {
+        if BlockDeclarationSyntax.IsDeclarationBindingKeyword(keyword.Kind) {
+            CheckPatternBindingKeyword(keyword, syntax)
+        }
+        return BindPatternTest(keyword, syntax, BoundLocalAccess(local))
+    }
+
+    func ComprehensionServices.BindFilter(syntax: ExpressionSyntax) -> BoundExpression {
+        use scope = PushTargetType(null)
+        return BindBooleanComprehensionCondition(syntax)
+    }
+
+    private func BindBooleanComprehensionCondition(conditionSyntax: ExpressionSyntax) -> BoundExpression {
+        let condition = BindExpression(conditionSyntax)
+        let source: TypeSymbol = condition.Type else {
+            return condition
+        }
+        if source.TypeKind == TypeKind.Error {
+            return condition
+        }
+
+        let boolean = Compilation.GetSpecialType(SpecialType.System_Boolean)
+        if SymbolEqualityComparer.Default.Equals(source, boolean) {
+            return condition
+        }
+        if IsAssignable(boolean, source, out let conversion) {
+            return ApplyConversion(condition, boolean, conversion, conditionSyntax)
+        }
+
+        ReportCannotConvertFromTypeToType(
+            source.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            boolean.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            conditionSyntax.GetLocation())
+        return condition
+    }
+
+    protected virtual func OnComprehensionTargetBound(syntax: IdentifierNameSyntax, local: LocalSymbol) {
+    }
+
+    func ComprehensionServices.CombineFilters(pattern: BoundExpression, filter: BoundExpression) -> BoundExpression {
+        let boolean = Compilation.GetSpecialType(SpecialType.System_Boolean)
+        return if BoundBinaryOperator.TryLookup(Compilation, SyntaxKind.AmpersandAmpersandToken, boolean, boolean, out let op) {
+            BoundBinaryExpression(pattern, op, filter)
+        } else {
+            filter
+        }
+    }
+
+    func ComprehensionServices.BindSelector(syntax: ExpressionSyntax, target: TypeSymbol?) -> BoundExpression =>
+        if let type: TypeSymbol = target {
+            BindExpressionWithTargetType(syntax, type)
+        } else {
+            BindExpressionWithoutTargetType(syntax)
+        }
+
+    func ComprehensionServices.ConvertSelector(syntax: ExpressionSyntax, expression: BoundExpression, target: TypeSymbol) -> BoundExpression =>
+        if ShouldAttemptConversion(expression) && IsAssignable(target, expression.Type!, out let conversion) {
+            ApplyConversion(expression, target, conversion, syntax)
+        } else {
+            expression
+        }
+}

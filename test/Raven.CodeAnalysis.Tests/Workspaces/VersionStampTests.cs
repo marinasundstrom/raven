@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 
 namespace Raven.CodeAnalysis.Tests;
 
+[Trait("Target", "Shared")]
 public class VersionStampTests
 {
     private static readonly Regex DebugLocalRx = new(@"local=(\d+)", RegexOptions.Compiled);
@@ -21,21 +22,54 @@ public class VersionStampTests
         return m.Success ? int.Parse(m.Groups[1].Value) : throw new InvalidOperationException("global not found");
     }
 
+    private static VersionStamp CreateStamp(DateTime time, int local, int global)
+    {
+        var ctor = typeof(VersionStamp).GetConstructor(
+            BindingFlags.NonPublic | BindingFlags.Instance, null,
+            [typeof(DateTime), typeof(int), typeof(int)], null);
+        Assert.NotNull(ctor);
+        return (VersionStamp)ctor!.Invoke([time, local, global]);
+    }
+
+    [Fact]
+    public void FullTimestampParticipatesInOrdering()
+    {
+        var boundary = new DateTime(1L << 48, DateTimeKind.Utc);
+        var before = CreateStamp(boundary.AddTicks(-1), 0, 5);
+        var after = CreateStamp(boundary, 0, 5);
+        Assert.True(before < after);
+        Assert.True(after.CompareTo(before) > 0);
+        Assert.NotEqual(CreateStamp(DateTime.UnixEpoch, 0, 5),
+            CreateStamp(DateTime.UnixEpoch.AddTicks(1L << 48), 0, 5));
+    }
+
+    [Fact]
+    public void DisplayPreservesAllParts()
+    {
+        var time = DateTime.UnixEpoch;
+        var stamp = CreateStamp(time, 3, 65);
+        var value = new UInt128((ulong)time.Ticks, (3UL << 32) | 65);
+        Assert.Equal(value.ToString(), stamp.ToString());
+        Assert.Equal($"0x{value:X16} (utc={time:O}, local=3, global=65)", stamp.ToDebugString());
+    }
+
+    [Fact]
+    public void GlobalTagsDoNotAliasAfterSixtyFourCreations()
+    {
+        var first = CreateStamp(DateTime.UnixEpoch, 0, 1);
+        var copy = CreateStamp(DateTime.UnixEpoch, 0, 1);
+        var later = CreateStamp(DateTime.UnixEpoch, 0, 65);
+        Assert.True(first == copy);
+        Assert.Equal(first.GetHashCode(), copy.GetHashCode());
+        Assert.True(first != later);
+        Assert.True(first < later);
+        Assert.NotEqual(first.ToString(), later.ToString());
+    }
+
     [Fact]
     public void GetNewerVersion_InSameTick_IncrementsLocal()
     {
-        // Seed a stamp whose timestamp is in the future so that the next call
-        // observes a "same tick" and simply increments the local counter.
-        var ctor = typeof(VersionStamp).GetConstructor(
-            BindingFlags.NonPublic | BindingFlags.Instance,
-            binder: null,
-            types: new[] { typeof(DateTime), typeof(int), typeof(int) },
-            modifiers: null);
-
-        Assert.NotNull(ctor);
-
-        var future = DateTime.UtcNow.AddMinutes(1);
-        var s1 = (VersionStamp)ctor!.Invoke(new object?[] { future, 0, 5 });
+        var s1 = CreateStamp(DateTime.UtcNow.AddMinutes(1), 0, 5);
         var s2 = s1.GetNewerVersion();
 
         Assert.True(s2 > s1);
@@ -86,28 +120,34 @@ public class VersionStampTests
     }
 
     [Fact]
-    public void LocalOverflow_WaitsForNextTickAndResetsToZero()
+    public void LocalOverflow_AdvancesLogicalTickWithoutWaitingForClock()
     {
-        // Use reflection to seed a stamp with local=1023 at the current tick.
-        var ctor = typeof(VersionStamp).GetConstructor(
-            BindingFlags.NonPublic | BindingFlags.Instance,
-            binder: null,
-            types: [typeof(DateTime), typeof(int), typeof(int)],
-            modifiers: null);
+        var time = DateTime.UtcNow.AddHours(1);
+        var stamp = CreateStamp(time, 1023, 5);
+        var next = stamp.GetNewerVersion();
+        Assert.True(next > stamp);
+        Assert.Equal(CreateStamp(time.AddTicks(1), 0, 5), next);
+        Assert.Equal(0, GetLocal(next));
+    }
 
-        Assert.NotNull(ctor);
+    [Fact]
+    public void ConcurrentCreationProducesDistinctStamps()
+    {
+        var stamps = new VersionStamp[4096];
+        Parallel.For(0, stamps.Length, i => stamps[i] = VersionStamp.Create());
+        Assert.Equal(stamps.Length, stamps.Distinct().Count());
+        Assert.All(stamps, stamp => Assert.True(stamp > default(VersionStamp)));
+    }
 
-        var t = DateTime.UtcNow;
-        // global value can be any small int (masked to 6 bits internally)
-        var sMaxLocal = (VersionStamp)ctor!.Invoke([t, 1023, 5]);
-
-        // This should spin until the system tick advances, then return local = 0 on the new tick.
-        var sNext = sMaxLocal.GetNewerVersion();
-
-        Assert.True(sNext > sMaxLocal);
-        Assert.Equal(0, GetLocal(sNext));
-
-        // And the timestamp must be strictly later (packed ordering already asserts this, but we can sanity-check delay)
-        // We can't read the internal DateTime directly, but if local reset happened, we at least know tick advanced.
+    [Fact]
+    public void CreateAdvancesInCallOrder()
+    {
+        var previous = VersionStamp.Create();
+        for (var i = 0; i < 2048; i++)
+        {
+            var next = VersionStamp.Create();
+            Assert.True(previous < next);
+            previous = next;
+        }
     }
 }

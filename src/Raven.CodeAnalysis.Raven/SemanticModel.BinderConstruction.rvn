@@ -1,0 +1,170 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    internal func GetBinder(node: SyntaxNode, parentBinder: Binder? = null) -> Binder =>
+        GetBinderCore(node, parentBinder, ensureSourceDeclarations: true)
+
+    private func GetBinderForIncrementalSemanticQuery(node: SyntaxNode, parentBinder: Binder? = null) -> Binder =>
+        GetBinderCore(node, parentBinder, ensureSourceDeclarations: false)
+
+    private func GetBinderCore(node: SyntaxNode, parentBinder: Binder?, ensureSourceDeclarations: bool) -> Binder {
+        if !ensureSourceDeclarations {
+            use suppression = Compilation.SuppressSourceNamespaceLookupDeclarationCompletion()
+            return GetOrCreateBinder(node, parentBinder, ensureSourceDeclarations)
+        }
+
+        if !Compilation.SourceDeclarationsDeclared {
+            Compilation.EnsureSourceDeclarationsDeclared()
+        }
+
+        return GetOrCreateBinder(node, parentBinder, ensureSourceDeclarations)
+    }
+
+    private func GetOrCreateBinder(node: SyntaxNode, parentBinder: Binder?, ensureSourceDeclarations: bool) -> Binder {
+        let existing = GetCachedBinder(node, requireCompatible: true)
+        if let cached: Binder = existing {
+            if node is ForStatementSyntax && parentBinder is Binder loopScope &&
+                !object.ReferenceEquals(cached, loopScope) && !object.ReferenceEquals(cached.ParentBinder, loopScope) {
+                let loopBinder = CreateNodeBinder(node, loopScope)
+                CacheBinder(node, loopBinder)
+                return loopBinder
+            }
+
+            // Rebinding a function in a different scope must not reuse its old parameters.
+            if parentBinder is Binder scope && !object.ReferenceEquals(cached.ParentBinder, scope) &&
+                (node is FunctionStatementSyntax || IsFunctionExpressionBodyBinder(scope)) {
+                return Compilation.BinderFactory.GetBinder(node, scope) ?? cached
+            }
+
+            if parentBinder is not null || IsFunctionExpressionBodyBinder(cached) {
+                return cached
+            }
+        }
+
+        if let rootNode: CompilationUnitSyntax = node {
+            if let cachedRoot: Binder = existing {
+                return cachedRoot
+            }
+
+            let root = BindCompilationUnit(rootNode, parentBinder ?? Compilation.GlobalBinder,
+                allowSourceDeclarationCompletion: ensureSourceDeclarations)
+            CacheBinder(rootNode, root)
+            return root
+        }
+
+        if parentBinder is null && TryGetEnclosingFunctionExpression(node, out let enclosing) &&
+            enclosing is FunctionExpressionSyntax function && HasCachedContextualFunction(function) &&
+            GetCachedBinder(node, requireCompatible: false) is Binder contextual && IsFunctionExpressionBodyBinder(contextual) {
+            return contextual
+        }
+
+        if let compatible: Binder = existing {
+            return compatible
+        }
+
+        let parent = parentBinder ?? ResolveBinderParent(node, ensureSourceDeclarations)
+        let binder = CreateNodeBinder(node, parent)
+        CacheBinder(node, binder)
+        return binder
+    }
+
+    private func ResolveBinderParent(node: SyntaxNode, ensureSourceDeclarations: bool) -> Binder {
+        if TryGetBinderParentAnchor(node, out let anchor) && anchor is SyntaxNode target {
+            return GetBinderCore(target, null, ensureSourceDeclarations)
+        }
+
+        let parent: SyntaxNode = node.Parent else {
+            throw ArgumentException("Detached syntax requires a parent binder.", nameof(node))
+        }
+
+        return GetCachedBinder(parent, requireCompatible: true) ?? GetBinderCore(parent, null, ensureSourceDeclarations)
+    }
+
+    private func CreateNodeBinder(node: SyntaxNode, parent: Binder) -> Binder {
+        if let declaration: TypeDeclarationSyntax = node {
+            let type = GetDeclaredTypeSymbol(declaration)
+            if parent is not TypeDeclarationBinder || !object.ReferenceEquals(parent.ContainingSymbol, type) {
+                return declaration match {
+                    InterfaceDeclarationSyntax contract => InterfaceDeclarationBinder(parent, type, contract)
+                    _ => ClassDeclarationBinder(parent, type, declaration)
+                }
+            }
+        }
+
+        return node match {
+            ExtensionDeclarationSyntax extension when parent is not TypeDeclarationBinder =>
+                ExtensionDeclarationBinder(parent, GetDeclaredTypeSymbol(extension), extension)
+            UnionDeclarationSyntax unionDecl when parent is not TypeDeclarationBinder =>
+                UnionDeclarationBinder(parent, GetDeclaredTypeSymbol(unionDecl), unionDecl)
+            EnumDeclarationSyntax enumeration when parent is not TypeDeclarationBinder =>
+                EnumDeclarationBinder(parent, GetDeclaredTypeSymbol(enumeration), enumeration)
+            DelegateDeclarationSyntax callback when parent is not TypeDeclarationBinder =>
+                DelegateDeclarationBinder(parent, GetDeclaredTypeSymbol(callback), callback)
+            MethodDeclarationSyntax method when CreateMethodDeclarationBinder(method, parent) is MethodBinder methodBinder =>
+                methodBinder
+            BaseMethodDeclarationSyntax when parent is not MethodBinder &&
+                TryResolveMethodSymbolForDeclaration(node, out let recovered) && recovered is MethodSymbol symbol =>
+                MethodBinder(symbol, parent)
+            AccessorDeclarationSyntax accessor when parent is not MethodBinder &&
+                TryResolveShallowAccessorSymbol(accessor, out let candidate) && candidate is MethodSymbol accessorSymbol =>
+                MethodBinder(accessorSymbol, parent)
+            BlockSyntax or BlockStatementSyntax or ArrowExpressionClauseSyntax
+                when parent is not MethodBinder && node.Parent is SyntaxNode owner &&
+                    TryResolveMethodSymbolForDeclaration(owner, out let body) && body is MethodSymbol bodySymbol =>
+                MethodBodyBinder(bodySymbol, if parent is FunctionBinder function then function.GetMethodBodyBinder() else parent)
+            _ => Compilation.BinderFactory.GetBinder(node, parent) ?? parent
+        }
+    }
+
+    private func CreateMethodDeclarationBinder(declaration: MethodDeclarationSyntax, parent: Binder) -> MethodBinder? {
+        let members: TypeMemberBinder? = parent match {
+            TypeMemberBinder existing => existing
+            TypeDeclarationBinder { ContainingSymbol: NamedTypeSymbol type } => TypeMemberBinder(parent, type,
+                if parent is ExtensionDeclarationBinder && declaration.Parent is ExtensionDeclarationSyntax extension {
+                    extension.ReceiverType
+                } else {
+                    null
+                })
+            _ => null
+        }
+
+        let scope: TypeMemberBinder = members else {
+            return null
+        }
+
+        let binder = scope.BindMethodDeclaration(declaration)
+        if let method: MethodSymbol = binder.ContainingSymbol {
+            RegisterMethodSymbol(declaration, method)
+        }
+
+        return binder
+    }
+
+    private func HasCachedContextualFunction(function: FunctionExpressionSyntax) -> bool {
+        if TryGetCachedBoundNode(function) is BoundFunctionExpression cached && !IsLikelyStaleFunctionBodyNode(cached) {
+            return true
+        }
+
+        let root = GetFunctionExpressionRebindRoot(function)
+        return !object.ReferenceEquals(root, function) &&
+            TryGetCachedBoundNode(root) is BoundNode boundRoot &&
+            TryFindBoundNodeBySyntax(boundRoot, function, out let contextual) &&
+            contextual is BoundFunctionExpression bound && !IsLikelyStaleFunctionBodyNode(bound)
+    }
+
+    private static func IsFunctionExpressionBodyBinder(binder: Binder) -> bool =>
+        binder is FunctionExpressionBinder || binder.ContainingSymbol is LambdaSymbol
+
+    private func GetMethodBodyParentBinder(methodDeclaration: SyntaxNode, actualParentBinder: Binder?,
+        ensureSourceDeclarations: bool) -> Binder {
+        let declarationBinder = actualParentBinder ?? GetBinderCore(methodDeclaration, null, ensureSourceDeclarations)
+        return declarationBinder match {
+            FunctionBinder function => function.GetMethodBodyBinder()
+            _ => declarationBinder
+        }
+    }
+}

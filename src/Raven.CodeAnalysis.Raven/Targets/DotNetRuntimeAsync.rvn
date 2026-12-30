@@ -1,0 +1,32 @@
+namespace Raven.CodeAnalysis.Targets
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class DotNetRuntimeAsync {
+    // Lowering and emission must agree on which awaitables bypass the awaiter protocol.
+    internal static func DirectAwaitParameter(type: TypeSymbol?) -> string? {
+        let named: NamedTypeSymbol = type?.GetNonNullableType() else {
+            return null
+        }
+
+        let definition = (named.OriginalDefinition as NamedTypeSymbol) ?? named
+        if definition.SpecialType == SpecialType.System_Threading_Tasks_Task {
+            return "System.Threading.Tasks.Task"
+        }
+        if definition.SpecialType == SpecialType.System_Threading_Tasks_Task_T {
+            return "System.Threading.Tasks.Task`1"
+        }
+
+        let name = definition.ToFullyQualifiedMetadataName()
+        return match name {
+            "System.Threading.Tasks.ValueTask" => name
+            "System.Threading.Tasks.ValueTask`1" => name
+            "System.Runtime.CompilerServices.ConfiguredTaskAwaitable" => name
+            "System.Runtime.CompilerServices.ConfiguredTaskAwaitable`1" => name
+            "System.Runtime.CompilerServices.ConfiguredValueTaskAwaitable" => name
+            "System.Runtime.CompilerServices.ConfiguredValueTaskAwaitable`1" => name
+            _ => null
+        }
+    }
+}

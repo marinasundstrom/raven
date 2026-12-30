@@ -1,0 +1,150 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Text.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class MethodCandidates {
+    internal static func TypeArguments(host: InvocationCalleeServices, generic: GenericNameSyntax) -> ImmutableArray<TypeSymbol> {
+        let inputs = generic.TypeArgumentList.Arguments
+        if inputs.Count == 0 {
+            return []
+        }
+
+        let types = ImmutableArray.CreateBuilder<TypeSymbol>(inputs.Count)
+        for input in inputs {
+            let bound: BoundTypeExpression = host.TypeExpression(input.Type) else {
+                return default
+            }
+            types.Add(bound.TypeSymbol)
+        }
+        return types.MoveToImmutable()
+    }
+
+    internal static func Instantiate(scope: Binder, methods: ImmutableArray<MethodSymbol>,
+        types: ImmutableArray<TypeSymbol>, generic: GenericNameSyntax, inferLeading: bool,
+        out constraintFailure: bool) -> ImmutableArray<MethodSymbol> {
+        constraintFailure = false
+        if methods.IsDefaultOrEmpty {
+            return methods
+        }
+
+        // A partial list fixes trailing arguments. Resolve the whole group with the call inputs.
+        if inferLeading {
+            for method in methods {
+                if method.TypeParameters.Length > types.Length {
+                    return methods
+                }
+            }
+        }
+
+        let inputs = generic.TypeArgumentList.Arguments
+
+        func ArgumentLocation(index: int) -> Location =>
+            if index >= 0 && index < inputs.Count then inputs[index].GetLocation() else generic.GetLocation()
+
+        let builder = ImmutableArray.CreateBuilder<MethodSymbol>(methods.Length)
+        var arguments: TypeSymbol[]? = null
+        let diagnostics: DiagnosticBag? = if methods.Length == 1 then scope.Diagnostics else null
+        for method in methods {
+            let parameters = method.TypeParameters
+            if parameters.Length != types.Length {
+                continue
+            }
+            if !GenericArgumentValidation.Validate(scope, diagnostics, method, parameters, types, ArgumentLocation) {
+                constraintFailure = true
+                continue
+            }
+
+            let values = arguments ?? types.ToArray()
+            arguments = values
+            try {
+                builder.Add(method.Construct(values))
+            } catch {
+                // A failed construction does not rule out a later overload.
+                continue
+            }
+        }
+
+        // A rejected overload must not report constraints when another candidate survived.
+        if constraintFailure && builder.Count == 0 && diagnostics == null {
+            for method in methods {
+                if method.TypeParameters.Length == types.Length {
+                    GenericArgumentValidation.Validate(scope, scope.Diagnostics, method, method.TypeParameters, types, ArgumentLocation)
+                }
+            }
+        }
+        return Distinct(builder.DrainToImmutable())
+    }
+
+    internal static func Distinct(methods: ImmutableArray<MethodSymbol>) -> ImmutableArray<MethodSymbol> {
+        if methods.IsDefaultOrEmpty || methods.Length == 1 {
+            return methods
+        }
+
+        let seen = HashSet<string>(StringComparer.Ordinal)
+        var filtered: ImmutableArray<MethodSymbol>.Builder? = null
+        for i in 0..methods.Length {
+            let method = methods[i]
+            if seen.Add(method.GetLookupIdentityKey()) {
+                filtered?.Add(method)
+            } else if filtered == null {
+                let builder = ImmutableArray.CreateBuilder<MethodSymbol>(methods.Length - 1)
+                builder.AddRange(methods, i)
+                filtered = builder
+            }
+        }
+        if let builder: ImmutableArray<MethodSymbol>.Builder = filtered {
+            return builder.DrainToImmutable()
+        }
+        return methods
+    }
+
+    internal static func Current(methods: ImmutableArray<MethodSymbol>) -> ImmutableArray<MethodSymbol> {
+        if methods.IsDefaultOrEmpty || methods.Length == 1 {
+            return methods
+        }
+
+        // Only mixed groups need signature keys.
+        var skeletons = 0
+        for method in methods {
+            if method is SourceMethodSymbol { IsSignatureSkeleton: true } {
+                skeletons++
+            }
+        }
+        if skeletons == 0 || skeletons == methods.Length {
+            return methods
+        }
+
+        let completed = HashSet<string>(StringComparer.Ordinal)
+        for method in methods {
+            if method is not SourceMethodSymbol { IsSignatureSkeleton: true } {
+                completed.Add(Signature(method))
+            }
+        }
+
+        let filtered = ImmutableArray.CreateBuilder<MethodSymbol>(methods.Length)
+        for method in methods {
+            if method is not SourceMethodSymbol { IsSignatureSkeleton: true } || !completed.Contains(Signature(method)) {
+                filtered.Add(method)
+            }
+        }
+        return if filtered.Count == methods.Length then methods else filtered.DrainToImmutable()
+    }
+
+    private static func Signature(method: MethodSymbol) -> string {
+        let key = StringBuilder(method.Name).Append(":").Append(method.Arity)
+        for parameter in method.Parameters {
+            key.Append(",").Append(parameter.RefKind).Append(":")
+            if parameter.IsVarParams {
+                key.Append("params ")
+            }
+            key.Append(parameter.Type.ToDisplayString())
+        }
+        return key.ToString()
+    }
+}

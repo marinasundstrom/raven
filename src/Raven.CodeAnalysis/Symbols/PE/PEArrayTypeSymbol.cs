@@ -1,12 +1,14 @@
 using System.Collections.Immutable;
 
+using Raven.CodeAnalysis.Metadata;
+
 namespace Raven.CodeAnalysis.Symbols;
 
-internal partial class PEArrayTypeSymbol : PENamedTypeSymbol, IArrayTypeSymbol
+internal partial class PEArrayTypeSymbol : PENamedTypeSymbol, ArrayTypeSymbol
 {
-    private ITypeSymbol? _elementType;
+    private TypeSymbol? _elementType;
 
-    public PEArrayTypeSymbol(ReflectionTypeLoader reflectionTypeLoader, System.Reflection.TypeInfo typeInfo, ISymbol containingSymbol, INamedTypeSymbol? containingType, INamespaceSymbol? containingNamespace, Location[] locations, int rank = 1)
+    public PEArrayTypeSymbol(ReflectionNamedTypeProvider reflectionTypeLoader, System.Reflection.TypeInfo typeInfo, Symbol containingSymbol, NamedTypeSymbol? containingType, NamespaceSymbol? containingNamespace, Location[] locations, int rank = 1)
         : base(reflectionTypeLoader, typeInfo, containingSymbol, containingType, containingNamespace, locations, addAsMember: false)
     {
 
@@ -14,7 +16,7 @@ internal partial class PEArrayTypeSymbol : PENamedTypeSymbol, IArrayTypeSymbol
 
     public override SymbolKind Kind => SymbolKind.Type;
 
-    public ITypeSymbol ElementType
+    public TypeSymbol ElementType
     {
         get
         {
@@ -30,6 +32,8 @@ internal partial class PEArrayTypeSymbol : PENamedTypeSymbol, IArrayTypeSymbol
     }
 
     public int Rank => _typeInfo.GetArrayRank();
+
+    public bool IsSZArray => _typeInfo.IsSZArray;
 
     public bool IsFixedArray => false;
 

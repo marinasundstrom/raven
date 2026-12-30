@@ -1,0 +1,89 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+
+public open partial class Workspace {
+    private field _currentSolution: Solution
+
+    protected init(kind: string) : self(kind, HostServices.Default) {}
+
+    protected init(kind: string, services: HostServices) {
+        ArgumentNullException.ThrowIfNull(services, nameof(services))
+        Kind = kind
+        Services = services
+        _currentSolution = Solution(services, self)
+    }
+
+    val Kind: string { get; }
+
+    val Services: HostServices { get; }
+
+    event WorkspaceChanged: EventHandler<WorkspaceChangeEventArgs>?
+
+    val CurrentSolution: Solution => _currentSolution
+
+    func CreateSolution() -> Solution => Solution(Services, self)
+
+    func OpenSolution(solution: Solution) {
+        ArgumentNullException.ThrowIfNull(solution, nameof(solution))
+        TryApplyChanges(solution)
+    }
+
+    func TryApplyChanges(newSolution: Solution) -> bool {
+        ArgumentNullException.ThrowIfNull(newSolution, nameof(newSolution))
+        if !object.ReferenceEquals(newSolution.Services, Services) {
+            throw InvalidOperationException("Solution was created with different host services.")
+        }
+        if !object.ReferenceEquals(newSolution.Workspace, self) {
+            throw InvalidOperationException("Solution was created with different workspace.")
+        }
+        let oldSolution = _currentSolution
+        if object.ReferenceEquals(oldSolution, newSolution) {
+            return true
+        }
+
+        let change = ComputeChange(oldSolution, newSolution)
+        _currentSolution = newSolution
+        lock _compilationGate {
+            RemoveMissingProjects(_projectCompilations, newSolution)
+            RemoveMissingProjects(_analysisProjectCompilations, newSolution)
+        }
+        OnWorkspaceChanged(change)
+        return true
+    }
+
+    private static func ComputeChange(oldSolution: Solution, newSolution: Solution) -> WorkspaceChangeEventArgs {
+        for project in newSolution.Projects {
+            let previous: Project = oldSolution.GetProject(project.Id) else {
+                return WorkspaceChangeEventArgs(WorkspaceChangeKind.ProjectAdded, oldSolution, newSolution, project.Id)
+            }
+            if previous.Version == project.Version {
+                continue
+            }
+            for document in project.Documents {
+                let oldDocument: Document = previous.GetDocument(document.Id) else {
+                    return WorkspaceChangeEventArgs(WorkspaceChangeKind.DocumentAdded, oldSolution, newSolution, project.Id, document.Id)
+                }
+                if oldDocument.Version != document.Version {
+                    return WorkspaceChangeEventArgs(WorkspaceChangeKind.DocumentChanged, oldSolution, newSolution, project.Id, document.Id)
+                }
+            }
+            for document in previous.Documents {
+                if project.GetDocument(document.Id) is null {
+                    return WorkspaceChangeEventArgs(WorkspaceChangeKind.DocumentRemoved, oldSolution, newSolution, project.Id, document.Id)
+                }
+            }
+            return WorkspaceChangeEventArgs(WorkspaceChangeKind.ProjectChanged, oldSolution, newSolution, project.Id)
+        }
+        for previous in oldSolution.Projects {
+            if newSolution.GetProject(previous.Id) is null {
+                return WorkspaceChangeEventArgs(WorkspaceChangeKind.ProjectRemoved, oldSolution, newSolution, previous.Id)
+            }
+        }
+        return WorkspaceChangeEventArgs(WorkspaceChangeKind.SolutionChanged, oldSolution, newSolution)
+    }
+
+    protected virtual func OnWorkspaceChanged(e: WorkspaceChangeEventArgs) {
+        WorkspaceChanged?.Invoke(self, e)
+    }
+}

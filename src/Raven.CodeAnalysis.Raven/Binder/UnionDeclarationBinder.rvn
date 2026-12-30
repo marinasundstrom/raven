@@ -1,0 +1,6 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Syntax.*
+
+internal class UnionDeclarationBinder(parent: Binder, containingType: NamedTypeSymbol, syntax: UnionDeclarationSyntax)
+    : TypeDeclarationBinder(parent, containingType, syntax) { }

@@ -1,0 +1,93 @@
+namespace Raven.CodeAnalysis.Syntax
+
+import System.*
+import System.Collections.Generic.*
+import System.Globalization.*
+import System.Linq.*
+import System.Text.*
+
+internal readonly record struct InterpolationPart(Content: InterpolatedStringContentSyntax, Text: string?) {}
+
+internal static class InterpolationParts {
+    internal static func Read(syntax: InterpolatedStringExpressionSyntax, includeEmptyText: bool = false) -> IEnumerable<InterpolationPart> {
+        let chunks: string[]? = if syntax.StringStartToken.Text == "\"\"\"" then MultilineChunks(syntax) else null
+        var index = 0
+        for part in syntax.Contents {
+            if let literal: InterpolatedStringTextSyntax = part {
+                let text = if let lines: string[] = chunks then lines[index] else literal.Token.ValueText
+                if chunks == null || includeEmptyText || text.Length != 0 {
+                    yield InterpolationPart(part, text)
+                }
+            } else {
+                yield InterpolationPart(part, null)
+                index++
+            }
+        }
+    }
+
+    private static func MultilineChunks(syntax: InterpolatedStringExpressionSyntax) -> string[] {
+        // Holes participate in indentation like non-whitespace content.
+        // Retry with a fresh marker only if the literal contains it.
+        let raw = StringBuilder()
+        var marker = "\u0001\u0002"
+        var discriminator = 0
+        loop {
+            var collision = false
+            for part in syntax.Contents {
+                if let literal: InterpolatedStringTextSyntax = part {
+                    let text = literal.Token.ValueText
+                    if text.Contains(marker, StringComparison.Ordinal) {
+                        collision = true
+                        break
+                    }
+                    _ = raw.Append(text)
+                } else {
+                    _ = raw.Append(marker)
+                }
+            }
+            if !collision {
+                return TrimMultilineTemplate(raw.ToString()).Split(marker, StringSplitOptions.None)
+            }
+
+            _ = raw.Clear()
+            discriminator++
+            marker = "\u0001" + discriminator.ToString(CultureInfo.InvariantCulture) + "\u0002"
+        }
+    }
+
+    private static func TrimMultilineTemplate(input: string) -> string {
+        if string.IsNullOrEmpty(input) {
+            return string.Empty
+        }
+
+        var template = input.Replace("\r\n", "\n")
+        if template.StartsWith("\n", StringComparison.Ordinal) {
+            template = template.Substring(1)
+        }
+
+        let lastNl = template.LastIndexOf('\n')
+        if lastNl < 0 {
+            return template
+        }
+
+        // The indentation before the closing delimiter determines the prefix.
+        let indent = template.Substring(lastNl + 1)
+        if !indent.All(static func(ch) => ch == ' ' || ch == '\t') {
+            return template
+        }
+
+        template = template.Substring(0, lastNl)
+        if indent.Length == 0 {
+            return template
+        }
+
+        let lines = template.Split('\n')
+        for i in 0..lines.Length {
+            let line = lines[i]
+            if line.StartsWith(indent, StringComparison.Ordinal) {
+                lines[i] = line.Substring(indent.Length)
+            }
+        }
+        return string.Join("\n", lines)
+    }
+}

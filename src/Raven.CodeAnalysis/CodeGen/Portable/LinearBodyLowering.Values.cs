@@ -1,0 +1,211 @@
+using Raven.CodeAnalysis.Symbols;
+using Raven.CodeAnalysis.Syntax;
+
+namespace Raven.CodeAnalysis.CodeGen.Portable;
+
+internal partial struct LinearBodyLowering : LinearConditionalEmitter, LinearIndexEmitter, LinearOperatorEmitter, LinearCallEmitter
+{
+    bool LinearCallEmitter.CallReceiver(BoundExpression? receiver, NamedTypeSymbol owner, SyntaxNode syntax) =>
+        Receiver(receiver, owner, syntax);
+
+    bool LinearCallEmitter.ConstrainedReceiver(BoundExpression receiver, SyntaxNode syntax) =>
+        receivers.Constrained(ref this, receiver, syntax);
+
+    bool LinearCallEmitter.CallReference(BoundExpression expression) => LowerReference(expression);
+
+    bool LinearCallEmitter.SpillArgument(BoundExpression expression, TypeSymbol type, out int slot) =>
+        SpillOperand(expression, type, out slot);
+
+    NamedTypeSymbol? LinearOperatorEmitter.GraphemeOwner => model.Compilation.Options.UseGraphemeChar
+        ? model.Compilation.GetSpecialType(SpecialType.System_Char) : null;
+
+    bool LinearOperatorEmitter.OperatorValue(BoundExpression expression, bool boundary) =>
+        LowerValue(expression, atStatementBoundary: boundary);
+
+    bool LinearOperatorEmitter.NumericOperand(BoundExpression expression, TypeSymbol expected, bool boundary) =>
+        LowerBinaryOperand(expression, expected, boundary);
+
+    bool LinearOperatorEmitter.LogicalBranch(BoundExpression expression, int target, bool jumpIfTrue, SyntaxNode syntax, bool boundary) =>
+        LowerBranch(expression, target, jumpIfTrue, syntax, boundary);
+
+    bool LinearOperatorEmitter.RejectOperator(string detail, SyntaxNode syntax) => Reject(detail, syntax);
+
+    RuntimeFailureContract? LinearIndexEmitter.FailureContract => model.Compilation.Options.RuntimeFailureContract;
+    NamespaceSymbol LinearIndexEmitter.FailureNamespace => model.Compilation.GlobalNamespace;
+    bool LinearIndexEmitter.IndexValue(BoundExpression expression) => LowerValue(expression);
+    bool LinearIndexEmitter.RejectIndex(string detail, BoundExpression expression) => Reject(detail, Syntax(expression));
+
+    bool LinearConditionalEmitter.ConditionalValue(BoundExpression expression, TypeSymbol? expected, bool boundary) =>
+        LowerValue(expression, expected, boundary);
+
+    bool LinearConditionalEmitter.ConditionalStatement(BoundStatement statement, bool boundary) =>
+        LowerStatements(statement, boundary);
+
+    bool LinearConditionalEmitter.ConditionalBranch(BoundExpression condition, int target, SyntaxNode syntax, bool boundary) =>
+        LowerBranch(condition, target, false, syntax, boundary);
+
+    bool LinearConditionalEmitter.RejectConditional(string detail, BoundNode node) =>
+        Reject(detail, Syntax(node));
+
+    private bool LowerValue(BoundExpression expression, TypeSymbol? nullTarget = null, bool atStatementBoundary = false, bool materializeUnit = true)
+    {
+        // Implicit returns can reach lowering without a conversion node.
+        if (nullTarget is not null && expression.Type is { } bottom && bottom.IsNever() && !nullTarget.IsNever() &&
+            bottom.GetMembers("Absurd").OfType<MethodSymbol>().SingleOrDefault() is { } eliminate)
+        {
+            if (!LowerValue(expression, atStatementBoundary: atStatementBoundary))
+                return false;
+            if (nullTarget.SpecialType == SpecialType.System_Void || !materializeUnit)
+                instructions.Add(new(LinearInstructionKind.Pop, Syntax(expression)));
+            else
+                instructions.Add(new(LinearInstructionKind.Call, Syntax(expression), Method: eliminate.Construct(nullTarget)));
+            return true;
+        }
+
+        if (capabilities?.AllowsDecimalValueContracts == true &&
+            DecimalValueContracts.Rewrite(model.Compilation, expression) is { } rewrittenDecimal)
+            return LowerValue(rewrittenDecimal, nullTarget, atStatementBoundary, materializeUnit);
+        if (nullTarget is not null && LinearConstantPattern.IsNullLiteral(expression)) return LowerTypedNull(nullTarget, Syntax(expression));
+        if (capabilities is not null && expression.Type is { } input &&
+            EmissionPrimitiveTypes.TryGetValueType(input, out var valueType) && !capabilities.Allows(valueType))
+            return Reject("target does not support value type " + valueType, Syntax(expression));
+        switch (expression)
+        {
+            case BoundCarrierConditionalAccessExpression access:
+                return conditionalValues.Carrier(ref this, access, Syntax(access), atStatementBoundary);
+            case BoundNullCoalesceExpression coalesce:
+                return conditionalValues.Coalesce(ref this, coalesce, Syntax(coalesce), atStatementBoundary);
+            case BoundUnitExpression { Type: UnitTypeSymbol { RuntimeRepresentation: { } representation } } when TryType(representation, false, out var unitType) &&
+                unitType.Nominal is not null && capabilities?.Allows(unitType) == true &&
+                capabilities.Allows(LinearInstructionKind.DefaultValue):
+                instructions.Add(new(LinearInstructionKind.DefaultValue, Syntax(expression), Type: representation)); return true;
+            case BoundDefaultValueExpression { Type: { } value } when TryType(value, false, out var defaultType) &&
+                (capabilities is null || capabilities.Allows(defaultType)):
+                instructions.Add(new(LinearInstructionKind.DefaultValue, Syntax(expression), Type: value)); return true;
+            case BoundIndexExpression indexValue when indexValue.Type is NamedTypeSymbol indexOwner:
+                return indexValues.Index(ref this, indexValue, indexOwner);
+            case BoundRangeExpression range when range.Type is NamedTypeSymbol rangeOwner:
+                return indexValues.Range(ref this, range, rangeOwner);
+            case BoundIndexerAccessExpression indexer:
+                return receivers.ReadIndexer(ref this, indexer, Syntax(expression));
+            case BoundArrayCreationExpression arrayCreation when arrays.Supports(arrayCreation.Type):
+                return arrays.Create(ref this, arrayCreation, Syntax(expression));
+            case BoundCollectionExpression collection when arrays.Supports(collection.Type):
+                return arrays.Literal(ref this, (ArrayTypeSymbol)collection.Type, collection.Elements, Syntax(expression));
+            case BoundCollectionExpression { Type: NamedTypeSymbol { TypeArguments: [var itemType] } view } literal
+                when capabilities?.AllowsSpanLiteral(view) == true:
+                // Reuse ordinary array construction and the library's checked array-to-view conversion.
+                var backingType = model.Compilation.CreateArrayTypeSymbol(itemType);
+                var toView = model.Compilation.ClassifyConversion(backingType, view);
+                if (!arrays.Supports(backingType) || !toView.IsImplicit || !toView.IsUserDefined)
+                    return Reject("span literal requires an implicit array conversion", Syntax(expression));
+                var backing = new BoundCollectionExpression(backingType, literal.Elements);
+                return LowerValue(new BoundConversionExpression(backing, view, toView));
+            case BoundCollectionExpression { Type: NamedTypeSymbol { IsReferenceType: true } collectionType, CollectionSymbol: MethodSymbol add } items
+                when collectionType.Constructors.FirstOrDefault(c => !c.IsStatic && c.Parameters.IsEmpty) is { } constructor &&
+                    LinearArrays.LiteralElements(items.Elements, out _) is { } elements:
+                var saved = new SourceLocalSymbol("<collection>", collectionType, false, source, source.ContainingType,
+                    source.ContainingNamespace, [Location.None], []);
+                var collectionReceiver = new BoundLocalAccess(saved);
+                var statements = new List<BoundStatement>
+                {
+                    new BoundLocalDeclarationStatement([new BoundVariableDeclarator(saved, new BoundObjectCreationExpression(constructor, []))])
+                };
+                foreach (var element in elements)
+                    statements.Add(new BoundExpressionStatement(new BoundInvocationExpression(add, [element], collectionReceiver)));
+                statements.Add(new BoundExpressionStatement(collectionReceiver));
+                return LowerValue(new BoundBlockExpression(statements, collectionType), atStatementBoundary: atStatementBoundary);
+            case BoundEmptyCollectionExpression { Type: NamedTypeSymbol emptyType } empty
+                when capabilities?.AllowsSpanLiteral(emptyType) == true:
+                return LowerValue(new BoundDefaultValueExpression(empty.Type));
+            case BoundEmptyCollectionExpression empty when arrays.Supports(empty.Type):
+                return arrays.Literal(ref this, (ArrayTypeSymbol)empty.Type, [], Syntax(expression));
+            case BoundArrayAccessExpression access:
+                return arrays.Read(ref this, access, Syntax(expression), address: false);
+            case BoundBlockExpression block:
+                return conditionalValues.Block(ref this, block, atStatementBoundary);
+            case BoundIfExpression conditional:
+                return conditionalValues.Choose(ref this, conditional, Syntax(conditional), atStatementBoundary);
+            case BoundTupleExpression tuple:
+                return construction.Tuple(ref this, tuple, Syntax(expression));
+            case BoundFieldAccess { Receiver: { Type: TupleTypeSymbol fieldOwner } receiver, Field: var tupleField }
+                when capabilities?.Allows(LinearInstructionKind.LoadTupleElement) == true:
+                return LowerTupleRead(receiver, fieldOwner, tupleField, Syntax(expression));
+            case BoundMemberAccessExpression { Receiver: { Type: TupleTypeSymbol memberOwner } tupleReceiver, Member: FieldSymbol tupleMember }
+                when capabilities?.Allows(LinearInstructionKind.LoadTupleElement) == true:
+                return LowerTupleRead(tupleReceiver, memberOwner, tupleMember, Syntax(expression));
+            case BoundObjectCreationExpression creation:
+                return construction.Create(ref this, creation, Syntax(expression));
+            case BoundSelfExpression { Type: { } selfType } when frame.TryLoadSelf(selfType, instructions, Syntax(expression)):
+                return true;
+            case BoundBaseExpression { Receiver: { } receiver } when capabilities?.AllowsClassVirtualSlots == true:
+                return LowerValue(receiver);
+            case BoundBaseExpression { Type: { } baseType } when capabilities?.AllowsClassVirtualSlots == true &&
+                frame.TryLoadBase(baseType, instructions, Syntax(expression)):
+                return true;
+            case BoundFieldAccess field:
+                return receivers.ReadField(ref this, field, field.Field, field.Receiver, Syntax(field));
+            case BoundMemberAccessExpression { Member: FieldSymbol memberField } access:
+                return receivers.ReadField(ref this, access, memberField, access.Receiver, Syntax(access));
+            case BoundPropertyAccess property:
+                return receivers.ReadProperty(ref this, property, property.Property, null, model.Compilation, Syntax(property));
+            case BoundMemberAccessExpression { Member: PropertySymbol memberProperty } access:
+                return receivers.ReadProperty(ref this, access, memberProperty, access.Receiver, model.Compilation, Syntax(access));
+            case BoundAsExpression safeCast:
+                return typeTests.SafeCast(ref this, safeCast, patterns.Receiver, Syntax(expression), atStatementBoundary);
+            case BoundIsPatternExpression test:
+                return typeTests.Pattern(ref this, test, patterns.Receiver, Syntax(expression), atStatementBoundary);
+            case BoundNameOfExpression name:
+                return LinearConstants.TryScalar(name.Name, name.StringType, capabilities, instructions, Syntax(expression));
+            case BoundTypeOfExpression typeOf:
+                return typeTests.RuntimeType(ref this, typeOf, model.Compilation, Syntax(expression));
+            case BoundLiteralExpression { Value: (char or System.Text.Rune or GraphemeLiteralValue) and var characterValue } when
+                (model.Compilation.Options.UseGraphemeChar || characterValue is GraphemeLiteralValue) &&
+                LinearGrapheme.Text(characterValue) is { } characterText:
+                return LowerGrapheme(characterText, Syntax(expression));
+            case BoundLiteralExpression { Value: TaggedTemplateSite site }:
+                instructions.Add(new(LinearInstructionKind.TaggedTemplateShape, site.Syntax, Method: site.Factory, TemplateSite: site));
+                return true;
+            case BoundLiteralExpression literal when
+                LinearConstants.TryScalar(literal.Value, literal.Type, capabilities, instructions, Syntax(expression)):
+                return true;
+            case BoundLocalAccess local:
+                var localSyntax = Syntax(local);
+                return frame.TryLoadLocal(local.Local, locals, instructions, localSyntax) ||
+                    Reject("undeclared local", localSyntax);
+            case BoundAddressOfExpression address:
+                return LowerReference(address);
+            case BoundDereferenceExpression dereference:
+                if (!LowerIndirectAddress(dereference.Reference)) return false;
+                instructions.Add(new(LinearInstructionKind.LoadIndirect, Syntax(expression), Type: dereference.ElementType));
+                return true;
+            case BoundParameterAccess parameter:
+                var parameterSyntax = Syntax(parameter);
+                return frame.TryLoadParameter(parameter.Parameter, instructions, parameterSyntax) ||
+                    Reject("captured parameter", parameterSyntax);
+            case BoundUnaryExpression unary:
+                return operators.Unary(ref this, unary, Syntax(expression), atStatementBoundary);
+            case BoundRequiredResultExpression required:
+                return LowerValue(required.Operand, atStatementBoundary: atStatementBoundary);
+            case BoundParenthesizedExpression parenthesized:
+                return LowerValue(parenthesized.Expression, atStatementBoundary: atStatementBoundary);
+            case BoundConversionExpression { Type: { } destination } conversion when
+                conversion.Expression.Type is { } sourceType && sourceType.IsNever() &&
+                sourceType.GetMembers("Absurd").OfType<MethodSymbol>().SingleOrDefault() is { } absurd:
+                if (!LowerValue(conversion.Expression)) return false;
+                instructions.Add(new(LinearInstructionKind.Call, Syntax(expression), Method: absurd.Construct(destination)));
+                return true;
+            case BoundConversionExpression conversion:
+                return operands.Convert(ref this, conversion, memberAccess, model.Compilation, Syntax(expression), atStatementBoundary);
+            case BoundBinaryExpression binary:
+                return operators.Binary(ref this, binary, Syntax(expression), atStatementBoundary);
+            case BoundFunctionExpression function:
+                return calls.Function(ref this, function, Syntax(expression));
+            case BoundDelegateCreationExpression creation:
+                return calls.Bind(ref this, creation, Syntax(expression));
+            case BoundInvocationExpression call:
+                return calls.Invoke(ref this, call, Syntax(expression), atStatementBoundary) && CompleteCallValue(call, materializeUnit);
+            default: return Reject("lowered expression " + expression.GetType().Name, Syntax(expression));
+        }
+    }
+}

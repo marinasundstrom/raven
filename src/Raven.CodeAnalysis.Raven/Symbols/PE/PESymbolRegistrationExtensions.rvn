@@ -1,0 +1,17 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.Runtime.CompilerServices.*
+
+internal static class PESymbolRegistrationExtensions {
+    [Extension]
+    static func AddAsMember<T>(symbol: T) -> T where T: PENamedTypeSymbol {
+        symbol.AddAsMember(symbol.ContainingType, symbol.ContainingNamespace)
+        return symbol
+    }
+
+    [Extension]
+    static func AddAsMember2<T>(symbol: T) -> T where T: PETypeParameterSymbol {
+        symbol.AddAsMember(symbol.ContainingType, symbol.ContainingNamespace)
+        return symbol
+    }
+}

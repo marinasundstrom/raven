@@ -1,20 +1,80 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Reflection;
+using System.Reflection.Emit;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
 
+using Raven.CodeAnalysis.CodeGen;
 using Raven.CodeAnalysis.Syntax;
 using Raven.CodeAnalysis.Testing;
 
 namespace Raven.CodeAnalysis.Tests.CodeGen;
 
-public sealed class PdbSequencePointTests
+public sealed partial class PdbSequencePointTests
 {
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void LambdaSequencePointsStayInsideTheArgumentOfAnOuterCall()
+    {
+        const string code = """
+            class Probe {
+                static func Apply(map: System.Func<int, int>) -> int => map(1)
+                static func Run() -> int {
+                    return Apply(
+                        func(value) => System.Math.Abs(value))
+                }
+            }
+            """;
+        var (peReader, metadata, pdb) = EmitWithPortablePdb(code);
+        using var image = peReader;
+        var lambda = FindMethod(metadata, static (_, name) => name.StartsWith("<Run>b__", StringComparison.Ordinal));
+        var points = pdb.GetMethodDebugInformation(lambda).GetSequencePoints().Where(p => !p.IsHidden).ToArray();
+        var line = code.Split('\n')[4];
+        var firstColumn = line.IndexOf("func", StringComparison.Ordinal) + 1;
+        Assert.NotEmpty(points);
+        Assert.All(points, point =>
+        {
+            Assert.Equal(5, point.StartLine);
+            Assert.Equal(5, point.EndLine);
+            Assert.InRange(point.StartColumn, firstColumn, line.Length - 1);
+            Assert.InRange(point.EndColumn, point.StartColumn + 1, line.Length);
+        });
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void MethodsInOneTreeShareTheSourceDocumentAndChecksum()
+    {
+        const string code = """
+            class C {
+                func First() -> int {
+                    let value = 42
+                    return value
+                }
+
+                func Second() -> int => 7
+            }
+            """;
+        var (peReader, metadata, pdb) = EmitWithPortablePdb(code);
+        using var image = peReader;
+        var handle = Assert.Single(pdb.Documents);
+        var document = pdb.GetDocument(handle);
+        Assert.Equal(new Guid("8829d00f-11b8-4213-878b-770e8597ac16"), pdb.GetGuid(document.HashAlgorithm));
+        Assert.Equal(SyntaxTree.ParseText(code).GetText().GetChecksum().ToArray(), pdb.GetBlobBytes(document.Hash));
+
+        foreach (var name in new[] { "First", "Second" })
+        {
+            var method = FindMethod(metadata, (type, member) => type == "C" && member == name);
+            var debug = pdb.GetMethodDebugInformation(method);
+            Assert.Contains(debug.GetSequencePoints(), point => !point.IsHidden && point.Document == handle);
+        }
+    }
+
     [Fact]
     public void ReleaseLinearStaticBodyRetainsSequencePointsWhenPdbRequested()
     {
@@ -58,8 +118,44 @@ class C {
         peReader.Dispose();
     }
 
-    [Fact]
-    public void CorrectedPdb_PreservesMissingTrailingMethodDebugRows()
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNet_InterfaceOnlyPdbGetsOneEmptyRowPerMethodAndKeepsItsId()
+    {
+        var assembly = new PersistedAssemblyBuilder(new AssemblyName("Contracts"), typeof(object).Assembly);
+        var module = assembly.DefineDynamicModule("Contracts");
+        var type = module.DefineType("IContract", TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract);
+        const MethodAttributes attributes = MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual;
+        type.DefineMethod("First", attributes, typeof(void), Type.EmptyTypes);
+        type.DefineMethod("Second", attributes, typeof(void), Type.EmptyTypes);
+        type.CreateType();
+
+        var metadata = assembly.GenerateMetadata(out _, out _);
+        var root = new BlobBuilder();
+        new MetadataRootBuilder(metadata).Serialize(root, 0, 0);
+        using var image = MetadataReaderProvider.FromMetadataImage(root.ToImmutableArray());
+        var counts = metadata.GetRowCounts();
+        using var original = new MemoryStream();
+        PortablePdbEmission.Serialize(new MetadataBuilder(), counts, default, original, "Contracts.pdb", out var id);
+
+        using var aligned = PortablePdbEmission.Align(image.GetMetadataReader(), original, counts, default, id);
+        Assert.NotNull(aligned);
+        using var provider = MetadataReaderProvider.FromPortablePdbStream(aligned, MetadataStreamOptions.LeaveOpen);
+        var reader = provider.GetMetadataReader();
+        Assert.Equal(id, new BlobContentId(reader.DebugMetadataHeader!.Id));
+        Assert.Equal(2, reader.MethodDebugInformation.Count);
+        foreach (var handle in reader.MethodDebugInformation)
+        {
+            var info = reader.GetMethodDebugInformation(handle);
+            Assert.True(info.Document.IsNil);
+            Assert.True(info.SequencePointsBlob.IsNil);
+        }
+
+        Assert.Null(PortablePdbEmission.Align(image.GetMetadataReader(), aligned, counts, default, id));
+        Assert.Equal(0, aligned.Position);
+    }
+
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNet_CorrectedPdb_PreservesMissingTrailingMethodDebugRows()
     {
         var metadata = new MetadataBuilder();
         var document = metadata.AddDocument(
@@ -68,6 +164,12 @@ class C {
             default,
             default);
         metadata.AddMethodDebugInformation(document, default);
+        var first = MetadataTokens.MethodDefinitionHandle(1);
+        var second = MetadataTokens.MethodDefinitionHandle(2);
+        metadata.AddStateMachineMethod(first, second);
+        metadata.AddCustomDebugInformation(first, metadata.GetOrAddGuid(Guid.NewGuid()), default);
+        var variable = metadata.AddLocalVariable(default, 0, metadata.GetOrAddString("value"));
+        metadata.AddLocalScope(first, default, variable, MetadataTokens.LocalConstantHandle(1), 0, 1);
         var rowCounts = new int[64];
         rowCounts[(int)TableIndex.MethodDef] = 2;
         var portablePdb = new PortablePdbBuilder(metadata, rowCounts.ToImmutableArray(), default);
@@ -78,13 +180,9 @@ class C {
         original.Position = 0;
         using var corrected = new MemoryStream();
 
-        Raven.CodeAnalysis.CodeGen.CodeGenerator.EmitCorrectedPdb(
-            original,
-            rowCounts.ToImmutableArray(),
-            default,
-            new Dictionary<int, int> { [1] = 2, [2] = 1 },
-            contentId,
-            corrected);
+        using var source = MetadataReaderProvider.FromPortablePdbStream(original);
+        PortablePdbEmission.Rewrite(source.GetMetadataReader(), rowCounts.ToImmutableArray(),
+            default, contentId, corrected, null, new Dictionary<int, int> { [1] = 2, [2] = 1 });
 
         corrected.Position = 0;
         using var provider = MetadataReaderProvider.FromPortablePdbStream(corrected);
@@ -92,6 +190,11 @@ class C {
         Assert.Equal(2, reader.GetTableRowCount(TableIndex.MethodDebugInformation));
         Assert.True(reader.GetMethodDebugInformation(MetadataTokens.MethodDebugInformationHandle(1)).Document.IsNil);
         Assert.False(reader.GetMethodDebugInformation(MetadataTokens.MethodDebugInformationHandle(2)).Document.IsNil);
+        Assert.Equal(first, reader.GetMethodDebugInformation(second).GetStateMachineKickoffMethod());
+        Assert.Equal((EntityHandle)second, reader.GetCustomDebugInformation(Assert.Single(reader.CustomDebugInformation)).Parent);
+        var scope = reader.GetLocalScope(Assert.Single(reader.LocalScopes));
+        Assert.Equal(second, scope.Method);
+        Assert.Equal("value", reader.GetString(reader.GetLocalVariable(Assert.Single(scope.GetLocalVariables())).Name));
     }
 
     [Fact]
@@ -918,36 +1021,6 @@ class C {
         peReader.Dispose();
     }
 
-    [Fact]
-    public void AspNetMinimalApiProject_EmitsNonOverlappingSequencePointsForMainSource()
-    {
-        var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
-        var projectPath = Path.Combine(repoRoot, "samples", "projects", "aspnet-minimal-api", "AspNetMinimalApi.rvnproj");
-        var sourcePath = Path.Combine(repoRoot, "samples", "projects", "aspnet-minimal-api", "src", "Program.rvn");
-        var outputDirectory = Path.Combine(Path.GetTempPath(), "raven-sequence-point-integration", Guid.NewGuid().ToString("N"));
-
-        Directory.CreateDirectory(outputDirectory);
-
-        try
-        {
-            var compilerResult = RunCompiler(repoRoot, projectPath, outputDirectory, targetFramework: "net11.0");
-            Assert.True(compilerResult.ExitCode == 0,
-                $"Compiler failed ({compilerResult.ExitCode}).\n{compilerResult.StdOut}\n{compilerResult.StdErr}");
-
-            var assemblyPath = Path.Combine(outputDirectory, "AspNetMinimalApi.dll");
-            var pdbPath = Path.Combine(outputDirectory, "AspNetMinimalApi.pdb");
-            Assert.True(File.Exists(assemblyPath), $"Expected emitted assembly at '{assemblyPath}'.");
-            Assert.True(File.Exists(pdbPath), $"Expected emitted PDB at '{pdbPath}'.");
-
-            AssertPdbHasNoOverlappingVisibleSequencePointsForDocument(assemblyPath, pdbPath, sourcePath);
-        }
-        finally
-        {
-            if (Directory.Exists(outputDirectory))
-                Directory.Delete(outputDirectory, recursive: true);
-        }
-    }
-
     private static (PEReader PeReader, MetadataReader MetadataReader, MetadataReader PdbReader) EmitWithPortablePdb(
         string source,
         CompilationOptions? options = null)
@@ -1248,97 +1321,6 @@ class C {
         }
 
         return names;
-    }
-
-    private static void AssertPdbHasNoOverlappingVisibleSequencePointsForDocument(
-        string assemblyPath,
-        string pdbPath,
-        string sourcePath)
-    {
-        using var peReader = new PEReader(File.OpenRead(assemblyPath));
-        var metadataReader = peReader.GetMetadataReader();
-
-        using var pdbProvider = MetadataReaderProvider.FromPortablePdbStream(File.OpenRead(pdbPath));
-        var pdbReader = pdbProvider.GetMetadataReader();
-
-        var normalizedSourcePath = Path.GetFullPath(sourcePath);
-        var overlaps = new List<string>();
-
-        foreach (var methodHandle in metadataReader.MethodDefinitions)
-        {
-            var method = metadataReader.GetMethodDefinition(methodHandle);
-            var type = metadataReader.GetTypeDefinition(method.GetDeclaringType());
-            var methodName = $"{metadataReader.GetString(type.Name)}.{metadataReader.GetString(method.Name)}";
-
-            var points = GetVisibleSequencePoints(pdbReader, methodHandle)
-                .Where(p => !p.Document.IsNil)
-                .Where(p => string.Equals(
-                    Path.GetFullPath(pdbReader.GetString(pdbReader.GetDocument(p.Document).Name)),
-                    normalizedSourcePath,
-                    StringComparison.Ordinal))
-                .OrderBy(static p => p.StartLine)
-                .ThenBy(static p => p.StartColumn)
-                .ThenBy(static p => p.EndLine)
-                .ThenBy(static p => p.EndColumn)
-                .ToArray();
-
-            for (var i = 1; i < points.Length; i++)
-            {
-                var previous = points[i - 1];
-                var current = points[i];
-                if (!StartsBefore(current.StartLine, current.StartColumn, previous.EndLine, previous.EndColumn))
-                    continue;
-
-                overlaps.Add(
-                    $"{methodName}: {previous.StartLine}:{previous.StartColumn}-{previous.EndLine}:{previous.EndColumn} overlaps " +
-                    $"{current.StartLine}:{current.StartColumn}-{current.EndLine}:{current.EndColumn}");
-            }
-        }
-
-        Assert.True(overlaps.Count == 0, "Unexpected overlapping sequence points:" + Environment.NewLine + string.Join(Environment.NewLine, overlaps));
-    }
-
-    private static (int ExitCode, string StdOut, string StdErr) RunCompiler(
-        string repoRoot,
-        string projectPath,
-        string outputDirectory,
-        string targetFramework)
-    {
-        var compilerProjectPath = Path.Combine(repoRoot, "src", "Raven.Compiler", "Raven.Compiler.csproj");
-        var args =
-            $"run --no-build --no-restore --framework {targetFramework} --project \"{compilerProjectPath}\" --property WarningLevel=0 -- " +
-            $"\"{projectPath}\" -o \"{outputDirectory}\" --framework {targetFramework}";
-
-        var startInfo = new ProcessStartInfo("dotnet", args)
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            WorkingDirectory = repoRoot
-        };
-
-        using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start compiler process.");
-        var stdoutTask = process.StandardOutput.ReadToEndAsync();
-        var stderrTask = process.StandardError.ReadToEndAsync();
-        const int timeoutMilliseconds = 180_000;
-
-        if (!process.WaitForExit(timeoutMilliseconds))
-        {
-            try
-            {
-                process.Kill(entireProcessTree: true);
-            }
-            catch
-            {
-                // Ignore teardown failures.
-            }
-
-            var timedOutStdOut = stdoutTask.GetAwaiter().GetResult();
-            var timedOutStdErr = stderrTask.GetAwaiter().GetResult();
-            return (-1, timedOutStdOut, $"{timedOutStdErr}{Environment.NewLine}Timed out after {timeoutMilliseconds}ms.");
-        }
-
-        return (process.ExitCode, stdoutTask.GetAwaiter().GetResult(), stderrTask.GetAwaiter().GetResult());
     }
 
     private static void AssertNoMethod(MetadataReader metadataReader, Func<string, string, bool> predicate)

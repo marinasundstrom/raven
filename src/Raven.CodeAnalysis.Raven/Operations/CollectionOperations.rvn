@@ -1,0 +1,269 @@
+namespace Raven.CodeAnalysis.Operations
+
+import System.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal class CollectionOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundCollectionExpression,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.Collection, syntax, bound.Type, isImplicit), CollectionOperation {
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> {
+        let syntaxElements = (Syntax as CollectionExpressionSyntax)?.Elements ?? SeparatedSyntaxList<CollectionElementSyntax>.Empty
+        let elements = ImmutableArray.CreateRange<BoundExpression>(bound.Elements)
+        let aligned = elements.Length == syntaxElements.Count
+        let builder = ImmutableArray.CreateBuilder<Operation>(elements.Length)
+        for i in 0..elements.Length {
+            let source: SyntaxNode = if aligned {
+                syntaxElements[i]
+            } else {
+                Syntax
+            }
+            OperationUtilities.AddIfNotNull(builder, OperationUtilities.CreateOperationFromBound(SemanticModel, elements[i], source))
+        }
+
+        return builder.DrainToImmutable()
+    }
+}
+
+internal class DictionaryOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundDictionaryExpression,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.Dictionary, syntax, bound.Type, isImplicit), DictionaryOperation {
+    val Elements: ImmutableArray<Operation> => ChildOperations
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> {
+        let collection: CollectionExpressionSyntax = Syntax else {
+            return ImmutableArray<Operation>.Empty
+        }
+
+        let syntaxElements = collection.Elements
+        let elements = ImmutableArray.CreateRange<DictionaryElementBinding>(bound.Elements)
+        if elements.Length != syntaxElements.Count {
+            return ImmutableArray<Operation>.Empty
+        }
+
+        let builder = ImmutableArray.CreateBuilder<Operation>(elements.Length)
+        for i in 0..elements.Length {
+            let source = syntaxElements[i]
+            let child: Operation = elements[i] match {
+                DictionaryEntryBinding entry => DictionaryElementOperationImplementation(SemanticModel, entry, source, isImplicit: false)
+                DictionarySpreadBinding spread => DictionarySpreadElementOperationImplementation(SemanticModel, spread, source, isImplicit: false)
+                DictionaryComprehensionBinding comprehension => DictionaryComprehensionOperationImplementation(SemanticModel, comprehension, source, isImplicit: false)
+            }
+            builder.Add(child)
+        }
+
+        return builder.DrainToImmutable()
+    }
+}
+
+internal class CollectionComprehensionOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundCollectionComprehensionExpression,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.CollectionComprehension, syntax, bound.Type, isImplicit), CollectionComprehensionOperation {
+    val IterationLocal: LocalSymbol => bound.IterationLocal
+
+    val ElementType: TypeSymbol => bound.ElementType
+
+    private field _source: Operation? = null
+
+    val Source: Operation? {
+        get {
+            _ = ChildOperations
+            return _source
+        }
+    }
+
+    private field _condition: Operation? = null
+
+    val Condition: Operation? {
+        get {
+            _ = ChildOperations
+            return _condition
+        }
+    }
+
+    private field _selector: Operation? = null
+
+    val Selector: Operation? {
+        get {
+            _ = ChildOperations
+            return _selector
+        }
+    }
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> {
+        let comprehension = Syntax as CollectionComprehensionElementSyntax
+        _source = OperationUtilities.CreateOperationFromBound(SemanticModel, bound.Source, comprehension?.Source ?? Syntax)
+        _condition = OperationUtilities.CreateOperationFromBound(SemanticModel, bound.Condition, comprehension?.Condition ?? Syntax)
+        _selector = OperationUtilities.CreateOperationFromBound(SemanticModel, bound.Selector, comprehension?.Selector ?? Syntax)
+        let capacity = if _condition is null {
+            2
+        } else {
+            3
+        }
+        let builder = ImmutableArray.CreateBuilder<Operation>(capacity)
+        OperationUtilities.AddIfNotNull(builder, _source)
+        OperationUtilities.AddIfNotNull(builder, _condition)
+        OperationUtilities.AddIfNotNull(builder, _selector)
+        return builder.DrainToImmutable()
+    }
+}
+
+internal class DictionaryComprehensionOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: DictionaryComprehensionBinding,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.DictionaryComprehension, syntax, null, isImplicit), DictionaryComprehensionOperation {
+    val IterationLocal: LocalSymbol => bound.IterationLocal
+
+    val KeyType: TypeSymbol => bound.KeyType
+
+    val ValueType: TypeSymbol => bound.ValueType
+
+    private field _source: Operation? = null
+
+    val Source: Operation? {
+        get {
+            _ = ChildOperations
+            return _source
+        }
+    }
+
+    private field _condition: Operation? = null
+
+    val Condition: Operation? {
+        get {
+            _ = ChildOperations
+            return _condition
+        }
+    }
+
+    private field _keySelector: Operation? = null
+
+    val KeySelector: Operation? {
+        get {
+            _ = ChildOperations
+            return _keySelector
+        }
+    }
+
+    private field _valueSelector: Operation? = null
+
+    val ValueSelector: Operation? {
+        get {
+            _ = ChildOperations
+            return _valueSelector
+        }
+    }
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> {
+        let comprehension = Syntax as DictionaryComprehensionElementSyntax
+        _source = OperationUtilities.CreateOperationFromBound(SemanticModel, bound.Source, comprehension?.Source ?? Syntax)
+        _condition = OperationUtilities.CreateOperationFromBound(SemanticModel, bound.Condition, comprehension?.Condition ?? Syntax)
+        _keySelector = OperationUtilities.CreateOperationFromBound(SemanticModel, bound.KeySelector, comprehension?.KeySelector ?? Syntax)
+        _valueSelector = OperationUtilities.CreateOperationFromBound(SemanticModel, bound.ValueSelector, comprehension?.ValueSelector ?? Syntax)
+        let capacity = if _condition is null {
+            3
+        } else {
+            4
+        }
+        let builder = ImmutableArray.CreateBuilder<Operation>(capacity)
+        OperationUtilities.AddIfNotNull(builder, _source)
+        OperationUtilities.AddIfNotNull(builder, _condition)
+        OperationUtilities.AddIfNotNull(builder, _keySelector)
+        OperationUtilities.AddIfNotNull(builder, _valueSelector)
+        return builder.DrainToImmutable()
+    }
+}
+
+internal class DictionaryElementOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: DictionaryEntryBinding,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.DictionaryElement, syntax, bound.Value.Type, isImplicit), DictionaryElementOperation {
+    private field _key: Operation? = null
+
+    val Key: Operation? {
+        get {
+            _ = ChildOperations
+            return _key
+        }
+    }
+
+    private field _value: Operation? = null
+
+    val Value: Operation? {
+        get {
+            _ = ChildOperations
+            return _value
+        }
+    }
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> {
+        return Syntax match {
+            DictionaryElementSyntax entry => BindEntry(entry.Key, entry.Value)
+            DictionarySpreadElementSyntax spread => BindEntry(spread.Key, spread.Value)
+            _ => BindEntry(Syntax, Syntax)
+        }
+    }
+
+    private func BindEntry(keySyntax: SyntaxNode, valueSyntax: SyntaxNode) -> ImmutableArray<Operation> {
+        _key = OperationUtilities.CreateOperationFromBound(SemanticModel, bound.Key, keySyntax)
+        _value = OperationUtilities.CreateOperationFromBound(SemanticModel, bound.Value, valueSyntax)
+        let builder = ImmutableArray.CreateBuilder<Operation>(2)
+        OperationUtilities.AddIfNotNull(builder, _key)
+        OperationUtilities.AddIfNotNull(builder, _value)
+        return builder.DrainToImmutable()
+    }
+}
+
+internal class SpreadElementOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundSpreadElement,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.SpreadElement, syntax, bound.Type, isImplicit), SpreadElementOperation {
+    val Expression: Operation? => OperationUtilities.FirstChild(ChildOperations)
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        OperationUtilities.OneOrNone(OperationUtilities.CreateOperationFromBound(
+            SemanticModel, bound.Expression, (Syntax as SpreadElementSyntax)?.Expression ?? Syntax))
+}
+
+internal class DictionarySpreadElementOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: DictionarySpreadBinding,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.DictionarySpreadElement, syntax, bound.Expression.Type, isImplicit), DictionarySpreadElementOperation {
+    val Expression: Operation? => OperationUtilities.FirstChild(ChildOperations)
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        OperationUtilities.OneOrNone(OperationUtilities.CreateOperationFromBound(
+            SemanticModel, bound.Expression, (Syntax as SpreadElementSyntax)?.Expression ?? Syntax))
+}
+
+internal class ArrayCreationOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundArrayCreationExpression,
+    syntax: InvocationExpressionSyntax,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.ArrayCreation, syntax, bound.Type, isImplicit), ArrayCreationOperation {
+    val Length: Operation => ChildOperations[0]
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> {
+        let length = OperationUtilities.CreateOperationFromBound(SemanticModel, bound.Length, syntax.ArgumentList.Arguments[0].Expression)
+            ?? throw InvalidOperationException("Array length operation is unavailable.")
+        return ImmutableArray.Create<Operation>(length)
+    }
+}

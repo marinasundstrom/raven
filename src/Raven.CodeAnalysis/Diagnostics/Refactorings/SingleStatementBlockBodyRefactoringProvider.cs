@@ -11,17 +11,10 @@ public sealed class SingleStatementBlockBodyRefactoringProvider : CodeRefactorin
             return;
 
         var block = SingleStatementBlockBodyCodeFixProvider.TryGetBodyBlock(node) ?? node.FirstAncestorOrSelf<BlockStatementSyntax>();
-        var declaration = block?.Parent;
-        if (block is null ||
-            (declaration is null && !RefactoringSelectionHelper.IntersectsSelection(context, block.Span)) ||
-            (declaration is not null &&
-             !RefactoringSelectionHelper.IntersectsSelection(context, block.Span) &&
-             !RefactoringSelectionHelper.IntersectsSelection(context, declaration.Span)))
-        {
+        if (block is null || !RefactoringSelectionHelper.IntersectsSelection(context, block.Parent?.Span ?? block.Span))
             return;
-        }
 
-        if (!SingleStatementBlockBodyAnalyzer.TryGetConvertibleExpression(block, out var expression))
+        if (BodyStyleAnalysis.GetConvertibleExpression(block) is not { } expression)
             return;
 
         context.RegisterRefactoring(

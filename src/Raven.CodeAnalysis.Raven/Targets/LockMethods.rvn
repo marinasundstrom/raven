@@ -1,0 +1,46 @@
+namespace Raven.CodeAnalysis.Targets
+
+import System.Collections.Immutable.*
+
+internal record LockMethods(Enter: MethodSymbol, Exit: MethodSymbol) {
+    internal static func Resolve(monitor: NamedTypeSymbol?) -> LockMethods? {
+        let type: NamedTypeSymbol = monitor else {
+            return null
+        }
+        if type.DeclaredAccessibility != Accessibility.Public {
+            return null
+        }
+
+        let enter: MethodSymbol = Select(type.GetMembers("Enter")) else {
+            return null
+        }
+        let exit: MethodSymbol = Select(type.GetMembers("Exit")) else {
+            return null
+        }
+        return LockMethods(enter, exit)
+    }
+
+    private static func Select(members: ImmutableArray<Symbol>) -> MethodSymbol? {
+        var selected: MethodSymbol? = null
+        for member in members {
+            let method: MethodSymbol = member else {
+                continue
+            }
+            if !method.IsStatic || method.IsAbstract || method.DeclaredAccessibility != Accessibility.Public ||
+                method.Arity != 0 || method.ReturnType.SpecialType is not (SpecialType.System_Void or SpecialType.System_Unit) {
+                continue
+            }
+
+            let parameters = method.Parameters
+            if parameters.Length != 1 || parameters[0].RefKind != RefKind.None ||
+                parameters[0].Type.SpecialType != SpecialType.System_Object {
+                continue
+            }
+            if selected is not null {
+                return null
+            }
+            selected = method
+        }
+        return selected
+    }
+}

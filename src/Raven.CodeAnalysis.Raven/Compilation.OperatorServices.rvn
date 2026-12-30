@@ -1,0 +1,16 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+
+public open partial class Compilation : BinaryOperatorServices {
+    func BinaryOperatorServices.CreateNullableType(type: TypeSymbol) -> TypeSymbol => type.GetNullableType()
+
+    val BinaryOperatorServices.HasRuntimeSelfContract: bool => HasNativeSelfContract
+
+    func BinaryOperatorServices.ProjectRuntimeSelfOperator(receiver: TypeSymbol, method: MethodSymbol) -> MethodSymbol? =>
+        if HasNativeSelfContract && RuntimeSelfTypes.Contains(self, method) {
+            NativeSelfMethodSymbol(self, receiver, method)
+        } else {
+            null
+        }
+}

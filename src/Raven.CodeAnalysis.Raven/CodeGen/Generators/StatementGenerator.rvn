@@ -1,0 +1,265 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Immutable.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal class StatementGenerator(parent: Generator, statement: BoundStatement,
+    activeLoopLabels: ImmutableArray<LabelSymbol> = default) : Generator(parent) {
+    private readonly field _activeLoopLabels: ImmutableArray<LabelSymbol> =
+        if activeLoopLabels.IsDefault then ImmutableArray<LabelSymbol>.Empty else activeLoopLabels
+
+    override func Emit() {
+        if CodeGenFlags.PrintDebug && CodeGenFlags.PrintEmittedBoundNodes {
+            DebugUtils.PrintDebug("Emitting bound statement: ${statement}")
+        }
+
+        MethodBodyGenerator.EmitSequencePoint(statement)
+
+        match statement {
+            BoundReturnStatement returned => StatementValueEmission.EmitReturn(self, returned.Expression)
+            BoundThrowStatement thrown => StatementValueEmission.EmitThrow(self, thrown.Expression)
+            BoundExpressionStatement expression => StatementValueEmission.EmitExpression(self, expression.Expression)
+            BoundAssignmentStatement assignment => StatementValueEmission.EmitAssignment(self, assignment.Expression)
+            BoundLocalDeclarationStatement declaration => {
+                for declarator in declaration.Declarators {
+                    EmitDeclarator(declarator)
+                }
+            }
+            BoundIfStatement conditional => StatementBranchEmission.EmitIf(self, conditional)
+            BoundForStatement iteration => ForLoopEmission.Emit(self, iteration, _activeLoopLabels)
+            BoundBreakStatement stop => StatementBranchEmission.EmitLoopBranch(self, stop.TargetLabel, isContinue: false)
+            BoundContinueStatement next => StatementBranchEmission.EmitLoopBranch(self, next.TargetLabel, isContinue: true)
+            BoundTryStatement attempt => EmitTryStatement(attempt)
+            BoundBlockStatement block => StatementBranchEmission.EmitBlock(self, block)
+            BoundLabeledStatement labeled => StatementBranchEmission.EmitLabeled(self, labeled, _activeLoopLabels)
+            BoundGotoStatement jump => StatementBranchEmission.EmitGoto(self, jump)
+            BoundConditionalGotoStatement branch => StatementBranchEmission.EmitConditionalGoto(self, branch)
+            BoundMatchStatement => throw InvalidOperationException("BoundMatchStatement should be lowered before code generation.")
+            _ => {}
+        }
+    }
+
+    private func EmitTryStatement(node: BoundTryStatement) {
+        let il = ILGenerator
+        il.BeginExceptionBlock()
+        let exit = MethodBodyGenerator.GetOrCreateReturnLabel()
+        StatementGenerator(CreateRegion(exit), node.TryBlock).Emit()
+
+        if !node.CatchClauses.IsEmpty {
+            let exception = Compilation.GetSpecialType(SpecialType.System_Exception)
+            for clause in node.CatchClauses {
+                EmitCatch(clause, exception, exit)
+            }
+        }
+
+        if let finallyBlock: BoundBlockStatement = node.FinallyBlock {
+            il.BeginFinallyBlock()
+            StatementGenerator(CreateRegion(exit), finallyBlock).Emit()
+        }
+        il.EndExceptionBlock()
+    }
+
+    private func CreateRegion(exit: ILLabel) -> Scope {
+        let scope = Scope(self)
+        scope.EnterExceptionRegion(exit)
+        return scope
+    }
+
+    private static func IsExceptionLike(type: TypeSymbol, exception: TypeSymbol) -> bool {
+        var current: TypeSymbol? = type
+        while let symbol: TypeSymbol = current {
+            if SymbolEqualityComparer.Default.Equals(symbol, exception) {
+                return true
+            }
+            current = symbol.BaseType
+        }
+        return false
+    }
+
+    private func EmitCatch(clause: BoundCatchClause, exception: TypeSymbol, exit: ILLabel) {
+        let il = ILGenerator
+        let requested = if clause.ExceptionType.TypeKind == TypeKind.Error then exception else clause.ExceptionType
+        let valid = IsExceptionLike(requested, exception)
+        let scope = CreateRegion(exit)
+        let localType = if clause.Local?.Type is TypeSymbol { TypeKind: not TypeKind.Error } type then type else exception
+        var storage: IILocal? = null
+        if let local: LocalSymbol = clause.Local {
+            let builder = il.DeclareLocal(ResolveClrType(localType))
+            storage = builder
+            scope.AddLocal(local, builder)
+        }
+
+        if let guard: BoundExpression = clause.Guard {
+            EmitCatchFilter(clause, guard, storage, exception, exit)
+            il.BeginCatchBlock(null)
+        } else {
+            il.BeginCatchBlock(ResolveClrType(if valid then requested else exception))
+        }
+
+        if !valid {
+            il.Emit(OpCodes.Pop)
+            il.Emit(OpCodes.Rethrow)
+            return
+        }
+
+        if clause.Guard is null && storage is IILocal destination {
+            if !SymbolEqualityComparer.Default.Equals(localType, requested) {
+                let conversion = Compilation.ClassifyConversion(requested, localType)
+                if !conversion.Exists {
+                    il.Emit(OpCodes.Pop)
+                    il.Emit(OpCodes.Rethrow)
+                    return
+                }
+                if !conversion.IsIdentity {
+                    EmitConversion(requested, localType, conversion)
+                }
+            }
+            il.Emit(OpCodes.Stloc, destination)
+        } else {
+            il.Emit(OpCodes.Pop)
+        }
+
+        StatementGenerator(scope, clause.Block).Emit()
+    }
+
+    private func EmitCatchFilter(clause: BoundCatchClause, guard: BoundExpression, storage: IILocal?,
+        exception: TypeSymbol, exit: ILLabel) {
+        let il = ILGenerator
+        il.BeginExceptFilterBlock()
+        let reject = il.DefineLabel()
+        let scope = CreateRegion(exit)
+        if clause.Local is LocalSymbol local && storage is IILocal builder {
+            scope.AddLocal(local, builder)
+        }
+
+        // A CLI filter receives an object. Only a pattern needs to reload the exception.
+        let clr = ResolveClrType(exception)
+        il.Emit(OpCodes.Isinst, clr)
+        if let pattern: BoundPattern = clause.Pattern {
+            let raw = il.DeclareLocal(clr)
+            il.Emit(OpCodes.Stloc, raw)
+            il.Emit(OpCodes.Ldloc, raw)
+            il.Emit(OpCodes.Brfalse, reject)
+            let method = MethodSymbol
+            let symbol = SourceLocalSymbol("<>filterEx", exception, true, method,
+                method.ContainingType, method.ContainingNamespace, [], [], isImplicitlyDeclared: true)
+            scope.AddLocal(symbol, raw)
+            let test = BoundIsPatternExpression(BoundLocalAccess(symbol), pattern,
+                Compilation.GetSpecialType(SpecialType.System_Boolean))
+            ConditionalValueEmission.BranchFalse(scope, test, reject)
+        } else {
+            il.Emit(OpCodes.Brfalse, reject)
+        }
+
+        ExpressionGenerator(scope, guard).Emit()
+        let end = il.DefineLabel()
+        il.Emit(OpCodes.Br, end)
+        il.MarkLabel(reject)
+        il.Emit(OpCodes.Ldc_I4_0)
+        il.MarkLabel(end)
+    }
+
+    private func EmitDeclarator(declarator: BoundVariableDeclarator) {
+        let local = declarator.Local
+        let storage = GetLocal(local)
+        let il = ILGenerator
+        if declarator.FixedPinnedLocal is LocalSymbol pinned && declarator.FixedAddressInitializer is BoundAddressOfExpression address {
+            if storage is IILocal destination && GetLocal(pinned) is IILocal pointer {
+                ExpressionGenerator(self, address).Emit()
+                il.Emit(OpCodes.Stloc, pointer)
+                il.Emit(OpCodes.Ldloc, pointer)
+                il.Emit(OpCodes.Conv_U)
+                il.Emit(OpCodes.Stloc, destination)
+            }
+            return
+        }
+
+        let target = local.Type
+        let slot: IILocal = storage else {
+            if let initializer: BoundExpression = declarator.Initializer {
+                EmitUnstoredInitializer(local, initializer, initializer.Type)
+            }
+            return
+        }
+
+        if let initializer: BoundExpression = declarator.Initializer {
+            let source = initializer.Type
+            ExpressionGenerator(self, initializer).Emit()
+            if target is NullableTypeSymbol nullable &&
+                nullable.GetNullableAbiProjection() == NullableAbiProjection.NullableValueType {
+                EmitNullableStore(slot, nullable, source)
+            } else {
+                let result = EmitInitializerConversion(source, target)
+                if result is TypeSymbol { IsValueType: true } value && target.SpecialType == SpecialType.System_Object {
+                    il.Emit(OpCodes.Box, ResolveClrType(value))
+                }
+                il.Emit(OpCodes.Stloc, slot)
+            }
+        } else {
+            if !target.IsValueType {
+                return
+            }
+            // Addressed value locals must be initialized on every path.
+            il.Emit(OpCodes.Ldloca, slot)
+            il.Emit(OpCodes.Initobj, ResolveClrType(target))
+        }
+
+        SubmissionCodeGenerator.TryEmitCurrentVariableStore(self, local, slot)
+    }
+
+    private func EmitUnstoredInitializer(local: LocalSymbol, initializer: BoundExpression, source: TypeSymbol?) {
+        let noValue = source is { SpecialType: SpecialType.System_Void or SpecialType.System_Unit }
+        if !noValue && MethodBodyGenerator.GetCapturedField(local) is CapturedField capture {
+            // Load the owner first so the initializer can be stored directly in the closure.
+            MethodBodyGenerator.EmitLoadCaptureOwner(capture)
+            ExpressionGenerator(self, initializer).Emit()
+            EmitInitializerConversion(source, local.Type)
+            ILGenerator.Emit(OpCodes.Stfld, capture.Field)
+            return
+        }
+
+        let alias = local is SourceFunctionValueSymbol && initializer is BoundFunctionExpression
+        ExpressionGenerator(self, initializer, preserveResult: !noValue && !alias).Emit()
+        if source is not null && !noValue {
+            ILGenerator.Emit(OpCodes.Pop)
+        }
+    }
+
+    private func EmitInitializerConversion(source: TypeSymbol?, target: TypeSymbol) -> TypeSymbol? {
+        let type: TypeSymbol = source else {
+            return null
+        }
+        if SymbolEqualityComparer.Default.Equals(type, target) {
+            return type
+        }
+
+        let conversion = Compilation.ClassifyConversion(type, target)
+        if !conversion.Exists || conversion.IsIdentity {
+            return type
+        }
+
+        EmitConversion(type, target, conversion)
+        return target
+    }
+
+    private func EmitNullableStore(storage: IILocal, target: NullableTypeSymbol, source: TypeSymbol?) {
+        let il = ILGenerator
+        if source is { TypeKind: TypeKind.Null } {
+            il.Emit(OpCodes.Pop)
+            il.Emit(OpCodes.Ldloca, storage)
+            il.Emit(OpCodes.Initobj, ResolveClrType(target))
+            return
+        }
+
+        if source is not NullableTypeSymbol {
+            let ctor = ValueConversionEmission.GetNullableConstructor(
+                ResolveClrType(target), ResolveClrType(target.UnderlyingType))
+            il.Emit(OpCodes.Newobj, ctor)
+        }
+        il.Emit(OpCodes.Stloc, storage)
+    }
+}

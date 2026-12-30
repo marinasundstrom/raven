@@ -1,0 +1,67 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : IncrementServices {
+    func MemberAssignmentServices.ConvertInput(value: BoundExpression, input: TypeSymbol,
+        storage: TypeSymbol, syntax: ExpressionSyntax) -> BoundExpression =>
+        ConvertAssignmentInput(value, input, storage, syntax, bindLambda: true)
+
+    func MemberAssignmentServices.CanRead(property: PropertySymbol, syntax: SyntaxNode) -> bool {
+        if let getter: MethodSymbol = property.GetMethod {
+            return EnsureMemberAccessible(getter, syntax.GetLocation(), "getter")
+        }
+        _diagnostics.ReportPropertyCannotBeReadWithoutGetter(property.Name, syntax.GetLocation())
+        return false
+    }
+
+    func MemberAssignmentServices.CanWrite(member: FieldSymbol, receiver: BoundExpression?, syntax: SyntaxNode) -> bool =>
+        CanAssignToField(member, receiver, syntax)
+
+    func MemberAssignmentServices.InvalidInit(property: PropertySymbol, receiver: BoundExpression?) -> bool =>
+        property.SetMethod?.MethodKind == MethodKind.InitOnly &&
+        !MemberWriteAccess.CanInitialize(_containingSymbol, property, receiver)
+
+    func MemberAssignmentServices.HasSetter(property: PropertySymbol, receiver: BoundExpression?) -> bool =>
+        MemberWriteAccess.HasSetter(self, property, receiver)
+
+    func MemberAssignmentServices.FieldOnly(property: PropertySymbol) -> FieldSymbol? =>
+        MemberWriteAccess.FieldOnly(property)
+
+    func MemberAssignmentServices.WritableBacking(property: PropertySymbol, left: BoundExpression) -> FieldSymbol? =>
+        MemberWriteAccess.WritableBacking(_containingSymbol, property, MemberAssignmentBinding.Receiver(left))
+
+    private func CanAssignToField(fieldSymbol: FieldSymbol, receiver: BoundExpression?, syntax: SyntaxNode) -> bool {
+        if MemberWriteAccess.CanWriteField(_containingSymbol, fieldSymbol, receiver) {
+            return true
+        }
+
+        _diagnostics.ReportReadOnlyFieldCannotBeAssignedTo(syntax.GetLocation())
+        return false
+    }
+
+    func IncrementServices.DiscardsStatement(statement: ExpressionStatementSyntax) -> bool =>
+        !IsImplicitReturnTarget(statement) || (_containingSymbol is MethodSymbol method &&
+            GetReturnTargetType(method).SpecialType is SpecialType.System_Unit or SpecialType.System_Void)
+
+    func IncrementServices.Compatible(parameter: ParameterSymbol, lambda: BoundFunctionExpression) -> bool =>
+        EnsureLambdaCompatible(parameter, lambda)
+
+    func IncrementServices.Invoke(method: MethodSymbol, arguments: BoundArgument[], receiver: BoundExpression,
+        syntax: SyntaxNode, call: SyntaxNode) -> BoundInvocationExpression? {
+        let location = syntax.GetLocation()
+        if !EnsureMemberAccessible(method, location, GetSymbolKindForDiagnostic(method)) {
+            return null
+        }
+        ReportMemberUseDiagnostics(method, location)
+        return BoundInvocationExpression(method, ConvertArguments(method.Parameters, arguments, call), receiver)
+    }
+
+    func IncrementServices.Temporary(name: string, type: TypeSymbol, syntax: SyntaxNode) -> LocalSymbol =>
+        CreateTempLocal(name, type, syntax)
+
+    func IncrementServices.Unary(kind: SyntaxKind, value: BoundExpression, syntax: ExpressionSyntax) -> BoundExpression? =>
+        UserDefinedOperatorBinding.Bind(self, kind, value, null, syntax.GetLocation(), syntax, null, syntax)
+
+    val IncrementServices.Int32Type: TypeSymbol => Compilation.GetSpecialType(SpecialType.System_Int32)
+}

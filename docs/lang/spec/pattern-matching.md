@@ -130,6 +130,10 @@ if let x: int = input {
 }
 ```
 
+A non-nullable reference pattern rejects a runtime null even if the input
+has the same static type. For example, `if let text: string = value` skips
+its body when a .NET caller supplies null for a `string` parameter.
+
 In a binding-oriented construct, the leading keyword supplies the mode for bare
 captures and for an optional whole-pattern designation. Use `== name` to compare
 with an existing runtime value instead of capturing a new one.
@@ -198,9 +202,50 @@ let Ok(value) = result else {
 Console.WriteLine(value)
 ```
 
+Typed guards follow the usual identifier rules. A contextual keyword such
+as `add` can name a local in `let add: MethodSymbol = member else { return }`.
+The same rule applies to `val` and `var`.
+
+The initializer can span lines. A line break after `=` or on either side of
+`??` keeps the following `else` attached to the guarded declaration.
+
+```raven
+let item: Widget = cached ??
+    FindWidget() else {
+    return
+}
+```
+
+A guarded declaration may also capture the whole matched value, using the same
+whole-pattern designation as `if let`:
+
+```raven
+let [first, second] pair = values else {
+    return
+}
+```
+
+`pair` retains the input collection's type, including when it is a struct.
+
+A [property pattern](sequence-and-property-patterns.md#property-patterns)
+can also name the whole value. Here `text` is a string in the final
+statement. Both a non-string input and a string of any other length take
+the failure branch.
+
+```raven
+func Read(input: object) -> int {
+    let string { Length: 3 } text = input else {
+        return -1
+    }
+    return text.Length
+}
+```
+
 The `else` branch must leave the current control-flow region with `return`,
 `throw`, `break`, or `continue`. This guarantees that the pattern bindings are
-initialized in the surrounding scope after the declaration.
+initialized in the surrounding scope after the declaration. The captures are not
+in scope in the `else` branch: matching failed there. Names in that branch resolve
+against the existing enclosing scope, including fields with the same name.
 
 ## Exhaustiveness and closed types
 
@@ -261,11 +306,25 @@ recognized; the leading `let` / `val` / `var` binding keyword is required.
 * [Sequence and property patterns](sequence-and-property-patterns.md)
 * [Deconstruction, member, and union patterns](deconstruction-and-union-patterns.md)
 
-### Type-pattern capture boundaries (2026-11-26)
 
-An optional capture after a type or function-type pattern must start on the same
-line as that type. A newline ends that capture position, preserving modifiers on
-the following declaration. For example, an expression-bodied method ending in
-`value is string` must not consume `public` from the next method declaration.
-Same-line captures continue to work. This shared parser correction is validated
-independently of runtime target and is reused from porting commit 5f65533a5.
+### Multiline match-arm expressions
+
+An arm expression may begin with a predefined type, for example
+`0 => char.ToUpperInvariant(text[0])`. This applies to both `match value { ... }`
+and `value match { ... }`, including an expression starting on the line after
+`=>`. The type keyword does not start a new pattern in this position.
+
+An arm expression may continue with member access on the following line, such as
+`value` followed by `.Trim()`. A dot-prefixed pattern followed by `=>` or a `when`
+guard begins a new arm instead. Lambdas inside a continued invocation do not mark
+an arm boundary. Blank-line separation retains the ordinary expression-boundary
+rule. This affects parsing only; target semantics are shared.
+
+
+### Type-pattern capture line boundaries
+
+A designation following a type pattern must start on the same line as that type.
+This includes function-type patterns. A new line ends the possible capture, so
+`value is int` at the end of an expression-bodied member does not consume a
+modifier on the following member as a variable name. Same-line captures and
+continued `or`/`and` patterns retain their existing syntax.

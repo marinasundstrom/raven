@@ -1,0 +1,28 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Diagnostics.*
+
+public static class DebugUtils {
+    [Conditional("DEBUG")]
+    static func PrintDebug(text: string) {
+        if CodeGenFlags.PrintDebug {
+            PrintCore(text)
+        }
+    }
+
+    [Conditional("DEBUG")]
+    static func PrintDebug(text: string, condition: () -> bool) {
+        if !CodeGenFlags.PrintDebug {
+            return
+        }
+        if !condition() {
+            return
+        }
+        PrintCore(text)
+    }
+
+    private static func PrintCore(text: string) {
+        Console.WriteLine(text)
+    }
+}

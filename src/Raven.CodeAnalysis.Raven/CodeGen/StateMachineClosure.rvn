@@ -1,0 +1,107 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class StateMachineClosure {
+    internal static func Emit(host: MethodBodyGenerator, closure: LambdaClosure,
+        closureType: Type, storage: IILocal, captures: HashSet<Symbol>, body: BoundBlockStatement,
+        machine: NamedTypeSymbol) -> BoundBlockStatement {
+        let il = host.ILGenerator
+        let resolver = host.MethodGenerator.TypeGenerator.CodeGen.RuntimeSymbolResolver
+        let isDefinition = closureType == closure.TypeBuilder
+        let constructor: ConstructorInfo = if isDefinition {
+            closure.Constructor
+        } else {
+            TypeBuilder.GetConstructor(closureType, closure.Constructor)
+        }
+        let closureField = host.TypeBuilder.DefineField("<>sharedClosure", closureType, FieldAttributes.Private)
+
+        // MoveNext must reuse the same closure even when the builder copies the state machine.
+        il.Emit(OpCodes.Ldarg_0)
+        il.Emit(OpCodes.Ldfld, closureField)
+        il.Emit(OpCodes.Stloc, storage)
+        let initialized = il.DefineLabel()
+        il.Emit(OpCodes.Ldloc, storage)
+        il.Emit(OpCodes.Brtrue, initialized)
+        il.Emit(OpCodes.Newobj, constructor)
+        il.Emit(OpCodes.Stloc, storage)
+        il.Emit(OpCodes.Ldarg_0)
+        il.Emit(OpCodes.Ldloc, storage)
+        il.Emit(OpCodes.Stfld, closureField)
+
+        var locals: Dictionary<FieldSymbol, LocalSymbol>? = null
+        for captured in captures {
+            if let local: LocalSymbol = captured {
+                if let sourceField: FieldSymbol = ClosureStorage.GetStorage(machine, local) {
+                    locals ??= Dictionary<FieldSymbol, LocalSymbol>(SymbolEqualityComparer.Default)
+                    locals!.Add(sourceField, local)
+                }
+                continue
+            }
+
+            if !closure.TryGetField(captured, out let target) {
+                continue
+            }
+
+            let source: FieldSymbol = ClosureStorage.GetStorage(machine, captured) else {
+                throw InvalidOperationException("No state-machine storage for captured symbol '${captured}'.")
+            }
+            il.Emit(OpCodes.Ldloc, storage)
+            il.Emit(OpCodes.Ldarg_0)
+            il.Emit(OpCodes.Ldfld, resolver.GetFieldInfo(source))
+            let destination: FieldInfo = if isDefinition then target else TypeBuilder.GetField(closureType, target)
+            il.Emit(OpCodes.Stfld, destination)
+        }
+        il.MarkLabel(initialized)
+
+        // Redirect suspension storage to the same captured locals used by callbacks.
+        let mapping: Dictionary<FieldSymbol, LocalSymbol> = locals else {
+            return body
+        }
+        return (BoundBlockStatement)StateMachineCapturedLocalRewriter(mapping).VisitBlockStatement(body)!
+    }
+
+    private class StateMachineCapturedLocalRewriter(locals: Dictionary<FieldSymbol, LocalSymbol>) : BoundTreeRewriter {
+        override func VisitExpression(node: BoundExpression?) -> BoundExpression? =>
+            if node is BoundFunctionExpression then node else base.VisitExpression(node)
+
+        override func VisitFunctionStatement(node: BoundFunctionStatement) -> BoundNode? => node
+
+        override func VisitFieldAccess(node: BoundFieldAccess) -> BoundNode? {
+            return if locals.TryGetValue(node.Field, out let local) {
+                BoundLocalAccess(local, node.Reason)
+            } else {
+                base.VisitFieldAccess(node)
+            }
+        }
+
+        override func VisitMemberAccessExpression(node: BoundMemberAccessExpression) -> BoundNode? {
+            return if node.Member is FieldSymbol member && locals.TryGetValue(member, out let local) {
+                BoundLocalAccess(local, node.Reason)
+            } else {
+                base.VisitMemberAccessExpression(node)
+            }
+        }
+
+        override func VisitFieldAssignmentExpression(node: BoundFieldAssignmentExpression) -> BoundNode? {
+            return if locals.TryGetValue(node.Field, out let local) {
+                BoundLocalAssignmentExpression(local, BoundLocalAccess(local), VisitExpression(node.Right)!, node.UnitType)
+            } else {
+                base.VisitFieldAssignmentExpression(node)
+            }
+        }
+
+        override func VisitAddressOfExpression(node: BoundAddressOfExpression) -> BoundNode? {
+            return if node.Symbol is FieldSymbol source && locals.TryGetValue(source, out let local) {
+                BoundAddressOfExpression(BoundLocalAccess(local))
+            } else {
+                base.VisitAddressOfExpression(node)
+            }
+        }
+    }
+}

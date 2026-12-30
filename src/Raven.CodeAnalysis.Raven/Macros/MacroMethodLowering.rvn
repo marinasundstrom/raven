@@ -1,0 +1,174 @@
+namespace Raven.CodeAnalysis.Macros
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import System.Text.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Macros.MacroLoweringSyntax.*
+
+internal static class MacroMethodLowering {
+    internal static func Lower(source: string, declaration: ClassDeclarationSyntax, services: MacroLoweringServices) -> string {
+        let expand = declaration.Members.OfType<MethodDeclarationSyntax>().Single(static func(method) => method.Identifier.ValueText == "Expand")
+        let methodSymbol = services.GetDeclaredSymbol(expand) as MethodSymbol
+        let parameters = expand.ParameterList.Parameters.Select((syntax, index) => {
+            let parameter = methodSymbol?.Parameters[index]
+            let role = if let value: ParameterSymbol = parameter {
+                MacroParameterRoleFacts.GetRole(value.Type)
+            } else {
+                MacroParameterRole.Value
+            }
+            let contextKind = if let value: ParameterSymbol = parameter {
+                MacroParameterRoleFacts.GetContextKind(value.Type)
+            } else {
+                MacroContextKind.None
+            }
+            return (Syntax: syntax, Parameter: parameter, Role: role, ContextKind: contextKind)
+        }).ToArray()
+        let isAttached = parameters.Any(static func(parameter) => parameter.ContextKind == MacroContextKind.Attached) || methodSymbol?.ReturnType.Name == nameof(MacroExpansionResult)
+        let hasTokenTreeBody = parameters.Any(static func(parameter) => parameter.Role == MacroParameterRole.TokenBody || parameter.ContextKind == MacroContextKind.TokenTree)
+        var invocationOrdinal = 0
+        let parameterMetadata = parameters.Select((parameter, declarationOrdinal) => {
+            let isAttachedTarget = if let value: ParameterSymbol = parameter.Parameter {
+                isAttached && MacroParameterRoleFacts.IsAttachedTargetType(value.Type)
+            } else {
+                false
+            }
+            let parameterSource = if isAttachedTarget {
+                MacroParameterSource.AttachedTarget
+            } else {
+                parameter.Role match {
+                    MacroParameterRole.SyntaxInput => MacroParameterSource.SyntaxInput
+                    MacroParameterRole.Context => MacroParameterSource.Context
+                    MacroParameterRole.TokenBody => MacroParameterSource.TokenBody
+                    MacroParameterRole.DeclarationInput => MacroParameterSource.DeclarationInput
+                    _ => MacroParameterSource.Value
+                }
+            }
+            let ordinal = if parameterSource is MacroParameterSource.Value or MacroParameterSource.SyntaxInput {
+                invocationOrdinal++
+            } else {
+                -1
+            }
+            return (Syntax: parameter.Syntax, Parameter: parameter.Parameter, Role: parameter.Role, Source: parameterSource, DeclarationOrdinal: declarationOrdinal, InvocationOrdinal: ordinal)
+        }).ToArray()
+        let usedNames = declaration.DescendantTokens().Where(static func(token) => token.Kind == SyntaxKind.IdentifierToken).Select(static func(token) => token.ValueText).ToHashSet(StringComparer.Ordinal)
+        let executionName = AllocateGeneratedName(usedNames, "__macroExecution")
+        let resultName = AllocateGeneratedName(usedNames, "__macroResult")
+        let helperName = AllocateGeneratedName(usedNames, "__ExpandAuthored")
+        let declaredName = if declaration.Identifier.ValueText.EndsWith("Macro", StringComparison.Ordinal) {
+            declaration.Identifier.ValueText[..^"Macro".Length]
+        } else {
+            declaration.Identifier.ValueText
+        }
+        let namespaceName = GetDeclaredNamespace(declaration)
+        let builder = StringBuilder()
+        for attributeList in declaration.AttributeLists {
+            builder.AppendLine(source.Substring(attributeList.Span.Start, attributeList.Span.Length))
+        }
+        for typeParameter in (declaration.TypeParameterList?.Parameters ?? []).Select((syntax, ordinal) => (syntax, ordinal)) {
+            builder.AppendLine("[Raven.CodeAnalysis.Macros.MacroExecutorTypeParameter(\"${EscapeString(typeParameter.syntax.Identifier.ValueText)}\", ${typeParameter.ordinal})]")
+        }
+        for parameter in parameterMetadata {
+            let runtimeType = if parameter.Parameter?.Type.TypeKind == TypeKind.TypeParameter {
+                "object"
+            } else {
+                MacroParameterRoleFacts.GetLoweredTypeName(parameter.Syntax, parameter.Role)
+            }
+            let typeDisplay = parameter.Syntax.TypeAnnotation?.Type.ToString() ?? "object"
+            let isRequired = parameter.InvocationOrdinal >= 0 && parameter.Syntax.DefaultValue is null
+            let defaultDisplay = parameter.Syntax.DefaultValue?.Value.ToString() ?? string.Empty
+            builder.AppendLine("[Raven.CodeAnalysis.Macros.MacroExecutorParameter(\"${EscapeString(parameter.Syntax.Identifier.ValueText)}\", typeof(${runtimeType}), \"${EscapeString(typeDisplay)}\", Raven.CodeAnalysis.Macros.MacroParameterSource.${parameter.Source}, ${parameter.DeclarationOrdinal}, ${parameter.InvocationOrdinal}, ${isRequired.ToString().ToLowerInvariant()}, \"${EscapeString(defaultDisplay)}\")]")
+        }
+        let visibility = if declaration.Modifiers.Any(static func(modifier) => modifier.Kind == SyntaxKind.PublicKeyword) {
+            "public "
+        } else {
+            string.Empty
+        }
+        let capabilityInterfaces = declaration.BaseList?.Types.Where(static func(baseType) => !IsInterfaceNamed(baseType.Type, nameof(IMacroDefinition))).Select(static func(baseType) => baseType.Type.ToString()) ?? []
+        let executorBase: string[] = ["Raven.CodeAnalysis.Macros.IMacroExecutor"]
+        let executorInterfaces = string.Join(", ", executorBase.Concat(capabilityInterfaces))
+        builder.AppendLine("${visibility}class ${declaration.Identifier.ValueText} : ${executorInterfaces} {")
+        if !HasDeclaredMember(declaration, nameof(IMacroDefinition.Namespace)) {
+            builder.AppendLine("    val Namespace: string => \"${EscapeString(namespaceName)}\"")
+        }
+        if !HasDeclaredMember(declaration, nameof(IMacroDefinition.Name)) {
+            builder.AppendLine("    val Name: string => \"${EscapeString(declaredName)}\"")
+        }
+        let applicationKind = if isAttached {
+            "Attached"
+        } else {
+            "Freestanding"
+        }
+        builder.AppendLine("    val ApplicationKind: Raven.CodeAnalysis.Macros.MacroApplicationKind => Raven.CodeAnalysis.Macros.MacroApplicationKind.${applicationKind}")
+        if parameterMetadata.Any(static func(parameter) => parameter.InvocationOrdinal >= 0) {
+            builder.AppendLine("    val AcceptsArguments: bool => true")
+        }
+        if hasTokenTreeBody {
+            builder.AppendLine("    val HasTokenBody: bool => true")
+        }
+        builder.AppendLine("    func Expand(${executionName}: Raven.CodeAnalysis.Macros.MacroExecutionContext) -> Raven.CodeAnalysis.Macros.MacroExecutionResult {")
+        for parameter in parameterMetadata {
+            let runtimeType = if parameter.Parameter?.Type.TypeKind == TypeKind.TypeParameter {
+                "object"
+            } else {
+                MacroParameterRoleFacts.GetLoweredTypeName(parameter.Syntax, parameter.Role)
+            }
+            let value = parameter.Source match {
+                MacroParameterSource.Context => "${executionName}.GetContext<${runtimeType}>()"
+                MacroParameterSource.TokenBody => "${executionName}.GetContext<Raven.CodeAnalysis.Macros.TokenTreeMacroContext>().CreateTokenStream()"
+                MacroParameterSource.AttachedTarget => "${executionName}.GetAttachedTarget<${runtimeType}>()"
+                MacroParameterSource.DeclarationInput => "${executionName}.GetDeclarationInput<${runtimeType}>()"
+                _ when parameter.Syntax.DefaultValue is EqualsValueClauseSyntax defaultValue =>
+                    "${executionName}.GetArgumentOrDefault<${runtimeType}>(${parameter.InvocationOrdinal}, \"${EscapeString(parameter.Syntax.Identifier.ValueText)}\", ${defaultValue.Value})"
+                _ => "${executionName}.GetArgument<${runtimeType}>(${parameter.InvocationOrdinal}, \"${EscapeString(parameter.Syntax.Identifier.ValueText)}\")"
+            }
+            builder.AppendLine("        let ${parameter.Syntax.Identifier.ValueText}: ${runtimeType} = ${value}")
+        }
+        let arguments = string.Join(", ", parameterMetadata.Select(static func(parameter) => parameter.Syntax.Identifier.ValueText))
+        builder.AppendLine("        let ${resultName} = ${helperName}(${arguments})")
+        AppendMethodResult(builder, methodSymbol?.ReturnType, expand.ReturnType?.Type, resultName, isAttached)
+        builder.AppendLine("    }")
+        let helperParameters = string.Join(", ", parameterMetadata.Select((parameter) => {
+            let runtimeType = if parameter.Parameter?.Type.TypeKind == TypeKind.TypeParameter {
+                "object"
+            } else {
+                MacroParameterRoleFacts.GetLoweredTypeName(parameter.Syntax, parameter.Role)
+            }
+            return "${parameter.Syntax.Identifier.ValueText}: ${runtimeType}"
+        }))
+        let helperReturnType = if methodSymbol?.ReturnType.TypeKind == TypeKind.TypeParameter {
+            "object"
+        } else {
+            expand.ReturnType?.Type.ToString() ?? "object"
+        }
+        if let body: BlockStatementSyntax = expand.Body {
+            builder.AppendLine("    func ${helperName}(${helperParameters}) -> ${helperReturnType} ${source.Substring(body.Span.Start, body.Span.Length)}")
+        } else if let expressionBody: ArrowExpressionClauseSyntax = expand.ExpressionBody {
+            builder.AppendLine("    func ${helperName}(${helperParameters}) -> ${helperReturnType} => ${expressionBody.Expression}")
+        }
+        let typeParameterNames = declaration.TypeParameterList?.Parameters.Select(static func(parameter) => parameter.Identifier.ValueText).ToHashSet(StringComparer.Ordinal) ?? []
+        // Enumerating a syntax list can create fresh wrappers for the same node.
+        for member in declaration.Members.Where((member) => !(ReferenceEquals(member.Green, expand.Green) && member.Position == expand.Position)) {
+            builder.AppendLine(EraseTypeParameters(source, member, typeParameterNames))
+        }
+        builder.AppendLine("}")
+        return builder.ToString()
+    }
+
+    private static func AppendMethodResult(builder: StringBuilder, returnType: TypeSymbol?, returnTypeSyntax: TypeSyntax?, resultName: string, isAttached: bool) -> unit {
+        let returnTypeName = returnType?.ToDisplayString() ?? returnTypeSyntax?.ToString() ?? "object"
+        if returnTypeName.EndsWith(nameof(MacroExecutionResult), StringComparison.Ordinal) {
+            builder.AppendLine("        return ${resultName}")
+        } else if returnTypeName.EndsWith(nameof(FreestandingMacroExpansionResult), StringComparison.Ordinal) {
+            builder.AppendLine("        return Raven.CodeAnalysis.Macros.MacroExecutionResult.Freestanding(${resultName})")
+        } else if returnTypeName.EndsWith(nameof(MacroExpansionResult), StringComparison.Ordinal) {
+            builder.AppendLine("        return Raven.CodeAnalysis.Macros.MacroExecutionResult.Attached(${resultName})")
+        } else if isAttached {
+            builder.AppendLine("        return Raven.CodeAnalysis.Macros.MacroExecutionResult.Attached(Raven.CodeAnalysis.Macros.MacroExpansionResult.FromReplacement(${resultName}))")
+        } else {
+            builder.AppendLine("        return Raven.CodeAnalysis.Macros.MacroExecutionResult.Freestanding(Raven.CodeAnalysis.Macros.FreestandingMacroExpansionResult.FromNode(${resultName}))")
+        }
+    }
+}

@@ -1,0 +1,9 @@
+namespace Raven.CodeAnalysis
+
+public extension RefKindExtensions for RefKind {
+    val IsByRef: bool => RefKindFacts.IsByRef(self)
+}
+
+public extension ParameterSymbolExtensions for ParameterSymbol {
+    val IsByRefParameter: bool => RefKindFacts.IsByRef(self.RefKind)
+}

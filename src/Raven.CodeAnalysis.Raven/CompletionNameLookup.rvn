@@ -1,0 +1,154 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal readonly record struct CompletionNameLookup(Context: CompletionReceiver) {
+    func Resolve(name: NameSyntax, isImport: bool = false) -> NamespaceOrTypeSymbol? {
+        if !isImport {
+            let preferred = Context.PreferredSymbol(name)
+            if preferred is LocalSymbol or ParameterSymbol or FieldSymbol or PropertySymbol or EventSymbol {
+                return null
+            }
+            if let resolved: NamespaceOrTypeSymbol = Usable(preferred, Arity(name)) {
+                return resolved
+            }
+        }
+
+        let model = Context.Model
+        let binder = Context.Scope
+        match name {
+            QualifiedNameSyntax qualified => {
+                let left = Resolve(qualified.Left, isImport)
+                let member = Child(model.Compilation, binder, left, qualified.Right)
+                return if member is null && !isImport then Root(model.Compilation, qualified, binder) else member
+            }
+            IdentifierNameSyntax identifier => {
+                let text = identifier.Identifier.ValueText
+                if string.IsNullOrWhiteSpace(text) {
+                    return null
+                }
+                return EnclosingParameter(identifier, text) ?? Usable(binder.LookupType(text), 0)
+                    ?? binder.LookupNamespace(text) ?? Usable(binder.LookupSymbol(text), 0)
+                    ?? Root(model.Compilation, identifier, binder)
+            }
+            GenericNameSyntax generic => {
+                let text = generic.Identifier.ValueText
+                let arity = generic.TypeArgumentList.Arguments.Count
+                return SelectType(binder.LookupSymbols(text), arity)
+                    ?? Usable(binder.LookupSymbol(text), arity)
+                    ?? Root(model.Compilation, generic, binder)
+            }
+            _ => return null
+        }
+    }
+
+    func AttributeReceiver(name: NameSyntax) -> NamespaceOrTypeSymbol? {
+        let metadataName = name.ToString()
+        let lookup = Context.Model.Compilation.SymbolLookup
+        return lookup.GetNamespace(metadataName) as NamespaceOrTypeSymbol ?? Resolve(name)
+            ?? lookup.GetTypeByMetadataNameSourceFirst(metadataName)
+    }
+
+    private func EnclosingParameter(identifier: IdentifierNameSyntax, name: string) -> TypeParameterSymbol? {
+        let model = Context.Model
+        if !object.ReferenceEquals(identifier.SyntaxTree, model.SyntaxTree) {
+            return null
+        }
+
+        for ancestor in identifier.Ancestors() {
+            if ancestor is not (MethodDeclarationSyntax or FunctionStatementSyntax or TypeDeclarationSyntax or InterfaceDeclarationSyntax) {
+                continue
+            }
+            let parameters = match model.GetDeclaredSymbol(ancestor) {
+                MethodSymbol method => method.TypeParameters
+                NamedTypeSymbol owner => owner.TypeParameters
+                _ => continue
+            }
+            for parameter in parameters {
+                if parameter.Name == name {
+                    return parameter
+                }
+            }
+        }
+        return null
+    }
+
+    private static func Arity(name: NameSyntax) -> int => match name {
+        GenericNameSyntax generic => generic.TypeArgumentList.Arguments.Count
+        QualifiedNameSyntax qualified => Arity(qualified.Right)
+        _ => 0
+    }
+
+    private static func Usable(symbol: Symbol?, arity: int) -> NamespaceOrTypeSymbol? {
+        let candidate: NamespaceOrTypeSymbol = symbol?.UnderlyingSymbol else {
+            return null
+        }
+        if candidate is ErrorTypeSymbol or TypeSymbol { TypeKind: TypeKind.Error } {
+            return null
+        }
+        if arity > 0 && (candidate is not NamedTypeSymbol named || named.Arity != arity) {
+            return null
+        }
+        return candidate
+    }
+
+    // The import fast path has no semantic model or contextual binder.
+    static func Root(compilation: Compilation, name: NameSyntax, binder: Binder? = null) -> NamespaceOrTypeSymbol? {
+        if let qualified: QualifiedNameSyntax = name {
+            let left = Root(compilation, qualified.Left, binder)
+            return Child(compilation, binder, left, qualified.Right)
+        }
+        compilation.EnsureSetup()
+        return Child(compilation, binder, compilation.GlobalNamespace, name)
+    }
+
+    private static func Child(compilation: Compilation, binder: Binder?, container: NamespaceOrTypeSymbol?,
+        name: NameSyntax) -> NamespaceOrTypeSymbol? {
+        if container is null || name is not SimpleNameSyntax simple {
+            return null
+        }
+        let text = simple.Identifier.ValueText
+        if string.IsNullOrWhiteSpace(text) {
+            return null
+        }
+        let arity = Arity(name)
+        if let scope: NamespaceSymbol = container {
+            if arity == 0 && scope.LookupNamespace(text) is NamespaceSymbol child {
+                return child
+            }
+            if let direct: NamedTypeSymbol = SelectType(scope.GetMembers(text), arity) {
+                return direct
+            }
+            if let fallback: NamespaceOrTypeSymbol = Usable(scope.LookupType(text), arity) {
+                return fallback
+            }
+            let members = if let contextual: Binder = binder {
+                MemberAccessCompletion.NamespaceMembers(compilation, contextual, scope)
+            } else {
+                ImportCompletion.GetNamespaceCompletionMembers(compilation, scope)
+            }
+            for member in members {
+                if member.Name == text && member is NamespaceOrTypeSymbol candidate &&
+                    (candidate is NamedTypeSymbol named && named.Arity == arity ||
+                        candidate is NamespaceSymbol && arity == 0) {
+                    return candidate
+                }
+            }
+        } else if let type: TypeSymbol = container {
+            return SelectType(type.GetMembers(text), arity)
+        }
+        return null
+    }
+
+    private static func SelectType(candidates: IEnumerable<Symbol>, arity: int) -> NamedTypeSymbol? {
+        for candidate in candidates {
+            if candidate is NamedTypeSymbol named && named.Arity == arity && named.TypeKind != TypeKind.Error {
+                return named
+            }
+        }
+        return null
+    }
+}

@@ -13,6 +13,7 @@ internal class PatternSyntaxParser : SyntaxParser
     private readonly bool _allowWholePatternDesignation;
     private readonly bool _allowPatternGuards;
     private readonly bool _allowTypeSyntaxConstantPatterns;
+    private readonly bool _allowAssignmentTargets;
 
     private bool StopsOnOpenBrace => Parent is ExpressionSyntaxParser { StopsOnOpenBrace: true };
 
@@ -21,12 +22,14 @@ internal class PatternSyntaxParser : SyntaxParser
         bool allowImplicitDeconstructionElementBindings = false,
         bool allowWholePatternDesignation = true,
         bool allowPatternGuards = true,
-        bool allowTypeSyntaxConstantPatterns = true) : base(parent)
+        bool allowTypeSyntaxConstantPatterns = true,
+        bool allowAssignmentTargets = false) : base(parent)
     {
         _allowImplicitDeconstructionElementBindings = allowImplicitDeconstructionElementBindings;
         _allowWholePatternDesignation = allowWholePatternDesignation;
         _allowPatternGuards = allowPatternGuards;
         _allowTypeSyntaxConstantPatterns = allowTypeSyntaxConstantPatterns;
+        _allowAssignmentTargets = allowAssignmentTargets;
     }
 
     public PatternSyntax ParsePattern()
@@ -146,7 +149,7 @@ internal class PatternSyntaxParser : SyntaxParser
         // We only take this fast-path when we can see the `..` token immediately after the lower bound.
         if (CanStartRangeBoundExpression(PeekToken()) && PeekToken(1).IsKind(SyntaxKind.DotDotToken))
         {
-            var lowerBound = new ExpressionSyntaxParser(this, stopAtDotDotToken: true).ParseExpression();
+            var lowerBound = new ExpressionSyntaxParser(this, stopAtDotDotToken: true, stopAtPatternCombinators: true).ParseExpression();
             return ParseRangePattern(lowerBound);
         }
 
@@ -244,7 +247,7 @@ internal class PatternSyntaxParser : SyntaxParser
             }
         }
 
-        ConsumeTokenOrMissing(SyntaxKind.CloseBraceToken, out var closeBraceToken);
+        var closeBraceToken = ConsumeRequiredPatternToken(SyntaxKind.CloseBraceToken, '}');
 
         return PropertyPatternClause(
             openBraceToken,
@@ -299,6 +302,11 @@ internal class PatternSyntaxParser : SyntaxParser
         }
 
         var following = PeekToken(offset + 1);
+        // In a control-flow header, an identifier-only block is the body,
+        // not recovery for a property pattern missing its required colon.
+        if (StopsOnOpenBrace)
+            return following.IsKind(SyntaxKind.ColonToken);
+
         return following.IsKind(SyntaxKind.ColonToken) ||
                following.IsKind(SyntaxKind.CloseBraceToken) ||
                following.IsKind(SyntaxKind.CommaToken) ||
@@ -340,7 +348,7 @@ internal class PatternSyntaxParser : SyntaxParser
             nameToken = ParsePropertySubpatternIdentifier();
         }
 
-        ConsumeTokenOrMissing(SyntaxKind.ColonToken, out var colonToken);
+        var colonToken = ConsumeRequiredPatternToken(SyntaxKind.ColonToken, ':');
 
         var nameColon = NameColon(IdentifierName(nameToken), colonToken);
 
@@ -349,7 +357,8 @@ internal class PatternSyntaxParser : SyntaxParser
             this,
             _allowImplicitDeconstructionElementBindings,
             _allowWholePatternDesignation,
-            allowPatternGuards: true).ParsePattern();
+            allowPatternGuards: true,
+            allowAssignmentTargets: _allowAssignmentTargets).ParsePattern();
 
         return PropertySubpattern(List(memberPathElements.ToArray()), nameColon, pattern);
     }
@@ -381,7 +390,7 @@ internal class PatternSyntaxParser : SyntaxParser
         return VariablePattern(bindingKeyword, designation);
     }
 
-    private PositionalPatternSyntax ParsePositionalPattern()
+    private PatternSyntax ParsePositionalPattern()
     {
         var openParenToken = ReadToken();
 
@@ -394,12 +403,21 @@ internal class PatternSyntaxParser : SyntaxParser
             while (ConsumeToken(SyntaxKind.CommaToken, out var commaToken))
             {
                 elementList.Add(commaToken);
+                if (PeekToken().IsKind(SyntaxKind.CloseParenToken))
+                    break;
                 elementList.Add(ParsePositionalPatternElement());
             }
         }
 
-        ConsumeTokenOrMissing(SyntaxKind.CloseParenToken, out var closeParenToken);
+        var closeParenToken = ConsumeRequiredPatternToken(SyntaxKind.CloseParenToken, ')');
         var designation = ParseOptionalTrailingDesignation();
+
+        if (!_allowImplicitDeconstructionElementBindings && designation is null &&
+            elementList.Count == 1 &&
+            elementList[0] is PositionalPatternElementSyntax { NameColon: null } element)
+        {
+            return ParenthesizedPattern(openParenToken, element.Pattern, closeParenToken);
+        }
 
         return PositionalPattern(openParenToken, List(elementList.ToArray()), closeParenToken, designation);
     }
@@ -497,7 +515,7 @@ internal class PatternSyntaxParser : SyntaxParser
             }
         }
 
-        ConsumeTokenOrMissing(SyntaxKind.CloseBracketToken, out var closeBracketToken);
+        var closeBracketToken = ConsumeRequiredPatternToken(SyntaxKind.CloseBracketToken, ']');
         var designation = ParseOptionalTrailingDesignation();
 
         return DictionaryPattern(openBracketToken, List(elementList.ToArray()), closeBracketToken, designation);
@@ -506,7 +524,7 @@ internal class PatternSyntaxParser : SyntaxParser
     private DictionaryPatternEntrySyntax ParseDictionaryPatternEntry()
     {
         var key = new ExpressionSyntaxParser(this).ParseExpression();
-        ConsumeTokenOrMissing(SyntaxKind.ColonToken, out var colonToken);
+        var colonToken = ConsumeRequiredPatternToken(SyntaxKind.ColonToken, ':');
         var pattern = ParseDeconstructionElementPattern();
         return DictionaryPatternEntry(key, colonToken, pattern);
     }
@@ -532,7 +550,7 @@ internal class PatternSyntaxParser : SyntaxParser
             }
         }
 
-        ConsumeTokenOrMissing(SyntaxKind.CloseBracketToken, out var closeBracketToken);
+        var closeBracketToken = ConsumeRequiredPatternToken(SyntaxKind.CloseBracketToken, ']');
         var designation = ParseOptionalTrailingDesignation();
 
         return SequencePattern(openBracketToken, List(elementList.ToArray()), closeBracketToken, designation);
@@ -611,7 +629,7 @@ internal class PatternSyntaxParser : SyntaxParser
             }
         }
 
-        ConsumeTokenOrMissing(SyntaxKind.CloseParenToken, out var closeParenToken);
+        var closeParenToken = ConsumeRequiredPatternToken(SyntaxKind.CloseParenToken, ')');
 
         return MemberPatternArgumentList(openParenToken, List(arguments.ToArray()), closeParenToken);
     }
@@ -633,7 +651,7 @@ internal class PatternSyntaxParser : SyntaxParser
             }
         }
 
-        ConsumeTokenOrMissing(SyntaxKind.CloseParenToken, out var closeParenToken);
+        var closeParenToken = ConsumeRequiredPatternToken(SyntaxKind.CloseParenToken, ')');
 
         return NominalDeconstructionPatternArgumentList(openParenToken, List(arguments.ToArray()), closeParenToken);
     }
@@ -698,7 +716,7 @@ internal class PatternSyntaxParser : SyntaxParser
             }
         }
 
-        ConsumeTokenOrMissing(SyntaxKind.CloseParenToken, out var closeParenToken);
+        var closeParenToken = ConsumeRequiredPatternToken(SyntaxKind.CloseParenToken, ')');
 
         return ParenthesizedVariableDesignation(openParenToken, List(elements.ToArray()), closeParenToken);
     }
@@ -774,6 +792,17 @@ internal class PatternSyntaxParser : SyntaxParser
 
     private PatternSyntax ParseDeconstructionElementPattern()
     {
+        if (_allowAssignmentTargets &&
+            (PeekToken().Kind is SyntaxKind.SelfKeyword or SyntaxKind.BaseKeyword ||
+             CanTokenBeIdentifier(PeekToken()) && PeekToken(1).Kind is SyntaxKind.DotToken or SyntaxKind.OpenBracketToken or SyntaxKind.OpenParenToken))
+        {
+            var checkpoint = CreateCheckpoint("assignment-target");
+            var expression = new ExpressionSyntaxParser(this).ParseExpression();
+            if (expression is MemberAccessExpressionSyntax or ElementAccessExpressionSyntax)
+                return ConstantPattern(expression);
+            checkpoint.Rewind();
+        }
+
         if (TryParseImplicitTypedVariablePattern(out var typedVariablePattern))
             return typedVariablePattern;
 
@@ -794,7 +823,8 @@ internal class PatternSyntaxParser : SyntaxParser
             this,
             _allowImplicitDeconstructionElementBindings,
             _allowWholePatternDesignation,
-            allowPatternGuards: true).ParsePattern();
+            allowPatternGuards: true,
+            allowAssignmentTargets: _allowAssignmentTargets).ParsePattern();
     }
 
     private bool TryParseImplicitTypedVariablePattern(out PatternSyntax pattern)
@@ -944,7 +974,7 @@ internal class PatternSyntaxParser : SyntaxParser
         var expression = new ExpressionSyntaxParser(
             this,
             stopOnOpenBrace: StopsOnOpenBrace,
-            allowLambdaExpressions: false).ParseExpression();
+            allowLambdaExpressions: false, stopAtPatternCombinators: true).ParseExpression();
 
         var kind = GetComparisonPatternKind(operatorToken.Kind);
         return ComparisonPattern(kind, operatorToken, expression);
@@ -1004,7 +1034,7 @@ internal class PatternSyntaxParser : SyntaxParser
             upperBound = new ExpressionSyntaxParser(
                 this,
                 stopOnOpenBrace: true,
-                allowLambdaExpressions: false).ParseExpression();
+                allowLambdaExpressions: false, stopAtPatternCombinators: true).ParseExpression();
         }
 
         if (equalsToken.Kind == SyntaxKind.EqualsToken && upperBound is null or ExpressionSyntax.Missing)
@@ -1049,6 +1079,7 @@ internal class PatternSyntaxParser : SyntaxParser
     {
         return token.Kind switch
         {
+            SyntaxKind.NameOfKeyword => true,
             SyntaxKind.IdentifierToken => true,
             SyntaxKind.TrueKeyword => true,
             SyntaxKind.FalseKeyword => true,
@@ -1075,7 +1106,7 @@ internal class PatternSyntaxParser : SyntaxParser
 
         // Parse as expression (NOT a pattern). This enables: `x`, `x.y`, `SomeType.StaticField`, etc.
         // NOTE: The expression parser will also consume `lo..hi` as a RangeExpression.
-        var expr = new ExpressionSyntaxParser(this, stopOnOpenBrace: StopsOnOpenBrace, allowLambdaExpressions: false).ParseExpression();
+        var expr = new ExpressionSyntaxParser(this, stopOnOpenBrace: StopsOnOpenBrace, allowLambdaExpressions: false, stopAtPatternCombinators: true).ParseExpression();
 
         // If the expression is a range expression, convert it to a RangePatternSyntax.
         if (expr is RangeExpressionSyntax rangeExpr)
@@ -1091,6 +1122,17 @@ internal class PatternSyntaxParser : SyntaxParser
         }
 
         if (!IsValidConstantPatternExpression(expr))
+        {
+            checkpoint.Rewind();
+            return false;
+        }
+
+        // A qualified name followed by a property clause is a typed pattern,
+        // not a member-value constant followed by the control-flow body.
+        // Reuse the expression already parsed; empty/identifier-only bodies keep
+        // their existing header meaning.
+        if (expr is MemberAccessExpressionSyntax && IsPropertyPatternClauseStart() &&
+            (!StopsOnOpenBrace || !PeekToken(1).IsKind(SyntaxKind.CloseBraceToken)))
         {
             checkpoint.Rewind();
             return false;
@@ -1162,6 +1204,7 @@ internal class PatternSyntaxParser : SyntaxParser
     {
         return expression switch
         {
+            NameOfExpressionSyntax => true,
             IdentifierNameSyntax => true,
             MemberAccessExpressionSyntax => true,
             LiteralExpressionSyntax => true,
@@ -1215,10 +1258,30 @@ internal class PatternSyntaxParser : SyntaxParser
         return kind == SyntaxKind.None ? null : LiteralExpression(kind, token);
     }
 
+    private SyntaxToken ConsumeRequiredPatternToken(SyntaxKind kind, char character)
+    {
+        if (!ConsumeTokenOrMissing(kind, out var token))
+        {
+            AddDiagnostic(DiagnosticInfo.Create(
+                CompilerDiagnostics.CharacterExpected, GetSpanOfPeekedToken(), character));
+        }
+
+        return token;
+    }
+
     private bool IsPatternTerminator(SyntaxToken token)
     {
+        // Newlines also terminate expression-bodied members and statements.
+        if (HasLineBreakBeforePeekToken())
+            return true;
+
         // Tokens that end the current pattern or separate patterns.
         return token.Kind is
+            SyntaxKind.EndOfFileToken or
+            SyntaxKind.LineFeedToken or
+            SyntaxKind.CarriageReturnToken or
+            SyntaxKind.CarriageReturnLineFeedToken or
+            SyntaxKind.SemicolonToken or
             SyntaxKind.CommaToken or
             SyntaxKind.CloseParenToken or
             SyntaxKind.CloseBracketToken or
@@ -1226,6 +1289,8 @@ internal class PatternSyntaxParser : SyntaxParser
             SyntaxKind.CloseBraceToken or
             SyntaxKind.FatArrowToken or
             SyntaxKind.WhenKeyword or
+            SyntaxKind.AmpersandAmpersandToken or
+            SyntaxKind.BarBarToken or
             SyntaxKind.AndToken or
             SyntaxKind.OrToken or
             SyntaxKind.BarToken;

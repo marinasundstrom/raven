@@ -1,0 +1,138 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface MemberAssignmentServices : AssignmentValueServices {
+    func ConvertInput(value: BoundExpression, input: TypeSymbol, storage: TypeSymbol,
+        syntax: ExpressionSyntax) -> BoundExpression
+
+    func CanRead(property: PropertySymbol, syntax: SyntaxNode) -> bool
+
+    func CanWrite(member: FieldSymbol, receiver: BoundExpression?, syntax: SyntaxNode) -> bool
+
+    func InvalidInit(property: PropertySymbol, receiver: BoundExpression?) -> bool
+
+    func HasSetter(property: PropertySymbol, receiver: BoundExpression?) -> bool
+
+    func FieldOnly(property: PropertySymbol) -> FieldSymbol?
+
+    func WritableBacking(property: PropertySymbol, left: BoundExpression) -> FieldSymbol?
+}
+
+internal static class MemberAssignmentBinding {
+    internal static func Receiver(left: BoundExpression) -> BoundExpression? {
+        return match left {
+            BoundMemberAccessExpression member => member.Receiver
+            BoundFieldAccess storage => storage.Receiver
+            BoundPropertyAccess => null
+            _ => left
+        }
+    }
+
+    internal static func Bind(host: MemberAssignmentServices, diagnostics: DiagnosticBag,
+        left: BoundExpression, leftSyntax: SyntaxNode, right: ExpressionSyntax, supplied: BoundExpression?,
+        binary: SyntaxKind = SyntaxKind.None) -> BoundExpression {
+        let receiver = Receiver(left)
+        return match left.Symbol {
+            FieldSymbol storage => FieldStore(host, diagnostics, left, receiver, storage, leftSyntax, right, supplied, binary)
+            PropertySymbol property => PropertyStore(host, diagnostics, left, receiver, property, leftSyntax, right, supplied, binary)
+            _ => host.Factory.ErrorExpression(reason: BoundExpressionReason.NotFound)
+        }
+    }
+
+    private static func FieldStore(host: MemberAssignmentServices, diagnostics: DiagnosticBag,
+        left: BoundExpression, receiver: BoundExpression?, storage: FieldSymbol, leftSyntax: SyntaxNode,
+        right: ExpressionSyntax, supplied: BoundExpression?, binary: SyntaxKind) -> BoundExpression {
+        let type = storage.Type
+        if storage.IsConst {
+            DiagnosticBagExtensions.ReportThisValueIsNotMutable(diagnostics, leftSyntax.GetLocation())
+            return BoundErrorExpression(type, null, BoundExpressionReason.NotFound)
+        }
+        let input = if binary == SyntaxKind.None then NullableMetadataFacts.GetInputType(storage, type) else type
+        let value = supplied ?? host.Right(right, input, binary)
+        if value is BoundErrorExpression {
+            return value
+        }
+        if !host.CanWrite(storage, receiver, leftSyntax) {
+            return BoundErrorExpression(type, storage, BoundExpressionReason.NotFound)
+        }
+        let converted = if binary == SyntaxKind.None {
+            Convert(host, value, input, type, right)
+        } else {
+            let read: BoundExpression = match left {
+                BoundPointerMemberAccessExpression => left
+                BoundFieldAccess => left
+                _ => BoundFieldAccess(receiver, storage)
+            }
+            host.Value(read, value, type, binary, right)
+        }
+        if converted is BoundErrorExpression {
+            return converted
+        }
+        return host.Factory.CreateFieldAssignmentExpression(receiver, storage, converted)
+    }
+
+    private static func PropertyStore(host: MemberAssignmentServices, diagnostics: DiagnosticBag,
+        left: BoundExpression, receiver: BoundExpression?, property: PropertySymbol, leftSyntax: SyntaxNode,
+        right: ExpressionSyntax, supplied: BoundExpression?, binary: SyntaxKind) -> BoundExpression {
+        if host.InvalidInit(property, receiver) {
+            DiagnosticBagExtensions.ReportPropertyOrIndexerCannotBeAssignedIsReadOnly(diagnostics, property.Name, leftSyntax.GetLocation())
+            return BoundErrorExpression(property.Type, property, BoundExpressionReason.UnsupportedOperation)
+        }
+        var backing = host.FieldOnly(property)
+        if backing == null && !host.HasSetter(property, receiver) {
+            backing = host.WritableBacking(property, left)
+            if backing == null {
+                DiagnosticBagExtensions.ReportPropertyOrIndexerCannotBeAssignedIsReadOnly(diagnostics, property.Name, leftSyntax.GetLocation())
+                return host.Factory.ErrorExpression(reason: BoundExpressionReason.NotFound)
+            }
+        }
+
+        if binary != SyntaxKind.None && backing is null && !host.CanRead(property, leftSyntax) {
+            return host.Factory.ErrorExpression(reason: BoundExpressionReason.Inaccessible)
+        }
+
+        let type = property.Type
+        let input = if binary == SyntaxKind.None then NullableMetadataFacts.GetInputType(property, type) else type
+        var value = supplied ?? host.Right(right, input, binary)
+        if value is BoundErrorExpression {
+            return value
+        }
+        if binary == SyntaxKind.None {
+            value = Convert(host, value, input, type, right)
+            if value is BoundErrorExpression {
+                return value
+            }
+        }
+        if let storage: FieldSymbol = backing {
+            if !host.CanWrite(storage, receiver, leftSyntax) {
+                return BoundErrorExpression(storage.Type, storage, BoundExpressionReason.NotFound)
+            }
+        }
+        if binary != SyntaxKind.None {
+            let read: BoundExpression = if let projected: FieldSymbol = backing {
+                BoundFieldAccess(receiver, projected)
+            } else if left is BoundMemberAccessExpression {
+                left
+            } else {
+                BoundMemberAccessExpression(receiver, property)
+            }
+            value = host.Value(read, value, type, binary, right)
+            if value is BoundErrorExpression {
+                return value
+            }
+        }
+        if let destination: FieldSymbol = backing {
+            return host.Factory.CreateFieldAssignmentExpression(receiver, destination, value)
+        }
+        return host.Factory.CreatePropertyAssignmentExpression(receiver, property, value)
+    }
+
+    private static func Convert(host: MemberAssignmentServices, value: BoundExpression,
+        input: TypeSymbol, storage: TypeSymbol, syntax: ExpressionSyntax) -> BoundExpression {
+        return match value {
+            BoundEmptyCollectionExpression => host.Factory.CreateEmptyCollectionExpression(storage)
+            _ => host.ConvertInput(value, input, storage, syntax)
+        }
+    }
+}

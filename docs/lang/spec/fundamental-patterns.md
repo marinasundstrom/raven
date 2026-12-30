@@ -20,6 +20,16 @@ also give the matched value a name for use in that branch.
   static type is `object` or another generic definition), explicit arguments are
   still required.
 
+  The same inference applies to a type test without a capture. When the
+  scrutinee has type `Box<int>?`, both `Box` and `Box box` test for a non-null
+  `Box<int>`. A bare identifier that resolves to a value follows the
+  [constant pattern rules](#constant-patterns).
+
+  Inference only fills in omitted arguments. Inside a generic function with
+  type parameter `T`, matching a `Box<int>` value against `Box<T> box` tests
+  the actual `T` and gives `box` the type `Box<T>`. Writing `Box box` instead
+  infers `Box<int>`.
+
   Explicit closed generic arguments remain part of the pattern type. For example,
   an arm for `Box<int>` does not make a later `Box<long>` arm unreachable merely
   because both use `Box<T>`. Repeating the same closed type without a guard still
@@ -98,6 +108,10 @@ The shared syntax does not add function variance or dynamic invocation semantics
   form asserts the value can be treated as `Type` while still discarding it.
   Because `_` is reserved for discards, writing `_` never creates a binding.
 
+  In a union case pattern, a bare discard skips the corresponding payload
+  getter. For example, `Pair(_, let right)` checks the case and reads only
+  the second element.
+
   Discards participate in exhaustiveness: an unguarded `_` arm is a catch-all and
   satisfies any remaining cases (even if earlier arms introduced bindings).
 
@@ -105,6 +119,21 @@ The shared syntax does not add function variance or dynamic invocation semantics
 
 * `literal` — **constant pattern**. Matches when the scrutinee equals the literal
   value (`true`, `"on"`, `42`, or `null`).
+
+  An accepted numeric literal is compared in the subject's numeric type.
+  For example, a double value of 42.0 matches the literal `42`, while
+  42.5 does not. The same literal matches a `nint` or `nuint` whose full
+  value is 42. An integer pattern outside the range of a fixed-width
+  integer subject, or a negative integer pattern for an unsigned subject,
+  is invalid (RAV2102).
+
+  A NaN constant such as `Double.NaN` matches a NaN of
+  that type. This differs from a floating-point `==` comparison, which
+  is false when either operand is NaN.
+
+* `nameof(symbol)` — **constant pattern**. Matches the compile-time string name
+  of the symbol, including inside `not`, `and`, `or`, property patterns and match
+  arms. The operand follows the ordinary `nameof` lookup rules.
 
 * `identifier` — **type or compile-time constant pattern**. A bare identifier
   may name a type or a compile-time constant. A local, parameter, property, or
@@ -124,8 +153,12 @@ The shared syntax does not add function variance or dynamic invocation semantics
   `value == .Member` is equivalent to `value == EnumType.Member` when `value`
   has the enum/member-bearing type.
 
-A bare identifier in pattern position is context-sensitive only between a type
-and a compile-time constant. Runtime value comparisons are always explicit.
+Both `Type.Member` and `.Member` can read a static readonly field or a static
+getter-only property. For example, when matching a `System.Guid`, `.Empty`
+and `System.Guid.Empty` compare against the same field. The compiler treats
+these reads as runtime comparisons. They do not establish exhaustiveness.
+A bare name for a runtime value still requires an explicit comparison such
+as `== expected`.
 
 ## Comparison patterns
 
@@ -148,6 +181,10 @@ and a compile-time constant. Runtime value comparisons are always explicit.
   unwrapping. Ordinary implicit numeric widening is not applied inside
   comparison patterns, so matching an `int` scrutinee with `> 0.5` is an error.
 
+  Ordered comparisons (`<`, `<=`, `>`, `>=`) fail if either operand
+  is null or a floating-point NaN. The same rule applies to each bound
+  in a range pattern. An omitted bound performs no comparison.
+
   Comparison patterns are commonly used under `not`, `and`, and property patterns,
   e.g. `{ Age: not > 30 }`.
 
@@ -160,7 +197,9 @@ numeric types, `char`, or other types that support relational comparison).
 
 Like comparison patterns, range bounds must match the scrutinee type after
 nullable/plain-type unwrapping; normal implicit numeric conversions are not
-applied to range bounds.
+applied to range bounds. The compiler checks each bound independently.
+For an `int` scrutinee, `0.5..=2.5` reports `RAV1606` at both `0.5` and
+`2.5`.
 
 Both bounds are optional with `..`; `..=` requires an upper bound:
 
@@ -199,9 +238,22 @@ Range patterns participate in exhaustiveness and subsumption analysis alongside 
   Positional patterns destructure by position. Each element is itself a pattern and
   may introduce bindings. For example:
 
+  * **.NET only** — When matching an object through `ITuple`, check its
+    length before reading elements. Read required elements in order and
+    stop at the first mismatch. A bare `_` skips the indexer. A typed
+    discard still needs the element for its type test.
+
+  * For a statically typed tuple, each element pattern uses the corresponding
+    element's declared type. For example, `(42, 42)` matches `(42L, 42.0)`
+    because each integer constant is compatible with its element type.
+
   * If the scrutinee type exposes a `Deconstruct` method with matching arity
     (including as an extension method), the positional pattern uses that method
-    to obtain positional values.
+    to obtain positional values. Both positional and nominal patterns
+    consider accessible instance methods before extension methods. A
+    different number of outputs on an earlier overload does not prevent
+    selection of a later matching overload. The extension receiver does
+    not count as an output.
 
   * ✅ `(let a, var b)` (explicit mutability)
   * ✅ `(a: int, b: string)` (inline type annotations)
@@ -215,6 +267,14 @@ Range patterns participate in exhaustiveness and subsumption analysis alongside 
   existing runtime value uses `== existingValue`. In assignment
   and declaration deconstruction (`let (a, b) = expr`, `(a, b) = expr`), bare
   identifiers continue to act as deconstruction targets.
+  Existing-target assignments also accept writable fields, properties and indexers,
+  for example `(self.first, items[index]) = pair`. Ordinary assignment rules apply,
+  including readonly-field initialization restrictions. Target receivers and indices
+  are evaluated left to right before the right-hand value; element conversions
+  complete before stores occur left to right. This follows the location/conversion/
+  store ordering in [C# deconstructing assignment](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/language-specification/expressions#12243-deconstructing-assignment).
+  Raven retains its existing assignment result semantics. Declaration deconstruction
+  still introduces bindings, rather than writing member or indexer locations.
   To constrain by type and capture a value in an element, both forms are valid:
   `let name: Type` (Raven-native typed binding style) and `Type name`
   (type-pattern style).
@@ -229,3 +289,7 @@ Range patterns participate in exhaustiveness and subsumption analysis alongside 
   order. Unnamed elements continue to consume the remaining unmatched
   parameters in declaration order. If a supplied name does not match any
   supported deconstruction member/parameter, the pattern is invalid.
+
+Literal patterns follow ordinary expression and statement boundaries. An
+expression-bodied member ending with a literal pattern may be followed by another
+member on the next line; no extra delimiter is required.

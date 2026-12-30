@@ -1,0 +1,353 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Text.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public class MatchExhaustivenessCodeFixProvider : CodeFixProvider {
+    private static readonly field AddMissingArmsEquivalenceKey: string = nameof(MatchExhaustivenessCodeFixProvider) + ".AddMissingArms"
+
+    private static readonly field ReplaceCatchAllEquivalenceKey: string = nameof(MatchExhaustivenessCodeFixProvider) + ".ReplaceCatchAll"
+
+    private static readonly field RemoveCatchAllEquivalenceKey: string = nameof(MatchExhaustivenessCodeFixProvider) + ".RemoveCatchAll"
+
+    private static readonly field ThrowPlaceholderExpression: string = "throw System.NotImplementedException()"
+
+    private static readonly field FixableIds: ImmutableArray<string> = [
+        CompilerDiagnostics.MatchExpressionNotExhaustive.Id,
+        CompilerDiagnostics.MatchExpressionCatchAllRedundant.Id
+    ]
+
+    override val FixableDiagnosticIds: IEnumerable<string> => FixableIds
+
+    override func GetFixAllProvider() -> FixAllProvider => WellKnownFixAllProviders.BatchFixer
+
+    override func RegisterCodeFixes(context: CodeFixContext) {
+        let diagnostic = context.Diagnostic
+        if !diagnostic.Location.IsInSource {
+            return
+        }
+
+        let adding = string.Equals(diagnostic.Id, CompilerDiagnostics.MatchExpressionNotExhaustive.Id, StringComparison.OrdinalIgnoreCase)
+        if adding {
+            if !IsPrimaryMissingCaseDiagnostic(context, diagnostic) {
+                return
+            }
+        } else if !string.Equals(diagnostic.Id, CompilerDiagnostics.MatchExpressionCatchAllRedundant.Id, StringComparison.OrdinalIgnoreCase) {
+            return
+        }
+
+        let position = diagnostic.Location.SourceSpan.Start
+        let root: SyntaxNode = context.Document.SyntaxTree?.GetRoot(context.CancellationToken) else {
+            return
+        }
+        let node = root.FindToken(position).Parent
+        let syntax: SyntaxNode = FindContainingMatch(node) else {
+            return
+        }
+        let model: SemanticModel = context.Document.GetSemanticModelAsync(position, context.CancellationToken)
+            .GetAwaiter().GetResult() else {
+            return
+        }
+        let semanticNode = model.SyntaxTree.GetRoot(context.CancellationToken).FindToken(position).Parent
+        let semanticMatch: SyntaxNode = FindContainingMatch(semanticNode) else {
+            return
+        }
+
+        let missing = GetMatchExhaustiveness(model, semanticMatch, MatchExhaustivenessOptions(ignoreCatchAllPatterns: !adding)).MissingCases
+        if adding {
+            RegisterAddMissingArmFix(context, syntax, model, semanticMatch, missing)
+        } else if let arm: MatchArmSyntax = node?.FirstAncestorOrSelf<MatchArmSyntax>() {
+            RegisterCatchAllFix(context, arm, model, semanticMatch, missing)
+        }
+    }
+
+    private static func RegisterAddMissingArmFix(
+        context: CodeFixContext, syntax: SyntaxNode, model: SemanticModel,
+        semanticMatch: SyntaxNode, cases: ImmutableArray<string>
+    ) {
+        var missing = cases
+        if missing.IsDefaultOrEmpty {
+            let item: string = GetMissingCase(context.Diagnostic) else {
+                return
+            }
+            missing = ImmutableArray.Create<string>(item)
+        }
+
+        let domain = model.GetTypeInfo(GetMatchScrutinee(semanticMatch)).Type?.GetNonNullableType()
+        let hierarchy = IndexHierarchy(domain)
+        let patterns = missing.Select(func(item) => FormatPatternText(item, domain, hierarchy)).Distinct(StringComparer.Ordinal).ToArray()
+        let text = context.Document.Text
+        let close = GetMatchCloseBraceToken(syntax).Span.Start
+        let line = CodeFixLine.GetLineStart(text, close)
+        let indentEnd = CodeFixLine.GetIndentEnd(text, line, close)
+        let ownLine = indentEnd == close
+        let indent = text.ToString(TextSpan.FromBounds(line, indentEnd))
+        let newline = CodeFixLine.GetNewline(text, line)
+        let armIndent = GetArmIndent(text, syntax, indent)
+        let builder = StringBuilder()
+        var start = line
+        if !ownLine {
+            start = close
+            while start > indentEnd && text[start - 1] is ' ' or '\t' {
+                start -= 1
+            }
+            builder.Append(newline)
+        }
+
+        for pattern in patterns {
+            builder.Append(armIndent).Append(pattern).Append(" => ").Append(ThrowPlaceholderExpression).Append(newline)
+        }
+        if !ownLine {
+            builder.Append(indent)
+        }
+
+        let end = if ownLine { line } else { close }
+        let change = TextChange(TextSpan.FromBounds(start, end), builder.ToString())
+        let title = if patterns.Length == 1 { "Add missing match arm for '${patterns[0]}'" } else { "Add all missing match arms" }
+        context.RegisterCodeFix(CodeAction.CreateTextChange(title, context.Document.Id, change, AddMissingArmsEquivalenceKey))
+    }
+
+    private static func GetArmIndent(text: SourceText, syntax: SyntaxNode, indent: string) -> string {
+        let arms = GetMatchArms(syntax)
+        if arms.Count > 0 {
+            let start = arms[0].Span.Start
+            let line = CodeFixLine.GetLineStart(text, start)
+            if CodeFixLine.GetIndentEnd(text, line, start) == start {
+                return text.ToString(TextSpan.FromBounds(line, start))
+            }
+        }
+        return indent + "    "
+    }
+
+    private static func IsPrimaryMissingCaseDiagnostic(context: CodeFixContext, diagnostic: Diagnostic) -> bool {
+        for candidate in context.Diagnostics {
+            if string.Equals(candidate.Id, diagnostic.Id, StringComparison.OrdinalIgnoreCase) &&
+                candidate.Location.SourceSpan == diagnostic.Location.SourceSpan &&
+                object.ReferenceEquals(candidate.Location.SourceTree, diagnostic.Location.SourceTree) {
+                return object.ReferenceEquals(candidate, diagnostic)
+            }
+        }
+        return true
+    }
+
+    private static func RegisterCatchAllFix(
+        context: CodeFixContext, arm: MatchArmSyntax, model: SemanticModel,
+        semanticMatch: SyntaxNode, missing: ImmutableArray<string>
+    ) {
+        if missing.IsDefaultOrEmpty {
+            let span = LineRemoval.GetSpan(context.Document.Text, arm.Span)
+            if span.Length > 0 {
+                context.RegisterCodeFix(CodeAction.CreateTextChange("Remove redundant catch-all arm", context.Document.Id,
+                    TextChange(span, string.Empty), RemoveCatchAllEquivalenceKey))
+            }
+            return
+        }
+        if missing.Length != 1 || missing[0] == "_" {
+            return
+        }
+
+        let domain = model.GetTypeInfo(GetMatchScrutinee(semanticMatch)).Type?.GetNonNullableType()
+        let pattern = FormatPatternText(missing[0], domain, IndexHierarchy(domain))
+        context.RegisterCodeFix(CodeAction.CreateTextChange("Replace catch-all with '${pattern}'", context.Document.Id,
+            TextChange(arm.Pattern.Span, pattern), ReplaceCatchAllEquivalenceKey))
+    }
+
+    private static func GetMissingCase(diagnostic: Diagnostic) -> string? {
+        let args = diagnostic.GetMessageArgs()
+        if args.Length == 0 {
+            return null
+        }
+        let value: string = args[0] else {
+            return null
+        }
+        if string.IsNullOrWhiteSpace(value) {
+            return null
+        }
+
+        let prefix = "Missing match case:"
+        let trimmed = value.Trim()
+        if !trimmed.StartsWith(prefix, StringComparison.Ordinal) {
+            return trimmed
+        }
+        let first = trimmed.IndexOf('\'')
+        let last = trimmed.LastIndexOf('\'')
+        if first >= 0 && last > first {
+            return trimmed.Substring(first + 1, last - first - 1)
+        }
+        return trimmed.Substring(prefix.Length).Trim().TrimEnd('.')
+    }
+
+    private static func IndexHierarchy(domain: TypeSymbol?) -> Dictionary<string, NamedTypeSymbol>? {
+        let type: TypeSymbol = domain else {
+            return null
+        }
+        if !TypeCoverageHelper.TryGetSealedHierarchy(type, out let sealedRoot, out let projected) {
+            return null
+        }
+        let root: NamedTypeSymbol = sealedRoot else {
+            return null
+        }
+        let cases = Dictionary<string, NamedTypeSymbol>(StringComparer.Ordinal)
+        for candidate in TypeCoverageHelper.GetSealedHierarchyCoverageTypes(root, projected) {
+            cases.TryAdd(candidate.Name, candidate)
+            cases.TryAdd(candidate.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), candidate)
+        }
+        return cases
+    }
+
+    private static func FormatPatternText(
+        missingCase: string, domain: TypeSymbol?, hierarchy: Dictionary<string, NamedTypeSymbol>?
+    ) -> string {
+        if missingCase is "_" or "null" or "true" or "false" or "()" || missingCase.StartsWith(".", StringComparison.Ordinal) {
+            return missingCase
+        }
+        let patternDomainType: TypeSymbol = domain else {
+            return missingCase
+        }
+        if let unionSymbol: UnionSymbol = patternDomainType.TryGetUnion() ?? patternDomainType.TryGetUnionCase()?.Union {
+            let (caseName, payloadDisplay) = SplitCaseDisplay(missingCase)
+            for caseType in unionSymbol.DeclaredCaseTypes {
+                if caseType.Name != caseName {
+                    continue
+                }
+                if let payload: string = payloadDisplay {
+                    return ".${caseName}(${FormatNestedPayloadPattern(payload)})"
+                }
+                if caseType.ConstructorParameters.Length == 0 {
+                    return "." + caseName
+                }
+                let bindings = caseType.ConstructorParameters.Select(static func(p) => "let " + CreateBindingName(p.Name))
+                return ".${caseName}(${string.Join(", ", bindings)})"
+            }
+            if unionSymbol.DeclaredCaseTypes.IsDefaultOrEmpty && !unionSymbol.MemberTypes.IsDefaultOrEmpty {
+                return FormatTypedDeclarationPattern(missingCase)
+            }
+        }
+
+        if patternDomainType is NamedTypeSymbol { TypeKind: TypeKind.Enum } enumType {
+            for member in enumType.GetMembers() {
+                if member is FieldSymbol { IsConst: true, ContainingType.TypeKind: TypeKind.Enum } && member.Name == missingCase {
+                    return "." + missingCase
+                }
+            }
+        }
+
+        if let index: Dictionary<string, NamedTypeSymbol> = hierarchy {
+            if index.TryGetValue(missingCase, out let candidate) {
+                return FormatSealedHierarchyPattern(candidate, missingCase)
+            }
+        }
+        return missingCase
+    }
+
+    private static func FormatSealedHierarchyPattern(caseType: NamedTypeSymbol, typeDisplay: string) -> string {
+        let definition = caseType.OriginalDefinition as NamedTypeSymbol ?? caseType
+        if definition is SourceNamedTypeSymbol { IsRecord: true } or
+            ConstructedNamedTypeSymbol { OriginalDefinition: SourceNamedTypeSymbol { IsRecord: true } } {
+            for reference in definition.DeclaringSyntaxReferences {
+                let declaration: RecordDeclarationSyntax = reference.GetSyntax() else {
+                    continue
+                }
+                let parameters: ParameterListSyntax = declaration.ParameterList else {
+                    continue
+                }
+                if parameters.Parameters.Count > 0 {
+                    let bindings = parameters.Parameters.Select(static func(p) => "let " + CreateBindingName(p.Identifier.ValueText))
+                    return "${typeDisplay}(${string.Join(", ", bindings)})"
+                }
+                break
+            }
+            return typeDisplay
+        }
+        return "${typeDisplay} ${CreateTypeBindingName(caseType.Name)}"
+    }
+
+    private static func FormatTypedDeclarationPattern(typeDisplay: string) -> string {
+        return if typeDisplay is "null" or "true" or "false" or "()" { typeDisplay } else { "${typeDisplay} v" }
+    }
+
+    private static func FormatNestedPayloadPattern(payload: string) -> string {
+        return if payload.StartsWith(".", StringComparison.Ordinal) { payload } else { FormatTypedDeclarationPattern(payload) }
+    }
+
+    private static func SplitCaseDisplay(missingCase: string) -> (string, string?) {
+        let openParen = missingCase.IndexOf('(')
+        if openParen <= 0 || !missingCase.EndsWith(')') {
+            return (missingCase, null)
+        }
+        return (missingCase.Substring(0, openParen), missingCase.Substring(openParen + 1, missingCase.Length - openParen - 2))
+    }
+
+    private static func CreateBindingName(sourceName: string) -> string {
+        let name = if string.IsNullOrWhiteSpace(sourceName) {
+            "value"
+        } else {
+            char.ToLowerInvariant(sourceName[0]).ToString() + sourceName.Substring(1)
+        }
+        return if SyntaxFacts.TryParseKeyword(name, out _) { "@" + name } else { name }
+    }
+
+    private static func CreateTypeBindingName(typeName: string) -> string {
+        let suffix = "Syntax"
+        if typeName.EndsWith(suffix, StringComparison.Ordinal) && typeName.Length > suffix.Length {
+            return CreateBindingName(typeName.Substring(0, typeName.Length - suffix.Length))
+        }
+        return CreateBindingName(typeName)
+    }
+
+    private static func FindContainingMatch(node: SyntaxNode?) -> SyntaxNode? {
+        var current = node
+        while let ancestor: SyntaxNode = current {
+            if ancestor is MatchExpressionSyntax or PostfixMatchExpressionSyntax or MatchStatementSyntax {
+                return ancestor
+            }
+            current = ancestor.Parent
+        }
+        return null
+    }
+
+    private static func GetMatchExhaustiveness(
+        model: SemanticModel, syntax: SyntaxNode, options: MatchExhaustivenessOptions
+    ) -> MatchExhaustivenessInfo {
+        return match syntax {
+            MatchExpressionSyntax expression => model.GetMatchExhaustiveness(expression, options)
+            PostfixMatchExpressionSyntax postfix => model.GetMatchExhaustiveness(postfix, options)
+            MatchStatementSyntax statement => model.GetMatchExhaustiveness(statement, options)
+            _ => MatchExhaustivenessInfo(true, ImmutableArray<string>.Empty, false)
+        }
+    }
+
+    private static func GetMatchScrutinee(syntax: SyntaxNode) -> ExpressionSyntax {
+        return match syntax {
+            MatchExpressionSyntax expression => expression.Expression
+            PostfixMatchExpressionSyntax postfix => postfix.Expression
+            MatchStatementSyntax statement => statement.Expression
+            _ => throw ArgumentException("Expected match syntax.", nameof(syntax))
+        }
+    }
+
+    private static func GetMatchArms(syntax: SyntaxNode) -> SyntaxList<MatchArmSyntax> {
+        return match syntax {
+            MatchExpressionSyntax expression => expression.Arms
+            PostfixMatchExpressionSyntax postfix => postfix.Arms
+            MatchStatementSyntax statement => statement.Arms
+            _ => default
+        }
+    }
+
+    private static func GetMatchCloseBraceToken(syntax: SyntaxNode) -> SyntaxToken {
+        return match syntax {
+            MatchExpressionSyntax expression => expression.CloseBraceToken
+            PostfixMatchExpressionSyntax postfix => postfix.CloseBraceToken
+            MatchStatementSyntax statement => statement.CloseBraceToken
+            _ => default
+        }
+    }
+}

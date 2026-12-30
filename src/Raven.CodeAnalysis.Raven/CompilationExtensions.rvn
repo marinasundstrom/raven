@@ -1,0 +1,9 @@
+namespace Raven.CodeAnalysis
+
+import System.Runtime.CompilerServices.*
+
+public static class CompilationExtensions {
+    [Extension]
+    static func GetNamespaceSymbol(compilation: Compilation, ns: string?) -> NamespaceSymbol? =>
+        compilation.GetNamespaceSymbolCached(ns)
+}

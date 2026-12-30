@@ -1,0 +1,6 @@
+namespace Raven.CodeAnalysis
+
+public open partial class SemanticModel {
+    private static func GetTypeFromSymbol(symbol: Symbol?) -> TypeSymbol? =>
+        SymbolTypeFacts.GetTypeFromSymbol(symbol)
+}

@@ -24,7 +24,7 @@ public sealed record TargetFrameworkMoniker(
 
     // Recognizes: net8.0, net6.0-android34, net7.0-windows10.0.19041, netstandard2.1, netcoreapp3.1, netnano1.0, net48
     private static readonly Regex TfmRegex = new(
-        @"^(?:(netstandard)(?<stdver>\d+(\.\d+)*))|(?:(netcoreapp)(?<corever>\d+(\.\d+)*))|(?:(netnano)(?<nanover>\d+(\.\d+)*))|(?:(net)(?<netver>\d+(\.\d+)*))(?<plat>(?:-(?<platname>[a-zA-Z]+)(?<platver>\d+(?:\.\d+)*))?)$",
+        @"\A(?:(?:(netstandard)(?<stdver>\d+(\.\d+)*))|(?:(netcoreapp)(?<corever>\d+(\.\d+)*))|(?:(netnano)(?<nanover>\d+(\.\d+)*))|(?:(net)(?<netver>\d+(\.\d+)*))(?<plat>(?:-(?<platname>[a-zA-Z]+)(?<platver>\d+(?:\.\d+)*)?)?))\z",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     // Recognizes: .NETCoreApp,Version=v8.0  / .NETStandard,Version=v2.1  / .NETFramework,Version=v4.8
@@ -89,22 +89,24 @@ public sealed record TargetFrameworkMoniker(
         // netX[.Y][.Z][-platformN[.M]]
         if (m.Groups[7].Success) // "net"
         {
-            if (!Version.TryParse(m.Groups["netver"].Value, out var v))
-                return false;
-
-            // Roslyn/MSBuild use: netXY (e.g., net48) == .NET Framework 4.8 if two digits with no dot
-            // We'll map: if original had a dot → .NETCoreApp; if two digits/no dot → .NETFramework
+            // Compact two-/three-digit versions identify .NET Framework (net48, net481).
+            // Dotted versions identify modern .NET.
             var originalVer = m.Groups["netver"].Value;
             FrameworkId fid;
-            if (originalVer.IndexOf('.') < 0 && originalVer.Length == 2 && char.IsDigit(originalVer[0]) && char.IsDigit(originalVer[1]))
+            Version? v = null;
+            if (originalVer.Length is 2 or 3 && originalVer.All(char.IsAsciiDigit))
             {
                 fid = FrameworkId.NetFramework;                 // net48 -> .NET Framework 4.8
-                v = new Version(int.Parse(originalVer[0].ToString()), int.Parse(originalVer[1].ToString()));
+                v = originalVer.Length == 2
+                    ? new System.Version(originalVer[0] - '0', originalVer[1] - '0')
+                    : new System.Version(originalVer[0] - '0', originalVer[1] - '0', originalVer[2] - '0');
             }
             else
             {
                 fid = FrameworkId.NetCoreApp;                   // net5.0+, net6.0, etc.
-                v = Normalize(v);
+                if (!Version.TryParse(originalVer, out var parsedVersion))
+                    return false;
+                v = Normalize(parsedVersion);
             }
 
             string? platName = null;
@@ -119,7 +121,7 @@ public sealed record TargetFrameworkMoniker(
                     {
                         // Try to coerce "34" → "34.0"
                         if (int.TryParse(m.Groups["platver"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var major))
-                            pv = new Version(major, 0);
+                            pv = new System.Version(major, 0);
                         else
                             return false;
                     }
@@ -127,13 +129,13 @@ public sealed record TargetFrameworkMoniker(
                 }
             }
 
-            result = new TargetFrameworkMoniker(fid, v, platName, platVer, s);
+            result = new TargetFrameworkMoniker(fid, v!, platName, platVer, s);
             return true;
         }
 
         return false;
 
-        static Version Normalize(Version v) => v.Build < 0 ? new Version(v.Major, v.Minor) : v;
+        static Version Normalize(Version v) => v.Build < 0 ? new System.Version(v.Major, v.Minor) : v;
     }
 
     private static bool TryParseFullFrameworkName(string s, out TargetFrameworkMoniker? result)
@@ -178,15 +180,15 @@ public sealed record TargetFrameworkMoniker(
         return Framework switch
         {
             FrameworkId.NetStandard => $"netstandard{TrimVersion(Version)}",
-            FrameworkId.NetFramework => $"net{Version.Major}{Version.Minor}", // net48 pattern
+            FrameworkId.NetFramework => $"net{Version.Major}{Version.Minor}" + (Version.Build > 0 ? Version.Build.ToString(CultureInfo.InvariantCulture) : ""),
             FrameworkId.NetCoreApp => ComposeNetCoreAppTfm(),
             FrameworkId.NetNanoFramework => $"netnano{TrimVersion(Version)}",
-            _ => Raw ?? ToString()
+            _ => GetFallbackName()
         };
 
         string ComposeNetCoreAppTfm()
         {
-            var baseTfm = $"net{TrimVersion(Version)}";
+            var baseTfm = (Version.Major < 5 ? "netcoreapp" : "net") + TrimVersion(Version);
             if (!string.IsNullOrEmpty(TargetPlatform))
             {
                 baseTfm += "-" + TargetPlatform;
@@ -198,6 +200,8 @@ public sealed record TargetFrameworkMoniker(
 
         static string TrimVersion(Version v)
         {
+            if (v.Revision > 0)
+                return v.ToString();
             if (v.Build <= 0 && v.Revision <= 0)
             {
                 return v.Minor == 0 ? $"{v.Major}.0" : $"{v.Major}.{v.Minor}";
@@ -214,7 +218,7 @@ public sealed record TargetFrameworkMoniker(
             FrameworkId.NetFramework => $"{NetFrameworkPrefix}{Version}",
             FrameworkId.NetCoreApp => $"{NetCorePrefix}{Version}",
             FrameworkId.NetNanoFramework => $"{NetNanoFrameworkPrefix}{Version}",
-            _ => Raw ?? ToString()
+            _ => GetFallbackName()
         };
     }
 
@@ -223,10 +227,10 @@ public sealed record TargetFrameworkMoniker(
         return Framework switch
         {
             FrameworkId.NetStandard => $".NET Standard {Version}",
-            FrameworkId.NetFramework => $".NET Framework {Version.Major}.{Version.Minor}",
+            FrameworkId.NetFramework => $".NET Framework {Version}",
             FrameworkId.NetCoreApp => DisplayForNetCoreApp(),
             FrameworkId.NetNanoFramework => $".NET nanoFramework {Version}",
-            _ => Raw ?? ToString()
+            _ => GetFallbackName()
         };
 
         string DisplayForNetCoreApp()
@@ -248,6 +252,8 @@ public sealed record TargetFrameworkMoniker(
             };
         }
     }
+
+    private string GetFallbackName() => Raw ?? $"{Framework},Version=v{Version}";
 
     public override string ToString() => ToTfm();
 }

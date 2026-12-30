@@ -14,6 +14,61 @@ public sealed class TryExpressionCodeGenTests
 {
 
     [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_TryBlock_DisposesBeforeSuccessFailureAndEarlyReturn()
+    {
+        const string code = """
+            import System.*
+            import System.Text.*
+
+            class Resource(log: StringBuilder) : IDisposable {
+                func Dispose() -> unit {
+                    log.Append("disposed")
+                }
+            }
+
+            class Runner {
+                static func Run(log: StringBuilder, mode: int) -> string {
+                    let result = try {
+                        use resource = Resource(log)
+                        if mode == 2 {
+                            return "early"
+                        }
+                        if mode == 1 {
+                            throw InvalidOperationException("bad")
+                        }
+                        42
+                    }
+                    return result match {
+                        .Ok(let value) => "$log:$value"
+                        .Failure(let error) => "$log:${error.Message}"
+                    }
+                }
+            }
+            """;
+
+        var references = GetReferencesWithRavenCore();
+        var compilation = Compilation.Create(
+            "try-block-disposal",
+            [SyntaxTree.ParseText(code)],
+            references,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        using var stream = new MemoryStream();
+        var result = compilation.Emit(stream);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        stream.Position = 0;
+        using var loaded = TestAssemblyLoader.LoadFromStream(stream, references);
+        var run = loaded.Assembly.GetType("Runner")!.GetMethod("Run")!;
+        var log = new System.Text.StringBuilder();
+        Assert.Equal("disposed:42", run.Invoke(null, [log, 0]));
+        Assert.Equal("disposed:bad", run.Invoke(null, [log.Clear(), 1]));
+        Assert.Equal("early", run.Invoke(null, [log.Clear(), 2]));
+        Assert.Equal("disposed", log.ToString());
+    }
+
+    [Fact]
     public void TryPropagation_AdaptsThrowingApiOnSuccessAndFailure()
     {
         const string code = """
@@ -108,6 +163,7 @@ class Runner {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
     public void GenericArrayTryExpression_ReturnsEmptyArrayPayload()
     {
         const string code = """
@@ -125,6 +181,18 @@ import System.*
 class Runner {
     static func Wrap<T>() -> Result<T[], Exception> {
         try Array.Empty<T>()
+    }
+    static func Fail<T>() -> T[] {
+        throw InvalidOperationException()
+    }
+    static func WrapFailure<T>() -> Result<T[], Exception> {
+        try Fail<T>()
+    }
+    static func RunFailure() -> bool {
+        return match WrapFailure<string>() {
+            .Ok(let values) => false
+            .Error(let error) => error is InvalidOperationException
+        }
     }
     static func Run() -> int {
         return match Wrap<int>() {
@@ -146,8 +214,9 @@ class Runner {
         var emitted = compilation.Emit(stream);
         Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
         using var loaded = TestAssemblyLoader.LoadFromStream(stream, references);
-        var run = loaded.Assembly.GetType("Example.Runner")!.GetMethod("Run")!;
-        Assert.Equal(0, run.Invoke(null, null));
+        var runner = loaded.Assembly.GetType("Example.Runner", throwOnError: true)!;
+        Assert.Equal(0, runner.GetMethod("Run")!.Invoke(null, null));
+        Assert.Equal(true, runner.GetMethod("RunFailure")!.Invoke(null, null));
     }
 
     [Theory]

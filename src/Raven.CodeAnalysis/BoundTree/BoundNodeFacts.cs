@@ -2,7 +2,7 @@ namespace Raven.CodeAnalysis;
 
 internal static class BoundNodeFacts
 {
-    public static bool IsAbruptExpression(BoundExpression expression)
+    public static bool IsAbruptExpression(BoundExpression? expression)
     {
         switch (expression)
         {
@@ -63,19 +63,19 @@ internal static class BoundNodeFacts
             case BoundBlockExpression block:
                 {
                     var last = block.Statements.LastOrDefault();
-                    return last is not null && IsAbruptStatement(last);
+                    return last is { } statement && IsAbruptStatement(statement);
                 }
             default:
                 return false;
         }
     }
 
-    internal static bool IsTerminalRuntimeFault(IMethodSymbol method) =>
+    internal static bool IsTerminalRuntimeFault(MethodSymbol method) =>
         method.ReturnType.IsNever() ||
-        method is Symbols.Symbol { IsTerminalRuntimeCall: true } ||
+        method is Symbols.SymbolBase { IsTerminalRuntimeCall: true } ||
         Targets.NeoClrCliCompatibility.IsTerminalRuntimeFault(method);
 
-    private static bool IsAbruptStatement(BoundStatement statement)
+    internal static bool IsAbruptStatement(BoundStatement statement)
     {
         return statement switch
         {
@@ -83,18 +83,18 @@ internal static class BoundNodeFacts
             BoundBreakStatement or BoundContinueStatement => true,
             BoundExpressionStatement expressionStatement => IsAbruptExpression(expressionStatement.Expression),
             BoundBlockStatement block when block.Statements.LastOrDefault() is { } last => IsAbruptStatement(last),
-            BoundIfStatement { ElseNode: not null } ifStatement =>
-                IsAbruptStatement(ifStatement.ThenNode) && IsAbruptStatement(ifStatement.ElseNode),
+            BoundIfStatement { ElseNode: { } elseNode } ifStatement =>
+                IsAbruptStatement(ifStatement.ThenNode) && IsAbruptStatement(elseNode),
             _ => false,
         };
     }
 
     private static bool ObjectInitializerIsAbrupt(BoundObjectInitializer? initializer)
     {
-        if (initializer is null)
+        if (initializer is not { } value)
             return false;
 
-        return initializer.Entries.Any(static entry => entry switch
+        return value.Entries.Any(static entry => entry switch
         {
             BoundObjectInitializerAssignmentEntry assignment => IsAbruptExpression(assignment.Value),
             BoundObjectInitializerExpressionEntry expression => IsAbruptExpression(expression.Expression),
@@ -104,32 +104,46 @@ internal static class BoundNodeFacts
 
     public static bool MatchArmGuardGuaranteesMatch(BoundExpression? guard)
     {
-        if (guard is null)
-            return true;
+        if (guard is BoundExpression expression)
+            return TryEvaluateBooleanConstant(expression) == true;
 
-        return TryEvaluateBooleanConstant(guard) == true;
+        return true;
     }
 
     public static bool ContainsControlTransfer(BoundExpression expression)
     {
-        var finder = new ControlTransferFinder();
+        return ContainsTransfer(expression, includeStackBoundaries: false);
+    }
+
+    internal static bool RequiresEmptyStack(BoundExpression expression)
+        => expression is not (BoundLiteralExpression or BoundLocalAccess or BoundParameterAccess or BoundDefaultValueExpression) &&
+           ContainsTransfer(expression, includeStackBoundaries: true);
+
+    private static bool ContainsTransfer(BoundExpression expression, bool includeStackBoundaries)
+    {
+        var finder = new ControlTransferFinder(includeStackBoundaries);
         finder.VisitExpression(expression);
         return finder.Found;
     }
 
-    private sealed class ControlTransferFinder : BoundTreeWalker
+    private sealed class ControlTransferFinder(bool includeStackBoundaries) : BoundTreeWalker
     {
         public bool Found { get; private set; }
 
         public override void VisitStatement(BoundStatement statement)
         {
-            if (!Found)
+            if (includeStackBoundaries && statement is BoundTryStatement or BoundForStatement)
+                Found = true;
+            else if (!Found)
                 base.VisitStatement(statement);
         }
 
         public override void VisitExpression(BoundExpression node)
         {
-            if (!Found)
+            if (includeStackBoundaries && (node is BoundTryExpression or BoundPropagateExpression or BoundStackAllocExpression or BoundSpreadElement or BoundCollectionComprehensionExpression ||
+                node is BoundDictionaryExpression && CollectionEvaluation.MayEnumerate(node)))
+                Found = true;
+            else if (!Found)
                 base.VisitExpression(node);
         }
 

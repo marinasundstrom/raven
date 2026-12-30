@@ -1,0 +1,84 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.Collections.Immutable.*
+import System.Linq.*
+
+internal class UnitTypeSymbol : SourceSymbol, NamedTypeSymbol, IUnitTypeIdentity {
+    private readonly field _services: IntrinsicTypeServices
+
+    init(services: IntrinsicTypeServices, containingNamespace: NamespaceSymbol, runtimeRepresentation: NamedTypeSymbol? = null)
+        : base(SymbolKind.Type, services.RuntimeUnitContract?.TypeName.Split('.').Last() ?? "Unit", services.Assembly, null, containingNamespace, [], [], addAsMember: services.RuntimeUnitContract is null) {
+        _services = services
+        _runtimeRepresentation = runtimeRepresentation
+        TypeKind = TypeKind.Unit
+    }
+
+    private readonly field _runtimeRepresentation: NamedTypeSymbol?
+
+    internal val RuntimeRepresentation: NamedTypeSymbol? => _runtimeRepresentation ?? _services.ResolveRuntimeUnitType()
+
+    val IUnitTypeIdentity.RuntimeRepresentation: NamedTypeSymbol? => RuntimeRepresentation
+
+    override val Name: string => _services.RuntimeUnitContract?.TypeName.Split('.').Last() ?? "Unit"
+
+    val BaseType: NamedTypeSymbol? => _services.GetSpecialType(SpecialType.System_ValueType)
+
+    val SpecialType: SpecialType => SpecialType.System_Unit
+
+    val IsNamespace: bool => false
+
+    val IsType: bool => true
+
+    val TypeKind: TypeKind { get; }
+
+    val IsValueType: bool => true
+
+    val OriginalDefinition: TypeSymbol? => self
+
+    func GetMembers() -> ImmutableArray<Symbol> => []
+
+    func GetMembers(name: string) -> ImmutableArray<Symbol> => []
+
+    func LookupType(name: string) -> TypeSymbol? => null
+
+    func IsMemberDefined(name: string, out symbol: Symbol?) -> bool {
+        symbol = null
+        return false
+    }
+
+    override func Accept(visitor: SymbolVisitor) => visitor.DefaultVisit(self)
+
+    override func Accept<TResult>(visitor: SymbolVisitor<TResult>) -> TResult => visitor.DefaultVisit(self)
+
+    val Arity: int => 0
+
+    val Constructors: ImmutableArray<MethodSymbol> => []
+
+    val InstanceConstructors: ImmutableArray<MethodSymbol> => []
+
+    val StaticConstructor: MethodSymbol? => null
+
+    val UnderlyingTupleType: NamedTypeSymbol? => null
+
+    val TupleElements: ImmutableArray<FieldSymbol> => []
+
+    val TypeArguments: ImmutableArray<TypeSymbol> => []
+
+    val TypeParameters: ImmutableArray<TypeParameterSymbol> => []
+
+    val ConstructedFrom: TypeSymbol? => self
+
+    val IsAbstract: bool => false
+
+    val IsClosed: bool => true
+
+    val IsGenericType: bool => false
+
+    val IsUnboundGenericType: bool => false
+
+    func Construct(params typeArguments: TypeSymbol[]) -> TypeSymbol => self
+
+    val Interfaces: ImmutableArray<NamedTypeSymbol> => []
+
+    val AllInterfaces: ImmutableArray<NamedTypeSymbol> => []
+}

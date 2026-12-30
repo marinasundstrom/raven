@@ -1,0 +1,113 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class AsyncKickoffLowering {
+    internal static func Rewrite(machine: SynthesizedAsyncStateMachineTypeSymbol, method: MethodSymbol) -> BoundBlockStatement {
+        let members = machine.GetConstructedMembers(method)
+        let type = members.StateMachineType
+        let builder = members.AsyncMethodBuilderMembers
+        let unit = machine.Services.GetSpecialType(SpecialType.System_Unit)
+        let local = SourceLocalSymbol("<>async", type, true, method, method.ContainingType, method.ContainingNamespace, [], [])
+        let parameters = method.Parameters
+        let byAddress = type.IsValueType
+        let statements = List<BoundStatement>(if byAddress { parameters.Length + 6 } else { 5 })
+
+        // Heap constructors capture the receiver and arguments in declaration order.
+        var initializer: BoundExpression? = null
+        if !byAddress {
+            let count = if members.ThisField is null { parameters.Length } else { parameters.Length + 1 }
+            let arguments = ImmutableArray.CreateBuilder<BoundExpression>(count)
+            if let receiver: FieldSymbol = members.ThisField {
+                arguments.Add(BoundSelfExpression(receiver.Type))
+            }
+            for parameter in parameters {
+                arguments.Add(BoundParameterAccess(parameter))
+            }
+            initializer = BoundObjectCreationExpression(members.Constructor, arguments.MoveToImmutable())
+        }
+
+        statements.Add(BoundLocalDeclarationStatement([BoundVariableDeclarator(local, initializer)]))
+        if byAddress {
+            if let receiver: FieldSymbol = members.ThisField {
+                statements.Add(Assign(local, receiver, BoundSelfExpression(receiver.Type), unit, true))
+            }
+            for parameter in parameters {
+                if members.ParameterFields.TryGetValue(parameter, out let slot) {
+                    statements.Add(Assign(local, slot, BoundParameterAccess(parameter), unit, true))
+                }
+            }
+        }
+
+        let state = BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, -1, members.StateField.Type)
+        statements.Add(Assign(local, members.StateField, state, unit, byAddress))
+        if let create: MethodSymbol = builder.Create {
+            statements.Add(Assign(local, builder.BuilderField, BoundInvocationExpression(create, []), unit, byAddress))
+        }
+
+        // Generic kickoff still uses MoveNext directly until generic Start projection is reliable.
+        let invocation = if builder.Start is MethodSymbol start && !machine.AsyncMethod.IsGenericMethod {
+            let target = if start.IsGenericMethod { start.Construct(type) } else { start }
+            let argument: BoundExpression = if target.Parameters[0].RefKind == RefKind.None {
+                BoundLocalAccess(local)
+            } else {
+                BoundAddressOfExpression(local, type)
+            }
+            let access = BoundMemberAccessExpression(BoundLocalAccess(local), builder.BuilderField)
+            BoundInvocationExpression(target, [argument], access,
+                requiresReceiverAddress: builder.BuilderField.Type.IsValueType)
+        } else {
+            BoundInvocationExpression(members.MoveNext, [], BoundLocalAccess(local), requiresReceiverAddress: byAddress)
+        }
+
+        statements.Add(BoundExpressionStatement(invocation))
+        statements.Add(BoundReturnStatement(ReturnValue(method.ReturnType, builder, local)))
+        return BoundBlockStatement(statements)
+    }
+
+    private static func Assign(local: SourceLocalSymbol, slot: FieldSymbol, value: BoundExpression,
+        unit: TypeSymbol, byAddress: bool) -> BoundAssignmentStatement =>
+        BoundAssignmentStatement(BoundFieldAssignmentExpression(BoundLocalAccess(local), slot, value, unit, requiresReceiverAddress: byAddress))
+
+    private static func ReturnValue(type: TypeSymbol, builder: SynthesizedAsyncStateMachineTypeSymbol.BuilderMembers,
+        local: SourceLocalSymbol) -> BoundExpression? {
+        if type.SpecialType == SpecialType.System_Void {
+            return null
+        }
+        let task: PropertySymbol = builder.TaskProperty else {
+            return BoundLiteralExpression(BoundLiteralExpressionKind.NullLiteral, null, type)
+        }
+
+        let access = BoundMemberAccessExpression(BoundLocalAccess(local), builder.BuilderField)
+        let result = BoundMemberAccessExpression(access, task)
+        return if SymbolEqualityComparer.Default.Equals(task.Type, type) {
+            result
+        } else {
+            BoundConversionExpression(result, type, Conversion(isImplicit: true, isIdentity: true))
+        }
+    }
+
+    internal static func SetStateMachineBody(machine: SynthesizedAsyncStateMachineTypeSymbol) -> BoundBlockStatement? {
+        let builder = machine.GetBuilderMembers(machine.AsyncMethod)
+        let parameters = machine.SetStateMachineMethod.Parameters
+        let method: MethodSymbol = builder.SetStateMachine else {
+            return null
+        }
+        if parameters.IsEmpty {
+            return null
+        }
+
+        let target = machine.SubstituteAsyncMethodTypeParameters(method)
+        let access = BoundMemberAccessExpression(BoundSelfExpression(machine), builder.BuilderField)
+        let call = BoundInvocationExpression(target, [BoundParameterAccess(parameters[0])], access,
+            requiresReceiverAddress: builder.BuilderField.Type.IsValueType)
+        let unit = machine.Services.GetSpecialType(SpecialType.System_Unit)
+        return BoundBlockStatement([
+            AsyncCompletionLowering.AssignState(machine, machine.StateField, -1, unit),
+            BoundExpressionStatement(call)
+        ])
+    }
+}

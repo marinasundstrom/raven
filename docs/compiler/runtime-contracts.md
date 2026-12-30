@@ -1,3 +1,676 @@
+**Type parameter construction.** The binder checks constructor eligibility
+through `SemanticFacts.SatisfiesConstructorConstraint`. The target policy
+in `TypeParameterActivation` selects the public static parameterless
+`System.Activator.CreateInstance<T>()` from the .NET core assembly and
+specializes it with the original type parameter. The semantic model
+preserves the parameter as the result type. The bound invocation uses
+the runtime helper. Missing activation support produces RAVT009.
+The binder rejects an initializer with RAVT010 before generating the call.
+
+**Structured display (.NET only).** The .NET emitter adds the optional
+`Raven.Runtime.CompilerServices.IRavenStructuredDisplay` marker to records,
+unions and their case types. It looks in metadata references first and
+falls back to the compilation lookup so Raven.Core can define the marker
+in source. If the resolved type is missing or is not an interface, the
+emitter omits the marker. Adding a class to the interface list would
+produce a type the CLR cannot load.
+
+**Pattern type lookup.** A namespace can qualify a type in a pattern.
+When the final name resolves to a namespace, the binder reports the
+ordinary type lookup diagnostic (RAV0103) and continues with an error
+type. Accessibility checking only runs on a resolved type.
+
+**Freestanding macro queries.** Bind the replacement under its declared
+result constraint before applying the caller's conversion. If a macro
+promises `int` and expands to `default` in a `long` initializer,
+`GetTypeInfo` reports `int` as `Type` and `long` as `ConvertedType`,
+regardless of whether diagnostics ran first. Without a result constraint,
+the same expansion uses the caller's `long` target. A statement expansion
+has neither type. Querying the invocation preserves RAVM023 for a result
+incompatible with the promised type.
+
+**Type arguments in expressions.** Generic calls and static member
+receivers check accessibility at each qualified type name before
+construction. A missing namespace member reports RAV0234, a missing
+nested type reports RAV0117, and inaccessible types report RAV0500.
+A failed lookup stops resolution of that path. The binder preserves
+the target's pointer, array and void-to-unit mappings. Fully supplied
+constructor arguments reuse the type arguments bound during callee lookup.
+
+**Block semantic queries.** Querying an expression body caches a block.
+A block expression keeps its statements and disposal list. A single value
+becomes an expression statement. Nested semantic queries suppress
+diagnostics and restore the caller's locals, disposal order, statement
+progress, narrowing facts, scope depth and pattern binding keyword on
+exit, including cancellation. The bound-node cache survives the query.
+
+**Expression binding scopes.** A block binder takes its execution lock
+before changing either return permission. It holds the lock through
+virtual dispatch and restores both permissions before releasing it,
+including on cancellation. A nested target scope saves the previous
+frame and restores it on disposal. An explicit null target hides any
+outer target until that scope ends.
+
+**Contextual type lookup.** A nested block inherits the active target
+frame. A frame restricted to one syntax node masks outer frames for other
+nodes. Interpreting a constructor argument uses the ordinary argument
+mapper for labels and spreads. Positional calls check arity directly.
+A parameter type becomes a hint only if viable constructors agree.
+For an enumerable interface backed by an implicit array conversion, the
+binder resolves the conversion before binding the elements and reuses it
+when constructing the collection.
+
+**Exception capture (.NET only).** The binder and semantic type queries use
+the same lookup for `System.Exception` and `System.Result<T, E>`. The union
+must provide a single payload constructor for each of `Ok` and `Failure`
+(legacy `Error` is accepted). An unrelated in-scope `Result` cannot supply
+the contract. Binding reports RAV1926 at the `try` keyword when lookup
+fails. Postfix propagation still uses the configured propagation contract
+and the nearest function's effective return type.
+
+**Compile-time queries.** The binder resolves `nameof` in lexical scope
+before considering type and macro names. The fallback that searches
+`System` requires the entire chain to resolve. A bound name supplies
+its string value to semantic constant queries. Portable lowering passes
+that same value through the target's ordinary string constant path.
+The receiver and member require no runtime access. The `typeof` result still
+uses the configured runtime contract or the default system type, and
+`sizeof` retains its integer result.
+
+**Conversion binding.** A method group carries a placeholder type until
+the binder resolves its callable target. Explicit casts select overloads
+before propagating operand errors. A non-callable cast or an `as` test on
+a method group reports RAV2201. The semantic model retains the cast target
+or nullable test result for recovery. A null literal in a reference test
+converts to the nullable result. Typed references still use the underlying
+reference conversion.
+
+For a method reference inside an explicit delegate cast, `GetSymbolInfo`
+and `TryGetSymbolInfo` use the cast's delegate creation, including through
+parentheses. The operand reports the selected constructed method and the
+original candidates. An incompatible signature reports overload resolution
+failure with no selected method. This holds before and after diagnostics.
+
+**Completed async results (.NET only).** When lowering an async function
+without an `await`, construct `ValueTask<T>` with its single `T` argument
+after converting the payload. This selects the result constructor even
+when `T` is itself a task. A bare return for `ValueTask<unit>` supplies
+the unit value. The rewriter caches the selected constructor or
+`Task.FromResult<T>` method for the function. Native neoCLR task handling
+does not require a .NET `ValueTask<T>` constructor.
+
+**Await binding.** On .NET and neoCLR, the binder checks the nearest
+enclosing method, local function or lambda for both `await` and `await for`.
+A synchronous function ends the search and produces RAV2700 even inside
+an async function. For valid `await` expressions, the binder checks the
+accessible awaiter pattern and any enabled cancellation protocol against
+the compilation's runtime symbols. A void `GetResult` yields Raven `unit`.
+
+**Tuple element conversions.** For matching tuple arity, the shared binder
+checks each expression against its target element before constructing the
+tuple. Integer constant conversions use the value of the expression.
+Method groups use the slot's callable signature for overload resolution.
+A non-callable target reports RAV2201 at the method reference. This applies
+to .NET tuple storage and neoCLR structural tuples. Native neoCLR emission
+currently reports NEOMETA001 for a function-valued element because the
+native tuple metadata contract excludes that signature.
+
+**Indexer lookup.** Both targets try instance indexers before extensions.
+If neither group matches a read, the binder formats the visible signatures
+from that lookup. A separate integer probe for an implicit from-end index
+cannot replace the authored argument types in a failure diagnostic. The
+lookup list belongs to one resolution. A successful result retains only
+the selected indexer, arguments and any required offset members.
+
+**Literal binding.** The compilation selects the special type and character
+policy. The default .NET character represents one UTF-16 code unit. Scalar
+mode rejects surrogate code units, and neoCLR accepts one well-formed
+grapheme cluster. The shared binder uses the token's decoded payload and
+checks the first text element's length without allocating a table of
+grapheme boundaries. An unterminated character token without a value
+binds as an error and retains the lexer diagnostic. Its raw spelling
+does not become a string constant.
+
+Ordinary literals use their intrinsic types. A null literal requests its
+contextual type and records it only for an implicit conversion. An untyped
+`default` still requires a target. Explicit default types go through type
+resolution and accessibility checks.
+
+**Synthesized constructors.** Default instance constructors and static
+constructors supplied by the compiler report `IsImplicitlyDeclared` on
+both targets. Their syntax references still locate the type declaration.
+They have no documentation comment of their own. Explicit constructors
+retain their declared comments. The runtime signatures are unchanged.
+
+**Argument diagnostics.** On both targets, an existing diagnostic can
+suppress a redundant overload error only when it is an error in the same
+syntax tree and overlaps an argument expression. Bound argument errors
+also count, including errors inside lambda returns. An inferred out
+argument can still await its parameter type during overload resolution.
+These checks run before emission and require no runtime support.
+
+**Discarded lambda results.** Initial binding and overload replay both
+preserve the type of the original expression for semantic queries. When
+a value-producing body is converted to a completion-only callback, the
+bound block evaluates it once and ends in a unit expression. The delegate
+factory applies the target's result representation and parameter passing
+modes. This includes .NET `Action` and neoCLR structural functions.
+
+**Declaration maps (neoCLR Markdown output).** The compiler writes
+[declaration lines](design/external-documentation-sidecars.md#declaration-lines-for-native-assemblies)
+beside the image. Only module members can claim module function IDs.
+Invalid maps are ignored. Neither the native image format nor the CLI
+bridge changes.
+
+**Local declaration order.** Both targets check the current declaration
+before walking enclosing blocks. An earlier declarator owns its name in
+subsequent initializers. An unresolved forward reference reports RAV0174
+on the identifier. Symbol queries and diagnostics must agree regardless
+of which runs first.
+
+**Obsolete members.** On both targets, member binding recognizes the
+metadata name `System.ObsoleteAttribute` after attribute resolution. An
+unrelated short name cannot trigger RAV0505 or stop the search. Invalid
+imported tuple signatures still take diagnostic precedence.
+
+**Bottom type lookup.** Both compiler implementations ask the runtime
+contract for the metadata name and assembly of `SpecialType.Never`. The
+.NET default uses `Raven.Never` in `Raven.Core` even with a custom platform
+core. neoCLR uses `System.Never` in the selected import core. The CLI bridge
+selects `NeoCLR.CoreProbe`, and an unspecified import core falls back to
+`System.Runtime`. When compiling the owner itself, lookup includes source
+declarations. For consumers, a reference with a different assembly name
+cannot supply the marker. Selecting a custom core for lookup does not
+extend the public identity predicate below.
+
+**Bottom type identity.** The public `NeverTypeFacts.IsNever(TypeSymbol?)`
+extension recognizes the top-level, non-generic `Raven.Never` in
+`Raven.Core` and `System.Never` in `System.Runtime`. It returns false for
+null and for lookalikes in other assemblies. Use it to check the identity
+of a declared receiver. Conversion alone cannot identify that receiver
+because the bottom type converts to every type.
+
+> **Extension member accessibility.** Declaration binding accepts public
+> and internal visibility for extension methods, properties and events on
+> both targets. Unsupported access modifiers produce RAV0332 at the token.
+> File scope belongs to the extension declaration. Ordinary static classes
+> with attributed extension methods retain their usual member visibility.
+
+> **Explicit generic calls.** The binder tracks constraint rejection for
+> each attempt to construct method candidates. Fully specified overload
+> groups check constraints silently and report violations at the explicit
+> type arguments only if none survive. For partial calls, including a
+> leading-dot member with an expected type, the resolver receives the
+> original definitions and infers the leading parameters from the call.
+> A repeated query can report
+> the same constraint diagnostic without adding a new entry to the diagnostic
+> bag. In that case the binder suppresses the fallback missing-overload
+> diagnostic. An arity mismatch alone still triggers the fallback. This
+> decision is shared across targets and requires no runtime support.
+
+> **Invocation dispatch.** When several containers contribute methods to a
+> namespace, the bound call uses the selected overload’s containing type as
+> its qualifier. A namespace function without a containing type needs no
+> qualifier. If argument binding fails, the error node keeps the candidates
+> from the original lookup, including methods from other providers. The
+> delegate path retains its invoke signature. Neither behavior requires a
+> change to the target runtime contract.
+
+> **Unit property getters.** A property accessor that reads a unit value
+> must return the same representation as the property, including a union
+> payload. On .NET the caller consumes that value directly. Ordinary unit
+> methods still use a void return. Portable signatures and linear bodies
+> also require a value for the getter. A backend limited to primitive
+> signatures declines this case when it cannot represent a stored unit.
+
+> **Standalone union cases.** A case used as a value needs a constructor
+> before lowering. Binding supplies a single unit payload by its special
+> type or its identity under the compilation’s unit contract. Other missing
+> payloads produce RAV1501. A direct invocation binds its own arguments.
+> A qualified case directly naming a pattern tests the variant type.
+> Binding leaves it unconstructed for pattern resolution, including in
+> nested patterns over imported unions. This exception does not apply to
+> ordinary value expressions inside a pattern.
+> Member lookup keeps the expected union as the expression type so generic
+> inference sees the carrier.
+
+> **Union case construction.** The shared binder uses the constructor
+> argument mapper to find the target type of a trailing field assignment.
+> After selecting a generic carrier, it keeps a projected constructor only
+> when its arguments convert implicitly. Otherwise it preserves the inferred
+> carrier for conversion diagnostics. The runtime representation is unchanged.
+
+> **Invocation operands.** When binding a known method or union case
+> constructor, a named argument receives its target type from the same
+> parameter lookup used for overload candidates. An extension receiver
+> shifts positional arguments only. A declared `out` local can begin
+> with an unknown type. When a parameter supplies the type, replace the
+> placeholder once and reuse the typed local on subsequent binding.
+> This is shared binding behavior and requires no runtime option.
+
+> **Caller information.** For omitted arguments, select the highest-priority
+> caller attribute once, retaining the first attribute on a tie. Use only a
+> standard implicit conversion to the parameter type. A call node detached
+> from its syntax tree has no source path and supplies an empty string for
+> `CallerFilePath`. If no call node is available, retain the declared default
+> for file, line and member information. For `CallerArgumentExpression`,
+> prefer the mapped expression or extension receiver. An expanded parameter
+> array uses the invocation text.
+
+> **Constructor argument evaluation.** When a block or an expression that
+> requires an empty evaluation stack forces argument evaluation into
+> temporaries, leave null literals at the call site. This includes omitted
+> optional arguments with a null default. Like a method call, the constructor
+> supplies the destination type. Storing a bare null in an object local can
+> produce invalid .NET code when the parameter expects a narrower reference
+> type. Evaluate the remaining arguments once in their original order.
+
+> **Async field tracing (.NET only).** With `AsyncInvestigation` enabled,
+> trace reads, stores and addresses of synthesized state, builder and
+> awaiter fields. Resolve the name from the defining field, including for
+> constructed machines. Method-qualified labels use the originating
+> async method. Pass labels as data to `Console.WriteLine` so step names
+> can contain braces. For a store, retain the actual receiver or field
+> address through the write. A static kickoff method can have no arguments.
+> Tracing is disabled by default.
+
+> **Conditional access on carriers (.NET only).** For `Optional<T>`
+> and `Result<T, E>`, use the extractor selected by binding and close
+> its output case over the receiver's type arguments. Evaluate the
+> receiver once. Only the present branch evaluates the continuation.
+> Construct cases using the destination carrier's constructors, and
+> reuse a continuation result that already has the destination type.
+> Keep mixed-error lowering and portable emission separate.
+
+> **Propagation returns (.NET only).** A surviving `?` expression must
+> evaluate its operand once with an empty evaluation stack. Store a
+> failure in the method's return slot before leaving a protected region.
+> Only the synthesized state machine's own `MoveNext` completes an async
+> builder. A user method with the same name and fields returns normally.
+> When exception handling is disabled, lower propagation before rewriting
+> explicit scope exits so cleanup can see each return. The emitter cannot
+> recover resources after that pass has removed them from the scope.
+
+> **Stack allocation (.NET only).** Evaluate the count once. The CLI
+> allocation instruction requires the byte count to be the only value on
+> the evaluation stack. Preserve earlier arguments and operands in
+> locals when needed. For `Span<T>` and `ReadOnlySpan<T>`, resolve the
+> pointer/count constructor on the generic definition and map it to the
+> constructed owner so that source-defined element types work before
+> their runtime types are complete. Pointer allocations skip this step.
+
+> **Tuple construction (.NET only).** If a later element can transfer
+> control or enter a protected region, store the prefix through that
+> element in typed locals. Reload it in source order before emitting the
+> remaining elements. Ordinary tuples need no such locals. For wide
+> tuples, construct the innermost `ValueTuple` first and then its
+> enclosing `Rest` containers.
+
+> **Binary operands (.NET only).** Evaluate operands once from left
+> to right, including the offset in `offset + pointer`. A protected
+> region for enumerator cleanup must start with an empty CLI evaluation
+> stack. Save the converted left operand before entering such a region
+> in the right operand, then reload both values in their original order.
+> Short-circuit operators consume the left value before evaluating the right.
+
+> **Allocation binding.** Array and stack allocation use the checked
+> constant evaluator to reject negative counts. The CLI runtime contract
+> recognizes the element type of `System.Span<T>` and `System.ReadOnlySpan<T>`
+> for both binding and collection emission. For untargeted stack allocation
+> it supplies `System.Span<T>` when available. The pointer fallback requires
+> an unsafe context and follows the target's pointer element mapping.
+
+> **Collection factory selection.** When a union has one viable
+> collection target, the binder reuses the builder lookup for that
+> exact type during the same literal binding. This includes a missing
+> builder when the type supports construction and `Add`. Only accessible
+> static factory methods participate in overload resolution.
+
+> **Collection insertion.** For construction through `Add`, the binder
+> checks that the implementation is concrete and its parameterless
+> constructor is accessible. It selects an accessible instance method
+> taking one argument for items or two for dictionary entries. The same
+> method supplies the contextual types and the bound insertion symbol.
+> The host supplies member lookup and access checks. Target contracts
+> continue to supply default providers and specialized map construction.
+
+> **Immutable dictionary factory (.NET only).** Binding and emission
+> consult `UsesDictionaryFactory` for `ImmutableDictionary<TKey, TValue>`.
+> Its accessible `Add` supplies the key and value types. The emitter
+> fills a mutable dictionary and passes it to `CreateRange`, so the
+> immutable target does not need an accessible parameterless constructor.
+
+> **Enumerable collection targets.** For a nonempty item literal,
+> try the factory and constructor with `Add` before the enumerable
+> fallback. The fallback needs an element type and an implicit
+> conversion from its array to the target. For a selected union member,
+> reuse the array type and conversion together when the target is
+> unchanged. Convert items and validate spreads before applying it.
+
+> **Expanded collection builders (.NET only).** Ordinary literals normally
+> bind to a factory call. For expanded `params` collections that reach
+> emission without a factory call, use compiler symbols to discover the
+> builder and specialize accessible static methods. This works while
+> source element types are still being emitted. A `ReadOnlySpan<T>`
+> parameter receives one span backed by the collected elements. A scalar
+> `object` parameter must never consume the array of spread elements.
+
+> **Collection literal receivers (.NET only).** A struct collection
+> receives each instance `Add` through the address of the same local,
+> including items read from spreads. Reference collections receive the
+> object reference. An `Add` result that replaces the collection must
+> update that local before the next item.
+
+> **Sequence pattern binding.** Single elements use the input element type.
+> String slices stay strings. For other collections, `PreservesSequenceSlice`
+> selects which generic definitions retain their collection type. The default
+> is an element array, including for neoCLR sequence captures. Fixed array
+> inputs supply the segment length or the remaining width after fixed parts.
+> The .NET contract preserves `List<T>`, `ImmutableList<T>` and
+> `ImmutableArray<T>` to match their materialization support.
+
+> **Sequence slices (.NET only).** The emitter materializes a list slice
+> using `List<T>(IEnumerable<T>)`. Immutable list and immutable array
+> slices use the corresponding `CreateRange<T>(IEnumerable<T>)` factory.
+> Immutable list literals use the same lookup. Check the parameter type
+> and element type before choosing a factory, since generic arity and
+> parameter count alone cannot distinguish overloads.
+
+> **Fields on class-constrained generic receivers (.NET only).** The CLI
+> field instructions require an object reference when the declaring type
+> is a class. For a receiver of type `T` constrained to that class, emit
+> `box T` before reading, storing or taking the field address. This
+> preserves reference identity. Value-type owners still use addressable
+> storage. The portable receiver model does not expose this CLI encoding.
+
+> **Token-tree fragment queries, 2026-12-20.** Parsed fragments can be
+> detached from the source tree. Nested identifiers resolve in the scope
+> of the invocation through the same fragment binder as editor queries.
+> Ordinary macro arguments still must belong to the semantic model's tree.
+
+> **Incremental visible declarations, 2026-12-20.** Store each declaration
+> relative to its scope so cached positions survive an edit before the
+> enclosing method. Offsets can be negative for a pattern declared before
+> its body. Resolve the span and syntax kind against the current tree,
+> and keep parameters visible throughout the scope. A fresh query uses
+> the collected nodes directly. Only the reusable descriptors cross
+> compilation snapshots.
+
+> **Generic safe casts on .NET, 2026-12-20.** The .NET emitter restores
+> the generic result type after a reference-constrained safe cast. For
+> coalescing, only the copy used by the null test needs an object reference.
+> The result retains its type and the fallback remains lazy. Portable
+> lowering already represents reference conversion and null testing
+> separately. Native neoCLR execution was not tested.
+
+> **Source callable plans, 2026-12-20.** Check target admission before
+> looking up the body. A missing body, detached node or tree outside the
+> compilation returns a failure at the declaration. For admitted bodies
+> the portable adapter selects original, lowered or synthesized nodes
+> through the semantic model. The model itself has no emission interface.
+
+> **Lambda return inference.** Before binding the body, distinguish type
+> parameters visible in the lambda scope from method results still being
+> inferred. Keep value-returning callbacks eligible when a completion-only
+> overload supplies the first hint. For an async body, compare the inferred
+> result with each delegate's awaited result. Prefer an identity conversion
+> over an earlier incompatible or less specific hint. Open generic results
+> remain eligible for inference. A concrete contextual task type determines
+> the async builder. Iterator bodies use their sequence type instead.
+
+> **Invocation receiver inference.** Before binding a callback, use exact
+> matching to infer input types from an extension receiver, a pipe source
+> or a constructed containing type. A failed match restores the previous
+> substitutions. Arrays must agree on rank and vector shape. An earlier
+> argument's type stays fixed during this step. Extension applicability
+> can still use the compilation's conversion rules to widen a match.
+> Binding and semantic queries use the same recursive substitution for
+> nested types, retaining unchanged symbols and array shapes.
+
+> **Nullable struct comparisons (.NET only).** For built-in equality
+> and inequality against a null literal, evaluate the nullable operand
+> once and test `Nullable<T>.HasValue`. Invert the result for equality.
+> A selected user-defined operator still receives its operands. This
+> fixes the invalid reference comparison exposed by testing the result
+> of `CollectionBuilderDiscovery.Find` in the Raven binder. The native
+> neoCLR reference-null operation remains restricted to references.
+
+> **Generic pipe targets.** For an unqualified generic name, the binder
+> resolves written type arguments in the caller's scope and passes them
+> to both argument inference and overload resolution. It retains the
+> extension constraint failure until ordinary candidates have been tried.
+> This lookup is shared by the .NET and neoCLR targets.
+
+> **Pipe inputs.** Static calls and delegate invocations convert the
+> piped value and the explicit arguments together. The first argument
+> retains the left expression as its source for caller information.
+> Extension methods still use a separate receiver. Property targets
+> reuse the member assignment binder and its input nullability checks.
+
+> **Event assignment.** Direct and conditional event updates use the same
+> operator check, delegate conversion and accessor accessibility checks.
+> For a conditional update the accessor invocation and its argument stay
+> inside the non-null branch. An invalid operator reports `RAV0201` on
+> the event access before binding the handler.
+
+> **Instance updates.** When binding a postfix expression statement
+> inside a value-producing block, only the last statement can supply
+> the block result. Earlier statements discard their results and prefer
+> a matching instance operator. A consumed prefix captures the receiver
+> and indices once and writes a mutated value type back to storage.
+
+> **Read-modify-write access.** Ordinary property updates check getter
+> accessibility as well as write access. For `++` and `--` on an indexer
+> returning a writable reference, the binder captures the address once
+> and uses it for both the load and store. This path requires no setter.
+> A readonly reference cannot be used for the store.
+
+> **Initialization writes.** The binder checks the receiver and the owning
+> method before granting access to readonly storage. An instance constructor
+> or `init` accessor may write a readonly field on the current instance of
+> its declaring type. Only init properties allow a derived type to initialize
+> inherited state through an accessible setter. Getter-only auto-properties
+> use their backing field in the declaring instance or static constructor,
+> preserving the property signature and the field's readonly metadata.
+
+> **Choosing an update strategy.** The target supplies the record clone
+> name. Both binders use the same strategy order for source and imported
+> members. When considering `Update` or `With`, check the visibility of the
+> member and its getter without reporting a diagnostic for a discarded
+> candidate. Map parameters to the same member symbols used by lowering.
+> Only the selected method can read omitted values. The shared binder
+> delegates overload resolution for individual `WithX` calls to the host.
+
+> **Copy updates.** `with` entries bind replacement values against the
+> selected instance member types. Only strategies that write to a copy
+> require writable fields or accessible setters. This includes record
+> clones. Convention methods can accept replacements for getter-only
+> properties. The right-hand side has the caller's ordinary access rights.
+
+> **Object initializers.** Both binders resolve direct entries against
+> instance members of the constructed type. The label retains the member
+> symbol for semantic queries. Property writes check the setter, including
+> implicit writes to `Content`. Compound writes also check the getter
+> before building the read and store. A missing getter reports `RAV0154`
+> before lowering. Event entries check event accessibility. Binding a
+> value expression does not grant init-only access to another object.
+
+> **Constructor inference.** Close the declaring type before selecting
+> a constructor. Use the original constructor signatures for inference,
+> including delegate inputs and results. Match argument labels through
+> the overload mapper. When a non-generic type shares a name with an
+> open generic type, check explicit callbacks against the non-generic
+> constructor first. Use the named parameter's position and the delegate
+> element type for expanded callbacks, including during generic inference.
+> Compare type parameters by their declaring owner,
+> position and name, so a method parameter can close a constructor even
+> when its name matches the declaring type's placeholder. When argument
+> inference fails, normalize the target once for direct or union case
+> projection. An unresolved open type still reports `RAV0305`.
+
+> **Invocation targets.** Resolve a named argument by its label and a
+> positional argument by its index after accounting for a pipe source or
+> extension receiver. Overloads can agree on the passing mode even if
+> their types differ, or vice versa. For an expanded variadic parameter,
+> use the element type at every expanded position. A single lambda also
+> needs the element context. Preserve the collection context for spread
+> arguments and normal collection arguments.
+
+> **Callback inputs.** Seed explicit type arguments first. Bind ordinary
+> input expressions without a target type and reuse their natural types
+> across overloads. Skip lambdas, missing arguments, output declarations
+> and output discards. For a variadic collection literal, infer from the
+> elements before choosing the final collection type. Apply the same
+> exact receiver check when collecting delegate candidates. For example,
+> `Pair<string, int>` cannot fix the input of `Func<T, int>` through a
+> receiver parameter of type `Pair<T, T>` alone.
+
+> **Lambda candidate selection.** Count the implicit source exactly once.
+> For a non-extension pipe, the source occupies parameter zero and the
+> first written argument maps to parameter one. For an implicit extension
+> receiver, the candidate mapper applies the offset. Use the same argument
+> count rules as overload resolution, including omitted defaults and
+> expanded variadic arguments. Discovering and recording targets both
+> unwrap nullable delegates and expression trees. The target platform
+> decides which nominal types are callable.
+
+> **Lambda parameter passing.** As for named functions, store the element
+> type in the parameter symbol and the passing mode in `RefKind`. An explicit
+> `ref`, `in` or `out` takes precedence over an inferred mode. During overload
+> replay, reject a conflicting mode before binding the body. Compare element
+> types directly. For a lambda with by-reference parameters and no matching
+> target, use the method reference delegate factory so the inferred `Invoke`
+> signature retains each passing mode.
+
+> **Named function expressions.** The function expression binder keeps
+> the recursive source name alongside its own parameters. Lookup by name
+> inside the body resolves to the lambda method during initial binding,
+> overload replay and later semantic queries. The enclosing binder keeps
+> its own declarations throughout. The recursive source name is independent
+> of the generated method name.
+
+> **Nested lambda captures, 2026-12-20.** Capture analysis follows calls
+> and selected method groups to local functions. A lambda retains the
+> outer variables those functions need, including through forward and
+> recursive references. The semantic model and emission read the same
+> capture set. The shared analysis does not prescribe a runtime frame layout.
+
+> **Portable method bodies, 2026-12-20.** Each lowering session owns its
+> frame, local slots, instruction builder and failure location. The C# and
+> Raven implementations pass the session by reference through recursive
+> callbacks. Typed null handling precedes primitive capability checks.
+> A missing type skips primitive lookup. An untyped empty collection in a
+> prepared return reports a planning failure at the source, so the caller
+> can apply its usual target-specific fallback or diagnostic.
+
+> **Portable member reads, 2026-12-20.** An instance field needs a
+> declaring type. An ordinary property can use an implicit receiver, but
+> structural function inspection needs an explicit function value. When a
+> required owner or receiver is missing, the planner rejects the read at
+> the access site before evaluating the receiver. Array length uses the
+> runtime array shape only for a supported array receiver. Other properties
+> and indexers require a getter and use the normal dispatch rules.
+> For structural function inspection (neoCLR only), the resolver takes
+> an object. A function-constrained type parameter requires boxing support.
+> A concrete function value requires reference conversion support.
+
+> **Portable conditional values, 2026-12-20.** The operands of `??`
+> inherit the enclosing evaluation boundary. The left operand runs once.
+> Only the null path removes the original value and evaluates the fallback.
+> An early return in a fallback block is valid at an empty-stack statement
+> boundary. Pending operands still prevent an exit. For a carrier-preserving
+> `Optional` or `Result` chain, the absent or failed carrier passes through
+> unchanged. The payload binding exists only while lowering the present
+> branch and is released on both success and failure.
+
+> **Portable statement traversal, 2026-12-20.** Conditional branches,
+> local initializers and assignment operands inherit the enclosing
+> evaluation boundary. Ordinary statement calls preserve side effects
+> without materializing unit. A permitted single-argument console write
+> evaluates its argument once. An untyped expression statement fails
+> planning at its source before evaluation. Unsupported conversion and
+> pattern diagnostics use `?` for a missing type.
+
+> **Portable deconstruction assignments, 2026-12-20.** The initializer
+> inherits the enclosing statement’s evaluation boundary. At an empty
+> stack it can return from the method before any output addresses are
+> prepared or bindings are assigned. Nested expressions with pending
+> operands retain the existing restriction on early exits. When evaluation
+> continues, the declared deconstruction method receives one address per
+> output, including discarded positions.
+
+> **Portable assignments, 2026-12-20.** An instance field needs a
+> containing type. Ordinary field writes evaluate the receiver before the
+> assigned value. When a generated async state machine assigns to its own
+> field, lowering reloads its receiver after the value because execution
+> may resume inside that expression. A value constructor initializes its
+> own auto-property backing field directly to avoid exposing a partially
+> initialized receiver. Other property and indexer writes use the setter.
+
+> **Portable operand lowering, 2026-12-20.** Numeric promotion requires
+> a typed operand. Reject an untyped operand at its source before evaluation.
+> A spill reserves storage only after evaluating its operand successfully.
+> Tuple assignments validate the destination before evaluating the right-hand
+> side and reload the root afterwards to preserve changes to sibling elements.
+> Only a consumed unit expression needs a check for a no-result calling
+> convention and, when applicable, a materialized unit value.
+
+> **Portable receiver lowering, 2026-12-20.** Parentheses preserve the
+> storage of a value receiver. A writable field or ordinary local provides
+> its own address. Readonly fields, constants, captured values and getter
+> results use a temporary copy evaluated once before the arguments. An
+> instance property accessor needs a containing type. The planner rejects
+> a missing owner or untyped reference receiver before evaluating it.
+> Array projections still use the compilation’s configured runtime shape
+> and implicit reference conversions.
+
+> **Array literals and spreads, .NET, 2026-12-27.** Array, span,
+> `IEnumerable<T>`, immutable list and array-backed builder paths share
+> array construction. Bulk copies are safe when sizing does not move
+> observable element evaluations past a spread or allow later expressions
+> to mutate a source before it is copied. Otherwise the emitter builds
+> the result in source order. It can use `List<T>.AddRange` for matching
+> vectors when available and retains element-wise enumeration as a fallback.
+
+> **Array receiver identity, 2026-12-27.** In `values[Replace(ref values)]`,
+> the original array supplies both the length for `Index.GetOffset` and the
+> element storage, even if `Replace` assigns another array to `values`.
+> This applies to reads, writes and taking a managed reference. Both the
+> .NET emitter and the portable planner preserve the evaluated receiver.
+> A direct `^n` can use its length from the stack.
+
+> **Portable array lowering, 2026-12-20.** An index must have a bound
+> type before the planner evaluates the receiver. An untyped index fails
+> planning at the access site. Reads and stores evaluate the receiver and
+> index once in source order. At a statement boundary, the planner saves
+> both before evaluating the assigned value so an early return skips the
+> store. Element addresses require target support for managed references
+> and element addressing.
+
+> **Generic receiver storage, .NET, 2026-12-20.** An interface constraint
+> alone does not establish whether a type argument is a struct. For constrained
+> instance calls on a writable `ref T` or assigned `out T` parameter, the
+> .NET emitter uses the caller's storage. A struct enumerator advanced through
+> such a parameter must retain its new position. The portable planner already
+> passes the managed reference to constrained calls. Readonly `in` parameters
+> are outside this change.
+
+> **Portable union pattern extraction, 2026-12-20.** Case and member
+> patterns preserve the extractor selected by binding. Declaration patterns
+> require one matching instance `bool TryGetValue(out T)`. The payload local
+> stores `T` even when metadata describes the parameter as a by-reference
+> type. Each case parameter maps to a single readable property with a
+> parameterless instance getter. Missing or ambiguous contracts fail planning
+> at the pattern location.
+
+> **Portable pattern equality, 2026-12-20.** Runtime value patterns
+> evaluate the candidate once, even for a null subject. A non-null subject
+> dispatches through the supported virtual `Object.Equals(object)` slot.
+> String constant patterns fail on a null subject before calling the
+> core string equality operator. Both lookups require one matching method.
+> Missing or ambiguous contracts cause a source-located planning failure.
+> No Runtime Contract setting or metadata format changes are required.
+
 > **Conditional access on unchanged carriers, 2026-12-20.** No new
 > Runtime Contract setting. Targets with case patterns and compatible
 > callable signatures can lower a chain returning the receiver's Result
@@ -22,6 +695,2338 @@
 > retains the span type. See [native lowering](neoclr-cli-bridge.md).
 
 # Runtime Contracts
+
+## Imported constructed types (.NET only)
+
+When a PE module encounters a constructed generic type, resolve it through
+the reflection loader. The loader applies type arguments at each level of
+the declaring type chain. Only the generic definition belongs in the member
+list. For example, discovering an extension on `ImmutableArray<int>.Builder`
+must preserve the `int` argument without making `ImmutableArray<string>.Builder`
+ambiguous. Native neoCLR metadata does not use this PE module path.
+
+## Constructed generic member lookup (.NET only)
+
+Reflection lookup on a constructed type uses the substituted parameter type
+and its passing mode. Apply the CLR by-reference modifier once for a by-reference
+parameter, including an imported readonly reference. Omitting it can miss a
+constructor or select a by-value overload. Native neoCLR emission does not use
+this reflection resolver.
+
+## Static local functions (neoCLR native emission)
+
+The portable statement lowerer records a local declaration only when the
+target enables `StaticLocalFunction`. The function must be explicitly
+static, synchronous, non-extern and capture-free. Its signature and body
+must also satisfy the target's ordinary callable contract.
+
+The native emitter plans each local as an internal assembly function and
+resolves calls after collecting nested declarations. Declaring a function
+does not construct a delegate. Capturing local declarations remain a
+native implementation gap. The default .NET emitter is unchanged.
+
+## Mixed-error Result member chains (neoCLR only)
+
+The binder checks the carrier definition and arity before comparing error
+types. For distinct errors it asks the target for a common error interface
+before constructing the result. A unique shared interface lets the binder
+use the member's output directly. Otherwise the member result stays nested.
+Same-error composition and .NET behavior are unchanged.
+
+The default `CliRuntimeContract.CommonResultError` returns no common
+interface. The neoCLR override delegates to `NeoClrResultErrors.Find` only
+with native metadata. It requires the canonical `System.Result` definition
+and considers only `System.Error` and interfaces derived from it. The
+selected interface must specialize every other shared candidate. With
+incomparable candidates and no such specialization, neither operand order
+nor interface enumeration order can pick a winner. See
+[`RuntimeTargetContractTests`](../../test/Raven.CodeAnalysis.Tests/Symbols/RuntimeTargetContractTests.cs).
+
+`LoweringContext.SupportsMixedResultAccess` enables the rewrite for native
+metadata. `MixedResultAccessLowering` stores the receiver and evaluates the
+member only on success. Each failure converts its original payload to the
+shared interface through the ordinary propagation conversion service.
+See the [native fixture](../../test/fixtures/neoclr/mixed-error-chain/README.md).
+
+## Conditional calls (.NET)
+
+Evaluate the receiver once and save it in a local. Only the non-null
+branch can read this local through its conditional receiver. Nested
+accesses use the nearest enclosing branch. This lets ordinary expression
+emission handle lowered blocks, including temporary variables for
+arguments, without keeping the receiver on the evaluation stack across
+enumerator cleanup. A null receiver skips all argument evaluation.
+
+When a conditional access chain is a statement, the .NET emitter discards
+a returned value once on the path that invokes the final member. A void
+call and a skipped call leave no result to discard. Each nullable receiver
+still short-circuits independently.
+
+## Nullable conversion endpoints (2026-12-15)
+
+The binder, conversion classifier and .NET emitter share the recognition of
+explicit nullable wrappers. The target's special type identity takes precedence.
+The metadata fallback matches only the top-level, single-argument
+`System.Nullable<T>`. Nested names do not opt into nullable conversions.
+
+Classification also treats an annotation-only substitution of a value type
+for unconstrained `T?` as the underlying value. The emitter retains the
+projection information it needs for storage conversions. No target ABI changed.
+
+## Conversion query identity (2026-12-15)
+
+`Compilation.ClassifyConversion` reports whether a conversion involves an
+alias. Semantic symbol equality deliberately treats an alias as its underlying
+type, including when nested in a managed address. The per-compilation cache
+therefore uses source and destination object identity and the user-defined
+conversion flag. This preserves nullable ABI distinctions and avoids recursive
+symbol hashing. Separately constructed equivalent symbols can use separate
+entries. The cache keeps both positive and negative answers. Provisional
+queries during declaration binding or extension discovery bypass reads and
+writes. Checked classification continues to bypass this cache.
+
+## Extension discovery signatures (.NET only)
+
+The method emitter writes the extension marker once for each implementation,
+including accessors. Accessor registration only registers the method and
+connects it to the containing member. The grouping type uses the same parameter
+and return metadata emitters as the implementation, omitting the instance
+receiver and numbering the remaining parameters from one. The receiver is
+described by the nested marker. The marker declares its own copies of
+the group's generic parameters because a nested CLI type has its own generic
+scope. Resolve the receiver against the marker's parameters, then restore
+the enclosing scope before defining discovery methods. These methods are
+metadata stubs.
+
+The grouping type also owns the property metadata that connects each pair
+of discovery accessors. Use `ExtensionMarkerAttribute` for discovery and
+implementation members. PE import still accepts the previous Raven spelling
+`ExtensionMarkerNameAttribute`. Native neoCLR discovery is separate from this
+CLI encoding.
+
+See [extension members](../lang/spec/dotnet-implementation.md#extension-members).
+
+## Extension conversion discovery (2026-12-15)
+
+The compiler collects operators and their receiver types from the source
+and imported containers supplied by compilation lookup. Only completed
+declarations can populate the per-compilation snapshot. Concurrent readers
+can build independently and adopt the first published snapshot. Recursive
+discovery on the same thread skips the active lookup, and the compilation
+bypasses its conversion cache during that recursion. A failed enumeration
+leaves the lookup available for retry.
+
+Generic construction still depends on the actual receiver and its constraints.
+Duplicate applicable methods are filtered by user-defined conversion selection.
+The neoCLR native module indexes marked extension containers with static
+`op_Implicit` or `op_Explicit` methods. Signature resolution waits until
+the full module type table is available. The same compilation lookup
+then handles source and imported operators.
+
+## User-defined conversion selection (2026-12-15)
+
+`Compilation.ClassifyConversion` reports no conversion when distinct exact
+implicit operators tie. The shared classifier compares the declared and
+extension candidates using standard conversions for parameter and result
+ranking. Checked explicit operators replace only their matching ordinary
+declarations. The compilation supplies extension construction and generic
+union case matching. Target metadata and runtime encodings are unchanged.
+
+## Nullable conversion classification (2026-12-15)
+
+Lifting preserves explicitness, alias and operator information, and any
+selected union constructor. A nullable object can unbox explicitly to a
+nullable value. The .NET emitter unboxes to the complete `Nullable<T>` type
+so a null reference produces an empty value. Native code generation still
+requires target support for the destination type and unboxing. This change
+introduces no mapping to neoCLR Optional and leaves the checked nullable
+cast diagnostic in place.
+
+For a lifted conversion on .NET, an empty source produces an empty result
+without calling the conversion operator. A present source invokes the
+underlying conversion once and constructs the destination nullable directly.
+When the payload type is still being emitted, `ValueConversionEmission`
+looks up the members on the generic definition and maps them to the
+constructed type. Conditional access, patterns and coalescing share these
+member lookups. The shared conversion classifier and native targets are
+unchanged.
+
+## Implicit reference conversions (2026-12-15)
+
+The shared classifier checks delegate variance against standard conversions
+in the declared direction. Delegate arguments and array elements that differ
+must have known reference semantics. Class constraints can establish that
+fact through other type parameters. The interface classifier already checks
+reference semantics and handles inherited interface constraints. The
+intersection membership check continues to exclude boxing and user-defined
+conversions.
+
+## Interface-to-array downcasts (2026-12-15)
+
+Explicit reference classification checks the destination array’s interface
+set through the existing symbol provider. This includes inherited and
+target-supplied array interfaces. A runtime type test cannot establish
+a fixed array length. The .NET runtime test covers array identity and a
+failed list cast. The neoCLR semantic test uses host references and makes
+no claim about the native array interface set.
+
+## User-defined operator calls (2026-12-15)
+
+Unary and binary binding share checked overload selection. An inapplicable
+checked set permits ordinary fallback. An ambiguous set reports a diagnostic
+without retrying. Static abstract interface calls keep their constrained
+receiver. For lifted equality, the binder captures both operands before
+testing for values and invokes the operator on the captured values. This
+preserves side effects even when a missing value determines the result.
+The change concerns nullable value types. It introduces no mapping from
+neoCLR Optional to .NET Nullable.
+
+## Static extension operators (2026-12-15)
+
+For a static user-defined operator, receiver lookup uses the extension
+declaration or metadata provider before considering the first parameter.
+This keeps both operands available for overload resolution. Conversion
+operators and ordinary extension methods retain their receiver rules.
+The shared lookup uses the metadata provider's receiver contract.
+The [neoCLR provider](neoclr-cli-bridge.md#native-extension-operator-receivers-2026-12-29)
+reads the marked operand on imported operators. The .NET representation
+is unchanged.
+
+## Compound operator binding and initializer execution (2026-12-15)
+
+The shared binder selects the binary operator using the original operand
+for shifts, pointer arithmetic and nonnumeric class and struct operations.
+The result is converted for storage. Predefined small integer operations
+retain the checked context when converting the promoted result.
+
+A compound initializer keeps its source operand for semantic operations.
+The bound entry also retains the selected assignment and its receiver
+placeholder. Lowering substitutes the constructed instance and any
+rewritten operand, preserving conversions and the null guard for `??=`.
+These are compiler-internal nodes. No runtime configuration or metadata
+schema changed.
+
+## Managed reference assignments (2026-12-15)
+
+The shared binder selects the element type for writes through a reference
+local. Compound operations dereference the local for the read. Reads of
+`ref` and `out` parameters already use the element. For computed addresses,
+including reference-returning indexers, a temporary preserves the address
+across the read and write. This uses existing bound nodes and requires no
+new Runtime Contract setting or metadata representation.
+
+## Pointer element selection (2026-12-15)
+
+The compiler applies the selected runtime contract to pointer type
+syntax in both declarations and type expressions. The .NET default
+preserves the element. The [neoCLR bridge](neoclr-cli-bridge.md#unit-pointer-type-expressions-2026-12-15)
+maps unit to the void pointer element under its explicit Void contract.
+Unsafe context checks still precede element binding. No configuration
+or persistence format changed.
+
+For `fixed &value`, the binder constructs a pointer to the actual storage
+type. The implicit conversion from an address handle requires the same
+element type. Applying the syntax mapping here could erase a unit storage
+type before checking that conversion. `AddressBinding` shares storage
+recognition between unary address-of and by-reference arguments. It checks
+call-site mutability separately and allows dereferencing a managed
+reference without enabling unsafe pointer operations.
+
+## Predefined types and explicit type arguments (2026-12-15)
+
+The binder, `Compilation.ResolvePredefinedType` and the overload resolver share the keyword mapping in `TypeSyntaxLookup`. The runtime contract still controls `char`. A malformed predefined node returns the compilation error symbol. Direct binding of built-in types skips collecting imports and type parameters but still applies target normalization and nullable checks.
+
+When bound type arguments are unavailable, direct and member invocations preserve argument order and unresolved slots. The fallback handles predefined types, `()`, identifiers and qualified metadata names. Qualified names use token values so spaces and comments do not enter the metadata key. Nested generic constructions still require the full binder.
+
+## Special types during metadata import (2026-12-15)
+
+A metadata provider can query a special type before the core assembly has loaded. A miss at that point returns an error type with no containing symbol. The compiler does not cache import-time hits or misses. Once setup completes, ordinary queries prefer the configured core assembly and stable misses use the compilation error symbol.
+
+The runtime supplies metadata names. `MetadataTypePolicy` controls neoCLR source primitive members, imported object identity and source async ownership. Source primitive members can come from a different declaration than the storage type. Explicit providers must supply the requested special type. The default .NET target and existing unit contract are unchanged.
+
+## Compilation setup retries (2026-12-15)
+
+If reference import or program initialization fails, the compilation clears the reference map, loader, source module, namespaces and macro state before releasing the setup lock. A retry calls the target provider again and imports references into the new session. The successful setup path still shares one published module across callers.
+
+## Metadata-name lookup and provider policy (2026-12-15)
+
+Both sources consult `MetadataTypePolicy` for source-core ownership and explicit primitive or object providers. The selected runtime supplies special-type names. Explicit provider failure returns no type. During reference import, lookup can inspect already loaded references without entering source declaration completion. Results from incomplete setup or a query that skipped source declaration binding are provisional.
+
+## Reference type lookup during import (2026-12-15)
+
+Ordinary and preferred-assembly reference lookup cache results only after setup completes. During reference import a provider can see a subset of assemblies. A hit can lose to a later assembly with a closer namespace match, and a miss can disappear. Both results are provisional. The provider order remains descending namespace affinity followed by ordinal assembly name. A preferred assembly is matched case-insensitively without falling back to other assemblies.
+
+## Reflection core initialization (2026-12-15)
+
+The target requests setup from its owner before reading the selected .NET metadata, runtime or emission core. Native metadata mode rejects a reflection `CoreAssembly` request before requesting any setup. Use semantic assembly symbols for native references. The change leaves the selected identities and the metadata image format unchanged.
+
+The reflection adapter asks `CliRuntimeContract.UsesSelectedObjectRoot` whether to resolve `System.Object` through the selected provider. The default .NET target keeps its ordinary core identity. neoCLR can select either a source declaration or an explicit imported provider. Only source ownership requires binding and validating the source root.
+
+Reflection classifies the async state machine marker only when both the metadata name and provider assembly match. A runtime array shape must resolve to the configured top-level generic class with one type parameter in the configured assembly.
+
+## First source container query (2026-12-15)
+
+The source module owns the assembly link and imported symbol list. Both compiler sources use `GetSourceModule` to complete setup before accessing this container. The .NET bootstrap compiler exposes the public property getters. Reentrant reference import cannot request an unfinished source module.
+
+## Compilation setup and reference publication (2026-12-15)
+
+Reference lookup and global namespace access share the compilation setup monitor. The initializing thread can reenter for semantic queries. Other readers wait for completion. Publication uses a volatile completion flag after source symbols, macros and programs are initialized. Failed setup releases the monitor and permits another attempt.
+
+The target still provides the semantic loader. Source references initialize their own compilation and source types. Metadata references go through the selected loader. These rules apply to both target profiles without changing the default .NET selection.
+
+## Emission dispatch and setup failures (2026-12-15)
+
+The .NET bootstrap host supplies setup, source declaration completion, semantic model access, diagnostics and the default emitter through `CompilationEmissionServices`. The shared orchestration checks target options before setup and the resolved contract of the prepared compilation before dispatch. Explicit backend selection preserves the original options and caller-owned streams.
+
+An expected target initialization failure reports RAVT004. A missing synthesized runtime member becomes a diagnostic even when the CLI generator wraps the failure with method context. Other exceptions propagate. These catches run in the .NET compiler host and do not require exception handling in emitted neoCLR code. A native neoCLR host will need an explicit failure channel for these operations.
+
+## Preparing compilations for emission (2026-12-15)
+
+After setup, `PrepareForEmission` merges any supplied diagnostics with diagnostics from the actual source compilation. Errors stop preparation. For a compiler plugin, both implementations keep consumer trees first, append lowered macro trees in source order and validate the resulting library before backend selection. The original compilation and target options remain intact.
+
+## Local macro lookup (2026-12-15)
+
+The bootstrap semantic model implements `MacroLoweringServices` directly. Both sources use that contract for local declaration lookup and lowering, obtaining one model per visited file. Name and arity checks precede import searches. A second matching declaration establishes ambiguity and ends the search.
+
+## Local macro compilation (2026-12-15)
+
+Both sources use `LocalMacroCompilationServices` for diagnostics, semantic model access and stream emission. A null tree requests compilation-wide diagnostics. A dependency probe requests diagnostics for each authored macro tree in the combined compilation. The C# adapter supplies the live compiler operations. The Raven port currently exercises this boundary with shared tests.
+
+Unused macros still receive signature diagnostics. Activation can reuse an earlier success or failure, or lower and emit a fresh partition after rechecking any recovered declarations. Only the signature compilation needs to remain available for semantic queries. The temporary emission compilation is local to initialization.
+
+## Macro dependency diagnostics (2026-12-15)
+
+The dependency check runs only for an unresolved name on an authored
+macro tree. Its combined compilation must resolve that site before the
+compiler reports RAVM003. Emission diagnostics are matched to authored
+diagnostics by the corresponding file in the lowering pass. Equal paths
+do not establish file identity. This changes compiler diagnostics only.
+
+## Recovery in mixed local macro partitions (2026-12-15)
+
+Recovery recognizes top-level and namespace macro declarations and
+locally constructible macro providers. It preserves source coordinates
+when masking a broken declaration. An error outside these declarations
+prevents partial compilation, as does a second failure after masking.
+The original diagnostics remain visible. This is compiler recovery on
+the .NET host and does not change the target runtime contract.
+
+## Reused local macro diagnostics (2026-12-15)
+
+A local macro partition can contain diagnostics from the authored
+signature, a filtered implementation and the lowered program. Both
+compilers record the file index at publication and use it to identify
+the corresponding tree in a later snapshot. A diagnostic without a
+matching source or with a span outside the destination is left unchanged.
+This does not reconstruct source coordinates inside generated macro code.
+
+## Simple field and property assignment (2026-12-15)
+
+`MemberAssignmentBinding` handles both direct and conditional writes.
+The input type from `NullableMetadataFacts` guides binding and checking
+the right operand. The declared type remains the storage type. Field-only
+properties and writable constructor backing fields keep their projected
+symbols. An explicit field access retains its receiver. Setter visibility
+and constructor context are supplied by the enclosing binder.
+
+## Imported field attributes (.NET only, 2026-12-15)
+
+The reflection field provider also resolves attribute types. Imported fields
+project custom attributes through the same metadata factory as properties.
+The field symbol caches the immutable result, including an empty result.
+Reading attributes uses the metadata field without resolving or executing a
+runtime field. Substituted fields forward the original field's attributes.
+This changes reflection import only. Native neoCLR image readers must supply
+equivalent attributes through their own symbol implementations.
+
+## Generic property and indexer access (2026-12-15)
+
+The binder includes indexers from a type parameter's class and interface
+constraints and keeps the normal accessibility and hiding checks. When
+equally applicable candidates come from unrelated interfaces, a constrained
+receiver reports RAV0121 just like an interface receiver. A class constraint
+is considered before the interface constraints and does not participate in
+this interface tie check. An ambiguous access has the error type so that
+an enclosing expression body does not try to convert the receiver to its
+return type. The diagnostic identifies each indexer by its declaring type
+and parameter types.
+
+The CLI emitter passes the receiver required by the accessor. Interface dispatch on
+a potentially value-typed parameter uses an address, preserving the original
+storage when available. Receivers produced by a getter are evaluated once.
+Class access uses an object reference. The same emitter serves the neoCLR
+CLI bridge. Native neoCLR execution was not tested.
+
+## Incremental reuse and binding options (2026-12-15)
+
+The snapshot compatibility check includes `AllowArrayCovariance`,
+`EnableIsNotNullNarrowing` and `RuntimeFailureContract`. The latter
+identifies a terminal call for neoCLR flow analysis. Changing or removing
+it can change reachability diagnostics. Equivalent contract values still
+permit reuse. The check is conservative across targets and does not
+enable neoCLR terminal-call semantics on .NET.
+
+A recovery edit that requires full source binding can still reuse
+unchanged reference metadata when the options are compatible. A target
+change rejects the transfer before metadata adoption.
+
+## Incremental diagnostic transfer across nested edits (2026-12-15)
+
+For matched owners, descriptor transfer consults the current snapshot
+before an inherited result. If the newest diagnostics cannot transfer,
+the next snapshot must recompute them. This is shared compiler behavior.
+No target metadata or runtime representation changed.
+
+## Tree-local incremental state (2026-12-15)
+
+Incremental descriptor reads on detached nodes return a miss. Writes
+without a syntax tree are ignored. The test query for transferred
+diagnostics now checks only state carried between snapshots. Ordinary
+semantic queries continue to prefer current results. This policy is
+shared across compiler targets and does not change runtime metadata.
+
+## Constant conversions on assignment (2026-12-15)
+
+The shared binder classifies the right-hand expression against the
+destination type so a folded constant can use an existing implicit constant
+conversion. A nonconstant integer does not gain a narrowing conversion.
+Each target still determines the available types and conversions.
+
+## .NET delegate constructors and lambda closures
+
+An expression-bodied method returning a method group binds it to the declared
+delegate, just like an explicit return or a typed local. When a static method
+needs a .NET adapter for a value conversion, the adapter preserves the delegate's
+by-reference parameter types and passes those arguments through unchanged.
+For example, boxing another argument must still let the target update the
+caller's `ref int`. A captured local function takes its closure before the
+delegate arguments.
+
+Lambda and method-group emission share a constructor resolver for one
+code generation run. A CLI delegate has a single constructor taking the
+target object and a native integer. The resolver uses runtime type identity
+so generic owners and metadata contexts stay distinct even for identical
+invocation signatures. Projected constructors and metadata proxies retain
+their target identities.
+
+A constructed delegate can still contain an enclosing method's type
+parameters. Only an open definition needs closing from the lambda signature.
+The fallback accepts up to 16 inputs for both Action and Func, with a
+separate result argument for Func. A lambda reuses its activation when
+available. Otherwise the emitter copies captured values directly into a
+new closure, skipping the lambda's own parameters.
+
+## Generic receivers in .NET delegates (2026-12-15)
+
+A closed instance delegate requires an object target. The .NET emitter
+boxes a type parameter before resolving the virtual method and constructing
+the delegate. This preserves reference identity for class instantiations and
+captures a boxed copy for value types. This change concerns CLI emission only.
+
+## Promoted properties across incremental queries (2026-12-15)
+
+A parameter declaration can also supply the syntax for a property or
+capture field. A location-only descriptor for that declaration resolves
+to the parameter. Both implementations now reserve that descriptor for
+parameter symbols. Member queries can still resolve the property from the
+available receiver type without binding the enclosing body. No metadata or
+target policy changes are involved.
+
+## Diagnostic reuse in runnable files and macros (2026-12-15)
+
+A runnable file stores its source diagnostics relative to the compilation
+unit. Other files use individual executable owners, including macro
+declarations. Both compilers retain severity, suppression, properties and
+message arguments when moving a diagnostic to the current source tree.
+This is compiler state for incremental queries. It does not change the
+runtime metadata format or require a target-specific encoding.
+
+## Semantic mapping invalidation (2026-12-15)
+
+Symbol and type mappings carry their own diagnostic visibility. Removing
+a bound node invalidates the direct symbol and type associations and the
+type fallback keyed by syntax tree, span and kind. The .NET 11 regression
+rebinds one expression from `int` to `string` and observes the replacement
+through the semantic model. The correction precedes target-specific
+lowering and requires no runtime or metadata changes.
+
+## Bound node caching (2026-12-15)
+
+The semantic model stores each selected bound node and its non-reporting
+flag in one entry. A failed speculative bind cannot replace an existing
+successful result or change its visibility to diagnostic collection.
+Ordinary, target-typed and lowered entries are separate. Target-typed
+lookups compare syntax by reference and target types by symbol equality.
+Removing a node no longer copies and scans the complete set of target
+keys. These are compiler-host changes with no target metadata changes.
+
+## Source mapping across lowering (2026-12-15)
+
+The semantic model keeps source associations by bound node identity. Lowering
+propagates locations without recursive calls and treats default immutable
+child arrays as empty. This shared compiler behavior changes neither the
+union representation nor the metadata format on either target. Validation
+used .NET 11.
+
+## Method groups in overload resolution (2026-12-15)
+
+The shared argument evaluator checks method groups against delegate signatures
+or uses their natural function type for ordinary conversions, including
+non-named targets such as arrays. The runtime regression exercises .NET 11.
+This changes candidate applicability before emission and requires no new
+metadata or neoCLR bridge representation.
+
+## Semantic access leases (2026-12-15)
+
+The model acquires declaration access before document access. Nested calls in the same execution context reuse a lease with no release obligations. The owning scope still releases its gates once. Async acquisition leaves ambient ownership to the caller. This is compiler host behavior and does not change program semantics or target metadata.
+
+## Operation query identity (2026-12-15)
+
+Operation lookup first uses an existing bound node. For uncached patterns it
+binds the nearest owner and retries the lookup. Arguments and interpolated
+string contents retain their requested syntax even when binding uses another
+node. Publishing the first successful result preserves identity across
+nested queries. This is a shared compiler API change independent of emitted
+target metadata.
+
+## Primary-constructor capture storage (2026-12-15)
+
+The shared binder decides whether a plain parameter needs an instance field
+before either target sees the type. It inspects effective members across
+partial declarations, using the existing primary constructor scope to bind
+initializer reads. Explicit properties and positional records keep their
+storage. Source member queries and emitted metadata now agree about omitted
+fields. A value type with fewer fields can have different layout, hashing
+and field-based equality.
+
+This is a conservative declaration-time check. Shadowed names, possible
+macro references, explicit self references in initializers and deeply nested
+members may retain extra storage. Native neoCLR consumes the shared symbol
+shape and needs no new metadata flag. Runtime verification here covers .NET.
+
+## Typed operation visitors (2026-12-15)
+
+The generated visitors use the operation kind and its interface before
+calling an override. A missing interface or an unknown kind falls back to
+DefaultVisit. The rewriter inherits generic dispatch. This affects compiler
+API traversal only and leaves target runtime contracts unchanged.
+
+## Generic parameter nullability (.NET only) (2026-12-15)
+
+In a non-nullable CLI context, unconstrained and constructor-only parameters
+carry NullableAttribute(2). Named bounds without a category or explicit
+notnull constraint use flag 0 on the parameter so the bounds supply the
+constraint. Explicit notnull retains flag 1. This changes neither CLR type
+identity nor the nullability of a particular type argument.
+
+Native neoCLR reads and writes explicit special constraint flags without
+the .NET nullable context. Its current flag mapping lacks an explicit
+notnull equivalent. Revisit that separately when the native metadata
+contract can preserve it.
+
+## Operation constant contracts (2026-12-15)
+
+LiteralOperation.Value and ConstantPatternOperation.ConstantValue allow null. This corrects the compiler library annotations without changing the CLR property types or the target program representation.
+
+## Operation kinds and classification (2026-12-15)
+
+The factory handles grouping and transparent bound wrappers iteratively.
+Concrete operations supply their own kind. The shared classification
+helper maps member references and binary operators. Lifting and overflow
+checking remain independent flags. See the [operations API](api/operations.md)
+for the fallback when an array allocation lacks invocation syntax.
+These are shared semantic model rules. No target metadata changes.
+
+## Generic backing fields (2026-12-15)
+
+A substituted backing field resolves `AssociatedSymbol` through its
+constructed owner. The associated property or event therefore has the
+same containing type and type arguments as the field. This uses the
+existing member projection cache for stable declarations and respects
+mutable source declaration state. An ordinary field has no association.
+
+Semantic queries for a stored property can now recover the property
+from generic storage. The existing initialization rules still require
+assignment on every normal construction path and exclude writes to
+another instance. This shared symbol fix changes no metadata encoding.
+
+## Selected lambda return diagnostics (2026-12-15)
+
+An explicit bound return statement retains its source expression through
+rewrites, including temporary storage for scope cleanup. Synthesized
+returns and bare returns have no expression syntax. The selected
+delegate supplies the expected result type, unwrapped for an async
+lambda. The analysis skips nested functions and compares the source
+tree and span when suppressing a duplicate conversion error.
+
+The binder supplies conversion checks and diagnostic formatting through
+`LambdaReturnServices`. This change affects source diagnostics only.
+It does not alter runtime signatures or exception handling.
+
+## Iterator lambda inference (2026-12-15)
+
+The lambda binder asks `IteratorAnalysis` for the inferred sequence
+type only when the return annotation is absent and the lambda is not
+already an iterator. Nested functions own their yields. A delegated
+yield contributes its iteration element, and a direct yield contributes
+its normalized expression type. With yields but no usable types the
+element defaults to object. A body without yields continues through
+ordinary lambda inference.
+
+The .NET definitions remain `IEnumerable<T>` and `IAsyncEnumerable<T>`.
+This extraction does not enable generator bodies for a runtime that
+only supplies interfaces for consuming sequences.
+
+## Async iterator cancellation diagnostics (2026-12-15)
+
+The binders and lowering use the same parameter selection rules. For
+an async enumerable, a single marked cancellation token supplies the
+effective parameter. If no token is marked, the first token receives
+RAV2707. A second marked token receives RAV2708 and prevents selection.
+The method location is the fallback when the parameter lacks a location.
+No metadata format changes are required.
+
+## Await-for lowering services (2026-12-15)
+
+Async methods, lambdas and iterator bodies pass their existing compiler
+services to `AwaitForLowerer`. The visitor discovers awaiters and maps a
+void GetResult to unit. Identity conversions preserve the original
+expression. The host supplies special types, conversions and the optional
+cancellation token type. The visitor resolves each type only on demand
+and remembers a missing token type for the duration of one rewrite.
+
+A disposable cursor still uses a try/finally region with awaited cleanup
+and no catch clauses. This leaves target capability checks and metadata
+encoding unchanged.
+
+## Rebound state machine methods (2026-12-15)
+
+Cache lookup and construction use the same identity check. The original
+method instance always matches. A new symbol needs the same syntax tree
+and declaration span, method kind, static status, generic arity and
+parameter count. Symbols without syntax retain independent state unless
+they are the same instance.
+
+Parameter fields follow declaration order. The async member map uses
+the requesting method’s parameter symbols. Iterator factories read those
+parameters and identify the original cancellation token by its slot in
+the defining method. This affects shared lowering without changing
+runtime contracts or the metadata format.
+
+## Iterator lambda captures (2026-12-15)
+
+A capturing iterator lambda retains the closure instance supplied by the
+delegate. The compiler chooses the shared frame during emission, after
+iterator layout. The synthesized type therefore reserves an object field
+for the closure separately from the receiver of an instance method.
+On .NET the factory stores the incoming closure and the emitter resolves
+its actual frame type when reading captures from the state machine.
+
+Iterator storage leaves captured outer locals in that frame. A change
+after factory invocation remains visible during enumeration. Lambdas
+without captures need no closure field. Native neoCLR execution of
+capturing iterator lambdas still requires separate validation.
+
+## Iterator body coordination (2026-12-15)
+
+The iterator coordinator expands delegation and await-for before rewriting
+suspension. It preserves any pending cleanup from the visitor. A method
+whose MoveNext contains an await uses the async rewriter and a synchronous
+fallback returning Boolean false. For an async iterator without an await,
+MoveNextAsync wraps the synchronous result. The existing lambda path skips
+the method-specific await check. Review that distinction when porting async
+lambda rewriting.
+
+The compilation supplies async and match rewriting, conversion and disposal
+services, and the optional Reset exception type. Helper construction fills
+only missing bodies. Async disposal protects pending cleanup with finally
+and does not require catch support. This change leaves native target
+capability selection unchanged.
+
+## Iterator storage during suspension (2026-12-15)
+
+Iterator lowering redirects accesses and addresses of captured parameters
+and locals to state machine fields. Rebuilding an address preserves the
+out-discard and untyped-out flags. A retained local whose initializer
+changes keeps its fixed-address initializer and pinned local. Cleanup
+for a suspended try/finally region requires no catch clause. The shared
+visitor only rewrites handlers already present in the input.
+
+## Iterator catch filters (2026-12-15)
+
+After suspension the filter executes in MoveNext. The visitor now
+rewrites the complete catch clause, including its guard, so parameter
+reads use the same captured fields as the handler body. This applies to
+targets supporting catch filters and adds no catch requirement to
+try/finally-only targets.
+
+## Enumerator lifetime across suspension (2026-12-15)
+
+Synchronous enumerator acquisition precedes the protected region. The
+binder supplies a parameterless instance method or an extension taking
+only the collection. A value-type enumerator receives calls by address.
+A suspended iterator keeps its enumerator alive until execution exits the
+loop or the consumer disposes the iterator. Cleanup uses try/finally
+without adding catch clauses.
+
+On .NET, when the static reference type is open and has no disposal
+method, the generated cleanup checks for IDisposable at runtime. A null
+or non-disposable receiver needs no cleanup. A configured disposal
+contract does not probe for System.IDisposable. Async loops configured
+for explicit scope cleanup keep their existing registration path.
+This adds no native neoCLR exception-handling capability.
+
+## Async completion after cleanup (2026-12-15)
+
+An async return evaluates its result before exiting the source scope.
+The generated state machine leaves protected regions and releases active
+resources before calling the builder’s SetResult. A suspension still keeps
+resources alive. This applies to explicit finally blocks and those generated
+for enumerator disposal.
+
+The compiler distinguishes declarations awaiting use lowering from
+already expanded protected regions. Both defer completion. Only a use
+declaration requires deferring general lowering until after await rewriting.
+A nested callable owns its own cleanup.
+
+## Range and array loops across suspension (2026-12-15)
+
+Range loops evaluate the start, limit and step once in that order. On
+resumption, continuing the loop reaches the same [signed advancement
+guard](range-endpoints.md#signed-integer-iteration-domain-2026-10-15)
+as normal fallthrough. Breaking out skips the guard and the update.
+
+The common rewriter also captures an array input once and advances its
+index at the continue target. Async methods declare locals for subsequent
+capture analysis. Iterators read and write fields on their state machine.
+Enumerator acquisition and cleanup stay with each visitor.
+
+## Loop transfers in state machines (2026-12-15)
+
+Both state-machine visitors use `StateMachineLoopRewriter` to resolve
+loop labels and statement or expression forms of break and continue.
+The active body supplies the innermost destinations. Explicit labels can
+select an enclosing loop. Nested functions own their control flow.
+
+Each visitor still decides which for-loops to expand, where to store
+iteration state and how to dispose enumerators. A resumed iterator
+leaving a try through a labeled transfer runs the active finally blocks
+before the next iteration or the statement after the loop.
+
+## Iterator local storage (2026-12-15)
+
+The iterator symbol maps each hoisted local to a field. The initial walk
+registers declarations, accesses, assignments and loop variables, skipping
+nested functions. Loop temporaries use the same registration order.
+Both ordinary lowering and closure emission consult this map, so writes
+and reads across a yield refer to the same storage. A second walk reuses
+registered fields.
+
+The symbol keeps its field list private and exposes immutable snapshots
+through `HoistedLocals`. Lowering uses the field count directly for naming
+and never requests a snapshot to allocate the next slot.
+
+## Iterator MoveNext results (2026-12-15)
+
+Both compiler implementations give each MoveNext method one Boolean
+result local and one return label outside the body scope. A yield saves
+the converted current value and its resume state before returning true.
+On resumption the machine returns to the running state (-1). Completion
+returns false. A subsequent call with no matching resume state also
+returns false.
+
+The visitor converts explicit return values before handing them to the
+body builder. Synthesized Boolean results already have the required type.
+The exit label is shared with the async protected-region machinery.
+Using that label does not add a catch handler.
+
+## Iterator resumption through protected regions (2026-12-15)
+
+An iterator enters each enclosing try in order before resuming at a
+yield. The dispatch table starts with one label per state. As the visitor
+leaves each protected region, its local dispatch takes the previous targets
+and the enclosing dispatch receives the region entry. Suspension skips
+cleanup. Exiting a region or disposing the iterator runs the active
+finally blocks from innermost to outermost.
+
+This routing adds no catch clauses. It is suitable for a target with
+try/finally alone. Native neoCLR execution still requires backend support.
+
+## Iterator construction (2026-12-15)
+
+The source method and its synthesized iterator own the same ordered
+parameter list. Both compilers initialize the receiver, parameter fields
+and initial state in one immutable block. A marked cancellation parameter
+initializes the original token field. The enumerator selects its effective
+token later. Generic machines substitute the original constructor and
+fields against the constructed owner, preserving their identities even
+when other members have similar names.
+
+## State machine parameter storage (2026-12-15)
+
+Async and iterator state machines use a dedicated `<>param_` prefix for captured arguments. Internal fields for the resume state, current value, builder, receiver, original cancellation token and hoisted locals stay separate. This changes generated field names only. Consumers should use the parameter map instead of reconstructing field names. The rule applies wherever the compiler synthesizes these machines.
+
+## Iterator cleanup and target capabilities (2026-12-15)
+
+A suspension retains its innermost active cleanup frame. Parent links
+describe the enclosing scopes. The compiler finishes visiting the body
+before reading these frames because a yield can precede its finally
+block. Disposal marks the machine finished before running the selected
+cleanup. It nests each inner cleanup in a try with the enclosing cleanup
+as its finally. This step creates no catch clauses.
+
+The .NET async adapter releases a linked cancellation source in a
+separate finally around pending cleanup. Async rewriting can require
+additional target support for faults and suspension. The presence of
+a finally region alone does not imply exception capture.
+
+**neoCLR only, planned.** The target is adding try/finally without
+catch. Keep cleanup region support independent of handler support.
+The current CLI preset still selects explicit scope exits with
+`UseExceptionHandling = false` and disables async exception capture.
+Before moving scoped cleanup to finally, verify nested regions, early
+exits and calls inside cleanup against the selected metadata writer,
+reader and runtime. Qualify suspension and terminal fault behavior
+separately. Do not infer either guarantee from normal exits.
+
+## Async iterator cancellation (.NET only, 2026-12-14)
+
+For a parameter marked with `EnumeratorCancellation`, the enumerator
+uses the supplied token when the method token is default. It keeps the
+method token when the supplied token is default or equal. Two distinct
+non-default tokens require a linked source. The state machine retains
+that source for disposal and reads its token into the effective field.
+
+`IteratorCancellationLowering` selects the two-argument factory and
+instance token getter. If storage or either member is unavailable, the
+existing fallback retains the method token. In that case a distinct
+enumerator token cannot cancel the operation. This is a limitation of
+the .NET adapter, not a rule for native neoCLR generators.
+
+## Iterator state machine helpers (.NET only, 2026-12-13)
+
+`IteratorHelperLowering` builds the standard enumerator members from
+the selected fields, methods and conversion services. Generic and
+non-generic enumeration restart the same machine, preserving the
+constructed enclosing type. Async enumeration runs any cancellation
+setup after the restart and before returning the machine.
+
+The .NET adapter resolves `System.NotSupportedException` for `Reset`.
+If the runtime lacks a parameterless instance constructor, the existing
+fallback returns without resetting. The async adapter wraps a synchronous
+boolean result when the return type provides a matching constructor.
+Native neoCLR generators retain their own calling convention.
+
+## Iterator recognition (2026-12-13)
+
+Binding, lambda target checking and .NET lowering use `IteratorAnalysis`
+to recognize standard iterator return types. Synchronous interfaces use
+the compiler's special type identities. The two generic async interfaces
+must be top-level types in `System.Collections.Generic`. A constructed
+interface supplies its element type directly. Only non-generic synchronous
+interfaces need a lookup for `System.Object`.
+
+Configured async generator bodies still require the runtime iteration
+contract to enable them and identify the correct assembly and interface.
+The binder checks this capability before standard classification. The
+native neoCLR generator path retains its own runtime operations.
+
+## Iterator delegation (2026-12-13)
+
+`YieldFromLowerer` rewrites a delegation into a loop over the original
+source. A fresh immutable local holds each element. The compiler applies
+the selected conversion at the yield site. Expression-form delegation
+ends with unit. Nested functions own their own delegations.
+
+The loop carries the existing iteration information, including any
+cancellation token and bound factory arguments. Both the .NET iterator
+state machine and native neoCLR generator preparation run this pass
+before async enumeration lowering. Each backend retains ownership of
+suspension and disposal. No new runtime or metadata format is required.
+
+## Ref-like result lifetimes (2026-12-15)
+
+The shared escape analysis tracks stack storage, references to method locals,
+and scoped origins together. For a `match`, combine the origins of the arm
+results, including through required-result wrappers. Evaluating a scrutinee
+or guard does not by itself return its storage. Ref-like invocation results
+can retain a receiver and arguments passed to unscoped parameters. An
+ordinary value copied through a scoped reference does not carry its lifetime.
+This analysis is conservative and does not prove a branch unreachable.
+
+## Completion without suspension (2026-12-15)
+
+AwaitlessAsyncRewriter handles the existing direct completion path for Task,
+`Task<T>` and non-generic ValueTask. An implicit conversion to the declared task
+type takes precedence. Otherwise a generic task uses the constructed FromResult
+factory, shared across return sites in that body. A non-generic task preserves
+side effects before completion. Block lambdas rewrite individual returns once.
+
+Nested functions retain their own return types. Wrapping a synchronous lambda's
+return in the enclosing task changes the value the delegate returns. Both
+compilers keep nested functions intact and preserve block scope, disposal locals
+and return syntax when rewriting the outer body. Runtime async and heap state
+machine selection remain caller-owned. This path does not add a native task API.
+
+## Async lambda receivers (2026-12-15)
+
+When creating an async lambda state machine, prefer the explicit receiver,
+then the owner of a captured field, then the first other captured owner.
+If capture metadata leaves the owner unknown, inspect the lowered body
+for a reference to `self` when the lambda has captures. A field declared
+on a generated `<>c__DisplayClass` frame can also identify the receiver
+after lowering has removed source captures. Nested functions and lambdas
+own their receivers. Reusing an existing state machine skips this lookup.
+
+This is shared lowering logic. The compilation supplies runtime async
+availability and heap policy independently of receiver discovery.
+
+### Field receivers after suspension (.NET only)
+
+The CLI emitter recognizes generated closure frames by the same
+`<>c__DisplayClass` prefix used in lowering. A user type such as
+`DisplayClassCounter` is an ordinary field owner. When a method reads
+`other.Value`, the declaring type of `Value` can be a base of the
+receiver type. That difference does not authorize replacing `other`
+with the state machine’s captured instance. This applies to both
+struct and heap state machines.
+
+## Async enumeration (2026-12-13)
+
+BoundAwaitAnalysis recognizes an asynchronous iteration before the
+loop has been expanded. This covers `await for` and both statement and
+expression forms of asynchronous `yield from`. A synchronous loop still
+requires visiting its collection and body. Nested functions and lambdas
+own their own suspension points. This shared query does not select a
+runtime representation or enable async enumeration on a target.
+
+AwaitCaptureWalker records locals in declaration order for both ref-safety
+diagnostics and state machine fields. An implicit async advance suspends
+before the loop item is bound, so a live stack-only local outside the loop
+triggers RAV2709 even without an explicit await in the body. The same rule
+applies to asynchronous delegation with `yield from`. A catch pattern owns
+its bindings for the handler. Scope exit removes pending declarations while
+captured locals retain their disposal requirements across later awaits.
+
+Before state-machine analysis, AwaitLoopLowering acquires one cursor,
+awaits each advance, reads Current for a bound item and awaits optional
+disposal on exit. Source labels belong to the loop inside the protected
+region. Value-type cursors need an addressable receiver for all three
+member calls. The host resolves awaiters, conversions, cancellation
+parameter identity and temporary symbols.
+
+The argument vector follows the selected factory signature. For a bound
+extension call the collection occupies the first parameter slot. This
+does not extend source-level lookup to new factory patterns.
+
+The declaration binder selects the protocol for loops and delegation.
+Synchronous arrays and ranges use built-in iteration before consulting a
+configured iterable. An async loop uses the configured async protocol
+when present. A synchronous contract alone leaves .NET async lookup
+available. An invalid selected protocol reports RAVT001 at the collection
+expression. Async `yield from` first probes without reporting, since it
+can also consume a synchronous sequence.
+
+For .NET async iteration, pattern and interface lookup each check valid
+parameterless factories before factories that require optional arguments.
+Only the selected factory binds omitted arguments, once, using
+ordinary optional-parameter conversions. ForIterationInfo retains them
+for both async iteration and delegation. A forwarded cancellation token
+only replaces matching parameters. The configured runtime iteration
+contract still requires parameterless acquisition. Neither target needs
+new metadata tables or a change to the reader or writer.
+
+## Binary expressions across suspension (2026-12-13)
+
+Evaluate eager operands from left to right, exactly once. When the right
+operand awaits, preserve the left value across suspension. The .NET state
+machine resumes with an empty evaluation stack, so capture analysis must
+see the left value as a local before rewriting awaits. Logical AND and OR
+keep their existing short-circuit branches. No metadata changes are needed.
+
+## Synchronous loops in async methods (2026-12-13)
+
+Before capture analysis, `AsyncLoopLowering` exposes the array and index,
+range bounds and increment, or enumerator as locals that can survive
+suspension. Loop transfers use the same destination tracking as ordinary
+lowering. Nested functions have their own destinations. The separate
+async enumeration pass owns `await for`.
+
+An instance acquisition has no arguments. An extension acquisition takes
+the collection as its only argument. Disposal follows the selected runtime
+protocol. With unwinding, acquisition precedes the protected region.
+Without it, the iterator is registered for explicit scope-exit cleanup.
+Methods and lambdas must select the policy before expanding loops.
+Running a preliminary pass with the default policy permanently inserts
+protected regions, even if a subsequent pass selects explicit cleanup.
+The host supplies temporary symbols, labels and conversions. This adds
+no new target option or metadata requirement.
+
+## Async state machine completion (2026-12-13)
+
+The builder's `SetResult` signature determines whether completion carries
+a value. A zero-argument builder can treat `Task.CompletedTask` as empty
+completion. A one-argument builder must preserve the task as a result,
+including through identity conversions. The state machine and builder
+independently require receiver addresses when represented by value types.
+
+For synthetic completion paths with no result, both compilers use the
+parameter's typed default, including user structs and type parameters.
+Unit keeps its own expression and void cannot supply a value. Cleanup
+uses the same default construction for hoisted disposable fields. This
+does not relax source return checking or add a runtime option.
+
+## Checked arithmetic in expression trees (2026-12-13)
+
+When the binder marks built-in integer addition, subtraction or
+multiplication as checked, expression tree lowering selects the matching
+`AddChecked`, `SubtractChecked` or `MultiplyChecked` factory. An inner
+unchecked context still selects the ordinary factory. A missing checked
+factory must never silently select an unchecked operation. No new
+runtime setting or syntax is required.
+
+## Expression tree conversion (2026-12-13)
+
+For a conversion to `System.Linq.Expressions.Expression<TDelegate>`,
+the bootstrap adapter resolves the factory and parameter types once per
+lambda. Both implementations use the same factory selection rules. Each
+lambda parameter gets one local. Captured values become typed constants,
+with boxing supplied by the factory argument conversion. Only static
+factories participate. The generic `Lambda` factory receives the delegate
+type and a parameter array in declaration order.
+
+A missing factory or unsupported operand leaves the conversion to the
+existing fallback. The four-argument static `Call` factory retains the
+exact array signature fallback for projected type symbols. Execution
+coverage is on .NET. The compiler does not assume a native neoCLR
+implementation of the expression tree API.
+
+## Lock support (2026-12-13)
+
+The active runtime contract selects the acquisition and release methods
+for a reference gate. Both CLI profiles look for a public
+`System.Threading.Monitor` with exactly one eligible `Enter` and `Exit`
+each. Each operation must be public, static, concrete and non-generic,
+accept one object by value and return void or its unit projection.
+Other overloads do not participate. The compilation caches a successful
+pair so binding and lowering use the same symbols.
+
+For a valid reference gate, a missing or ambiguous pair produces RAVT008
+at the lock keyword. Value gates retain the reference-type diagnostic.
+Lowering captures the gate once, acquires before entering the protected
+region, and releases the same gate in the finally block.
+
+## Dictionary rewriting (2026-12-12)
+
+Ordinary lowering and await rewriting share dictionary traversal. Both
+visit an entry key before its value and visit the comprehension source,
+optional filter, key selector and value selector in that order. The
+iteration local and inferred key and value types stay attached to the
+comprehension. Ordinary lowering visits the dictionary type and builder
+symbol. Await rewriting preserves those symbols.
+
+Rewriting leaves indexed inputs intact and copies the element sequence
+only when an element changes. A single-pass input is materialized once
+so subsequent compiler stages can read the same rewritten elements.
+
+## Copy expression lowering (2026-12-12)
+
+The binder selects the copy strategy. Both lowerers evaluate the receiver
+once and use the existing construction services for temporary locals and
+conversions. An `Update` or `With` call evaluates replacements in source
+order, then fills parameters in signature order from stored values and
+unchanged members. Member-specific calls chain the preceding result.
+
+A mutable temporary holds the independent shallow copy of a value receiver.
+For reference copies, writes target the object returned by the selected
+clone method or copy constructor. Record clones retain the conversion to
+the receiver type. An unresolved convention call carries its binding error
+through lowering without invoking a method.
+
+## Object creation and initializer order (2026-12-12)
+
+Shared lowering evaluates the receiver and arguments before construction.
+When an input requires a block, the compiler stores the inputs in evaluation
+order and still applies the outer initializer. Entries use a single instance.
+A matching single local can hold it directly. Grouped declarations, disposal
+scopes and declarations with a different static type retain their ordinary
+declaration path.
+
+The host supplies temporary storage, conversions and unit through
+`ObjectCreationLoweringServices`. Compound assignments and content entries use
+the existing operator and conversion contracts. This change requires no new
+metadata or target-specific representation.
+
+## Invocation lowering (2026-12-12)
+
+Both compiler sources use the same call normalization rules. An omitted call
+produces unit without visiting the receiver or arguments. Extension calls
+place the rewritten receiver in argument zero. An explicit type qualifier
+can be dropped when the supplied arguments already cover the full extension
+signature. The trace describes the normalized inputs before temporary storage.
+
+When a block requires temporary storage, evaluation proceeds from the instance
+receiver through the arguments in order. Null literals, including omitted
+reference defaults, stay at the call site so that a temporary of type
+`object` cannot erase the parameter type. When an async method passes an
+implicit instance field by reference, the state machine takes its address
+through the saved receiver. Explicit receivers and static fields retain their
+own storage.
+
+The compiler host supplies temporary
+locals, unit and error symbols, the containing symbol and optional tracing
+through `InvocationLoweringServices`. Target metadata and call emission remain
+with the existing backends.
+
+## Method references and synthesized delegates (2026-12-12)
+
+Method references with ordinary parameters use the function factory. A missing
+nominal definition or a signature with by-reference parameters goes through
+compilation-owned synthesis. Both implementations compare the ordered parameter
+types, reference modes and result using compiler symbol equality. A compilation
+reuses one nominal type per matching signature and exposes it once to emission.
+When the target selects structural functions, the signature retains the reference
+modes directly and adds no nominal type to the emission list.
+
+## Compilation type construction (2026-12-12)
+
+The shared factories use `TypeConstructionServices` to obtain the target's
+function and tuple policies, special types, storage definitions and synthesized
+delegates. The C# host supplies these services during bootstrap.
+
+* The default .NET path resolves the matching delegate arity in System before
+  trying the metadata name. A parameterless action uses `System.Action` without
+  a generic suffix. Missing definitions use the synthesized delegate path.
+* The structural function path skips nominal delegate lookup. The contract for
+  inhabited source results is independent of this choice. Imported no-result
+  signatures retain their original Void result.
+* An empty tuple requests the compilation's unit symbol, including on first use.
+  Structural tuples carry element names and types directly. Nominal tuples use
+  the target's storage definition and project logical elements across Rest fields.
+
+## Indexer captures and tuple storage (2026-12-12)
+
+`StorageAccessLowering` follows the storage path already selected by tuple
+projection. For a nested field it visits the receiver once, follows each
+`Rest` field in order and requests the receiver address when writing.
+Structural tuples without a storage path keep ordinary member access.
+The pass makes no target selection.
+
+`IndexerCandidateLookup` visits class constraints before inherited interfaces.
+It considers more-derived interfaces first and applies signature hiding
+before checking accessor visibility. A write considers accessible setters
+first, then readable instance members that can block an extension setter.
+A compound assignment requires a getter as well. Each candidate search
+enumerates an owner's members once. The host supplies symbol accessibility
+and the extension properties in scope.
+
+`IndexerOverloadResolution` considers instance members before extensions.
+Normal form takes precedence over expanded `params` form, then fewer
+nonidentity conversions win. An unresolved tie between unrelated inherited
+indexers or between extensions returns an ambiguous result. Reads, writes
+and compound assignments preserve that reason and report RAV0121 once.
+Only a missing match permits another lookup.
+
+For implicit indexing, `ImplicitIndexBinding` first asks for an ordinary
+overload. Only a failed lookup with a single index can trigger the integer
+fallback. The binder retains the authored argument and carries the selected
+length getter and offset method into capture construction. If an extension
+conversion changes the receiver type, it looks up the getter on that type.
+The receiver, index and computed offset are captured in that order. Mutable
+struct locations retain their address.
+
+`ElementAssignmentBinding` handles array and indexer writes, including
+targets already bound inside conditional access. It checks the getter
+return metadata for read-only references independently of receiver
+mutability. A compound write through a writable reference captures the
+reference before reading the element or evaluating the right operand.
+The existing null-coalescing guard operates on that captured location.
+Extension indexers without implicit index captures evaluate their
+receiver and arguments once in source order.
+
+An indexer with captures evaluates them before the read or assignment.
+The final access carries no captures, so visiting the new block cannot
+repeat their side effects. An uncaptured indexer follows the ordinary
+visitor path.
+
+## Callable declaration plan port (2026-12-03)
+
+SourceCallablePlan declaration admission, override classification and backend
+builder contracts now have matching Raven implementations. Logical type ownership,
+source bodies, visibility, metadata names and target capability checks retain their
+C# behavior. The C# TryLowerBody adapter is extracted unchanged to a separate partial
+file; it remains unported with Compilation/SemanticModel and LinearMethodBody.
+The Raven declaration plan does not substitute a stub for that execution path.
+
+The port uses explicit captures for nullable namespace/override/initializer values
+and the already matched union anchor. Successful signature outputs retain explicit
+assertions where Raven deliberately does not consume C# conditional null-flow
+metadata. These are translation adaptations, not changes to target admission,
+record-clone defaults, Runtime Contract configuration or native execution support.
+
+
+## Record clone policy in source services (2026-12-03)
+
+SourceContainerServices exposes the configured record-clone method name in both
+compiler sources. The C# Compilation adapter delegates to the existing target
+Runtime Contract; callable declaration admission obtains the name through those
+services instead of casting a source assembly's services back to Compilation.
+This preserves target ownership and permits the same admission path with a
+non-Compilation service implementation during bootstrap.
+
+The default clone name and .NET/neoCLR policies are unchanged. Callable body
+lowering remains a separate unported dependency; this service addition does not
+establish full callable-plan translation or native execution.
+
+
+## Union declaration discovery port (2026-12-03)
+
+SourceUnionDeclarationPlan and SourceUnionTypeDeclaration now have matching Raven
+record implementations. Discovery enumerates the complete owned declaration graph
+before target admission: uncalled methods and property accessors remain present,
+accessors are deduplicated, foreign-owned members are excluded, and nested ordinary
+types are visited. Generated cases follow their physical companion; parenthesized
+alternatives do not invent a companion. Plans retain immutable member snapshots.
+
+This discovery step is not reachability analysis or target capability admission.
+It preserves shared union semantics while leaving runtime representation and
+physical emission with the existing target adapters. There is no new runtime
+configuration, metadata format or native execution claim.
+
+
+## Portable admission port (2026-12-03)
+
+EmissionCapabilities, callable signatures, source type/interface plans and their
+logical declaration contracts now have matching Raven implementations. These
+contracts describe admission to the bounded shared emission plan; they do not
+claim that a target implements every language feature. Each backend still selects
+its capabilities and owns physical metadata handles and executable operations.
+.NET remains the default target.
+
+The port preserves input collection snapshots, explicit capability rejection,
+generic/variance constraints, interface member identity, managed-reference/out
+parameter shape and function transport restrictions. TryFunction/TryCreate failure
+outputs are explicitly nullable with NotNullWhen(true) in both sources. The C#
+implementation caches a repeated declaring-owner lookup to match the Raven port.
+No runtime configuration, CLI encoding or native neoCLR execution support changes.
+
+
+## Explicit integer/pointer conversion admission (2026-12-03)
+
+Shared conversion classification admits explicit pointer conversions to/from the
+ten integral special types, including native integers. General .NET emission
+reuses numeric conversion emission with an unsigned native-address intermediate.
+Portable lowering uses numeric conversions and pointer casts, checks both type
+capabilities, and retains final instruction admission. Managed-reference/address
+conversions retain their existing paths. No Runtime Contract configuration changes.
+
+Compilation.Conversions, Generator and LinearMethodBody remain unported C# owners;
+the Raven Conversion value contract already preserves IsPointer. Future owner
+translations must retain these rules. Checked pointer conversion lowering remains
+unsupported. Runtime oracle coverage is on modern 64-bit .NET, not 32-bit or native
+neoCLR execution.
+
+
+## Pointer comparison admission (2026-12-03)
+
+Shared operator binding recognizes all six pointer comparisons, preserves the
+operand symbols and returns the selected target's Boolean type. Both C# and Raven
+implementations carry this rule. General .NET emission compares unsigned native
+addresses. The portable plan uses its existing equality and unsigned comparison
+operations, with inversion for inequality and inclusive comparisons. Final
+capability validation still rejects a body if the target lacks any required
+operation; pointer support alone does not grant comparison support.
+
+No new runtime configuration or physical metadata representation is introduced.
+Tests cover .NET execution and binding/lowering with both target configurations;
+they do not establish native neoCLR execution or older .NET target support.
+
+
+## Collection default providers (2026-12-03)
+
+The target runtime contract supplies exposed and construction metadata names for
+untargeted item and keyed literals. .NET selects List/Dictionary; neoCLR selects
+List/Map interfaces and ArrayList/HashMap implementations. Shared binding owns
+element inference, conversion and diagnostics. Missing providers do not trigger
+array, immutable-collection or cross-target fallbacks. Explicit target typing
+retains its existing construction paths. The old collection bang token and syntax
+mutability properties have been removed from both maintained syntax APIs.
+
+For inferred literals, `CollectionDefaultBinding` resolves the exposed type
+before the implementation. A single definition serves both roles on .NET
+and is constructed once. The ordinary insertion path requires a concrete
+provider, an accessible parameterless instance constructor and an accessible
+instance `Add` with one parameter for items or two for key/value entries.
+The binder retains the selected method on the bound expression. A missing
+or unusable provider produces a conversion diagnostic at the literal.
+
+When the exposed and implementation names differ, dictionary binding
+asks the target about bulk construction using the inferred interface.
+The insertion path reuses the lookup and constructed interface if the
+target supplies no bulk binding. This keeps comparer selection in the
+runtime contract.
+
+For an inferred or explicit neoCLR `Map<string, V>` or an explicit `MutableMap<string, V>`,
+`ResolveMapLiteral` looks up the checked bulk construction path in the
+selected iteration assembly. It selects a public `KeyValuePair<string, V>`
+constructor and a parameterless list constructor, then an instance
+`Add` taking exactly that pair and returning unit or void. The map
+constructor must accept `Iterable<KeyValuePair<string, V>>` and
+`EqualityComparer<string>`. The comparer comes from the public static
+`StringComparer.Ordinal` getter. An incompatible signature or ambiguous
+method leaves this path unavailable. The default .NET contract does
+not supply this binding.
+
+`RuntimeMapBinding` consumes the resolved members without inspecting the
+target platform. Ordinary entries and single-entry spreads evaluate each
+key and value once in source order. Empty maps still call the checked
+constructor. A whole-collection spread or comprehension in this path
+reports a conversion error at the offending element. When no map binding
+is supplied, ordinary collection and dictionary rules continue to apply.
+
+Native interface mutability, comparer selection and construction/insertion gaps
+remain documented in [the CLI bridge](neoclr-cli-bridge.md). Readonly interfaces
+do not promise immutable storage. No new public runtime configuration or native
+metadata encoding is introduced. Modern .NET execution does not establish support
+on older .NET targets or native neoCLR.
+
+## Enumerable source binding (2026-12-15)
+
+Spread and comprehension binding inspect array elements, named types
+and the interfaces supplied by type parameter constraints. A generic
+enumerable contract supplies its element type even when a non-generic
+contract occurs earlier. The non-generic fallback supplies object.
+Both compilers use special types or the exact System.Collections
+namespace structure for these contracts.
+
+For dictionary spreads, `DictionaryElementInference.Spread` returns the
+pair symbol along with the key and value types. Binding and .NET emission
+share this lookup. An unrelated enumerable interface cannot hide a valid
+pair contract. The current CLI path still reads non-generic
+`IEnumerator.Current` and expects it to yield the selected pair type.
+
+The .NET emitter applies the classified conversions to the key and
+value separately before calling the destination's two-argument `Add`.
+Direct entries, spreads and comprehensions pass a struct receiver by
+address. A replacement collection becomes the next receiver. Other
+non-void results are discarded so the next iteration starts with an
+empty evaluation stack. This does not extend native neoCLR support.
+
+On .NET, spreads and comprehensions that acquire an enumerator follow
+the synchronous `for` disposal contract. The protected region starts
+after successful acquisition. The default contract checks a non-generic
+enumerator for `IDisposable` at runtime and disposes it on completion
+or exception. A contract that disables exception handling does not
+introduce a finally block. Range comprehensions and direct array copies
+do not acquire an enumerator.
+
+When a nested collection starts a protected region, the .NET emitter
+saves previously evaluated assignment receivers and indices, or a
+dictionary key, before entering the region. It restores them in order
+after computing the value. This includes spreads inside constructor
+arguments that lowering moves into a block. Assignment emission checks
+the entire lowered value for operations requiring an empty evaluation
+stack. Value-type destinations retain their address.
+A hoisted address used as a by-reference argument already points to
+the caller’s storage, so the emitter loads that address directly.
+
+The .NET emitter boxes generic sources as needed for non-generic
+enumeration and recovers generic elements from Current for both value
+and reference instantiations. This changes neither the runtime contract
+configuration nor the set of portable neoCLR operations.
+
+## Array property patterns (2026-12-03)
+
+The metadata-normalizer port exposed array receivers being excluded from property
+pattern inference and member lookup. Shared binding now resolves array members
+through ordinary lookup and strips nullable wrappers for inferred receivers.
+Successful captures preserve the non-null array type. CLI emission uses array
+length only for an array receiver; a `System.Array` receiver retains property
+access. Recovery branches discard a loaded receiver before failing a pattern.
+
+Ordinary .NET member access also uses the vector length operation only
+when the receiver is statically a single-dimensional zero-based array.
+For `System.Array`, the property getter supports rectangular arrays and
+nonzero lower bounds. A user type named `Array` uses its own getter.
+
+Portable lowering represents array `Length` with its existing `ArrayLength`
+operation and requires that capability. This applies to both target policies;
+there is no new native metadata encoding. The C# and Raven implementations
+share these rules. No syntax or highlighting change is required.
+
+
+## PE symbol host and documentation boundaries (2026-11-14)
+
+PESymbol and the PE documentation adapter are now maintained in C# and Raven.
+ReflectionAssemblySymbol exposes assembly location/identity services, while
+ReflectionModuleSymbol resolves reflection types. These internal CLR-importer
+contracts replace concrete PE assembly/module dependencies; ordinary consumers
+continue to use AssemblySymbol, ModuleSymbol and the public semantic APIs.
+
+Each concrete PE symbol now owns its documentation member ID. Projected union
+cases also provide their lazy physical-carrier fallback callback. The provider
+retains path precedence, exception recovery and logical-before-physical lookup;
+PESymbol still caches the first documentation result, including absence. Raven
+expresses the optional callback as a nullable function type. Completion state and
+accessibility mapping are unchanged. This introduces no target policy, native
+encoding, public cache API or default-target change.
+
+## Source type-parameter visitor dispatch (2026-11-14)
+
+SourceTypeParameterSymbol.Accept now calls VisitTypeParameter in both visitor
+forms and both maintained languages, matching imported type parameters. Visitors
+that override only DefaultVisit retain that behavior through the base
+VisitTypeParameter implementation. Specialized visitors receive the original
+symbol for both method-owned and type-owned parameters. This is a shared semantic
+API correction, with no target-specific encoding or language-service cache API.
+
+## Imported generic-parameter contracts (2026-11-14)
+
+PETypeParameterSymbol now depends on ReflectionGenericParameterTypeProvider for
+method-context-aware constraint resolution and inherited attribute-type lookup.
+ReflectionMethodSymbol supplies the existing MethodBase identity when an imported
+method owns the parameter. ReflectionTypeLoader and PEMethodSymbol implement these
+internal CLR importer contracts; semantic consumers still see TypeParameterSymbol.
+Both contracts and the imported parameter implementation are maintained in C# and
+Raven. Remove unused concrete PE assembly/module accessors and annotate absent
+containing assembly/module results as nullable in both sources.
+
+Preserve variance, flags, metadata identity, lazy attribute/constraint caches,
+interface collection, unresolved-constraint omission and reflected method context.
+Keep the symbol identity-bearing. Raven visitor partials are emitted by the shared
+generator rather than omitted from the translation. This adds no target policy,
+public compiler API or native metadata encoding; .NET remains the default.
+
+## PE assembly-state source port (2026-11-14)
+
+The Raven PEMetadataAssemblyState implements the existing C# host contract:
+weak assembly caches, thread-safe lazy indexes, reflection recovery, metadata-file
+scans and deterministic disposal. PETypeIndex remains responsible for immutable
+ordinary type/namespace lookup. Keep assembly state as an identity-bearing class.
+Both sources share small helpers for nullable assembly-location recovery and
+attribute-name matching. Nested conversion containers now resolve their complete
+metadata name in both versions, correcting a file/reflection lookup discrepancy.
+No public compiler API, syntax rule or default target changes.
+
+## Nested lambda receiver initialization (2026-11-14)
+
+When a lambda activation creates a child closure, initialize captures from its
+incoming closure chain before considering ordinary method arguments. The incoming
+CLR receiver is a closure carrier, not the original source instance. Preserve the
+source receiver across nested callbacks and independent invocation parameters.
+A declared parameter named `@self` remains an ordinary parameter; spelling alone
+does not identify the source receiver. This correction belongs to the shared CLI
+emitter, which is not yet ported, and applies without a target-specific policy.
+
+## Nameof constant patterns (2026-11-14)
+
+Both C# and Raven pattern parsers accept NameOfExpressionSyntax as a constant
+pattern operand. Binding retains ordinary compile-time nameof lookup and string
+comparison semantics. Pattern combinators still delimit the expression; this does
+not admit arbitrary runtime invocation patterns. No target policy or CLI encoding
+changes. Existing nameof semantic lookup and TextMate keyword highlighting apply;
+no LSP-side semantic workaround or syntax model regeneration is required.
+
+## Source base headers during override lookup (2026-11-14)
+
+Source member-signature lookup resolves an intermediate source base's nominal
+header before following its base type. Otherwise a not-yet-declared base can
+appear to inherit only Object, making a valid override lose its virtual getter
+and producing query-order-dependent RAV0307 diagnostics further down the chain.
+Header resolution uses the existing recursion guard and suppresses namespace
+member completion; it does not eagerly bind member bodies or expose new public
+semantic APIs. This is shared declaration semantics, with no target-specific
+encoding change. The C# SemanticModel owns this fix until that component is ported.
+
+## Immutable PE type index (2026-11-14)
+
+PEMetadataAssemblyState owns assembly loading, reflection failure handling, weak
+assembly caches and lazy extension indexes. It now delegates ordinary type and
+namespace lookup to PETypeIndex, implemented in both C# and Raven. The index takes
+an immutable list of reflection types and builds immutable dictionaries/sets;
+it does not acquire a Compilation, resolve symbols or own a new global cache.
+Top-level namespace lookups exclude nested types; simple-name/arity lookups retain
+them. Input ordering and distinct reflection identities are preserved. Namespace
+keys use ordinal case-sensitive comparison. This remains a CLR host dependency;
+shared language lookup and native neoCLR descriptor indexing are separate owners.
+
+## Function-type parameter-name recovery (2026-11-14)
+
+Both maintained name parsers enforce the existing rule that function parameter
+positions contain types without names. Invalid name-colon syntax receives RAV3600
+at the original source span and is retained as skipped trivia on the preceding
+parameter delimiter. This preserves full text, comments, widths and subsequent
+editor positions while retaining the function-type parameter API. Tuple-valued
+parameters keep their own tuple element names. Tuple-only singleton diagnostics
+are not applied to a list followed by a function arrow. This is shared syntax
+recovery with no target-specific semantic or metadata changes; TextMate grammar
+and language-service consumers require no separate implementation change.
+
+## Extension-property reflection grouping (2026-11-14)
+
+ExtensionPropertyReflection has matching maintained C# and Raven implementations.
+The existing public helper remains in the global namespace; its C# file is now
+named ExtensionPropertyReflection.cs rather than Helpers.cs. Both implementations
+retain the ExtensionPropertyGroup reference-type record and its value equality.
+Grouping includes explicit-interface prefix, property name, generic arity,
+receiver/index parameter signatures and value type. Method generic parameters use
+ordinal identity distinct from containing-type parameters. The helper reads each
+candidate's parameter array once. It retains existing filtering and does not impose
+new getter/setter return-shape restrictions. This is a CLR import representation,
+not a native neoCLR property metadata contract. Shared tests run on modern .NET.
+
+## Generic-name lookahead (2026-11-14)
+
+The C# and Raven name parsers recognize generic argument lists until their closing
+angle bracket or a lexical recovery boundary, rather than imposing a 20-token
+cutoff. Long tuple/function arguments and deeply nested generic names retain their
+syntax shape. EOF, missing tokens, statement/block boundaries and incompatible
+expression operators still stop lookahead without consuming the caller's tokens.
+This is shared syntax behavior; no target policy or metadata encoding changes.
+
+## PE parameter-conversion fallback (2026-11-14)
+
+PEMethodSymbol retains reflection signature access and delegates primitive/array
+name mapping and shortcut classification to matching PEParameterConversions helpers
+in C# and Raven. Proven identity, numeric widening and object conversions retain
+existing scores. Unmatched pairs return unavailable, not a definitive rejection;
+SemanticModel then uses parameter symbols and normal conversion analysis. This is
+necessary for array covariance, interface conversions and policy-dependent character
+conversions. No new conversion is granted by the shortcut. Native descriptor
+providers retain their own contracts; modern .NET tests do not prove native execution.
+
+## PE overload-priority reader (2026-11-14)
+
+PEMethodSymbol delegates reflection-based overload-priority reading to matching
+C# and Raven PEOverloadPriority helpers. Overrides read the virtual base definition;
+new-slot and nonvirtual methods read their own attributes. Missing attributes and
+unavailable reflection operations return false with a zero output. This preserves
+the existing MetadataLoadContext limitation for override base-definition lookup.
+Shared tests exercise both implementations on modern .NET (Target=DotNet), including
+metadata-only reflection. Native neoCLR priority ownership is unchanged; these
+checks do not establish native execution.
+
+## PE accessibility mapping (2026-11-14)
+
+PESymbol delegates CLR visibility mapping to matching C# and Raven PEAccessibility
+helpers. Methods, fields, constructors and nested/top-level types retain their
+classification. Properties and events combine accessor visibility rather than
+selecting the first accessor. Accessor symbols remain independently restricted,
+so public aggregate visibility does not expose a private getter or add method.
+Tests use CLR reflection and compiler import on modern .NET (Target=DotNet).
+Native neoCLR descriptor visibility remains a separate contract; native execution
+is not claimed.
+
+## Native integers in explicit interface names (.NET only, 2026-12-15)
+
+PE method, property and event import normalize C# native integer aliases in
+the interface portion of an explicit implementation name before matching
+constructed interfaces. For example, `INumberBase<nuint>.Zero` implements
+`INumberBase<System.UIntPtr>.Zero` and stays out of ordinary member lookup.
+This leaves the public `UIntPtr.Zero` field accessible. The transformation
+applies to generic type arguments, including array elements, and preserves
+qualified identifiers. It does not change native neoCLR metadata.
+
+## PE explicit-interface name formatting (2026-11-14)
+
+PEExplicitInterfaceNames now has matching C# and Raven implementations. It retains
+actual generic arguments per nested type segment, generic parameter names, array
+rank notation and nested-type separators. PE method/property/event import continues
+to use this formatter without changing lookup policy. Its System.Type input and
+CLI name representation are .NET reflection dependencies; this is not a native
+neoCLR metadata naming contract. Shared C# reflection fixtures run against both
+implementations on modern .NET and carry Target=DotNet.
+
+## Documentation entry cache factory (2026-11-14)
+
+DocumentationEmissionEntryCache is now a shared C#/Raven class with a factory
+boundary. C# uses Func<bool, IEnumerable<DocumentationEmissionEntry>>; Raven uses
+(bool) -> IEnumerable<DocumentationEmissionEntry>. Both primary constructors create
+independent Lazy immutable snapshots for the two Markdown modes, retaining
+ExecutionAndPublication, exception caching and deferred enumeration. The cache
+retains identity semantics because it owns initialization state. Compilation still
+owns weak cache association and supplies source/macro discovery through its adapter.
+Tests execute both implementations on modern .NET; native hosting needs equivalent
+lazy/threading APIs, and no native execution is claimed.
+
+## Initializer lambda identity (2026-11-14)
+
+SourceLambdaSymbol's C# and Raven implementations assign distinct ordinals across
+the owner's declarations, using tree identity to distinguish equal source offsets
+in different partial files. Generated closure names consequently distinguish
+separate initializer bodies. This corrects compiler-internal identity without
+changing source syntax, delegate contracts or member accessibility. Shared symbol
+contracts exercise both implementations; observable runtime checks use modern .NET.
+No native neoCLR execution is claimed.
+
+## Initializer lambda lexical ownership (2026-11-14)
+
+Lambdas bound directly within a type initializer now retain that type as their
+containing type, including contextual replay and generic-lambda parameter setup.
+Closure frames consequently nest under the correct type and can access its private
+captured primary parameters. The fix is in shared binding; closure emission and
+private-field accessibility are unchanged. Regression coverage checks symbol
+ownership and observable execution for ordinary, generic and nested classes on
+modern .NET. No native neoCLR execution is claimed.
+
+## Documentation symbol collection boundary (2026-11-14)
+
+The shared collector accepts a source namespace and a lazy sequence of additional
+symbols in C# and Raven. It preserves namespace/nested-type traversal, source-before-
+macro precedence, ordinal ID deduplication, implicit-symbol/accessor filtering and
+XML-looking Markdown inclusion. Failed entry creation is explicitly nullable;
+Raven uses a typed capture after success rather than assuming NotNullWhen flow.
+Compilation supplies roots and macro semantic symbols and owns the lazy cache.
+The target's existing documentation identity policy is unchanged. Modern .NET
+component tests exercise iterator behavior in both implementations; native neoCLR
+execution is not claimed.
+
+## External documentation output boundary (2026-11-14)
+
+ExternalDocumentationEmitter now has C# and Raven output cores accepting an assembly
+name, output path and documentation entries. The C# Compilation partial supplies the source root and semantic-model macro
+symbols and retains per-compilation lazy caches; its Raven counterpart remains
+outstanding. Symbol traversal, target identity and Markdown filtering are ported
+alongside output generation. Writer tests use actual temporary
+files and parse emitted JSON/XML, without invoking RavenDoc.
+
+The named manifest model serializes the same camel-case JSON schema. Its locale
+array is derived from the default locale, so record equality compares scalar
+content and callers cannot mutate stored locale state. File APIs, JSON and XML
+are modern .NET host dependencies for now, not neoCLR-only language policies.
+Native hosting will require equivalent APIs; native execution is not claimed.
+
+## Optional-before-params validation (2026-11-14)
+
+Shared parameter validation admits a final variadic parameter after optional
+parameters. Both Raven variadic spellings retain their existing binding and
+metadata representation; default arguments, expanded calls and named collection
+arguments use the existing invocation pipeline. Ordinary required parameters
+remain invalid after optional ones. Runtime/metadata regression validation uses
+modern .NET. The binder is not yet ported; no duplicated Raven binder or target
+policy exists to update.
+
+## Documentation validation input boundary (2026-11-14)
+
+DocumentationCommentValidator now accepts explicit ParseOptions, a syntax root
+and a diagnostic bag in both C# and Raven. Its existing SemanticModel overload
+remains a C# adapter; it supplies the model tree's options with the same fallback.
+No semantic binding is needed by the validation core. Attachment checks, XML
+parsing, Markdown fence validation and diagnostic locations retain their behavior.
+Shared contracts execute both cores on modern .NET; separate semantic tests cover
+the adapter. Native hosting still needs the XML API; no neoCLR policy changes or
+native execution are claimed.
+
+## Compiler-symbol documentation identity port (2026-11-14)
+
+The symbol partial of DocumentationCommentIdBuilder now has matching C# and Raven
+implementations. Source extension identity, parameter encodings and malformed-symbol
+recovery remain unchanged. UsesNativeMemberIdentity continues to select namespace
+ownership for neoCLR while .NET retains synthesized carrier ownership. Shared C#
+contracts validate both implementations, including separately classified target
+ownership tests on the .NET host; native execution is not claimed.
+
+## Reflection documentation identity boundary (2026-11-14)
+
+DocumentationCommentIdBuilder.Reflection now isolates CLR reflection overloads
+from compiler-symbol identity policy, with matching C# and Raven implementations.
+It preserves CLI documentation encodings for reflected types and members and
+returns no ID for a method without a declaring type. These reflection APIs are
+compiler-host dependencies, not native neoCLR metadata abstractions. Source and
+native namespace identity rules remain in the symbol partial. Target=DotNet tests
+execute both implementations on modern .NET; native execution is not claimed.
+
+## Format-neutral documentation values (2026-11-14)
+
+RavenDocumentation and its loader now have C# and Raven implementations. The model
+implements value equality and hashing over provenance and ordered section and
+association contents, while retaining an internal constructor and get-only public
+API. The record children keep their reference-type value semantics. Immutable
+collections, LINQ and hashing are host dependencies for future native hosting; this
+shared API cleanup does not change target language policy. Validation executes both
+implementations on modern .NET, without native neoCLR execution.
+
+## Documentation display formatting (2026-11-14)
+
+DocumentationDisplayFormatter now has matching C# and Raven implementations for
+Markdown sections, XML rendering/fallback and optional raven-doc links. Explicit
+nullable captures and XName.Get preserve the established interop boundary; this
+slice does not alter target runtime policy. XML, regex and URI escaping remain
+compiler-host APIs for future native hosting. Shared C# tests execute the emitted
+Raven implementation on modern .NET, not native neoCLR.
+
+## Documentation structure extraction (2026-11-14)
+
+C# and Raven share record-class documentation models and XML/Markdown extraction
+contracts, including nullable section fields, immutable entry arrays, tag-over-
+heading precedence and malformed-XML fallback. Explicit XName.Get and nullable
+captures preserve the existing interop boundary; imported explicit XAttribute
+conversion uses the corrected shared classifier. XML, regular expressions and
+immutable collections remain compiler-host API dependencies for future native
+hosting. Shared extraction contracts execute both implementations on modern .NET.
+
+## Nullable-reference conversion discovery (2026-11-14)
+
+Compilation discovers user-defined conversion operators on the underlying
+declarations of nullable reference source/destination types. Applicability still
+uses annotated types, so this does not permit implicit nullable narrowing. The
+selected operator receives null when its nullable parameter admits it. This is
+shared semantic classification; .NET and portable lowering consume the selected
+method through their existing call paths. Validation executes on modern .NET,
+including imported XAttribute and source-defined operators; no native execution
+is claimed.
+
+## External documentation cache boundary (2026-11-14)
+
+ExternalDocumentationProvider now separates PE symbol identity and assembly-location
+lookup from its shared C#/Raven file cache. The PE adapter supplies the logical
+member ID and a lazy physical-carrier ID callback for projected union cases. The
+callback runs only when a documentation set exists and logical lookup fails. Raven
+expresses it as `(() -> string?)?`; C# retains `Func<string?>?`.
+
+Cache fingerprints retain existence, length and UTC write-time ticks for the
+assembly, Markdown manifest and XML sidecar. Stable fingerprints reuse the loaded
+set; individual Markdown leaf edits alone do not invalidate it. This preserves the
+existing policy rather than introducing file watching. File-system APIs and
+ConcurrentDictionary remain compiler-host dependencies for future native hosting.
+The PE adapter remains C# pending metadata-symbol porting. Shared contracts run
+against both implementations on modern .NET; native neoCLR execution is not claimed.
+
+## Markdown sidecar loading and fallback (2026-11-14)
+
+The C# and Raven readers share manifest interpretation, culture-parent-default-
+invariant locale priority, ordinal xref validation and per-reader comment caching.
+Manifest streams and JsonDocument instances are disposed before returning a reader.
+The documentation set prefers matching Markdown and otherwise reads XML. Failed
+Markdown lookup explicitly returns a nullable comment with NotNullWhen(true),
+without changing Raven's conditional-nullability rules. Filename hashes remain
+lowercase SHA-256 over UTF-8 documentation IDs without their category prefix;
+category directories distinguish otherwise identical IDs. Empty front matter now
+round-trips through the compiler writer/parser. File I/O, culture, JSON and hashing
+remain host API dependencies; validation is modern .NET, not native neoCLR.
+
+## External XML documentation components (2026-11-14)
+
+FrameworkXmlDocumentationFile and XmlDocumentationMarkdownFormatter now have
+parallel C# and Raven implementations. Member lookup is ordinal, preserves parsed
+XElement identity, and reports failure through an explicitly nullable out parameter
+annotated NotNullWhen(true). Raven callers still need explicit captures; that
+attribute does not imply nullable-flow refinement. XName.Get avoids the nullable
+implicit-conversion boundary in both sources. Missing, malformed, empty and
+ambiguous duplicate-ID sidecars remain unavailable instead of failing compilation.
+These helpers use host file I/O and System.Xml.Linq; future neoCLR hosting must
+supply compatible APIs or an explicit host adapter. This is a compiler-host
+dependency, not a language feature exclusivity. Validation executes on modern .NET.
+
+## Symbol adapters for submissions and structural functions (2026-11-14)
+
+Submission locals and synthesized macro symbols retain identity semantics in C#
+and Raven. Imported submission variables forward their original symbol and state
+slot; result destinations remain compiler-owned locals without member registration.
+Macro documentation prefers nonblank definition text, then implementation docs,
+and allows both sources to be absent. RuntimeTypeOfBinding remains a value record
+of the result type, current-context getter and resolver. Structural Function
+properties expose a MethodKind.PropertyGet accessor associated with the property,
+not an ordinary method. This corrects compiler API shape without changing target
+selection or runtime encoding. Shared tests execute both implementations on .NET.
+
+## Synthesized type services (2026-11-14)
+
+Default value constructors, namespace-member containers and synthesized delegate
+carriers consume IntrinsicTypeServices in C# and Raven. Default constructor Unit
+lookup remains lazy; delegates retain their canonical MulticastDelegate/Object/
+IntPtr/Void types. Namespace containers receive UsesNativeMemberIdentity explicitly
+from Compilation. Documentation IDs use that immutable policy fact, retaining the
+.NET carrier and neoCLR namespace-member spelling without storing Compilation on
+the symbol. Shared contracts and target-classified documentation tests execute on
+the .NET host; native runtime execution is not claimed.
+
+## Constructor initialization order (2026-11-14)
+
+FieldInitializationPlan owns the class-before-base initialization policy used by
+the .NET constructor driver and portable lowering consumed by neoCLR. Ordinary
+class fields and stored-property initializers evaluate before the base constructor.
+.NET stores the results immediately. The native neoCLR adapter selects
+`RequiresBaseBeforeFieldStores` and delays stores until the base call returns.
+Lifecycle blocks remain after the base call. Same-type delegation skips repeated initializers,
+and implicit struct zeroing remains before declared initializers. Only .NET guarantees that virtual
+dispatch in the base constructor observes initialized derived fields. The emitter
+and portable driver are still C# bootstrap components. The shared planner is now
+maintained in C# and Raven (2026-12-03); its callers supply their compilation-owned
+unit symbol explicitly. Planning preserves source field order, initializer identity,
+static/instance filtering and constructor-parameter ownership without depending on
+Compilation. Host runtime tests and portable-plan admission are
+validation of these layers, not evidence of native neoCLR execution.
+
+For .NET constructor delegation, a spread can start a protected region
+before the base or sibling constructor is called. The emitter evaluates
+arguments in order and saves them through the last argument that requires
+an empty stack. It then loads the receiver, restores the saved arguments
+and evaluates any remaining arguments. This also applies to a primary
+constructor's base argument list. By-reference arguments retain their
+storage addresses.
+
+The portable planner resolves constructor calls in `LinearConstructorCall`
+after binding has supplied optional arguments. Explicit `self(...)` and
+`base(...)` calls require one bound argument per target parameter. Implicit
+base calls require a unique parameterless instance constructor. A synthesized
+derived record copy constructor instead forwards its source to the unique
+matching parent copy constructor. Missing or ambiguous targets and mismatched
+argument counts produce a source-located planning failure before lowering the
+receiver or arguments. Delegation to the implicit value constructor still
+zeroes instance storage without calling a runtime method.
+
+## Entry-point services (2026-11-14)
+
+Synthesized Program/Main symbols and EntryPointSignature consume internal
+EntryPointServices in C# and Raven. Program initializes its canonical Object base
+and static class flags explicitly, so IsStatic, IsAbstract and IsClosed agree. The
+contract supplies special types, metadata-name lookup, array construction and
+UsesTargetEntryPoint. Compilation derives the latter from the existing configured
+core/heap-async policy; the signature layer no longer reads CompilationOptions.
+The .NET default retains async/Result bridging, while target-owned startup skips
+that bridge. Command-line parameters must be rank-one String arrays with
+RefKind.None. Result payload lookup exposes nullable failure outputs with
+NotNullWhen(true); Raven consumers explicitly handle null because the metadata
+does not imply flow refinement. Tests cover both implementations on .NET and
+target startup selection on the host, not native runtime execution.
+
+## Union case lookup ownership (2026-11-14)
+
+Union case lookup uses UnionSymbol.DeclaredCaseTypes on the carrier and canonical
+definition before consulting variants. It no longer requires a PEUnionSymbol to
+honor declared cases. Metadata loading remains owned by the supplying symbol;
+shared C#/Raven lookup owns normalization, ordinal matching, argument projection
+and carrier-constructor selection. TryFindUnionCaseType and
+TryGetUnionCarrierConstructor expose nullable failure outputs with NotNullWhen(true).
+This change benefits source and imported symbol implementations independently of
+target encoding. Tests execute on .NET, including imported/generic union cases;
+native runtime execution is not claimed.
+
+## Macro declaration symbol services (2026-11-14)
+
+SourceMacroSymbol now accepts SourceDeclarationServices, matching its synthesized
+nominal definition owner. The C#/Raven symbols share canonical Expand ownership,
+parameter-role/ordinal mapping and constructed binding rebasing. Runtime policy
+remains outside these symbols. Generated source-macro visitor dispatch is included
+in the Raven project and component validation. This port preserves the existing
+macro ABI and default target; it does not port or enable a native macro execution
+host. Shared C# contracts execute both source implementations on .NET.
+
+## Alias metadata forwarding (2026-11-14)
+
+Alias wrappers now preserve NamespaceSymbol.IsModule, field RefKind and
+AssociatedSymbol, method AssociatedSymbol, and property OriginalDefinition,
+Parameters, ExplicitInterfaceImplementations, IsMutable and IsExtensionProperty.
+These semantic contracts previously fell back to interface defaults. C# and Raven
+share regression coverage. Alias names remain local names while MetadataName and
+UnderlyingSymbol retain target identity; factory ordering and visitor delegation
+are unchanged. This is shared compiler behavior, including logical module markers
+used by neoCLR, with no new native metadata encoding.
+
+## Native Self adapter services (2026-11-14)
+
+Interface method and property matching consults the target's
+`HasNativeSelfContract` capability before looking up the owner for
+`Self` substitution. With the capability disabled, the check skips
+the interface ancestry walk and does not inspect signatures or type
+arguments for a marker. Ordinary signature matching still runs. When
+enabled, inherited conformance uses the declaring base type until a
+derived type explicitly redeclares the conformance.
+
+NativeSelfMethodSymbol and NativeSelfPropertySymbol now consume
+RuntimeSelfTypeServices directly in both source implementations. They preserve
+substitution capability gating, projected parameter metadata, accessor caches and
+visitor dispatch. Nullable containing-type ownership is annotated explicitly.
+Compilation still supplies target-selected services; the port does not enable
+native Self on the default .NET target. Adapter contracts run against C# and
+emitted Raven on .NET, with existing host-side Self integration tests.
+
+## Intrinsic symbol services (2026-11-14)
+
+NullTypeSymbol and UnitTypeSymbol consume the internal IntrinsicTypeServices
+contract in both C# and Raven. It supplies Assembly, GetSpecialType, the selected
+RuntimeUnitContract and ResolveRuntimeUnitType. Compilation remains responsible
+for target policy and source/reference ownership checks; the adapter does not
+cache failed unit resolution or change .NET defaults. An explicit representation
+continues to take precedence over lazy lookup. Configured units do not register
+a synthetic namespace member. Shared emitted-Raven contracts and host-side unit
+selection tests cover these boundaries, including neoCLR source ownership; this
+does not claim native execution or introduce another CLI bridge encoding.
+
+## Error recovery symbols (2026-11-14)
+
+Error symbols and error types no longer retain an unused Compilation reference.
+Their internal constructors accept the containing symbol directly; the invalid
+tuple metadata marker accepts its namespace. Matching C#/Raven primary constructors
+preserve identity, owner and empty recovery surfaces. Error-type Construct still
+returns the same recovery symbol for every argument list. No target mapping or
+native runtime encoding changes. Shared contracts execute against both source
+implementations on .NET; metadata-import regressions exercise the C# compiler.
+
+## Nullable relational operators and extension-property construction (2026-11-14)
+
+The shared C#/Raven BoundBinaryOperator lookup now admits mixed nullable-value and
+non-nullable numeric relational comparisons. Both mixed and nullable-pair forms
+return Boolean rather than nullable Boolean. Their bound operators retain Lifted,
+original operand types and ordinary comparison kind. The .NET emitter saves both
+operands once in source order, tests nullable presence, returns false for absence,
+and applies the existing underlying comparison/conversion implementation otherwise.
+Decimal, unsigned and floating inclusive comparison behavior therefore stays owned
+by the existing primitive emit path. This does not implement lifted arithmetic or
+change Optional/Result semantics.
+
+SynthesizedExtensionPropertySymbol.Construct now creates a
+ConstructedExtensionPropertySymbol around its definition and constructed accessors,
+retaining OriginalDefinition, documentation delegation and accessor-less declared
+types. Both symbol classes are directly ported, retaining their symbol identity
+semantics rather than becoming records. The Raven documentation callback uses a
+nullable function type instead of Func. The existing restricted-setter rule uses
+val with internal set; explicit caches and SetAccessors invalidation remain intact.
+Validation includes the required build, 3,524 C# parity tests, eight emitted-Raven
+property contracts, four emitted-Raven operator contracts, 57 focused/adjacent tests
+and 146 extension-suite tests. Runtime execution uses .NET 11; core/driver builds
+also cover net10.0. No native nullable-value runtime execution is claimed.
+
+
+## Standard catalog loading in both source languages (2026-11-14)
+
+FrameworkProjectionCatalog now has equivalent C#/Raven lazy resource loading,
+first-match lookup and service-based method resolution. The .NET Raven project
+embeds the original standard.json with the same exact manifest name; the file is
+linked rather than duplicated. Compilation/PEMethodSymbol adaptation remains in
+FrameworkProjectionCatalog.Compilation.cs until those dependency layers are ported.
+The emitted Raven component tests exercise the real embedded resource and return
+all catalog lookup groups in source order, including repeated member names.
+Concurrent readers share the existing ExecutionAndPublication lazy initialization.
+Missing lookups set an explicitly nullable output to null with NotNullWhen(true).
+The project-built Raven catalog passes 32 shared reader/lookup/resolver contracts;
+3,512 C# parity tests and 47 focused projection tests pass on the .NET 11 host.
+Both C# core target-framework builds pass. This does not establish native neoCLR
+execution or completion of the compiler port.
+
+Raven intentionally rejects nullable use declarations. Both implementations test
+for a missing manifest stream before entering the disposable scope, preserving the
+existing empty-catalog fallback and stream lifetime without changing that language
+rule. No target mapping, projection IDs or adapter validation semantics change.
+
+
+## Managed manifest resources (.NET only, 2026-11-14)
+
+`new EmitOptions().WithManifestResources(resources)` embeds resources into the
+emitted assembly. Each ResourceDescription supplies an exact manifest name, a
+public/private flag and a lazy stream factory (`Func<Stream>` in C#, `() -> Stream`
+in Raven). The compiler opens and disposes a fresh readable stream per emission;
+callers retain ownership of PE/PDB output streams. Non-seekable resource inputs
+are supported. Provider and I/O failures propagate. Resource names must be
+nonempty and ordinally unique; options reject null descriptions/duplicate names
+without invoking providers and copy the input sequence.
+
+The .NET backend writes aligned CLI manifest-resource data and metadata before
+final PE normalization. Payloads and visibility survive core-reference rewriting
+and optional portable PDB emission. Target-core option resolution preserves resource
+configuration. WithBackend and WithTargetCoreLibraryIdentity retain the resource
+snapshot. Resource descriptions identify factories, not resource-content values,
+so they deliberately remain ordinary reference types rather than records.
+
+The native neoCLR backend rejects this option with NEOMETA002 before consuming
+providers or changing output. Native resource metadata and loader/reflection
+support are future capabilities. No Raven language syntax changed.
+
+Raven project/CLI builds carry evaluated `EmbeddedResource` items through immutable
+ProjectInfo/Project snapshots as ProjectResourceInfo records. File contents remain
+lazy; `ToResourceDescription()` creates the provider at the emission boundary.
+The equivalent Raven record uses the same value semantics and file-stream lifetime.
+Neither a workspace compilation nor a resource descriptor eagerly reads the file.
+
+For raw files, names use `LogicalName`, then `ManifestResourceName`, then
+`RootNamespace` plus the dot-separated `Link` path (or project-relative file path).
+Without an evaluated RootNamespace property, the assembly name is used; an explicit
+empty RootNamespace supplies no prefix. `Access` defaults to Public and also accepts
+Private (case-insensitively). Names remain ordinal/case-sensitive. Duplicate names,
+invalid Access and `.resx` inputs are errors. Resource XML compilation, culture-based
+satellite assemblies and DependentUpon-based naming are not implemented: embed a
+precompiled `.resources` file when ResourceManager data is required. No default
+resource glob is added.
+
+```xml
+<ItemGroup>
+  <EmbeddedResource Include="FrameworkProjections/standard.json"
+                    LogicalName="Raven.CodeAnalysis.FrameworkProjections.standard.json" />
+</ItemGroup>
+```
+
+The driver supplies descriptors to EmitOptions and records resource files in its
+input dependency file. File I/O failures produce a driver error and remove temporary
+PE/PDB files while preserving previous successful outputs. MSBuild CoreCompile tracks resource content; the compiler
+state file also tracks names, link paths, access and item removal, including changes
+from imported project files. Explicit native neoCLR project builds pass these same
+descriptors to their backend and receive NEOMETA002 rather than silently omitting
+resources. This is a current native capability gap, not language exclusivity of
+resource access. The Raven compiler project links the same standard catalog JSON as the C#
+compiler; its lazy catalog loader reads that assembly-owned manifest resource.
+
+
+## Framework projection resolution services (2026-11-14)
+
+FrameworkProjectionResolver consumes catalog descriptors and semantic symbols.
+FrameworkProjectionServices supplies metadata-name lookup and exact source/bridge
+signature checks; the C# Compilation adapter owns PEMethodSymbol reflection.
+The shared C#/Raven resolver filters receiver/member identity, checks projection
+attribute IDs and Raven.Core ownership, validates generic arity, constructs the
+container/method, verifies the resolved extension receiver and creates projected
+method symbols. Every existing rejection preserves its projection ID and reason.
+
+Shared tests cover all ten existing failure branches, successful projection,
+generic argument order, member filtering before lookup, original receiver
+identity and ordinal attribute IDs. Host catalog loading and TryGetStandard remain
+in C# pending Compilation/metadata integration; the resolver does not access a
+Compilation or silently select a different target. Component validation runs on
+.NET, not native neoCLR.
+
+
+## Framework projection signature identity (2026-11-14)
+
+FrameworkProjectionSignatures isolates the .NET reflection format used for exact
+catalog validation from PEMethodSymbol lookup. The C# and Raven versions consume
+MethodBase/ParameterInfo/Type; by-reference parameter prefixes, constructor return
+shape, owner spelling and ordinary generic signatures retain existing behavior.
+
+Nested generic type names preserve each declaring level, using `+` between levels
+and assigning type arguments to that level, for example `Outer<System.Int32>+Inner<System.String>`.
+A non-generic nested leaf retains its name after a generic owner. Rank-one
+non-vector arrays use `[*]`; vectors use `[]`, and higher ranks use commas. The
+previous formatter discarded nested names and collapsed the two rank-one shapes,
+so exact signature checks could conflate different types.
+
+This is a .NET-only reflection representation for framework projection catalog
+validation. It does not define Raven source type syntax or native neoCLR metadata.
+Tests execute the same reflection cases against both implementations on .NET.
+
+
+## Framework projection catalog reader (2026-11-14)
+
+FrameworkProjectionCatalogReader consumes a caller-owned Stream and returns
+immutable descriptors. Matching C#/Raven implementations preserve case-insensitive
+JSON property matching, exclusion of blank IDs and all duplicate ordinal IDs,
+input order for remaining entries, source member-name extraction and empty
+exception arrays when absent. Malformed JSON retains System.Text.Json exceptions;
+reading does not dispose the stream. The existing version/descriptor acceptance
+policy is unchanged.
+
+Resolution/failure models remain record structs; descriptors and exception
+mappings remain reference records. JSON input objects retain init-only properties
+and their existing default values. Shared tests execute deserialization into the
+emitted Raven types, record equality/hash behavior and C# with-expressions over
+a Raven record. Embedded resource ownership, reflection-based signature matching
+and catalog resolution remain in the C# host and are subsequent port dependencies.
+This is a .NET-hosted port, not native neoCLR JSON/runtime support.
+
+
+## Extension-receiver lookup and projections (2026-11-14)
+
+Matching C#/Raven lookup preserves provider ownership. Method receivers first
+exclude projected methods, then use operator/extension receiver parameters,
+original-definition or current-owner providers, source-container parameter mapping
+and finally type-level receiver facts. Providers receive the actual member view;
+the shared layer does not reinterpret provider results by generic ordinal.
+
+During classification each method resolves its declared receiver once.
+Explicit extension and operator receiver queries use the first semantic
+parameter through `IMethodParameterInfo` when available. If the provider
+cannot supply that type, a successful zero count establishes an empty
+signature. A missing count or an unreadable first parameter in a nonempty
+signature leaves the receiver kind undetermined. Discovery excludes such
+candidates from static lookup. A method explicitly marked as an extension
+still has instance kind without needing to read its signature.
+
+Property lookup prefers getter, setter, explicit source-property receiver,
+container receiver and finally a property-aware provider. An explicit source
+property decision remains authoritative even when its receiver is absent.
+Property classification reuses the preferred accessor classification. It
+consults the setter for a receiver when the getter has none. An unreadable
+accessor signature does not establish a static property. Symbol
+lookup dispatches to the appropriate member/type overload without member scans
+or attribute binding.
+
+ProjectedMethodSymbol retains adapter identity and metadata while presenting the
+receiver-owned surface. Instance projections remove the first receiver parameter;
+static projections retain parameters. Projected members do not themselves expose
+an extension receiver. Shared method classification serves the existing C#
+extension properties and the C#/Raven projected wrappers. Catalog projections
+remain non-generic; Construct rejects nonempty type arguments. This slice ports
+lookup and its projection dependency, not all extension-property declarations or
+the full framework projection catalog. Validation runs on .NET.
+
+
+## Extension-receiver substitution (2026-11-14)
+
+SymbolExtensions.SubstituteTypeParameters now has matching C# and Raven sources.
+The helper preserves unchanged type identity, reconstructs changed named types
+from their definition, and retains array rank/fixed length, ownership and
+indirection shape. Nullable reconstruction uses ApplySubstitutedNullability so an
+explicit ABI projection survives replacement; an already-nullable replacement is
+not wrapped again.
+
+Structural shapes dispatch before nominal named-type substitution: callable
+shapes own signature reconstruction, union/intersection helpers normalize changed
+constituents, and tuple substitution preserves logical names and runtime storage.
+The previous extension helper silently left type parameters inside these shapes.
+This is shared semantic substitution, not a new runtime representation. Nominal
+.NET tuples and neoCLR structural tuples/functions/intersections are covered by
+separately classified tests; all validation here runs on .NET. Native backend
+capability restrictions are unchanged.
+
+
+## Expression conversion services (2026-11-14)
+
+BoundExpressionConversions separates expression-dependent constant narrowing from
+Compilation/Binder through ExpressionConversionServices. The shared C#/Raven
+algorithm preserves an existing implicit conversion, evaluates eligible integer
+constants and accepts only implicit constant-conversion fallback. Enum candidates
+include wider integer types; normalized nullable enum destinations retain the
+original destination for classification. Ordinary literal semantic types are not
+mutated. The port includes null-preserving literal-type unwrapping.
+
+The C# Compilation adapter owns ordinary classification (including the requested
+user-defined conversion flag), explicit Nullable<T> normalization, syntax-based
+checked context and assembly-owned LiteralTypeSymbol construction. Its constant
+classification always disables user-defined conversions. Those host services
+remain to be ported with Compilation/Binder; the Raven helper does not claim a
+complete compilation pipeline. Target conversion policy stays in classification;
+this slice changes neither default .NET behavior nor native neoCLR encoding.
+
+
+## Numeric constant evaluation (2026-11-14)
+
+BoundNumericConstantEvaluator is maintained in C# and Raven. It consumes resolved
+bound nodes and a checked-context callback; Raven expresses that callback as
+`(BoundExpression) -> bool`. Binding owns syntax/context lookup. Evaluation does
+not invoke user-defined operators or conversions. Integral arithmetic uses
+BigInteger before storage-range checks; decimal overflow and floating behavior
+remain distinct. Resolved System.Char conversions use unsigned 16-bit storage,
+normalizing character operands before floating/decimal conversion.
+
+These are shared language rules, independent of backend encoding. Native-width
+constants retain the existing portable 32-bit restriction and native shifts
+remain unsupported here. Grapheme character policy is still owned by conversion
+classification. Validation executes on .NET, not native neoCLR.
+
+
+## Overload resolution pipeline services (2026-11-14)
+
+OverloadResolutionServices extends selection services with the optional logger,
+explicit-syntax type-argument fallback, candidate inference and applicability.
+The adapter preserves binder/compilation ownership; the pipeline owns candidate
+order, arity rejection, constraint-failure tracking and log construction. Logging
+remains optional and comparison collections are allocated only when enabled.
+When explicit arguments are missing, the first distinct candidate resolves
+them from the call syntax after checking cancellation. All candidates of
+that call reuse the result, even if it is empty. A new resolution performs
+its own lookup. Empty candidate sets, cancellation before inference and
+nonempty caller-supplied type arguments skip the fallback.
+
+Method-group invocation keeps argument preparation and successful calls
+in separate binder-local caches. Both use the same syntax, receiver type
+and ordered candidate identities. Completed calls also include the target
+type and selected method. A speculative bind with diagnostics suppressed
+bypasses both caches. Prepared argument hints exclude incompatible
+extension receivers, but the full candidate list remains available to
+overload resolution.
+
+The resolver shares one inference service across the candidates and
+specificity comparisons for a single call. Bounds, constraint failures
+and comparison logs remain candidate-specific. Diagnostic cancellation
+is checked through the binder’s semantic model when present. The global
+binder has no semantic model and can still resolve overloads.
+
+## Candidate selection services (2026-11-14)
+
+OverloadCandidateSelection owns priority-group pruning and candidate comparison.
+Its scoped service supplies declared priority, lookup/declaring-type identities,
+specificity and cancellation. The resolver adapter retains the argument/receiver
+context used by specificity. Selection compares each remaining candidate against
+the set, preserving undominated ambiguities independently of enumeration order.
+The worst case is quadratic in the priority-filtered candidate count; the cheap
+score/extension/expanded-form comparisons precede specificity. These shared rules
+apply to both target paths without changing .NET defaults or native encodings.
+
+## Argument evaluation services (2026-11-14)
+
+ArgumentEvaluationServices supplies expression conversions and the existing
+function/callback inference services, plus method-group candidate construction,
+logging and cancellation. IsUninhabitedVoid remains owned by the resolver's
+Compilation-backed adapter: a selected unit runtime contract may inhabit CLI void.
+The shared evaluation algorithm must not infer this policy from a target name or
+assume every metadata void is uninhabited. The adapter retains binder context for
+constant-sensitive conversion checks. Both C# and Raven implement evaluation;
+.NET remains the default and no new native runtime encoding is introduced.
+
+## Overload applicability services (2026-11-14)
+
+OverloadApplicabilityServices separates candidate placement and collection
+expansion from expression evaluation. The algorithm preserves receiver-first
+checking, parameter-order evaluation of mapped arguments and collector source
+order. The resolver adapter retains the binder callback, expression conversion
+context and log destination for one applicability check; it introduces no shared
+mutable compiler state. Argument evaluation is still implemented in the C#
+resolver and is the next porting dependency. .NET remains the default; shared
+placement rules do not introduce neoCLR runtime APIs or bridge encodings.
+
+## Callable compatibility boundaries (2026-11-14)
+
+MethodGroupCompatibility owns constructed-signature checks; its services retain
+candidate construction, conversions and cancellation. Overload resolution and
+Binder method-reference validation use the same by-ref invariance and return
+rules. Existing value-conversion adapter behavior and unit/void bridging remain.
+AsyncDelegateCompatibility reuses AsyncReturnTypeUtilities for Task/ValueTask
+result extraction. A concrete contextual async return determines the lambda's
+builder shape; unresolved generic results still infer from the body. Replay
+uses the same extraction utility. Binder is not yet ported; both shared helpers
+are implemented in C# and Raven. These changes add no native neoCLR async API
+or encoding and leave .NET as the default.
+
+## Overload specificity services (2026-11-14)
+
+OverloadSpecificityServices supplies expression-sensitive standard conversions,
+extension classification, cancellation and UsesInhabitedDelegateResults to the
+ported comparison algorithm. The resolver adapter delegates policy to the
+existing Compilation/target contracts; neither the port nor the service changes
+the .NET default or native unit-result behavior. Framework delegate/span/collection
+recognition uses namespace ancestry rather than shortened display text. Argument
+occurrence matching consumes complete BoundArgument values once, independently
+of bound-expression object reuse. Shared contracts cover both result policies;
+modern .NET validation is not native neoCLR execution evidence.
+
+## Expression-tree identity (2026-11-14)
+
+ExpressionTreeTypes owns recognition of the framework expression-tree wrapper
+and callable delegate extraction. Shared binding, conversion, semantic lookup,
+overload and lowering paths no longer infer framework behavior from an arbitrary
+`Expression<T>` name. The helper is ported to Raven with the same namespace,
+arity and delegate checks. This adds no native neoCLR expression-tree support
+and changes no target capability; .NET remains the default. Outer wrapper
+nullability is inspected without silently making a nullable delegate argument
+non-nullable. Open wrapper recognition does not invent a delegate signature.
+
+## Method type inference service boundary (2026-11-14)
+
+MethodTypeInferenceServices separates generic inference orchestration from scoped
+binder responsibilities: constraint preparation, cancellation, callback binding
+and extension receiver classification. The resolver retains those operations in
+its adapter; the shared algorithm owns argument mapping, inference bounds and
+final type-argument selection. Params conversion policy remains supplied through
+the existing services. This adds no target capability or runtime encoding.
+
+## Discarded conditional control flow (2026-11-14)
+
+SemanticModel control-flow analysis walks source branches for discarded `if` and
+`if let` expressions, including those in match-arm blocks. Synthetic unit tails
+introduced by binding cannot reopen a path after an explicit return. Ordinary
+expressions continue to use their bound abruptness facts, preserving runtime
+fault contracts and target-independent endpoint semantics. No public cache API,
+runtime capability or backend representation changes.
+
+## Method-group inference service boundary (2026-11-14)
+
+MethodGroupInferenceServices supplies the selected structural-function capability,
+inference matching and binder-dependent generic candidate inference. The resolver's
+scoped adapter retains Compilation/Binder ownership; the shared helper handles
+candidate argument construction, speculative evidence and failure propagation.
+The contract does not add a runtime capability or alter backend encoding.
+
+## Params inference service boundary (2026-11-14)
+
+ParamsInferenceServices extends the existing inference matching services with
+expression-sensitive conversion classification. Compilation delegates that
+operation to BoundExpressionConversions, retaining constant-value conversion
+policy. Shared params inference owns speculative bounds and normal/expanded
+form selection; ParameterCollectionTypes owns array/enumerable shape recognition.
+The extraction introduces no target capability or runtime encoding.
+
+## Async return service boundary (2026-11-14)
+
+CallbackInferenceServices combines these async services with existing inference
+conversion/special-type services for selected-callback inference. Callable target
+selection remains in the resolver. The shared helper preserves exact parameter
+bounds and async result normalization, including structural callable return shapes;
+this adds no runtime capability or backend encoding.
+
+AsyncReturnTypeServices supplies canonical special types, the error type, metadata
+lookup and the selected RuntimeIterationContract to the shared async-return
+utilities. Compilation retains ownership of those values. ReturnTypeCollector
+continues to inspect bound returns and tail values; nested lambda bodies do not
+contribute to the enclosing return type. The C# and Raven implementations share
+these semantics and preserve Task/ValueTask shapes rather than wrapping them twice.
+
+Runtime iterator recognition still requires the explicit AllowGeneratorBodies
+capability, the configured assembly, an interface definition and one type argument.
+No async backend or generator capability is enabled by porting the helpers. Shared
+component tests and runtime-contract semantic tests execute on .NET; they are not
+native neoCLR generator execution or a change to the CLI bridge.
+
+## Disposal service boundary (2026-11-13)
+
+`UseDisposalServices` supplies the selected `RuntimeDisposalContract`, metadata
+type lookup and canonical special types to the shared disposal algorithm. Its
+Compilation adapter retains local-assembly lookup for a contract owned by the
+compilation and preferred-assembly lookup otherwise. With no contract, ordinary
+.NET interface lookup remains unchanged. The service boundary does not select
+an exception model or infer the compiler host from the output target.
+
+On targets with exception unwinding, `UseDeclarationLowering` builds one
+protected scope per acquired resource, including comma-separated declarators.
+The synchronous lowerer and async normalization share this algorithm.
+`UseLoweringServices` adds bound node types for null guards and pin cleanup.
+Reference cleanup uses an `is not null` pattern, so a resource cannot
+override the guard with its own comparison operators. Async normalization
+marks lifetimes for the state machine.
+Targets selecting `UseExceptionHandling = false` keep their explicit scope-exit
+path and share only the individual cleanup operation.
+
+For resources hoisted into state-machine fields, `AsyncCleanupLowering`
+uses those services to resolve disposal and build the blocking call.
+Normal completion, cancellation and captured faults traverse fields in
+reverse acquisition order. Scope exits visit only the resources being
+left. Reference fields retain their null guard and the field is cleared
+after disposal. A captured fault marks the machine finished before
+cleanup and passes the caught exception to the selected builder. The
+cancellation path cleans up before marking the machine finished and
+invoking the cancellation method selected by the target protocol.
+
+Both maintained implementations preserve async preference and synchronous
+fallback, configured protocol validation, void-to-unit await results and
+receiver-address requirements for blocking cleanup. Shared C# contracts run
+against both implementations on modern .NET; they do not prove native neoCLR
+cleanup execution. This refactoring changes no CLI bridge encoding or runtime
+contract configuration.
+
+## Async rethrow support (2026-11-13)
+
+Bare rethrow in a suspending catch, and exception propagation through a
+suspending finally, require preserved exception state. The .NET
+async protected-region lowerer uses
+`System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(Exception)` and
+its instance `Throw()` method. Ordinary synchronous handlers use CLR rethrow and
+do not need this helper API. Native backends must provide equivalent exception
+state when adding handler/suspension support; compiler-host `Optional`/`Result`
+preferences do not change the source program's exception behavior.
+
+State-machine attribute constructor lookup matches the one-`System.Type`
+parameter signature within the attribute's own reflection context. Mixing a host
+`System.Type` with a metadata-load-context attribute type previously failed while
+emitting async methods against reference assemblies.
+
+## Deeply nested source types (2026-11-13)
+
+CLI type-builder discovery uses recursive type enumeration, including helper
+classes nested more than one level deep. Their members are registered before
+method bodies reference them. Previously, shallow member enumeration could
+leave a deeper method without a builder and fail emission. This is an emission
+correctness fix, with no new runtime contract or metadata encoding. It applies
+to the common CLI generator; native neoCLR execution has not been validated.
+The code generator has not yet been ported to Raven, so the fix currently lives
+in the maintained C# bootstrap and enables the direct Raven optimizer port.
 
 ## Generic function signatures under investigation
 
@@ -138,7 +3143,23 @@ members are still checked using loaded symbols. Named import/core matching retai
 its existing policy. Direct semantic queries have not acquired a new configuration
 validation API; this early boundary applies to diagnostic collection and emission.
 
+## Emission and precomputed diagnostics
+
+`Compilation.Emit` binds and validates its own compilation before entering a
+backend, including when internal callers supply precomputed diagnostics.
+Workspace diagnostics can originate from a separate analysis compilation and do
+not establish that the emitting compilation's bodies have been bound. Supplied
+analyzer diagnostics are preserved and duplicate compiler diagnostics are removed.
+Source errors prevent backend invocation and leave output streams untouched.
+This boundary is shared by .NET, neoCLR and explicitly supplied emission backends.
+
 ## Binding capabilities and special-type ownership
+
+The recursive type binder receives lexical lookup from `TypeBindingHost`
+and compilation services from `TypeBindingRuntime`. The latter exposes
+the selected target's capabilities and type factories, including carrier
+construction. The .NET compilation adapter resolves the arity-specific
+`System.Union` definition. Structural union binding skips that lookup.
 
 Target contracts expose internal availability decisions for function-type methods,
 `ReturnType<T>` projection, intersection types and the `char` keyword. Availability
@@ -147,6 +3168,15 @@ is distinct from structural runtime representation. .NET remains the default:
 remains valid as generic-constraint conjunction syntax. neoCLR opts into the
 exclusive features and maps its character special type to `System.Character`.
 Both binding and `Compilation.ResolvePredefinedType` consult the same char policy.
+
+With grapheme characters enabled, the portable planner requires a unique
+public static `FromString(string)` factory returning the selected character
+type. Literal patterns and binary comparisons use the same unique typed
+instance `Equals` method. Missing or ambiguous contracts decline the plan.
+The compiler preserves the literal text without normalization. A binary
+comparison can propagate an empty-stack boundary to the first operand.
+The second operand evaluates while the receiver address is pending.
+These checks leave the default .NET character profile unchanged.
 
 After successful lookup, the contract can normalize semantic type identity and
 its named definition. The neoCLR contract owns selected Object/unit owners and
@@ -162,10 +3192,32 @@ semantic algorithms, gated by explicit capabilities. No public API or Runtime
 Contract option was added; grammar and language-service entry points are unchanged.
 See [bootstrap boundary validation](architecture/bootstrap-target-boundaries.md#third-slice-feature-capabilities-and-special-types).
 
+## Portable index and range construction
+
+`LinearIndexValues` requires a unique matching member for each construction.
+`FromStart` and `FromEnd` take an integer. `StartAt` and `EndAt` take an index.
+These factories must be static and non-generic, take a by-value argument
+and return the requested type. A complete range uses the two-index
+constructor. An unbounded range uses the static `Range.All` getter.
+Missing or ambiguous matches reject the original expression.
+
+For inclusive upper bounds, construct the end index once after the start.
+Read its instance `Value` and check for overflow before adding one, or for
+zero before subtracting one from a distance measured from the end. Use the
+configured runtime failure function when present.
+
 ## Array range-access contracts
 
 Array range syntax, bound evaluation, conversion to `System.Range`, rank checks
-and source diagnostics remain shared binder responsibilities. The binder asks
+and source diagnostics remain shared binder responsibilities.
+`ElementAccessBinding` binds all indices in source order before returning
+the first error. Reads and both simple and compound writes check the
+array rank at the access site. A mismatch reports RAV0021 once.
+For multidimensional arrays, the binder also reports RAV0021 for an
+inline from-end index or a coordinate of type `System.Index`. Only the
+one-dimensional array path resolves such indices against the length.
+A rank-one range read uses the target slice contract, while assigning to
+that slice reports RAV0131. The binder asks
 `Compilation.ResolveArraySliceMethod` for a semantic method symbol; the selected
 runtime contract owns runtime-helper resolution and result-shape requirements.
 No backend switch or new public semantic API is exposed to language services.
@@ -180,6 +3232,43 @@ encoding, default target or language grammar changes accompany this extraction.
 
 See the [bootstrap boundary review](architecture/bootstrap-target-boundaries.md#second-slice-array-range-access-policy)
 for validation and the remaining copy/view semantic review.
+
+## String range-access contracts
+
+`Compilation.ResolveStringSliceMembers` delegates runtime API selection to the
+selected target contract. The .NET contract resolves `String.Length`,
+`Range.GetOffsetAndLength(int)`, its integer offset/length result fields, and
+`String.Substring(int, int)` from the current compilation. Missing required API
+shapes produce the existing indexing diagnostic; no host reflection fallback is
+used. Binding captures the receiver and range once, in source order, then applies
+the resolved members through ordinary bound calls. There is no new bound node,
+public API, configuration option, or default-target change.
+
+The neoCLR contract currently declines this operation. This is a native string
+runtime gap, not a permanent language restriction or a new CLI bridge encoding.
+Native support must define its own string slicing contract before claiming parity.
+
+## Span range-access contracts
+
+On .NET the compiler uses the span indexer for element access and
+iteration. The indexer returns a managed reference and performs the
+bounds check. Iteration loads the element through that reference. This
+avoids arithmetic on managed references, which failed IL verification
+in the Raven interpolation scanner. The span tests cover reference
+and value elements, mutation and invalid indices.
+
+`Compilation.ResolveSpanSliceMembers` delegates recognition of `Span<T>` and
+`ReadOnlySpan<T>` and their runtime APIs to the .NET target contract. It resolves
+`Length`, `Range.GetOffsetAndLength(int)` and `Slice(int, int)` from the selected
+compilation. Both string and span slicing use the internal
+`RuntimeRangeSliceMembers` description and shared receiver/range capture. Span
+receivers are passed by address to their instance operations; slices preserve
+underlying storage rather than allocating an array copy.
+
+The default contract declines span slicing. No neoCLR native span implementation
+or new bridge encoding is claimed. The .NET regression suite checks bounds,
+inclusive/from-end syntax, aliasing and evaluation count; the Raven string-decoder
+port exercises `ReadOnlySpan<char>` slicing as a compiler workload.
 
 ## Current target composition
 
@@ -231,6 +3320,14 @@ type-token handling is retained. Default .NET projects still use System.Type's
 static factory. Compiler-synthesized System.Type expressions and sizeof retain
 their existing behavior. Optional copies preserve the contract, and changes to it
 prevent reuse of incompatible incremental semantic state.
+
+The CLI code generator caches the validated provider symbols for one emission.
+Each language query still reads the current context at runtime. For a generic
+parameter T, `nameof(T)` returns the declared name, `sizeof(T)` uses the size of
+the actual type argument and `typeof(T)` passes its handle to the configured
+provider. The default .NET path shares the cached `Type.GetTypeFromHandle`
+lookup with exact union payload checks. Those checks always use CLR type
+identity, including when a custom provider is configured.
 
 No syntax, grammar or TextMate change is required; editor semantic requests see the
 same bound result type. This slice covers executable typeof expressions, not
@@ -286,6 +3383,18 @@ Runtime-specific profiles and deviations should remain independently testable.
 
 ## Unit value contract
 
+With no unit contract, the compiler exposes a single synthesized `System.Unit`
+in the source namespace. Symbol construction registers both the namespace (if
+needed) and the unit type. A configured representation does not add a synthetic
+unit member alongside the selected type.
+
+The target contract controls source ownership through `AllowsSourceUnit`.
+.NET searches references only. neoCLR first checks the source assembly when
+its name matches the configured owner. Otherwise lookup uses the first reference
+with that exact name. During declaration, a source lookup can temporarily return
+a type from another assembly. The compiler rejects that result and permits a
+later lookup once the source declaration is available.
+
 `RuntimeUnitContract(AssemblyName, TypeName, MapClrVoidToUnit = false)` selects a top-level, non-generic, empty value type in the
 explicitly selected metadata/emission core. For example, a .NET reference set can
 select `System.ValueTuple` from `System.Runtime`:
@@ -296,6 +3405,13 @@ options = options
     .WithTargetCoreAssemblyName("System.Runtime")
     .WithRuntimeUnitContract(new RuntimeUnitContract("System.Runtime", "System.ValueTuple"));
 ```
+
+`CompilationOptions.WithTargetCoreAssemblyName(name, runtimeUnitContract)` also
+accepts an explicit unit contract in the same copy operation. A non-null contract
+replaces the previous selection; omitting it (or passing null) preserves the
+previous unit contract. Use `WithRuntimeUnitContract(null)` to clear that selection.
+This copy behavior is shared by .NET and neoCLR configuration; it does not bypass
+target validation or infer unit ownership from the new core name.
 
 The corresponding evaluated project properties are:
 
@@ -404,6 +3520,16 @@ that combination, as it already does for source TypeBuilder arguments. This appl
 to ordinary CLI contracts and does not select target-specific collection semantics.
 The regression compiles and executes a function using a separately compiled C#
 `Box<T>` parameter/return with ordinary and explicit-core .NET emission.
+
+Runtime signature matching uses `Type.IsGenericMethodParameter` to distinguish
+method slots from type slots. Persisted generic parameter builders can report a
+method slot before `DeclaringMethod` is available. Treating that state as a type
+slot rejects valid imported generic methods and can lose the constructed owner
+when falling back to a definition. Ordinary .NET emission must retain that owner,
+including calls that swap caller generic positions. Runtime and metadata-shape
+coverage checks these calls and a non-generic method on an open generic owner
+under ordinary and explicit System.Runtime metadata emission. This does not
+change target policy; preserve the rule when translating the codegen resolver.
 
 Imported member proxies are rewritten per use in the emitting method context.
 Source method/type parameters in constructed owners or method arguments retain
@@ -612,6 +3738,61 @@ the bit; it does not admit malformed enums or add target-specific enum policies.
 Sources: [CLI standard](https://ecma-international.org/publications-and-standards/standards/ecma-335/),
 [Persisted field builder](https://github.com/dotnet/runtime/blob/main/src/libraries/System.Reflection.Emit/src/System/Reflection/Emit/FieldBuilderImpl.cs).
 
+
+## Runtime unit projection source port and pinned metadata (2026-11-14)
+
+RuntimeUnitProjection now has matching C# and Raven implementations. The selected
+contract owns the value representation; CLI no-result returns remain void.
+Preserve generic arguments, vector/multidimensional array shape and bounds,
+modifiers, managed references, pointer element policy and local pinning while
+mapping the intermediate carrier. A type wrapper must not be replaced merely
+because its full name matches the element: Cecil pinned types share that name.
+Both implementations retain the wrapper and map its element, including provisional
+references that already use the target's name. Unsupported intermediate carrier
+state or implementation-member access remains rejected. Event signatures are
+projected alongside their accessors so removing the intermediate carrier leaves no
+stale event-type reference; indexer parameters retain accessor-driven projection.
+
+Shared C# tests inspect metadata and PE round trips, and execute both paths of a
+branch spanning expanded unit materialization. These tests validate the component
+on modern .NET, not a complete Raven-hosted compiler or native neoCLR execution.
+
+## Optional parameter constants (.NET only)
+
+Method and delegate emission use `ParameterDefaultMetadata` for both
+the parameter flags and the optional value. An explicit null or primitive
+default sets `Optional` and `HasDefault` and writes a constant. The reflection
+sentinel `Type.Missing` denotes an optional parameter without a constant.
+Raven's `Optional<T>.None` also omits the constant and uses the
+`RavenOptionNoneDefaultValueAttribute` marker for round trips.
+
+These flags belong to the CLI representation. Native neoCLR emission uses
+its own parameter metadata writer.
+
+## External enum defaults during final PE writing (2026-11-06)
+
+The final PE pass resolves external enum definitions from the compilation's
+explicit portable-executable references. It uses assembly identities read from
+those references rather than assuming that a reference file is named after its
+assembly. This preserves optional enum constants for renamed files and the
+temporary files used by image-backed references, in ordinary and retargeted
+emission. The resolver caches loaded definitions and disposes them after writing.
+
+`CodeGenerator.WriteFinalPe` owns the resolver lifetime and passes it to
+`AssemblyReferenceNormalizer`. No Runtime Contract option or enum language rule
+changes. This does not add support for non-PE compilation references. Tests emit
+an external enum to a differently named file, inspect the consumer's optional
+parameter type and default, and invoke it with the parameter omitted on .NET 11.
+These checks do not establish .NET Framework, NanoFramework or native execution.
+
+The resolver is now also implemented in Raven with the same full-identity,
+case-insensitive lookup and per-resolver ownership. Duplicate supplied identities
+retain the first reference; different versions remain distinct. Unmapped identities
+use Cecil's inherited search policy, and failed reads do not publish cache entries.
+Both implementations read the requested full identity once per resolution call.
+Shared C# component tests cover file/image references, duplicate/version behavior,
+cache ownership, fallback and retry; the existing end-to-end enum-default tests
+remain C# compiler validation until the full emission pipeline is ported.
 
 ## Experimental enum declaration authoring (2026-09-19)
 
@@ -878,7 +4059,28 @@ portable .NET recommendation. Two focused project tests cover explicit selection
 and unchanged defaults, in addition to the existing async execution coverage.
 
 
-### Provisional cancellation propagation (neoclr, 2026-09-23)
+### Cancellation protocol helper parity (2026-12-03)
+
+The shared compiler contains this explicitly selected protocol; .NET still defaults
+to disabled propagation. The helper is now implemented in both C# and Raven. It
+requires a unique eligible instance `IsCancelled` property with no index parameters,
+Boolean type and a public instance getter. `SetCancelled` must be a unique public,
+instance, nongeneric, parameterless method returning void or unit. Ineligible
+members do not create ambiguity; two eligible members do. Names or payload types
+alone never opt an awaiter into this policy.
+
+Both implementations stop after two eligible members using a disposed enumerator,
+without allocating the former temporary array. Shared C# contracts cover member
+shapes, missing/ambiguous matches and canonical symbol identity. These contracts
+execute on modern .NET; they do not establish native cancellation execution.
+
+The historical branch restriction and unconditional `for`-loop rejection described
+below no longer describe the integrated compiler. Current regression coverage checks
+that awaiting in a `for` loop reaches the ordinary cancellation-protocol diagnostics
+without RAV2712. That test does not by itself establish every native suspension or
+cleanup capability. No language syntax, grammar or highlighting changes are needed.
+
+### Historical provisional cancellation propagation (neoclr, 2026-09-23)
 
 WithAsyncCancellationPropagation(true), or RavenPropagateAsyncCancellation=true in
 an rvnproj, selects the target-only await protocol. Defaults remain false for .NET.
@@ -942,6 +4144,25 @@ is added and default .NET behavior is unchanged. The regression checks opt-in
 success, unconfigured rejection, symbol/hash equality and actual interface dispatch
 on .NET 11. Existing unit storage, no-result and target-shadowing tests remain the
 compatibility checks. No .NET Framework or NanoFramework execution is claimed.
+
+### Interface implementation slots (.NET only)
+
+For each type, emission projects its interfaces through the configured
+`Self` contract and selects implementations once. Explicit implementations
+take precedence. Implicit matches require public members on both sides
+and exclude final interface members. Property and event accessors participate
+as methods. The same selection controls implicit virtual slots and method
+overrides. An ordinary class method matching a private or sealed interface
+helper keeps its declared flags. Inherited source slots, imported forwarders
+and the union value getter still use their respective emission paths.
+
+For imported declarations, resolve the selected method by its full runtime
+signature, including generic arity. Project that same definition onto the
+constructed interface before emitting the override. A parameterless method
+and a parameterless generic method with the same name occupy different
+slots. When emitting against target metadata, keep the metadata proxy used
+for call references. The CLI emitter also owns the direct-call bridges for
+imported nonvirtual implementations and base calls from state machines.
 
 ### Imported array interface identity (2026-09-23)
 
@@ -1448,6 +4669,12 @@ The .NET backend's `ConstructedTypeCodeGenResolver` constructs reflection types 
 those facts, obtains source type builders, and maps generic method/async parameters
 through the current CodeGenerator. It stores no reflection handles on the semantic
 type and adds no reflection methods to the semantic interfaces.
+Both the C# and Raven implementations resolve arguments in emitted order
+into a single array. They consult the method body mapping before falling back
+to a signature or an async state machine mapping. Two emissions of the same
+constructed symbol may therefore produce different runtime types. The shared
+`RuntimeResolverContractTests` exercise this with reversed tuple parameters
+and independent mappings in two generators.
 
 `SubstitutedMemberCodeGenResolver` resolves constructors, methods and fields from
 substituted semantic members. Reflection lookup, TypeBuilder mapping, fallback
@@ -1456,12 +4683,387 @@ original definitions and containing types; they no longer accept a CodeGenerator
 or return reflection members. All reflection/codegen dependencies have been removed
 from the constructed-type symbol file.
 
-`ConstructedMethodCodeGenResolver` handles generic method reflection lookup,
-signature matching, runtime argument projection and async/closure parameter mapping.
-ConstructedMethodSymbol retains semantic substitution and exposes an internal lookup
-for a parameter's existing substitution. The backend does not rebuild that map or
-store reflection handles on the symbol; runtime caches stay on CodeGenerator.
-ConstructedMethodSymbol no longer contains reflection or codegen dependencies.
+Both implementations request the full substitution list for source builder
+cache lookups. Imported members resolve against the constructed reflection
+type. Methods can fall back to metadata tokens when the owner has the same
+generic definition. If reflection cannot enumerate fields because a source
+type is still under construction, the resolver maps the definition's field
+with `TypeBuilder.GetField`. Ordinary and substituted imported fields use
+the same runtime type comparison. Shared .NET tests invoke the capacity
+constructor and public `Add(string)` on a closed `List<string>` and read a
+field from a closed tuple.
+
+`MethodSymbolCodeGenResolver` dispatches .NET methods and constructors
+to the source, imported, substituted and constructed member resolvers.
+A method type parameter can have different runtime bindings during the
+same emission, including when a closure or state machine owns the slot.
+A constructor on `List<T[]>` must therefore follow the current binding
+of `T` each time. The resolver skips symbol-only caching for owners that
+depend on method slots. The constructed member builder cache likewise
+excludes substitutions containing those slots. Closed substitutions
+remain cacheable. `MemberBuilderCache` keeps definitions separate from
+constructed members. Default and empty argument lists select the same
+definition. A nonempty list must match in order using symbol equality,
+and a miss never falls back to the definition.
+
+The resolver and the async method builder check use
+the same cycle-safe traversal of type arguments and element types.
+
+`AttributeDataFactory` preserves enum and array constant types when
+the destination is `object`, including named field and property arguments.
+On .NET, `CustomAttributeEmission` uses that information to reconstruct
+the enum value or select the array element type even for an empty array.
+The declared constructor signature still selects the overload. Conditional
+attributes omitted by the compilation are skipped before constructor lookup.
+
+On .NET, `EmbeddedAttributes` defines fallback attributes when selected by
+`CodeGenerator`. It retains constructor builders so emission does not need
+to inspect parameters on a newly completed type. Read-only property getters
+use the property name, including `get_Length` for fixed-length arrays on
+parameters and return values.
+
+The .NET array length optimization checks for a receiver before inspecting
+its type. An unqualified static property read can omit the receiver, including
+when reading the previous value for a compound assignment.
+
+On .NET, `Scope` allocates its local map on first use and checks its parent
+for missing symbols. Resources are disposed in reverse declaration order,
+starting at the innermost scope. When lowering leaves explicit cleanup
+locals, `DisposalEmission` walks through intervening expression and statement
+generators to the next owning scope. A branch stops before its destination
+scope. A return or throw preserves its operand before cleanup. Each exit
+resolves the target's `IDisposable.Dispose` once for all its cleanup scopes.
+
+All labels attached to a loop share its
+break and continue destinations. An unlabeled branch uses the nearest
+loop, while a named branch searches outward for its label. Each protected
+scope records its exit label. Branches compare the enclosing regions by
+scope identity because separate regions can share a method exit label.
+
+On .NET, each `MethodBodyGenerator` owns one root generator, scope and
+IL builder. Lambda lowering finishes before this state is created. Label
+and scope maps use symbol identity and are allocated on first use. Returns
+through exception regions within one body share an exit label and, when
+needed, a value local. A nested lambda has its own exit state. Runtime
+async payload resolution is cached only for the current method.
+
+On .NET, `MethodBodyEmission` dispatches entry-point bridges and state
+machines before consulting synthesized bodies and source declarations.
+It initializes a constructor's receiver before local declaration can
+capture it. Expression-bodied accessors use statement emission for writes
+and expression emission for reads. The method host owns label completion.
+
+`TopLevelEmission` prefers the lowered compilation unit. Async fallback
+reuses the original block or builds one from executable statements and
+its resources before applying async lowering. The synchronous fallback
+allocates ordinary locals before resources and defines local functions
+after both. Top-level emission and debugger mapping use the same source
+order, including statements inside a file-scoped namespace and excluding
+local function declarations.
+
+On .NET, `SequencePointSource` maps bound statements to executable syntax.
+It searches for original mappings in the declaring model and then other
+source models before trying propagated mappings from lowering. This keeps
+match guards and arm bodies associated with their authored spans. When a
+statement has no direct mapping, a bound-tree walk can recover a source
+location from its children. Highlighting may expand to an enclosing
+statement or call only within the current lambda's source span.
+
+On .NET, `SequencePointEmission` owns portable PDB document reuse, hidden
+debug entries and visible source ranges. A hidden entry needs only the
+declaring tree, including the original method's tree for synthesized
+state-machine bodies. Visible points use authored macro origins and keep
+distinct IL offsets even in Release. The emitter indexes accepted ranges
+by document path and source position without changing emission order.
+Adjacent ranges are allowed. A later overlapping point is suppressed.
+
+On .NET, `EntryPointEmission` adapts the selected implementation to the
+synchronous process entry point. For `Task` and `Task<int>` it checks the
+compilation's cached runtime async decision before looking up the exact
+host overload of `HandleAsyncEntryPoint`. Other supported tasks and the
+fallback path use the awaiter. For direct or awaited `Result` values the
+bridge selects case extractors by case identity, even when both cases
+carry the same payload type. It boxes value-type failures for standard
+error and returns exit code 1.
+
+On .NET, `FunctionBodyEmission` selects a lowered block before requesting
+an expression fallback. Async arrow methods with parameter patterns keep
+their parameter binding statements during lowering. Constructor callers
+retain control of initialization and the final return. Lambda emission
+initializes captured parameters before executing the rewritten body and
+clears the active closure on exit. Both lambda and enclosing-method
+captures use the same static or instance argument positions.
+
+On .NET, `MethodBlockEmission` declares locals introduced by lowering and
+registers labels before emitting forward jumps across cleanup scopes.
+A final expression eligible for an implicit return uses ordinary return
+emission. Fallthrough disposes the block's resources before a shared exit
+reloads any saved return value. The block and conditional statement emitters
+use the same check for terminating branches, including terminal runtime
+faults. Nested initializer blocks leave the final return to their caller.
+
+On .NET, `FieldMetadataEmission` defines ordinary fields, backing fields
+and enum constants. The type generator owns the field builder cache.
+`UnionLayout` chooses the layout once when defining a struct union.
+Generic unions and payloads containing managed references need sequential
+storage. The scan distinguishes constructed types such as `Box<int>` and
+`Box<string>`, even when they share a generic definition. Only an explicit
+layout permits the emitter to place alternative payload fields at the
+same offset. These CLR offsets do not specify native neoCLR storage.
+
+On .NET, `DelegateMetadataEmission` defines the runtime-managed delegate
+constructor and `Invoke`. It shares `ParameterMetadataEmission` with
+ordinary methods and constructors. Position zero describes the return
+value. Callers supply the positions of explicit parameters so a hidden
+closure argument retains its own slot. Nullability, tuple element names
+and fixed array lengths apply to both inputs and results. Default values,
+parameter direction and lifetime annotations apply to inputs.
+
+On .NET, `AccessorMetadataEmission` registers property and event methods
+with their containing type and the member builder cache. It reuses each
+accessor independently. An existing getter therefore cannot prevent
+registration of a setter.
+
+`PropertyMetadataEmission` emits index parameters in declaration order
+and preserves fixed-length array metadata. Field-only storage skips
+property emission. Extension containers expose the accessor methods
+without a CLR property. `EventMetadataEmission` links the add and remove
+methods to the event for both field-like and custom events. Both property
+and event builders preserve nullability, tuple names and custom attributes.
+
+On .NET, `EventAccessorEmission` emits field-like event subscriptions and
+removals using the two-delegate overloads of `Delegate.Combine` and
+`Delegate.Remove`. The emitter caches those methods across compilations.
+It resolves the backing field and delegate type in the current compilation
+so generic and static events use the correct storage. Custom accessor
+bodies, including partial event implementations, use ordinary body emission.
+
+On .NET, `ConstructorEmission` uses `FieldInitializationPlan` to emit
+instance field initializers before the base call for reference types and
+after receiver initialization for value types. Explicit `self` delegation
+preserves the delegated constructor's writes. Lifecycle blocks run before
+primary initializer blocks. Synthesized record copies call an accessible
+base record copy constructor when available. Union carriers initialize
+value storage or call the object constructor according to representation.
+
+On .NET, `StateMachineEmission` selects the lowered body for each async
+or iterator member. During `MoveNext` emission it maps lowered nodes back
+to source syntax and prepares persistent captures before declaring locals.
+It restores the previous lambda closure when emission exits. Generic
+methods bind source type parameters to state-machine slots for the duration
+of emission. Methods without type parameters skip that scope.
+
+Async symbol substitution and .NET method-body emission share
+`StateMachineTypeSubstitution`. Symbol maps distinguish parameters by
+owner and ordinal in both directions. During emission, a constructed
+machine supplies its concrete arguments before the emitter falls back
+to open slots. Replacing an array element preserves the original rank,
+vector status and fixed length, including inside generic arguments.
+Unchanged generic types retain their identity.
+
+On .NET, `StateMachineMetadata` emits attributes for async methods,
+iterators and async iterators. An open generated state machine is named
+by its generic type definition. A source parameter such as `T` cannot
+be resolved as an assembly type when reflection reads the attribute.
+Closed builder type arguments retain their assembly-qualified names.
+
+`AttributeBlob` uses the .NET metadata writer for serialized strings,
+including UTF-8 byte lengths in union case and companion attributes.
+The .NET framework closed-class contract uses the named `DerivedTypes`
+property. The fallback closed hierarchy contract takes its type array
+as a constructor argument. The target still selects the contract.
+
+`SignatureMetadata` computes .NET nullability flags and tuple names
+separately. Nullable annotations follow the physical generic signature,
+including a value-type slot for each nested `ValueTuple.Rest`. A nullable
+eighth element therefore follows the first Rest slot. Tuple names follow
+logical element order before nested names and the unnamed Rest slots.
+Both traversals include enclosing generic arguments in CLI order.
+
+On .NET, `GenericParameterEmission` writes variance, special constraint
+flags, custom attributes, nullability and named bounds for both type and
+method parameters. A `struct` constraint carries the non-nullable value
+type and default constructor flags. As in C#, reflection also exposes
+`System.ValueType` through `GetGenericParameterConstraints()`. The emitter
+resolves that bound through the selected runtime contract when no explicit
+base bound is present. Native neoCLR constraint kinds are unchanged.
+
+`RuntimeGenericBindings` tracks .NET generic parameter bindings during
+emission. A closure or state machine pushes one binding per alias, even
+when it repeats the enclosing type. Exiting that scope restores the
+previous binding. Disposing a scope twice has no further effect.
+Metadata proxies retain an immutable snapshot of remapped slots, so
+later changes to the active bindings cannot alter earlier signatures.
+The emitter registers all builders before resolving any constraints, so a
+bound can refer to a later slot. The second pass marks each builder before
+resolving its bounds. Registering another alias for that builder preserves
+its original constraints. This needs no per-call buffer of registration
+flags.
+
+`RuntimeTypeParameterResolver` uses the active binding for a .NET
+signature. Method bodies skip signature-only placeholders and can use
+an enclosing concrete alias. If a method parameter must be matched by
+ordinal against the currently emitting method, that result is valid only
+for the current lookup. It must not replace the requested symbol's own
+binding. Metadata lookup guards against recursive owner resolution and
+preserves scoped bindings when a placeholder is active.
+
+`RuntimeMemberLookup` resolves .NET methods and constructors from symbols.
+For a constructed owner, it matches the original declaration before
+substitution can give two overloads the same parameter types. It then
+projects the selected member onto the requested owner. Wrappers exposing
+only a substituted signature can also match directly on the owner.
+
+On .NET, object creation and ordinary calls share argument emission.
+When a later argument contains a spread, a previous `ref` or `out`
+argument can already be a local holding a managed address. Loading that
+local preserves the original destination. Taking the address of the
+local itself would direct the write to the temporary.
+
+A constructed constructor gets its generic arguments from the declaring
+type even when the method has no type arguments. For example, resolving
+the parameterless constructor for `List<string>` yields a constructor
+that can create a `List<string>`. Constructor parameter lookup applies
+by-reference passing after resolving the active element type. The
+emission cache stores the final constructor after owner correction.
+
+`RuntimeMemberMapping` projects a selected .NET method or constructor
+onto another construction of its declaring type. Within a reflection
+context it uses `GetMemberWithSameMetadataDefinitionAs`, so changing an
+owner argument preserves overload identity even when a parameter type
+changes. Constructed methods retain their method arguments. Unfinished
+constructed types use `TypeBuilder` with the member on the open definition.
+
+Across reference and runtime contexts, the mapper compares the declaring
+definitions and open signatures before projection. A by-reference
+parameter includes its element type. Missing or unsupported mappings
+return no match so the caller can retain its original member or resolve
+a constructor from the symbol signature.
+
+When projecting .NET methods and constructors, `RuntimeGenericScope`
+checks for method slots anywhere in the declaring type, including nested
+generic arguments and array elements. A parameterless member can still
+need remapping. Generic methods may use method slots in their own
+signatures. Non-generic members also check parameter and return types.
+The check uses `IsGenericMethodParameter` because signature placeholders
+can throw when asked for their declaring method.
+An already projected constructor stays on its target type. When a
+different projection is required before a generated type is complete,
+the resolver uses its registered source constructor instead of calling
+`GetConstructors` on an unfinished `TypeBuilder`. If no builder is
+available, it retains the resolved constructor.
+
+`ImportedMemberResolver` resolves .NET methods and constructors against
+the declaring type for the current emission. A PE symbol can own a member
+on an open generic definition even when the reflected declaration is closed.
+If both refer to the same definition, the resolver projects the closed
+metadata type into the emission context before lookup. For example,
+`Dictionary<string, int[]>.ContainsKey` retains the value type even though
+only the key type appears in the method signature.
+
+If the owner remains open, method lookup can infer owner slots from the
+signature. It reuses the candidate list, checks array shape and ignores
+method-owned slots. An inferred member must match the original module,
+metadata token and signature. A constraint failure for one candidate
+allows lookup to continue.
+
+`ConstructedMethodCodeGenResolver` handles generic method reflection lookup
+and signature matching. The .NET backend uses `ConstructedMethodProjection`
+to map symbols to runtime arguments and resolve async state machine slots.
+Bound arguments use the caller's scope. A parameter in the callee signature
+uses the substitution recorded on `ConstructedMethodSymbol` once, then
+projects the replacement in caller scope. The current emission owns runtime
+mappings. No reflection handles are stored on semantic symbols.
+
+For imported .NET methods the selected metadata definition determines
+the overload. The resolver compares the open signature before calling
+`MakeGenericMethod`, so constraints from an unrelated overload cannot
+reject the selected type arguments. A name and arity match alone cannot
+replace that definition. For a constructed owner such as
+`Box<First>.Select<Second>`, Reflection.Emit may require lookup on the open
+type. The resolver matches the original imported declaration there, projects
+it onto `Box<First>`, then applies `Second` to the method. The projected
+owner already uses the caller's slots. Applying method substitutions to it
+again can replace `First` with `Second` when their slot numbers overlap.
+
+The source builder path still maps the declaration
+onto its constructed owner and prefers the active closure or async slot.
+Both cached and reflected candidates use the same parameter and return
+checks when reflection exposes a complete signature.
+
+Projection shares a reference-identity recursion guard across sibling arguments
+and removes each symbol on exit. This permits repeated slots in a tuple or
+generic argument list. State machine normalization reuses the newly allocated
+argument array and copies nested reflection arguments only on substitution.
+
+The .NET backend uses `RuntimeMemberSignature` for method and constructor
+lookup. Imported methods retain their metadata signatures even when a
+constructed owner has substituted the symbol parameters. Generic slots
+compare by owner kind and ordinal. When an open runtime definition is
+compared with a construction, the definitions must match before examining
+arguments. Comparing candidates never needs to instantiate an unrelated
+definition. Tuple comparison walks the nested `ValueTuple` rest types in
+order without constructing a flattened element array.
+
+Ordinary and constructed method lookup share `RuntimeMethodSignature` in the
+.NET backend. It compares CLI signatures across reference and runtime
+reflection contexts. Nested names include the declaring type. Generic slots
+match by position and method or type ownership, independent of parameter
+names. Matching descends through constructed arguments, pointers, by-reference
+parameters and arrays. Array rank alone cannot distinguish a vector (`T[]`)
+from a rank-one multidimensional array (`T[*]`). Both rank and vector status
+must agree. This comparison does not change native neoCLR metadata identity.
+
+For .NET union patterns and propagation, `RuntimeCarrierProjection.CloseMethod`
+uses `RuntimeMemberMapping` to project the selected extractor onto the
+constructed carrier. This covers both runtime types and unfinished builders.
+For example, the open method on `Carrier<T>` must accept the closed output
+slot when called on `Carrier<int>`. If projection is unavailable, the original
+method remains the operand.
+
+`UnionPatternEmission` uses the resolved method's declaring type and output
+parameter when available. With target metadata enabled, it derives storage
+from the selected symbols because proxy methods only represent calls. Member
+matching loads a matching struct by address. After a runtime type test it
+keeps a reference receiver on the stack or unboxes a struct into a typed
+copy, preserving the original input local. Extraction and the nested pattern
+must both succeed.
+
+`RuntimeCarrierProjection` resolves the local type for a single by-reference
+parameter in .NET carrier extraction. Pattern matching, propagation,
+conditional access and entry-point bridges share this lookup. Only closed
+declaring types supply owner arguments. Method placeholders remain open,
+including inside arrays and by-reference types. A persisted reflection
+builder can report `ContainsGenericParameters` as false for an unfinished
+case containing open slots. Substitution walks its arguments before
+deciding whether the case can be reused. When closing a nested case,
+lookup prefers the exact metadata name. The fallback compares the entire
+name before the arity suffix and requires a compatible argument count.
+If the carrier cannot close the case, lookup preserves the original type.
+
+`TypeSymbolExtensionsForCodeGen` resolves type symbols in the reflection
+context selected for each use. Generic arguments prefer an explicit list
+of the required arity, then direct arguments, then the complete list
+including outer arguments. When an explicit method slot is unavailable,
+resolution can retry the normalized direct arguments. The resolver keeps
+the unit-to-void policy at the top level and uses a void pointer for
+`*()` regardless of the unit storage type.
+
+For the .NET tuple representation, the resolver constructs the final
+group of one to seven elements first. It then wraps each preceding group
+of seven around the current `Rest` type. This keeps element order and
+avoids recursively copying every remaining suffix of a wide tuple.
+The selected runtime contract supplies the tuple family name.
+
+`RuntimeTypeSubstitution` preserves array shape when substituting a generic
+element or projecting a PE array symbol. Method placeholders expose their
+slot kind even when `DeclaringMethod` throws. Owner arguments are applied
+simultaneously so reversing two open slots does not recursively reapply
+the same mapping. Method slots inside replacement arguments still resolve.
+Async state machine slots can be absent, in which case the corresponding
+parameter remains open. Unchanged constructions retain their reflection
+objects. Both module import and general reflection import
+preserve the difference between vectors and other rank-one arrays.
 Other symbol implementations and shared compiler adapters remain .NET-specific;
 this does not make all symbols platform-neutral.
 Repeated-emission coverage exercises imported generic containers and tuple fields
@@ -1491,6 +5093,14 @@ generic-parameter mapping rules. CustomAttribute requests use host reflection ty
 needed by custom-attribute construction instead of the target-only metadata fast
 path. Attribute emission and specialized method-body callers use this entry point;
 the separate attribute/method-body helper methods have been removed.
+
+When a constructed type supplies explicit arguments, the .NET resolver
+looks up its open definition in signature mode before resolving the
+arguments in the active method context. Closing the definition with its
+own slots too early can leave a source union constructor referring to
+unbound type parameters. The generic array `try` regression exercises
+both success and exception constructors of `Result<T[], Exception>`.
+Custom attribute resolution keeps its host reflection policy.
 
 Usage does not implicitly choose Unit erasure. With treatUnitAsVoid enabled, only
 top-level Unit resolves to void; Unit nested inside arrays or generic types remains
@@ -1538,14 +5148,14 @@ declarations. Incremental demand-driven binding tests cover this distinction.
 
 ## Removal of the shared CLR conversion adapter
 
-The public `TypeSymbolExtensions.GetClrType(ITypeSymbol, Compilation)` extension
+The public `TypeSymbolExtensions.GetClrType(TypeSymbol, Compilation)` extension
 has been removed. It had no production callers after attribute usage validation
 moved to semantic data. Its separate conversion algorithm mixed host lookup with
 core metadata lookup, assumed core-only named types, and imposed an implicit
 Unit-to-void policy. Keeping it would create a second type-resolution policy
 outside the selected backend.
 
-This is an intentional API break. Semantic consumers should use ITypeSymbol and
+This is an intentional API break. Semantic consumers should use TypeSymbol and
 the semantic model directly. Internal .NET emission uses RuntimeSymbolResolver
 with explicit RuntimeTypeUsage and Unit policy; it is not a public replacement
 API. Its coverage includes constructed generic types and arrays, verifying that
@@ -1698,6 +5308,8 @@ instance-value meaning. Interfaces gain no hidden generic parameter. Constrained
 member lookup substitutes Self with the constrained type parameter, including
 static properties and operators; implementation checking substitutes the concrete
 implementer. Arrays and constructed generic signatures substitute recursively.
+Array substitution retains rank and any compile-time fixed-length annotation;
+substituting the element type must not erase that shape information.
 Semantic member results expose the substituted signature. Emission retains the
 original interface member and marker so the neoCLR importer can preserve native
 Self dispatch. Inherited interfaces such as `ComparableTo<Self>` are concretized
@@ -1741,6 +5353,10 @@ Derived inheriting Base : Clonable retains Base-returning Clone, but does not
 satisfy a native Self bound as Derived. Redeclaring Clonable requires a matching
 Derived result. An explicit `func Clonable.Clone() -> Self` implementation can
 coexist with the inherited Base method; virtual overrides keep the Base signature.
+When matching an explicit implementation, the binder substitutes the implementing
+type for native `Self` in method results and parameters, property types and indexer
+parameters. Only the comparison uses the projected signature. The explicit mapping
+still points to the original interface member.
 Explicit and inferred generic calls validate this rule under the configured Self
 Runtime Contract, with no additional target option. Metadata retains the declared
 return types and explicit interface mapping. These are bounded feature changes;
@@ -2051,6 +5667,11 @@ types and optional/variadic usage facts. `MethodParameterQueries` uses this
 internal capability for semantic-model count, required-count and type queries,
 with the existing full-symbol path for symbols without the capability. A failed
 provider query remains unavailable; it does not trigger full `Parameters` access.
+Instance extension applicability queries parameter zero through this contract
+for both methods and property accessors. For symbols without the capability,
+a default parameter array means the signature is unavailable. An initialized
+empty array represents a known zero-parameter signature. Required-count queries
+read the signature once and skip default-value lookup for variadic parameters.
 Source and constructed symbols retain their existing signature/substitution path.
 
 The PE adapter retains reflection-backed lazy loading, by-reference element-type
@@ -2108,6 +5729,14 @@ the fact without inspecting PE symbols. `HasExplicitDefaultValue` still controls
 whether the parameter has a default; the capability cannot make a required
 parameter optional. Source default syntax and Optional.None behavior are unchanged.
 
+When a metadata provider supplies a boxed .NET enum as an optional
+argument default, the binder extracts its exact underlying integral value.
+The bound literal keeps the declared enum type. In particular, unsigned
+64-bit values retain the high bit, and byte values keep byte storage.
+Providers that already supply an integral constant use it directly.
+This rule concerns the compiler host's representation of a default and
+does not require another target to store a boxed .NET enum.
+
 PE retains CLI optional/default attribute decoding and lazy default-value
 construction. The capability does not prescribe CLI attributes or boxed default
 representations for native providers. Existing constructed-parameter behavior is
@@ -2122,6 +5751,33 @@ the actual array rank/element type. Shared code retains interface deduplication,
 inherited-interface closure and array-specific interface caching. Members retain
 their provider-declared owners for dispatch. Assembly/module ownership remains
 namespace-based; array documentation remains absent as before.
+
+The public `ArrayTypeSymbol.IsSZArray` property identifies a zero-based,
+one-dimensional vector. It defaults to true for rank one so existing symbol
+providers retain their behavior. The .NET reflection loader and PE symbols
+use the runtime shape. `Compilation.CreateArrayTypeSymbol(element, 1)` still
+creates a vector. Imported non-vector rank-one arrays display as `T[*]`.
+This is metadata display syntax and does not add a Raven source form.
+
+Vector status participates in equality, hashing, metadata identity and
+array conversions. Only vectors carry a fixed length or receive vector
+collection interfaces. Binding and portable lowering use `IsSZArray` for
+index and range shortcuts, span conversions, parameter arrays and collection
+literal targets. An invalid index produces RAV0021. Conversion checks skip
+bound errors so the receiver type does not cause a second diagnostic.
+Element substitution, including nullable element
+projection, preserves the original array shape. Native neoCLR vector metadata
+continues to describe vectors.
+
+On .NET 11, `PersistedAssemblyBuilder` can encode a rank-one non-vector
+as a vector. When loading an imported `T[*]` field on a closed owner, the CLI
+emitter uses a temporary field reference and restores the imported signature
+during PE normalization. Ordinary indexing uses the array runtime methods
+`Get`, `Set` and `Address`. Only outputs containing rank-one non-vector
+accessors require the additional pass to restore their declaring array type.
+The execution test uses a lower bound of 5. This covers direct field access,
+leaving inferred local signatures and arbitrary imported method signatures
+for separate validation.
 
 PE owns CLI vector collection interfaces and RuntimeIterationContract iterable/
 array-shape projection, including validation and rejection of invalid explicit
@@ -3190,6 +6846,40 @@ native broad application and native labeled-loop execution pass. The known lexic
 closure-lifetime bug remains unresolved; see
 [the parity audit](architecture/neoclr-refactor-parity.md#array-expansion-scoped-to-portable-planning-2026-10-03).
 
+### Loop transfers and iteration plans (2026-12-12)
+
+The shared `LoopLowering` pass resolves statement and expression forms of
+`break` and `continue` against the same targets. Labels on one loop share
+its destinations. Entering a retained `for` hides the enclosing unlabelled
+targets while preserving named transfers to outer loops. Each visit restores
+the enclosing targets even if traversal fails.
+
+`LoopLoweringServices` supplies labels and decides whether to retain a
+`for` or expand it using the selected array, range or enumerator plan.
+Ordinary .NET still retains its iteration and closure handling. Explicit
+scope-exit cleanup sees the resulting control transfers after loop lowering.
+This separation does not change the lifetime of captured iteration variables.
+
+### Portable loop expansion (2026-12-12)
+
+`PortableLoopLowering` checks the bound iteration shape and expands
+rank-one arrays, signed 32-bit and 64-bit ranges, and reference enumerators.
+The adapter supplies target operators, receiver conversions, temporaries,
+labels and body traversal. It selects array and range expansion only when
+the portable planner requests them. Ordinary .NET iteration keeps its
+existing backend and capture behavior.
+
+Enumerator acquisition can be an instance method or a static extension
+with one receiver parameter. Advancing and reading the current value
+require parameterless instance members. Unsupported shapes stay out of
+this expansion path. Only the early scope-exit pass can mark the iterator
+for disposal. Late portable planning cannot add a new cleanup scope.
+
+Range operands are evaluated once. A zero step exits without entering
+the body. The advance after `continue` uses the same signed overflow check
+as normal fallthrough. An exclusive upper bound with a literal positive
+unit step makes that check unnecessary.
+
 ### Source-owned array declaration caches (2026-10-04)
 
 A configured `RuntimeIterationContract.ArrayShapeTypeName` may belong to the
@@ -3312,12 +7002,39 @@ Native bodyless service declarations are a bounded adapter contract, documented 
 They consume the selected core's explicit MethodImpl marker and do not change ordinary
 .NET extern/PInvoke semantics or the Runtime Contract defaults.
 
+### Portable calls and function values
+
+`LinearCalls` evaluates the receiver before arguments and preserves argument
+order. A delegate invocation checks the argument count before evaluating
+the receiver. It reuses indexed inputs and materializes other sequences
+once. A mismatch rejects the plan at the call site. A function reference
+uses the selected method when no separate original definition is available.
+
+At a statement boundary the first argument of a static method starts with
+an empty stack. A value block there alone needs no temporary. If a later
+argument contains a value block, the compiler can save the receiver and
+arguments in local slots before reloading them for the call. Only by-value
+arguments and reference receivers qualify. An ordinary call passes managed
+references by address. A constrained call preserves its receiver address.
+
+Closures capture immutable values. When async lowering has moved a local
+into a state machine field, the closure takes a snapshot of that field.
+Target capabilities control which capture types and dispatch forms are
+available.
+
 ### Portable value-block returns (2026-10-05)
 
-The shared linear adapter now carries statement-boundary context through nested
-blocks, branches, conversions and transparent wrappers. Returns from a match arm
+The shared linear adapter carries statement-boundary context through nested
+blocks, branches, conversions, transparent wrappers, ordinary unary operands
+and the first evaluated operand of comparisons. Checked negation can also
+preserve this boundary on targets supporting checked multiplication by
+negative one. The subtraction fallback has a pending zero operand. Returns from a match arm
 at an empty evaluation stack are admitted; returns across pending outer operands
-remain unsupported and ordinary .NET can retain its general emitter fallback.
+remain unsupported by the shared plan. For ordinary eager binary operators
+the general .NET emitter saves the converted left operand when the right
+operand can transfer control. It restores both values in source order only
+if evaluation continues. This keeps the stack empty for a right-side return
+without replaying side effects or changing short-circuit evaluation.
 No Runtime Contract option, binding rule or instruction/metadata extension changes.
 The unchanged native storage sources and artifact-only storage sample compile and
 execute. Module-function references returning external value types additionally
@@ -3439,7 +7156,7 @@ source-root compiler checks and 30 runtime/CLI checks pass. No independently use
 ### Explicit native async declaration provider (2026-10-05)
 
 `MetadataImportOptions.WithAsyncAssemblyName(string? assemblyName)` returns an immutable
-copy selecting the registered native library owning `System.Tasks.Task<T>` and
+copy selecting the registered native library owning `System.Concurrency.Tasks.Task<T>` and
 `System.Runtime.CompilerServices.AsyncTaskMethodBuilder<T>`. The `AsyncAssemblyName`
 property reports that selection; null clears it and empty names throw ArgumentException.
 Use this only with the NeoCLR heap-state-machine target. The native dependency catalog
@@ -3474,11 +7191,44 @@ interface/value-type providers, missing/bootstrap providers, .NET denial and unc
 output streams at the emission boundary. No .NET behavior fix requires backporting.
 
 
+## Source-type classification — 2026-12-12
+
+For neoCLR source declarations, source-core classification and an explicitly
+selected Object root take precedence. The separate async-provider lookup
+requires an explicit `AsyncAssemblyName` matching the top-level declaration's
+assembly. Missing ownership never selects a provider. The recognized names are
+`System.Concurrency.Tasks.Task<T>`, `System.Runtime.CompilerServices.AsyncStateMachine`
+and `System.Runtime.CompilerServices.AsyncTaskMethodBuilder<T>`.
+
+After setup, ordinary metadata-name lookup honors this selection for all
+three runtime names. If a selected type is missing, the compiler returns
+no metadata match even when an unrelated assembly defines that name.
+The special-type API retains its error symbol. Source-core precedence
+and explicit reference-only searches retain their existing rules.
+
+The neoCLR source Array provider projects a rank-one array onto the configured
+iteration shape only when the shape resolves to a one-parameter class in the
+selected assembly. Ordinary .NET source types bypass both projections. This
+changes neither metadata persistence nor CLI bridge encoding.
+
+## Source-core declarations — 2026-12-12
+
+With neoCLR source-core ownership enabled, the compilation indexes the selected
+runtime's special type metadata names on first use. Only top-level declarations
+in the source assembly qualify. Duplicate names keep the first special type
+in enumeration order. The index excludes Unit and None.
+
+After declaration registration, source-root selection uses one snapshot to
+replace provisional Object bases and repair missing or erroneous bases. It
+preserves explicit bases and reuses resolved ValueType and Enum symbols within
+the pass. Ordinary .NET compilation keeps its imported root. The metadata image
+format and CLI bridge encoding are unchanged.
+
 ## Source-root metadata resolution — 2026-10-06
 
 With explicit `UseSourceObjectRoot` / `--source-object-root`, the special Object
 symbol belongs to a source assembly. ReflectionTypeLoader must therefore resolve
-preferred assemblies and fallback metadata names through IAssemblySymbol; only the
+preferred assemblies and fallback metadata names through AssemblySymbol; only the
 PE adapter's final type-interning path may require PEAssemblySymbol. It previously
 cast the source core to PEAssemblySymbol and crashed while completing imported base
 types during the full NeoCLR System compilation.
@@ -3502,6 +7252,19 @@ contain the source-root contract needed by its regression. Reassess the general
 assembly-symbol resolution portion when integrating that contract; do not merge
 the native backend solely to backport this fix.
 
+
+### Invalid source Object bases (neoCLR only)
+
+When the runtime contract selects a source-defined `System.Object`, that
+symbol must remain the root even during error recovery. For example, an
+imported `System.Exception` already inherits from the selected Object.
+Publishing Exception as Object's base would make interface lookup recurse
+through both symbols indefinitely.
+
+Nominal header binding resolves the declared base and records the violation
+on the compilation. The selected root keeps a null `BaseType`. Runtime
+contract validation reports `RAVT003` and emission fails before writing
+output. Ordinary .NET uses its metadata root as before.
 
 ### Source-root union member completion
 
@@ -3547,6 +7310,14 @@ order. Return and value-block results are evaluated and saved before cleanup. A 
 later initializer disposes earlier resources only. Nested function bodies own separate
 cleanup state. The output consists of ordinary bound locals, calls and branches, with
 no generated exception regions or remaining use-disposal metadata.
+
+`ScopeExitCleanupRewriter` indexes label destinations before rewriting exits.
+Both passes track the original resource declarators in acquisition order.
+A jump retains the common prefix of the source and destination lifetimes.
+The rewriter visits the remaining resources in reverse order. The
+`ScopeExitServices` adapter supplies temporary locals, skip labels and
+lowered cleanup statements. The runtime contract still selects the protocol
+and whether this traversal runs.
 
 This first slice diagnoses async and iterator use with RAVT006. It does not promise
 cleanup on terminal faults, exception unwinding, process termination, or failed
@@ -3598,7 +7369,7 @@ Native import now accepts the constructor-union shape already used by the CLI im
 UnionAttribute, public single-value constructors and a public instance Object Value
 getter. Named-case metadata keeps its existing path; a marker alone is insufficient.
 The metadata facade supplies declaration/signature facts. Raven projects alternatives,
-nullability and generic substitutions into IUnionSymbol; emission uses those symbols.
+nullability and generic substitutions into UnionSymbol; emission uses those symbols.
 Provider-interface-only unions remain outside this bounded native path.
 
 The calendar gate compiles unchanged TimeZone, ZonedDateTime, LocalTimeMapping,
@@ -3647,8 +7418,16 @@ Configure it with `CompilationOptions.WithRuntimeFailureContract(contract)`; nul
 existing behavior unchanged. The native bootstrap manifest accepts an optional `failure`
 object with these fields. Its assembly must appear in the source-library catalog.
 
+Configuration validation and inclusive range lowering share
+`RuntimeFailureLookup.Resolve`. Each namespace segment must resolve uniquely.
+Multiple appearances of the same function count once. Missing or distinct
+matching functions fail resolution without throwing.
+
 This contract is NeoCLR-only. The resolved function must be a public static non-generic
-namespace function with one by-value string parameter and void/unit result. Source
+namespace function with one by-value string parameter and a `Never` result.
+Earlier cores may return unit or void. The compiler recognizes `Never` calls
+by their return type. Only the legacy signatures need the configured name
+and owner to establish that control cannot continue. Source
 namespace containers and native module functions qualify; arbitrary type members and
 CLI projection declarations do not. Configuration errors, a missing owner, or an
 incompatible signature reject before publication. Artifact identity/digest validation
@@ -3749,6 +7528,16 @@ the retained/source CheckedStorage mapping; this is not full Networking acceptan
 
 ## Hoisted generic sealed-case member owners
 
+`SealedHierarchyBinding` merges nested and sibling direct subtypes during
+same-file discovery. An explicit `permits` list remains authoritative.
+
+On .NET, `TypeMetadataEmission` uses the full enclosing type path for
+hoisted case definitions and references in closed hierarchy attributes.
+This keeps cases such as `Left.Choice.Item` and `Right.Choice.Item`
+distinct. `TypeParameterEmission` follows the emitted owner chain when
+registering inherited parameters. A hoisted case starts a new runtime
+scope even if its lexical parent is generic.
+
 When a generic sealed hierarchy's nested case is emitted as a top-level CLI
 type, its member references use the case definition's actual generic arity.
 They must not append the lexical container's type arguments. Constructed member
@@ -3776,6 +7565,18 @@ This is shared binding behavior and introduces no Runtime Contract option,
 public API or CLI bridge representation. Focused modern .NET tests cover
 awaitless and suspended Task/ValueTask results, arrow bodies and negative
 non-unit returns; native runtime execution is separately qualified.
+
+For .NET 11 runtime async, direct awaits of `Task<T>`, `ValueTask<T>` and
+their configured forms use the full CLR payload type when constructing
+the generic await helper. In particular, awaiting `Task<int?>` must select
+the helper for `Nullable<int>`. Stripping the wrapper can corrupt the result
+or fail when the runtime examines the awaitable.
+
+The compilation's target capability check gates helper selection. The CLI
+emitter indexes host helper definitions once and constructs generic methods
+for the current emission. Only definitions are cached so generated types
+are not retained. The entry-point emitter shares the host helper type.
+Native neoCLR has a separate suspension protocol.
 
 For .NET 11 runtime-async emission, a generic task's unit result is a stored
 payload, not CLI void. Explicit and implicit returns leave the unit value on the
@@ -3810,7 +7611,7 @@ The neoCLR Runtime Contract names the boxed-active-case CLI bridge interface
 `System.Runtime.CompilerServices.UnionValue`. The existing explicit legacy
 `NeoCLR.CoreProbe` target-core compatibility contract selects the same identity.
 Lookup, generated interface definitions and imported interface reuse use this one
-contract. Ordinary .NET retains `IUnion`; `IUnionSymbol` and related compiler API
+contract. Ordinary .NET retains `IUnion`; `UnionSymbol` and related compiler API
 interfaces are unchanged. Rebuild matched neoCLR references, runtime and consumers.
 The native backend's native union metadata is unchanged; this naming correction
 does not add native general boxing or reflection. Sixteen focused profile, .NET union-protocol and output-initialization checks pass.
@@ -3976,13 +7777,13 @@ builds, with the existing seven unit-contract tests retained as controls.
 
 `module Example.Tools` and `module Example.Tools { ... }` reuse namespace syntax
 nodes and binder scopes. The original keyword token is retained in `NamespaceKeyword`;
-`INamespaceSymbol.IsModule` identifies logical module scopes: explicit source declarations and all neoCLR
+`NamespaceSymbol.IsModule` identifies logical module scopes: explicit source declarations and all neoCLR
 target scopes, including projected older metadata. Metadata-level projection
 status remains available through neoCLR's DeclarationModuleDefinition.IsProjection.
 Merged lookup scopes report the presence of a module but do not merge assembly
 identities. Qualified names, wildcard imports, aliases, overload resolution and
 accessibility use their existing rules. Nested module declarations qualify their
-parent path. Physical `IModuleSymbol` remains the compilation image.
+parent path. Physical `ModuleSymbol` remains the compilation image.
 
 There is no new Runtime Contract switch: source spelling works for .NET as a
 namespace projection; ordinary .NET `namespace` remains unchanged. For the neoCLR
@@ -4020,6 +7821,19 @@ command. It excludes the CLI bootstrap selection and bridge-specific ownership
 settings; ordinary .NET project defaults are unchanged. Runtime seeds remain
 execution inputs. See the [project contract](neoclr-cli-bridge.md#native-only-project-core-selection-2026-10-09)
 for properties, failures, adapter ownership and validation limits.
+
+## Synthesized method body services
+
+The compilation provides the record clone name from the selected runtime
+contract and resolves the comparer, hash and display members from the
+compilation's references. Union formatting selects `Concat` overloads from
+the configured string member provider, using both bound operands. This
+preserves the distinction between primitive storage and member providers.
+
+The body factory builds the original tree. The compilation caches that
+tree by method identity and supplies the published original to the lowerer.
+A separate cache holds lowered bodies. A request for an original body
+does not force lowering.
 
 ## Missing synthesized string support (2026-10-09)
 
@@ -4162,13 +7976,19 @@ The iterable and iterator must be accessible single-parameter interfaces in the
 parent contract's assembly. Acquisition is parameterless and returns the selected
 iterator; advancement awaits to Boolean; `Current` returns the element type;
 required asynchronous disposal awaits to void or unit. Member names are configurable.
+Both synchronous and asynchronous lookup require exactly one selected
+iterable instantiation with one element type. The element property and its
+getter must both be accessible. Multiple paths to the same inherited async
+disposal method count once. Distinct matching methods are ambiguous.
 Malformed contracts report RAVT001 without falling back to a different protocol.
 A null Async selection preserves .NET's IAsyncEnumerable/pattern rules.
 
 This is an await-for consumption contract. It does not select generator synthesis,
 change yield metadata, or imply native runtime suspension. It uses existing bound
 async iteration and protected asynchronous cleanup. Semantic-model loop element
-inference follows the selected nominal iterable. Syntax, operations and editor
+inference and sequence pattern lookup use the selected iterable definitions
+through `SequenceTypeServices`. An unrelated type with a matching simple name
+does not qualify for that shortcut. Syntax, operations and editor
 grammar are unchanged. Parameterized acquisition/cancellation-token injection is
 not yet part of this alternative contract; sources may carry their cancellation
 policy. The ordinary .NET token protocol remains unchanged.
@@ -4242,6 +8062,113 @@ unchanged. Focused coverage checks forward union results in both source orders a
 unresolved return-type diagnostics; native integration separately compiles the
 reduced example and the JSON roundtrip sample.
 
+
+## .NET generator dispatch
+
+The expression and statement generators share a `Generator` base. A scope
+delegates local and exception-region lookups to its parent. The root
+supplies the method body and its IL builder. Conversion dispatch normalizes
+imported nullable types before identity checks and handles enum numeric
+conversions before resolving runtime types. The latter keeps target-only
+enums usable without loading their assemblies into the compiler process.
+
+The .NET emitter caches only framework members for the unexpected return
+from a `never` method and decimal range addition. Signed 32-bit and 64-bit
+ranges check for overflow before incrementing, including a step equal to
+the minimum signed value. Portable neoCLR lowering retains its own range
+implementation.
+
+## .NET for-loop emission
+
+`ForLoopEmission` shares iteration-variable conversion and capture storage
+across indexed arrays, spans, ranges and enumerators. Arrays load values
+or references directly. Span indexers return an address and require a
+load of the element type. Enumerator acquisition precedes the protected
+region, so a failed acquisition never tries to dispose an uninitialized
+enumerator. Disposal continues to follow the selected runtime contract.
+
+Range statements evaluate start, end and step once in source order.
+Collection and dictionary comprehensions use the same endpoint evaluation
+and comparison logic with a known positive unit step. A filter that
+rejects the inclusive maximum still reaches the endpoint check before
+incrementing. The .NET emitter caches decimal comparison and zero members.
+Portable range lowering remains independent of these .NET member lookups.
+
+## .NET variable and indirect access
+
+`VariableAccessEmission` uses the parameter builder position for both reads
+and address requests. Instance methods reserve argument zero for the receiver.
+For a by-reference parameter, an address request forwards the managed pointer
+and a value read loads through it. Captured variables use the closure field
+and its owner for both operations. Constructors use their original receiver
+when initializing readonly storage.
+
+`IndirectAccessEmission` selects loads and stores using the element type and
+the configured character representation. Generic parameters retain their
+runtime type when reading and writing through a managed pointer.
+
+## .NET statement dispatch and local initialization
+
+`StatementGenerator` emits the sequence point before dispatching each bound
+statement. Protected regions share the method return label. A catch filter
+checks the incoming object against `System.Exception` before evaluating the
+guard. Only a pattern needs a temporary for reloading the exception. The
+filter and handler share storage for the bound catch variable.
+
+For a local represented by `Nullable<T>`, a null initializer clears the
+destination, an existing nullable value copies directly and a present
+underlying value constructs the wrapper on the evaluation stack. This
+also applies when `T` is a struct-constrained generic parameter. Submission
+storage is updated after initialization. These are CLI emission choices
+and do not require native neoCLR catch support.
+
+## .NET statement values and exits
+
+`StatementValueEmission` handles explicit returns, throws and discarded
+expressions. It also handles the value already evaluated by a throw
+expression. Direct locals can be reloaded across cleanup. Captured or
+previously spilled values require a separate temporary. Protected exits
+store the result before transferring to the method's return label.
+
+The default .NET disposal contract uses exception-safe cleanup. A throw
+preserves the original exception object and evaluates its operand once
+before disposing resources in reverse acquisition order. A bare rethrow
+preserves the active exception. A profile that disables exception handling
+only promises cleanup on ordinary scope exits.
+
+For a synthesized async `MoveNext`, the runtime symbol resolver supplies
+the state and builder fields, including fields on constructed generic
+owners. The builder receives the saved value after cleanup. This is a
+.NET emission detail and does not change portable async lowering.
+
+## .NET statement branches
+
+`StatementBranchEmission` registers forward labels before emitting nested
+blocks. Each label on a loop identifies the same pair of destinations for
+`break` and `continue`. A transfer disposes the scopes it exits and uses
+`leave` when crossing a protected region, so the runtime executes the
+intervening `finally` handlers. Async protected-region exits also require
+`leave`. A conditional jump skips both cleanup and transfer on fallthrough.
+
+This is the .NET implementation of control flow. Portable lowering uses
+`LinearStatementLowering` for labels and branches and does not depend on
+Reflection.Emit or the .NET protected-region representation.
+
+## .NET union conversion emission
+
+Shared binding selects the factory or constructor. For conversions that
+reach the .NET emitter, `UnionConversionEmission` uses that selection
+before falling back to runtime lookup. An `in` factory parameter receives
+the address of a temporary. Widening and explicit extraction use the
+same public Boolean `TryGetValue(out T)` contract as the classifier.
+Widening preserves an inactive default. Failed explicit extraction throws
+`InvalidCastException`.
+
+When an object can represent a boxed carrier or one of its payloads, the
+.NET emitter checks the runtime type once and compares it with each
+eligible type by exact identity. For example, a boxed `short` does not
+match an `int` payload. This dispatch belongs to the .NET representation.
+Native neoCLR structural union storage and portable lowering are unchanged.
 
 ## Ad-hoc error union propagation (2026-10-13)
 
@@ -4348,7 +8275,7 @@ structural constraint probes pass with these defaults against carrier-free libra
 Checked expressions require no Runtime Contract switch. The contextual keywords
 `checked` and `unchecked` introduce a parenthesized expression node whose keyword
 preserves the chosen context. Semantic operations expose the wrapper through
-`IParenthesizedOperation` and built-in arithmetic through `IBinaryOperation.IsChecked`.
+`ParenthesizedOperation` and built-in arithmetic through `BinaryOperation.IsChecked`.
 Binding derives context lexically and stops at nested function boundaries.
 
 On .NET, checked integer binary addition/subtraction/multiplication emit the
@@ -4359,8 +8286,8 @@ normal metadata signatures. There is no alternate carrier representation.
 
 RAV0373 rejects currently unimplemented checked nullable/pointer conversions,
 nullable/pointer mutations and lifted/pointer arithmetic. Broader constant-expression
-coverage and checked binary expression trees remain follow-up work. These are compiler
-gaps, not new runtime semantics. `CheckedExpressionTests` exercises overflow,
+coverage remains follow-up work. For checked binary expression trees see the
+December update above. `CheckedExpressionTests` exercises overflow,
 nested contexts, overload selection and rejection behavior; native qualification
 belongs to the separately validated neoCLR compiler line. Main validation passes
 73 focused checked-declaration/expression, ordinary operator, parser and operation
@@ -4369,9 +8296,11 @@ build also passes.
 
 
 Checked unary negation uses an explicit internal operator identity so that lowering
-cannot silently discard checking. .NET emits zero of the result width followed by
-the operand and checked signed subtraction; operand evaluation occurs once. The
-public `IUnaryOperation.IsChecked` reports built-in integer checking and defaults
+cannot silently discard checking. .NET evaluates the operand once before
+multiplying by negative one with checked signed arithmetic at the result width.
+This leaves the stack empty for early returns inside the operand and still
+throws on the minimum signed value. The
+public `UnaryOperation.IsChecked` reports built-in integer checking and defaults
 to false for other unary operation implementations. Source/imported unary overload
 lookup uses standard `op_CheckedUnaryNegation` with ordinary fallback only when no
 checked candidate applies. No Runtime Contract flag or metadata signature change
@@ -4389,14 +8318,19 @@ editor token changes are needed.
 ### Checked conversions
 
 Checked cast binding retains context on BoundConversionExpression through lowering
-and exposes IConversionOperation.IsChecked. .NET numeric emission uses conv.ovf
-instructions with source signedness, while decimal retains method-based conversions.
+and exposes ConversionOperation.IsChecked. .NET numeric emission uses conv.ovf
+instructions with source signedness. The .NET emitter resolves enum conversions
+through their underlying primitive types. Decimal conversions use the host's
+`System.Decimal` operators, indexed once by both parameter and return type.
+Only those host methods are cached. Emitted assemblies and compilation symbols
+are never keys in this table.
+
 Checked explicit user-defined operators replace their matching ordinary declarations
 in the candidate set; ordinary unpaired and implicit conversions remain eligible.
 This context-specific classification does not reuse the unchecked conversion cache.
 No Runtime Contract switch is added. Built-in conversion expression trees use
 ConvertChecked; checked user-defined conversion trees and nullable/pointer checked
-casts remain diagnosed. Native emission is validated independently on codex/neoclr.
+casts remain diagnosed. Native neoCLR emission requires separate validation.
 
 Validation: 106 focused checked conversion/operator tests and the 421-test
 overload-resolution suite pass on .NET 11. A standalone shared consumer returns 42.
@@ -4452,6 +8386,14 @@ and shifts. Shift counts use .NET's 5/6-bit mask and discard shifted-out bits ev
 checked contexts. RAV0375 rejects integer/decimal constant zero divisors; floating
 division follows IEEE behavior. No Runtime Contract or emitted metadata changes.
 Validation: 80 focused constant-binding/conversion tests pass.
+
+Shared constant evaluation uses the underlying integer type for built-in
+conversions to enums. The parameter retains its enum type. On .NET the
+metadata constant uses the underlying integer width, including for unnamed
+values. Cached arithmetic errors retain their cause so rebinding a default
+does not add RAV0318 to RAV0374 or RAV0375. Public symbol lookup continues
+to report no candidate failure for arithmetic errors. This requires no new
+runtime contract or neoCLR bridge encoding.
 
 Parameter-default completion now uses a scoped BlockBinder and the same typed
 evaluator; syntax-only skeleton declarations remain provisional until completion.
@@ -4594,6 +8536,856 @@ matching neoCLR System.Panic. Migrate explicit failure function names from Fail
 and rebuild matched bundles. This changes naming and recognition only; runtime
 unwinding and thread/task semantics are unchanged.
 
+### Explicit extension method container metadata (.NET only)
+
+The CLI emitter marks containers of explicitly attributed extension methods with
+`System.Runtime.CompilerServices.ExtensionAttribute`, as it does extension
+declarations. The decision examines the complete type's members, including
+partial declarations, and does not duplicate a source container attribute.
+Ordinary methods do not receive extension attributes. This enables C# extension
+lookup for the ported `SyntaxFacts.GetSyntaxTokenText` method while retaining its
+static API. Metadata tests validate both automatic and explicit container markers;
+shared C# compiler-port tests exercise static and extension invocation.
+
+### Implicit Index access and captured locations
+
+The shared binder resolves ordinary indexer overloads first. Its fallback uses
+an accessible integer indexer, an instance integer `Length`/`Count` getter and
+`System.Index.GetOffset(int)`. The runtime's existing Index constructor/factories (`FromStart`, `FromEnd`)
+and GetOffset implementation retain responsibility for Index value semantics.
+No new syntax, CLI flag, target default or runtime-contract option is introduced.
+
+Bound indexer accesses retain their property symbol and authored semantic
+operation while carrying compiler-owned location captures. Shared lowering
+places those captures before reads or writes; mutation stabilization reuses
+them across getter/RHS/setter evaluation. Address captures preserve struct
+storage rather than copying it. Portable body lowering admits these internal
+managed-reference locals only when `AllowsManagedReferences` permits them;
+this does not broaden callable-signature admission or allow reference escape.
+
+Editor highlighting needs no grammar change: the existing index and element
+access syntax is reused. Semantic-model regression coverage checks the original
+indexer symbol, element type and argument operation.
+
+### Required-member CLI metadata
+
+When the configured runtime supplies `RequiredMemberAttribute`, source types
+that declare required fields or properties carry that marker along with their
+members. This paired metadata contract lets C# consume required-member lists
+without CS9037; it does not waive object-initializer obligations. Constructor
+import recognizes the exact
+`System.Diagnostics.CodeAnalysis.SetsRequiredMembersAttribute` identity.
+Unrelated attributes do not satisfy required-member initialization.
+
+Constructor binding checks the field and property symbol contracts across
+the base chain. This includes substituted generic members and imported
+CLI members. Only assignments in the current bound initializer count.
+A child object's initializer is checked independently. Skip this scan
+when the selected constructor promises to set all required members.
+
+This is CLI metadata interoperability, not a new language feature. The shared
+source-symbol implementation does not invent an attribute when a runtime omits
+it. Native neoCLR imports currently report no SetsRequiredMembers contract;
+round-tripping native required-member obligations is a separate existing gap,
+not a permanent difference in the intended initialization semantics.
+
+
+## Private runtime implementation scopes in .NET emission
+
+Reflection-based emission can initially reference a host implementation assembly
+such as `System.Private.Xml` or `System.Private.Xml.Linq`. Final metadata scope
+normalization resolves these types through the compilation's selected framework
+declarations, just as it already does for core-library facade types. Public
+`XmlWriter`, `XmlReader` and `XDocument` signatures must be consumable with .NET
+reference assemblies without adding private runtime assemblies to the consumer.
+Scope changes must be persisted even when the image has no
+`System.Private.CoreLib` reference and no separate assembly-identity mapping.
+Normalization tracks actual scope replacements before choosing the unchanged-image
+copy path; a resolver that makes no replacement preserves the input bytes.
+Focused Cecil metadata fixtures validate both paths without loading the target
+runtime. Types with no selected declaration retain their existing scope. This correction
+belongs to .NET CLI emission; it does not add XML APIs or change native neoCLR
+metadata semantics.
+
+
+## Captured local-function parameters in CLI output
+
+A static local function with captures has a leading hidden closure parameter in
+its emitted CLI signature. `MethodGenerator` defines that metadata slot before
+user-authored parameters, so parameter names, optional/default values, ref/out
+attributes and argument loads/stores agree on their positions. Capture analysis
+and the language-level function signature are unchanged. Observable .NET tests
+cover multiple values, an omitted optional parameter, and ref/out updates.
+Native portable code generation owns its own environment and parameter layout;
+this correction does not change that contract.
+
+
+## Synchronous iterator entry points
+
+Both enumerable interfaces reset the iterator state and return the current
+machine through the declared enumerator interface. The non-generic entry point
+previously called through an open state-machine definition when a non-generic
+iterator method belonged to a generic class. On .NET this could throw before
+the first element. The two entry points now share a body builder in
+`IteratorLowerer`. The fix preserves sequential re-enumeration and makes no
+new guarantee about concurrent enumeration. Native neoCLR execution remains
+unverified.
+
+## Iterator callback storage in CLI output
+
+Iterator lowering retains its original body and source-local-to-field mapping.
+Nested lambda/local-function bodies are lowered independently, rather than having
+their returns and locals rewritten as part of the enclosing iterator. During CLI
+MoveNext emission, capture planning reuses the persistent closure mechanism used
+by async methods. Captured iterator-local accesses and callbacks use the same
+closure fields across resumptions, preserving callback mutations and reads after
+`yield`. Source parameters are initialized from iterator parameter storage.
+
+Focused .NET runtime tests cover immediate loop-variable captures, reads across
+yield, parameter captures and callback mutations. This does not establish native
+neoCLR closure execution or parity for all iterator/callback lifetime combinations.
+
+The C# and Raven implementations of `StateMachineClosure` emit the persistent
+closure and redirect hoisted local accesses. When there are no hoisted locals
+to redirect, they keep the existing body and skip allocating a field map and
+rewriter. The method body generator selects the async or iterator storage
+mapping.
+
+`MethodLocalEmission` uses the original method body to discover captures.
+For ordinary methods it initializes a new closure at entry and reads existing
+captures from the enclosing closure before falling back to arguments or
+`self`. For state machines the source method owns the closure, while
+`MoveNext` uses the persistent storage above. Nested scopes reuse existing
+local slots. Only locals declared in source with non-generated names receive
+debug names.
+
+`ClosureStorage` resolves a captured field and its owning closure together.
+Reads, writes and address loads reuse that owner. A missing owner on a
+resolved field means the state machine itself holds the value. The shared
+method closure takes precedence over an enclosing lambda frame or a hoisted
+machine field. When initializing a machine closure, a mapped parameter
+takes precedence over the receiver fallback for the name `self`.
+
+On .NET, `HoistedLocalsCollector` follows nested lambdas but reads local
+function captures from their method symbols. Compiler-generated iteration
+temporaries stay outside the shared closure so each callback can retain its
+own value. `LocalCollector` records locals in first-use order, including both
+sides of logical patterns. A later pinned declaration updates the existing
+entry without changing its position. Name hashes narrow the lookup, and
+symbol equality distinguishes different declarations with the same name.
+
+
+## Generator interop inference
+
+Conditional inference accepts an abstract common base class when both branches
+convert to it. Generic callback binding repeats ordinary-argument pre-inference
+when callback shape filtering leaves one candidate; it does not merge unrelated
+overload substitutions. Both corrections belong to shared binding.
+
+Collection-builder binding retains its existing expanded factory candidates,
+then considers a single `ReadOnlySpan<T>` parameter without requiring `params`.
+Every element must convert to the target collection element type before packing
+the span. Emission uses the existing bound collection/span path. No Runtime
+Contract defaults, target selection, public semantic API or metadata encoding
+changes. The compiler source is still C# in these areas; preserve the fixes when
+porting it. Focused runtime validation covers modern .NET, not native neoCLR.
+
+### Keyword macro lookahead during compiler porting
+
+Keyword macro aliases require their bang to be adjacent. Shared parsing keeps
+`if !condition` (including intervening comments) as a conditional, while
+`if!(condition)` remains a macro invocation. This correction precedes target
+selection and introduces no runtime mapping or CLI bridge. The parser has not
+yet been translated to Raven; its future translation must retain this rule.
+Language services consume this shared syntax tree. TextMate's lexical macro
+heuristic is not authoritative for target validity or semantic classification.
+
+### Captured field metadata (.NET only)
+
+Display-class fields carry the captured type's nullable annotations,
+tuple element names and fixed array lengths through the same metadata
+emitter as ordinary fields. Initial and later captures use the same path.
+A frame resolves lifted generic parameters against its own type arguments,
+after the enclosing type arguments. This mapping belongs to the frame and
+is active only while defining fields or emitting methods for that frame.
+The native neoCLR capture representation is independent of these CLI attributes.
+
+### Captured loop-variable initialization
+
+CLI StatementGenerator initializes the shared capture field from each current
+iteration value before entering the body. Array, span, range and enumerator paths
+use the same store helper, so direct body reads and immediate callbacks observe
+the current value rather than default/null. This does not change Runtime Contract
+configuration or establish independent lifetime for callbacks retained across
+iterations. Modern .NET runtime tests cover all four loop paths, non-generic
+enumeration, and reference-type elements. StatementGenerator is not yet ported;
+retain this correction when translating it to Raven.
+
+### Nullable conditional targets
+
+BindIfExpressionCore retains the complete contextual target type, including
+nullable wrappers, when binding and converting branches. Both branches therefore
+have a compatible result representation before emission. Previously a nullable
+value target could be discarded, causing lost values or invalid CLI stack merges
+in object initializers. This is shared binding, not a new Runtime Contract or
+CLI-only conversion policy. The binder is not yet ported to Raven and its future
+translation must carry the correction. Validation includes modern .NET execution
+of nullable returns, locals, property initializers and TryParse/out-variable
+branches; it does not establish native nullable-value support.
+
+
+### Syntax-output stabilization: overrides, constraints and initializer arguments
+
+Shared override lookup substitutes base-method type parameters into the overriding
+method's context before comparing signatures. Explicit member lookup suppresses
+overridden source definitions even when type-parameter names differ. Shared nominal
+constraint checks erase reference-nullability annotations only, leaving nullable
+value storage and explicit notnull checks intact. Constructor initializers now use
+the ordinary candidate-aware argument binder, including collection target types,
+while retaining the instance-access prohibition. These binder components are not
+yet ported; their Raven translations must carry the fixes.
+
+Covariant reference returns use the target-owned SupportsCovariantMethodReturns
+contract. CLI capability discovery checks target reference metadata for
+RuntimeFeature.CovariantReturnsOfClasses and a parameterless
+PreserveBaseOverridesAttribute constructor. Shared conversion rules require an
+implicit reference conversion and preserve return nullability guarantees. CLI
+emission uses a new virtual slot with an explicit MethodImpl mapping and
+PreserveBaseOverridesAttribute so later overrides dispatch through all inherited
+slots. .NET Framework/NanoFramework/native execution is not established by the
+modern .NET tests. Targets lacking the capability retain the override diagnostic.
+
+GreenNode.GetSlot now explicitly returns GreenNode?, its generic constraint permits
+nullable nodes, and raw slot/With arrays explicitly permit null children in both
+source-output implementations and the C# runtime. These annotations describe
+existing absent-child behavior; they do not change runtime array layout or equality.
+
+
+### Reused expression-property accessors
+
+Expression-bodied property rebinding retains the canonical getter symbol and
+refreshes its static, virtual, override, sealed and abstract flags from the resolved
+declaration, matching block-bodied accessor binding. Previously an early lookup
+could create a nonvirtual getter that later acquired an overridden-method link but
+kept stale flags. CLI emission then produced a nonvirtual accessor and loading a
+concrete derived type failed because its abstract property remained unimplemented.
+
+The fix belongs to shared property binding. It changes no public semantic API,
+target default or runtime encoding; native lowering also consumes the corrected
+source flags. The binder has not yet been ported to Raven. Shared C# tests exercise
+both generator implementations, preserving getter identity across early semantic
+queries, checking symbol shape and executing the generated hierarchy on .NET.
+
+
+### Delegate accessibility after member discovery
+
+Delegate member reuse no longer skips signature accessibility validation. Both
+namespace-level and nested declaration completion validate the existing Invoke
+return/parameter types into the current binder's diagnostic bag. The constructor
+and Invoke symbols remain canonical; repeated semantic queries do not synthesize
+replacement members or duplicate public diagnostics. Effective containing-type
+accessibility still applies, so an internal container can expose an internal type
+through its locally public delegate.
+
+This restores required RAV0501 diagnostics without changing a public semantic API,
+runtime metadata layout or target policy. The shared binder/semantic-model code is
+not ported yet and must retain this correction in its Raven translation.
+
+
+### Override lookup across partial source declarations
+
+Method override validation ensures the matching base member signature is declared
+before testing its return/parameter types and virtual flags. Partial bases may put
+the method in a later syntax tree; treating an undiscovered method as absent could
+clear its override flags and make a subsequent derived override fail depending on
+query order. Completion uses the existing compiler-owned signature path and retains
+canonical symbols. It does not eagerly bind method bodies or expose a new public API.
+
+This is shared binding for both targets, with unchanged .NET defaults and unchanged
+CLI/native override representation contracts. The generated Raven hierarchy executes
+on modern .NET, and query-order/override tests cover partial generic bases. The
+unported binder must retain this correction when translated.
+
+
+### Nullable reference bounds in nominal relationship queries
+
+SemanticFacts base/interface queries for type parameters unwrap nullable reference
+annotations on their declared constraints. A bound such as `T : Node?` still
+establishes the Node relationship needed for an explicit Node-to-T cast; a nullable
+interface bound still establishes interface membership. Nullable value-type bounds
+retain their distinct identity, and unrelated casts remain invalid. This extends
+the nominal constraint-membership correction to relationship queries rather than
+weakening assignment nullability or notnull constraints.
+
+The correction is shared by .NET and neoCLR semantic analysis, with no new target
+policy, runtime encoding or public API. The unported SemanticFacts implementation
+must retain it when translated. Generated Raven red-node code exposed the gap in
+its constrained generic child-cache helper; native runtime execution is not claimed.
+
+
+### Generic arguments at CLI reference boundaries (.NET)
+
+A class constraint restricts valid type arguments. Passing a value of type
+`T` to an interface parameter still requires the CLI reference representation.
+The .NET emitter boxes the parameter for reference conversions to concrete
+reference types, preserving the original object for reference instantiations.
+This applies to both ordinary arguments and extension receivers. Portable
+lowering already handles type parameters explicitly for interface conversions
+when the target supports boxing and reference conversion. No metadata image
+format or constraint rules change.
+
+### .NET emission without a PDB
+
+When the caller omits the PDB stream, the method body generator skips entry,
+statement and expression sequence points. It avoids cross-document syntax
+searches and checksum generation used only for debugger mappings. With a
+PDB stream, both Debug and Release retain the existing mapping rules.
+
+### Invocation and block boundaries
+
+Both parsers apply the same newline check to an initializer after an explicit
+argument list as to one after a bare name. In statement position a new line
+after a call ends the invocation. A following block retains its own scope
+and effects. Header contexts still reserve the brace for the body.
+This follows the existing grammar and requires no token or highlighting change.
+
+### Indexed interface headers in document diagnostics
+
+A document can refer to an interface declared in another syntax tree before
+that tree's member signatures are complete. Indexed lookup resolves its base
+list under the existing header reentrancy guard. Exact member lookup requests
+the named property, event or method signatures from the inherited interfaces.
+Conversions see the same interface hierarchy. This work stays within the
+compiler and leaves unrelated documents unbound.
+
+### Union payload field lookup
+
+When resolving a union case, prefer its exact generated field name, including
+underscores in the case name. If that field is absent, use the first ordinal
+match ignoring legacy separators (`<`, `>`, `_`), then the first payload
+field. This preserves the shared-storage fallback. No layout or metadata
+format changes. Lookup scans the members once without allocating a normalized
+string or a name-sized stack buffer for each field.
+
+### User-defined conversions between annotated references
+
+The shared conversion classifier preserves the selected operator and its
+implicit or explicit direction between nullable references. It reports
+`IsLifted == false`. The .NET emitter calls that operator for both null and
+non-null inputs. The portable backend already selects a direct user call
+when storage types and the target signature contract permit it. This does
+not extend nullable support on native targets.
+
+### Direct receivers in mutation binding
+
+A field or property accessed directly through `self` already has a stable
+receiver. The shared binder keeps that receiver intact when preparing
+deconstruction stores. In a .NET constructor this lets the verifier recognize
+writes to readonly fields. Other reference receivers and indices still need
+their original evaluation order and single evaluation.
+
+### Struct receivers in .NET closures
+
+Both shared method closures and individual delegate closures store a struct
+receiver by value. The incoming managed pointer is valid only for the call.
+When an escaping lambda accesses a field through `self`, take the address
+of the captured struct inside the closure. The lambda's own receiver is the
+closure object. Reference receivers continue to preserve object identity.
+
+### Generic null results in .NET emission
+
+When a built-in conversion takes a null expression to a reference-constrained
+type parameter, emit the default of that parameter. This preserves the stack
+type at returns and conditional joins, including after null suppression.
+Evaluate nonliteral expressions once before replacing the null result so
+block effects survive. User-defined conversions retain their own behavior.
+
+### Generic null patterns in CLI emission
+
+Null tests on a generic type parameter use the CLI boxed representation before
+comparison with null. References preserve their identity, ordinary values are
+non-null, and an empty Nullable<T> boxes to null. This avoids assuming that every
+non-reference-classified type parameter is a constructed Nullable<T>. Concrete
+nullable-value and union null tests retain their existing paths. Focused runtime
+coverage checks is-null and is-not-null with references, values, nullable values
+and nullable reference constraints; generated red-node caching exposed the gap.
+
+
+### Qualified source types during declaration binding
+
+Qualified-expression lookup uses indexed source declarations when canonical
+metadata-name lookup cannot answer during reentrant declaration binding. The
+fallback stays within the named namespace and checks generic arity. It retains
+canonical metadata/target-provider selection and completes only the requested
+source declaration rather than forcing compilation-wide binding.
+
+This fixes missing constructor delegation in generated multi-file syntax trees:
+an initializer argument constructing a qualified source type could previously
+be cached as an error while signatures were being declared. No constructor
+syntax, runtime encoding or target default changes. This is shared binding and
+therefore also applies to neoCLR; validation executes on modern .NET. The binder
+is not yet translated and its Raven port must preserve this behavior.
+
+Explicit constructor initializers bind once per semantic model after declaration
+binders are available, rather than during reentrant member-signature registration.
+Document diagnostics trigger this step before collecting body diagnostics;
+constructor-initializer symbol queries first complete source declaration binding.
+This preserves the existing lazy body-binding boundary while avoiding provisional
+initializer errors against incomplete base hierarchies.
+
+Initializer and delegation-cycle diagnostics belong to the semantic model's
+declaration diagnostic bag, rather than a replaceable class binder. Invalid
+initializers remain errors on repeated diagnostic and emit requests. Ownership is
+isolated in SemanticModel.ConstructorInitializers.cs; no public cache-specific API
+is added.
+
+
+### Cold source extension discovery
+
+SemanticModel.LookupApplicableExtensionMembers and binder extension lookup discover
+source candidates through a per-namespace index of contributing syntax trees.
+The index includes named/anonymous extension declarations and conservatively
+includes attributed types/methods that may declare CLI-style extensions. Lookup
+ensures member signatures for those candidate files before enumerating members;
+it does not require callers to run GetDiagnostics or force compilation-wide
+declaration completion. Ordinary unrelated type files are not candidates.
+
+This restores methods, properties and indexers after adding an import tree to a
+compilation, before diagnostics have populated the cloned source declarations.
+Exact and prefix filters retain their existing semantics. The index is internal
+to each compilation, and the public semantic API is unchanged. Source declarations
+and lookup are shared across targets, with .NET remaining the default. The Raven port
+covers container discovery and lookup result assembly. The C# binder still
+owns receiver applicability and requests source signatures.
+Modern .NET tests validate semantic results, indexer execution and incremental
+binding limits; they do not establish native execution.
+
+### Nullable wrapper member lookup (.NET)
+
+`CliRuntimeContract.GetNullableValueMemberLookupType` supplies an optional runtime
+lookup type for a member of a nullable value wrapper. The default returns no
+mapping. `DotNetRuntimeContract` constructs `System.Nullable<T>` only for semantic
+`NullableValueType` receivers and declared instance wrapper members. The shared
+binder keeps the original receiver and ordinary contained-member diagnostics.
+The nullable special type uses metadata name ``System.Nullable`1``, distinguishing
+it from the non-generic helper. CLI call emission recognizes the semantic wrapper
+and constructed runtime type as equivalent value receiver layouts.
+
+Cold `GetSymbolInfo` queries use normal compiler binding; no language-service
+cache API or syntax/highlighting change is needed. Runtime tests exercise present
+and absent values, fallbacks and the `Value` exception on modern .NET. Target
+contract tests do not demonstrate native neoCLR execution.
+
+
+### Pattern storage across suspension (.NET)
+
+The CLI emitter resolves both the field and its owner for a captured local.
+Iterator and async state machine fields use the current state machine instance.
+Closure fields use the enclosing closure selected for the symbol. Reads,
+deconstruction, conditional initializers and other assignments all use that
+same decision. This keeps pattern values available after suspension even when
+the method contains no lambda. The syntax and extension discovery ports exposed
+these cases during recursive enumeration.
+
+## Field initializer lowering
+
+CLI constructors lower the shared field-initialization plan before emitting it,
+including backing fields for storage properties. Object-initializer assignments
+must execute after object construction and before the object is stored. Emitting
+the original bound creation alone loses these assignments. The portable constructor
+path already lowers this plan. Constructor delegation and base-call placement
+remain the responsibility of each constructor driver.
+
+[Symbol display configuration](symbol-display.md) documents the value contract
+shared by the C# and Raven implementations.
+
+
+[Documentation comment values](documentation-comments.md) now use explicit
+structural equality for their ordered tags in both compiler implementations.
+This is a compiler API contract; it does not change target metadata or the
+language's documentation-trivia grammar.
+
+
+## Annotated generic value conversions (2026-11-03)
+
+Conversion classification now respects AnnotatedUnderlyingType after generic
+substitution. When unconstrained T? is instantiated with a value type, its
+annotation does not introduce nullable value storage or a lifted conversion.
+Both directions classify as implicit identity conversions. NullableValueType
+substitutions retain nullable wrapping/unwrapping behavior.
+
+The correction belongs to shared Compilation conversion classification, so it
+also benefits union payloads, record equality comparers and other generic value
+arguments. The CLI emitter no longer receives a spurious lifted conversion for
+EqualityComparer<Optional<Profile>>. The portable signature contract already
+erases these annotated wrappers; native execution of this new regression remains
+unvalidated. No external runtime or target-owned encoding was changed.
+
+The conversion cache distinguishes the nullable ABI projection of each endpoint
+through [conversion query identity](#conversion-query-identity-2026-12-15). Semantic nullable-symbol equality alone cannot distinguish annotation-only
+from Nullable<T> storage after substitution. The regression queries both shapes
+in one compilation, proving that an earlier identity result does not contaminate
+a later nullable wrapping/unwrapping query. Fourteen focused semantic and runtime
+tests pass on modern .NET.
+
+
+## Readonly value and generated-member metadata (2026-11-03)
+
+Relevant C#-emitted metadata is part of the .NET compatibility contract even when
+execution does not require the marker. Readonly record structs and union value
+carriers/immutable cases now expose IsReadOnly on source symbols and emit
+System.Runtime.CompilerServices.IsReadOnlyAttribute on their types. Union tag and
+payload fields are InitOnly and are written during construction.
+
+Mutable record structs mark generated non-mutating members individually. Auto
+property getters, equality, hashing and positional deconstruction are readonly;
+generated PrintMembers/ToString are readonly only when the getters they call are
+readonly. Mutating computed getters therefore retain the same behavior and marker
+shape as C#. Constructors, static methods and init accessors are not readonly
+instance methods. Generated record/union methods carry CompilerGeneratedAttribute;
+a generated method need not have an authored syntax reference to receive it.
+
+PE method import recognizes the method's IsReadOnlyAttribute or a readonly
+containing value type. A ref-readonly return modifier describes the returned
+reference and does not make the instance receiver readonly. Attribute lookup uses
+metadata names so metadata-only reflection contexts work correctly.
+
+The shared source symbol properties and InitOnly field state also reach portable
+target planning. These rules describe shallow value immutability. Attribute
+encoding is CLI metadata; native targets may use native flags for the same semantic
+contract. Native runtime execution has not been established by the .NET parity
+checks. Source record syntax already parses readonly; no syntax model or token
+changes are required, and existing grammar/highlighting recognizes the keyword.
+
+Validation: 301 adjacent record/union/struct tests and ten focused .NET metadata
+and runtime cases pass. The differential suite compares readonly/generated member
+markers with Roslyn output, including side effects of a mutable computed getter.
+Native execution, .NET Framework and NanoFramework are not covered by this run.
+
+## Nullable metadata proxy signatures (port stabilization)
+
+When emitting CLI references to imported methods, `System.Nullable<T>` belongs
+to the target core library, independently of the assembly declaring `T`.
+Assembly normalization visits complete replacement signatures, including return
+and parameter types, generic arguments, fields and custom modifiers. These
+references may not appear in Cecil's original metadata table. Their assembly
+scopes must be retargeted and retained before unused references are removed.
+
+`AssemblyReferenceNormalizer` owns this correction. It preserves ordinary C#/.NET
+nullable call semantics and does not introduce syntax or change target defaults.
+The existing imported `SyntaxToken` equality/inequality execution regressions
+failed before this correction; all 76 operator and adjacent metadata/runtime
+cases pass with it. Validation covers modern .NET only, not native neoCLR,
+.NET Framework or NanoFramework.
+
+When a generic source method belongs to a constructed generic type, the .NET
+emitter resolves the original method builder first. It maps the builder to the
+specific declaring type before applying the method arguments. For example,
+`Picker<string>.Pick<string>` and `Picker<int>.Pick<string>` share a source
+declaration and method arguments but require distinct owners. Reusing the
+first constructed member could cause reflection over an unfinished type.
+This is a CLI emission detail. Native neoCLR method resolution and the
+metadata image format are unchanged.
+
+Imported generic method references preserve the CLI signature of the method
+definition. The .NET emitter writes primitive elements inside arrays and generic
+arguments using their CLI element types. For example, an imported method returning
+`int[]` records an array of `ELEMENT_TYPE_I4` in the member reference. The runtime
+uses this distinction when resolving the method.
+
+Assembly scope normalization follows named types inside return types, parameters,
+modifiers and function pointers. Generic parameters inherit their scope from their
+declaring method or type. The same rules apply when the CLI bridge emits references
+for a retargeted compilation.
+
+### Lambda invocation capture frames (2026-11-12)
+
+The .NET emitter now allocates a distinct activation frame when nested functions
+capture a lambda's own parameters or locals. It initializes captured parameters
+from the invocation arguments and links the frame to the incoming lexical
+environment. Explicitly registered lexical frames take precedence over fallback
+capture-owner selection. Generic activation fields carry enclosing method type
+parameters in the frame's type slots. This prevents default-valued parameter reads
+in nested queries and keeps closures returned from different invocations independent.
+
+Ownership is `MethodBodyGenerator`/`TypeGenerator`; no language syntax, Runtime
+Contract setting, or public compiler API changes. This emitter has not yet been
+ported to Raven; the C# bootstrap fix is required to compile the translated
+common-type inference helper correctly. The separate neoCLR emitter uses its own
+capture fields and `LoadCapture`/function binding path, not these CLI display-class
+helpers; no native runtime execution or removal of its capture restrictions is
+claimed here. Shared capture semantics remain the intended contract.
+
+Validation: 30 adjacent tests passed before changes; four reduced runtime cases
+failed before the fix. Afterward, 90 closure/local-function cases and a separate
+12-case lambda/iterator run passed on modern .NET, including five new parameter,
+generic-parameter, enclosing-capture and mutable-local execution regressions.
+
+### Attribute bitwise constant storage
+
+Attribute constant extraction folds AND, OR and XOR while preserving the declared
+Boolean or integral storage type. Enum constants retain their enum symbol and
+use its underlying storage width; UInt64 high-bit values must not pass through a
+checked Int64 conversion. This representation is shared before target metadata
+encoding, including the neoCLR CLI bridge. Both maintained implementations use
+the same rule; validation does not imply native neoCLR execution.
+
+### Value collections in list patterns
+
+CLI emission adapts value-type collections to their selected count/indexer access
+contract: interface dispatch receives a boxed value; members declared directly on
+a struct receive an address to that value. A whole-pattern capture retains the
+original collection type and value. These representation choices do not change
+list-pattern matching semantics. Runtime tests cover modern .NET; native neoCLR
+execution is not implied.
+
+
+### Readonly receivers and ref indexer returns
+
+Assignment through an imported ref indexer uses the getter's return-value
+`System.Runtime.CompilerServices.IsReadOnlyAttribute` to determine whether the
+reference is readonly. `MethodSymbol.IsReadOnly` describes the receiver and must
+not prohibit writes through an independently writable returned reference. This
+also removes the previous hard-coded `System.ReadOnlySpan` recognition. Existing
+`GetReturnTypeAttributes` metadata is used; no public API or syntax changes.
+
+This shared binder correction was found while porting attribute-usage formatting
+that writes through `Span<char>`. The binder is not yet translated to Raven; the
+ported source is compiled with the corrected bootstrap compiler. Tests exercise
+actual writes through array-backed and stackallocated spans and a custom readonly
+struct, plus rejection of readonly returns on both `ReadOnlySpan` and a custom
+class. Modern .NET execution does not establish native neoCLR execution.
+
+
+### Source member attributes and visitor dispatch
+
+Source fields and properties invalidate their augmented attribute caches when
+source declarations, required-member state or field associations change. Deferred
+source-core attributes must not populate those caches before declarations complete.
+The base source symbol owns the invalidation hook; consumers continue using ordinary
+GetAttributes queries. DebuggerBrowsableState constructor arguments are enum typed
+constants, preserving their type through metadata encoding. Source events dispatch
+to VisitEvent in both visitor forms. These contracts are shared by the maintained
+C# and Raven implementations; no new target policy or public API is introduced.
+
+
+### Type-parameter function-contract member lookup
+
+Source type parameters query compilation-owned declaration services for synthetic
+function-contract members. Compilation retains the target runtime-contract lookup
+and identity-keyed member cache. Detached parameters return an empty member set.
+The C# and Raven source classes share this boundary, preserving .NET defaults and
+neoCLR structural-function policy without embedding target checks in symbols.
+This is an internal porting boundary, with no public semantic API or syntax change.
+
+
+### Source-first namespace type selection
+
+The internal SourceNamedTypeIdentity marker identifies named source declarations
+for lookup preference. Exactly one source candidate wins among otherwise ambiguous
+candidates of the selected arity. This replaces a concrete class dependency and
+keeps lookup behavior shared during porting; it does not infer source origin from
+locations or change target policy. Module namespace projection still requires
+identity with the requested containing module after qualified traversal.
+
+
+### Source container service boundary
+
+Source assemblies, modules and namespaces use `SourceContainerServices` for
+declaration completion, namespace lookup suppression, optimization settings,
+operator types and referenced metadata lookup. Both source containers and
+reflection imports read `CliRuntimeContract.UsesModuleDeclarations`. The
+default .NET policy treats ordinary namespaces as namespaces. The neoCLR
+contract treats them as modules. Explicit module syntax retains its own
+declaration identity.
+
+The C# and Raven compilation adapters also provide source attribute binding
+and declaration lookup. The C# `SourceAssemblySymbol.Compilation` partial
+preserves the original constructor and compilation property for bootstrap
+consumers. Raven container logic uses the service contract.
+
+For structural functions, each compilation reuses a successfully resolved
+inspection member for the same owner symbol. Runtime metadata resolution
+happens outside the cache lock because it can reenter declaration binding.
+A missing contract is retried on later queries.
+
+The referenced lookup adapter preserves the current PE-assembly-only search and
+its existing metadata-name argument. This is a temporary integration limitation,
+not a claim that native assemblies cannot provide equivalent lookup. .NET remains
+the default; module declaration syntax is also recognized directly from syntax.
+
+
+### Arrow-body assignment results
+
+Compiler-generated block expressions in arrow bodies undergo the same return-type
+conversion check as ordinary expressions. Only a source block body is flattened
+into method statements. Assignments, including ??=, retain Raven's unit result and
+cannot satisfy a value-returning getter or method. The correction is in shared
+method binding before target lowering; runtime validation here executes modern
+.NET, not native neoCLR.
+
+
+### Substituted parameter constraint facts
+
+A substituted named-type parameter derives known reference-type classification
+from its substituted constraints through TypeParameterFacts. Interface closure
+caches accept arbitrary result counts; builders use ToImmutable when capacity
+is not fixed to the final count. These are shared semantic-symbol contracts in
+both C# and Raven, independent of runtime encoding.
+
+
+### Constructed types and source declaration facts
+
+Constructed types consume SourceNamedTypeIdentity for extension receiver/owner
+facts and mutable member shape. Ordinary source named declarations have a stable
+member shape after completion; source unions and union cases explicitly retain
+mutable member shape. Declaration completion is read through the owning assembly's
+SourceDeclarationServiceProvider rather than its concrete Compilation property.
+These internal contracts preserve cache eligibility and extension-owner generic
+argument handling while removing concrete source-class dependencies from generic
+substitution. They apply equally to the shared .NET and neoCLR semantic model.
+
+### Source-type projection ownership during the compiler port
+
+Source-type special classification and configured source-owned vector shape
+resolution now enter through SourceTypeDeclarationServices. Their implementation
+in Compilation.SourceTypes retains the existing source-core, selected object-root
+and neoCLR async-owner checks and rank-one array-shape validation. The symbol
+layer consumes results and declaration readiness; it does not inspect target
+options. This is an ownership refactor, not new runtime capability or a change
+to the default .NET target.
+
+### State-machine policy access during the compiler port
+
+Synthesized async and iterator types obtain configured heap allocation and async
+exception capture through StateMachineServices. Compilation forwards its existing
+options and canonical type factories; target defaults and runtime encodings are
+unchanged. This shared ownership refactor does not add native neoCLR capability
+or alter the default .NET target. Validation covers modern .NET synthesis and
+runtime behavior; it does not establish native neoCLR execution.
+
+### Source-method runtime policy and capture publication
+
+SourceMethodDeclarationServices exposes terminal-call classification to source
+methods. Compilation continues to evaluate RuntimeFailureContract against its
+existing selected target/options; this does not enable terminal runtime calls
+on the default .NET target or change neoCLR configuration. Attribute lookup uses
+the existing source declaration contract.
+
+The C# and Raven method implementations publish immutable local-function capture
+snapshots through Volatile.Read/Write. This preserves the former C# volatile
+field's acquire/release behavior without requiring a Raven volatile keyword.
+The field remains private; its CLI volatile modifier is replaced by explicit
+operations. Future native hosting must provide equivalent publication semantics.
+The current tests execute modern .NET, not a native neoCLR runtime.
+
+## Emission option port contracts
+
+EmitOptions, ICompilationEmissionBackend and the internal ICompilationEmitter
+contract have matching Raven definitions. Backend selection remains separate from
+semantic target configuration; null selects the compilation target's default, with
+.NET still the primary default target. The backend API retains its Compilation,
+caller-owned output/debug streams and artifact-option parameters.
+
+Options snapshot the supplied mutable AssemblyName as its identity string and
+return a fresh AssemblyName on each read. Copies that change backend/resources
+retain reconstruction and its existing validation of incomplete identities.
+Resource collections are copied once, validated
+with ordinal name comparison, and retained without opening provider streams.
+Option/descriptor classes retain their existing reference identity semantics;
+backend identity and resource provider behavior are not record value equality.
+
+Shared C# tests exercise these contracts against C# and emitted Raven. The ported
+backend interface refers to the existing Raven Compilation declaration; this does
+not establish a completed compiler backend or full self-hosting. Native backends
+retain responsibility for rejecting unsupported resource/debug/artifact options.
+
+## .NET emitter service boundary
+
+DotNetCompilationEmitter validates backend compatibility and resolves artifact
+options through DotNetEmissionServices. DotNetCompilationEmissionServices adapts
+Compilation, using the selected metadata core identity only when target-core
+selection requires it. Runtime host assembly identities are not substituted.
+The adapter constructs a fresh CodeGenerator for each artifact invocation.
+
+The C# and Raven emitters preserve rejection order: structural tuples, source
+Object roots, non-CLI semantic references, then conflicting explicit core identity.
+Rejected inputs never enter the generator or write output. Without a selected core,
+requested options pass through unchanged; with one, fresh options retain resources
+and backend configuration. Generator exceptions propagate and streams remain
+caller-owned. This is .NET/CLI emitter behavior, including the experimental neoCLR
+CLI bridge; it does not add native emission support or relax native requirements.
+
+TargetPlatform and TargetDiagnostics are also ported with stable values and
+RAVT003/RAVT005/RAVT006/RAVT007 identities. Shared diagnostic contracts do not imply
+execution on both runtimes. Both compiler sources provide the
+compilation adapter. The bootstrap host still supplies the concrete C# generator.
+
+
+## Runtime async selection and lowering
+
+When `UseRuntimeAsync` is enabled, the compilation asks the selected CLI
+contract whether its references support runtime async. The contract requires
+a resolved `System.Object` and a static `System.Runtime.CompilerServices.AsyncHelpers`
+class in the same assembly. The helper must declare a static, nongeneric
+`HandleAsyncEntryPoint` with one parameter. The first published result is
+shared by lowering and emission within that compilation. A disabled option
+skips the lookup.
+
+The .NET method emitter sets `MethodImplAttributes.Async` on a method builder
+only when the compilation enables runtime async and the method is a non-iterator
+async method with a recognized async result. It preserves any existing
+implementation flags. The flag is available in both compiler host reference
+packs (.NET 10 and 11). Its availability on the host does not enable runtime
+async for the output target.
+
+Both compiler sources expose async preparation, iterator rewriting, disposal,
+cancellation and state-machine construction through the lowering services.
+The CLI helper check is independent of the experimental neoCLR native
+runtime-async option. See [the native option](neoclr-cli-bridge.md#raven-runtime-async-language-poc-2026-10-11).
+
+## Binder access to compilation and runtime services
+
+The C# and Raven compilation adapters implement `BinderRuntime`. Lookup uses
+the compilation's source index. A type request declares the matching type
+shell without completing unrelated method signatures. Extension lookup needs
+signatures and limits declaration work to trees with candidates in the
+requested namespace.
+
+The selected runtime contract supplies collection defaults, lock methods,
+type capabilities, nullable member lookup, pointer element mapping and range
+slice members. Each compilation caches successful lock resolution only. A
+failed lookup can be retried after more declarations become available.
+
+## Runtime-contract semantic services during compiler porting
+
+Both compilation constructors initialize `CompilationTarget` after storing
+references and options. Through `CompilationTargetServices`, the target can
+request setup, access the owning compilation for semantic loading, obtain
+reflection and runtime services, and create the emission adapter. Construction
+does not force source declaration completion or resolve the selected core.
+
+For native `Self` (neoCLR only), the compilation consults the configured
+provider. It looks up the marker in the source assembly when the assembly name
+matches and otherwise uses provider-specific metadata lookup. A same-named
+type from another assembly cannot satisfy the contract.
+
+`RuntimeContractServices` is an internal semantic input boundary for
+`CliRuntimeContract`, `DotNetRuntimeContract` and `NeoClrCliRuntimeContract`.
+It extends the existing intrinsic-type services with selected assembly/namespace
+facts, metadata-name lookup, source Object validation, native Self selection and
+explicit source-declaration completion. Compilation implements the boundary and
+continues to own those operations. The contracts retain configuration validation,
+special-type names, capabilities, normalization and slice/introspection member
+selection; they do not retain symbols across compilation snapshots.
+
+The C# and Raven target implementations use the same boundary. This does not
+change public compiler APIs or select a different host/backend. .NET remains the
+default. The legacy CLI profile and explicit neoCLR policy remain identifiable in
+separate classes, including the distinction between runtime representation and
+language availability. RuntimeRangeSliceMembers remains an immutable value record
+of selected methods/fields; moving it to its own file does not change its meaning.
+
 ## neoCLR persistence selection (2026-11-14)
 
 `NeoClrEmitOptions.OutputFormat` / direct `rvnc neoclr --extended-cli` selects the
@@ -4620,5 +9412,668 @@ writer diagnostics and does not silently fall back. See the
 The intended end state is extended CLI by default for the neoCLR target, with
 redundant format options removed after full class-library/consumer qualification.
 This setting is not a permanent additional target axis.
+
+
+## Metadata proxy identity helpers
+
+`RuntimeTypeParameterKey`, `GenericSlot` and `MetadataMethodProxy` are internal
+CodeGen types shared by the emitter and CLI metadata normalizer, with maintained
+C# and Raven implementations. Their ownership does not depend on nesting inside
+`CodeGenerator`. A key normalizes a parameter and its owner before capturing its
+owner kind, ordinal and optional owner identity. It retains private construction,
+ordinal string comparison, its existing hash algorithm and matching value
+operators. Unknown owner kinds retain their ordinal without inventing identities.
+Method owner identities retain the containing metadata name, method metadata name,
+generic arity and parameter count; this extraction does not establish a globally
+collision-free identity scheme.
+
+`GenericSlot` remains a readonly record struct. `MetadataMethodProxy` remains a
+sealed record class retaining the original method symbol and an immutable alias
+snapshot. Copying a proxy can replace the snapshot without mutating the original.
+Raven record classes are sealed by default; spelling an explicit closed-hierarchy
+modifier would change that contract. Shared C# contracts cover equality, normalized
+owners, dictionary use, readonly metadata and copying across both implementations.
+These are CLI encoding helpers, not a native neoCLR metadata policy.
+
+## Invocation target selection (.NET only)
+
+Binding selects the overload. When a static qualifier closes a generic
+owner or an async builder receiver supplies a more specific type, the CLI
+emitter looks up the same method definition on that receiver. It checks
+extension status and parameter count and preserves the bound method type
+arguments. If no corresponding member exists it keeps the bound method.
+
+The emitter reads indexed arguments directly and materializes other
+sequences once. Receiver handling precedes ordinary arguments. The CLI
+call still returns a value when a generic return parameter is instantiated
+with unit, including an imported runtime representation of unit. Discarding
+that value and synthesizing unit after a void call are separate operations.
+
+### Indirect assignment and early returns (.NET only)
+
+For `*Slot() = expression`, the CLI emitter evaluates `Slot()` once.
+If the expression can transfer control, save the address in a local
+before evaluating the value. This leaves an empty stack for an early
+return. On normal completion, restore the address and value for the
+store. An early return preserves the effects of obtaining the address
+and skips the write.
+
+### Portable indirect assignment
+
+When an assignment begins at a statement boundary, the right-hand
+side can return from the enclosing method without leaving a pending
+address on the stack. For a direct `ref` or `out` parameter, the slot
+identity is stable, so the emitter can load the address after computing
+the value. For a computed destination, select it once before evaluating
+the value and retain it in a local of the appropriate address type.
+This requires local load and store support and a permitted storage type.
+Nested expressions with earlier operands retain their exit restrictions.
+
+The neoCLR interpreter and JIT both executed the `ref int` parameter
+case. The tested JIT rejected a managed-reference temporary during
+development. Computed destinations needing such a local remain a
+runtime qualification gap.
+
+### Field assignment order (.NET only)
+
+For `Receiver().Item.Value = expression`, where `Item` is a struct
+field, evaluate `Receiver()` once and select the storage for `Item`
+before evaluating `expression`. Replacing the receiver variable during
+evaluation does not redirect the write. Returning from the expression
+skips the write but preserves receiver side effects.
+
+When a branch in the value requires an empty evaluation stack, the CLI
+emitter saves the object reference or the managed address of the struct
+in a local. Stable receivers such as generated state-machine `self` can
+be reloaded after the value so resume paths do not depend on earlier
+local initialization.
+
+### Constrained receiver storage (.NET only)
+
+When an interface constraint permits both classes and structs, a call on
+a generic local, by-value parameter or array element uses its storage.
+Two successive mutating calls on a struct must see the same value. A
+by-value parameter still owns its copy. A class receiver keeps its object
+identity. Writable `ref` and `out` aliases and defensive copies for `in`
+parameters retain their existing handling.
+
+A writable instance or static field of type `T` also supplies its storage
+to a constrained call. Evaluate the instance owner once per access. A
+class owner supplies an object reference, while a struct owner requires
+an address. Outside initialization of the declaring type, a readonly
+field supplies a defensive copy for a mutating struct call. Copying a
+class reference still allows the call to mutate the same object.
+
+For a vector element used as a constrained receiver, the CLI emitter
+uses a controlled-mutability address. This allows a call through an
+interface array backed by a more specific class array without authorizing
+replacement of the element. Property and indexer getters and setters
+use the same rule as methods. For example, `items[0].Value = 42` updates
+the original struct element or the referenced object. The receiver is
+evaluated before index arguments and the assigned value. Ordinary
+writable element references retain the runtime array type check.
+
+### Portable constrained calls
+
+The call emitter asks the receiver planner for storage before evaluating
+arguments. Both ordinary value calls and constrained calls use the same
+address selection. A writable source instance field needs field-address
+support, an array element needs element-address support and a readonly
+field needs an addressable temporary. All three require managed references.
+A mutable static field cannot use the instance field-address operation.
+The .NET general emitter handles static field addresses independently.
+
+**neoCLR only, experimental.** The interpreter preserved mutations to
+named struct array elements. The tested JIT rejected that array address.
+See [native validation](neoclr-cli-bridge.md#constrained-receiver-storage-2026-12-28).
+
+### Ordinary and extension arguments (.NET only)
+
+An extension receiver supplies the first parameter of the static method.
+It can arrive separately or as the first lowered argument. Conditional
+access supplies it from the saved receiver. A static type qualifier
+contributes no runtime value. Explicit static calls supply the receiver
+as an ordinary argument. If conditional access short-circuits, the
+remaining arguments must not run.
+
+Both call forms use the same emission rules for addresses, null literals
+passed to nullable value parameters, conversions and boxing. A by-reference
+interpolation handler needs addressable temporary storage. A single spread
+in an ordinary params call can pass its source directly when an implicit
+conversion to the parameter type exists.
+
+## Semantic queries during macro editing
+
+A statement expansion occupies a statement position even when invoked
+through expression syntax. GetTypeInfo returns empty natural and converted
+types for the invocation, both before and after diagnostics. Callers can
+still retrieve the expanded statement through GetMacroExpansion.
+
+When an earlier editor query has cached a for loop under a different
+lexical scope, binding the containing body builds a fresh loop binder
+with the supplied parent. Repeating the query under the same parent or
+from the loop binder itself retains the current scope.
+
+## Macro fragment locals and sequence inference
+
+The semantic model reports the authored declaration span of a macro local
+once per invocation, even when several fragment regions share the local.
+Parameters declared in the macro header remain available for binding and
+completion. Their identifier spans support navigation and do not request
+inferred type hints. A synthetic local without a declaration span also
+produces no hint.
+
+SequenceTypeServices selects the synchronous and asynchronous sequence
+definitions for the target. For a query without an explicit protocol,
+SequenceTypeUtilities checks the type and its interfaces. Multiple matches
+must agree on the element type. A conflicting element type leaves the
+query unresolved, independent of interface order. Arrays and strings keep
+their direct element lookup. This rule affects tooling and fragment type
+inference and does not change how a loop binds its iteration protocol.
+
+## Try expression emission (.NET only)
+
+TryExpressionEmission evaluates the operand in a protected region and
+constructs the bound success or failure case. A requested catch type
+must derive from System.Exception. The emitter falls back to System.Exception
+for error symbols and unrelated types. If the failure constructor cannot
+accept the caught exception, the handler rethrows it.
+
+Block operands use BlockValueEmission. It registers forward labels before
+emitting statements and preserves the trailing value across cleanup.
+An early return leaves the protected region through the method return label.
+This exception capture is distinct from a cleanup-only try/finally region.
+
+## Conditional and block values (.NET only)
+
+ConditionalValueEmission shares the false branch operation across
+conditional expressions, statements and exception pattern filters.
+The successful arm can see pattern bindings from the condition. A typed
+local preserves an interface result when the CLI stack merge could
+otherwise lose the selected interface. Coalescing tests the left operand
+once and evaluates the fallback only when the left operand is absent.
+
+BlockValueEmission preserves the trailing value across disposal. It can
+reload an ordinary local after cleanup. Captured values come from closure
+storage, and the emitter saves a value from a disposable local before
+cleanup. A null literal is reloaded as null to retain its verifier type.
+Portable lowering continues to use LinearConditionalValues.
+
+## Native integer constant patterns
+
+Binding validates integral constants against the non-nullable subject
+before emission. Fixed-width integers use the existing constant conversion
+limits. For native integers the binder checks the signed or unsigned
+64-bit range regardless of the compiler process's pointer size. The
+runtime determines native width. Validation on 64-bit hosts does not
+establish behavior for literals beyond the range of a 32-bit target.
+
+On .NET, PatternOperandEmission loads the constant and converts it to the
+subject's native representation before equality. A nullable subject still
+requires a value. A boxed subject still uses object equality. For neoCLR,
+LinearConstantPattern plans the existing native conversion for an accepted
+Int32 literal. This does not widen arbitrary runtime operands.
+
+## Decimal constants and defaults (.NET only)
+
+The CLI constant table cannot store a decimal. FieldMetadataEmission emits
+a static init-only field and ParameterDefaultMetadata emits an optional
+parameter without the HasDefault flag. Both carry DecimalConstantAttribute
+with scale, sign and the high, middle and low words in that order. The
+initializer for a folded decimal constant provides the same value to runtime
+field readers. LiteralEmission passes the words to the decimal constructor
+in the reverse order, followed by sign and scale.
+
+PEFieldSymbol recognizes the attribute on static readonly decimal fields
+using metadata alone. It accepts both signed and unsigned word signatures.
+An ordinary static readonly field without the attribute stays a runtime
+value. These CLI conventions place no requirements on native neoCLR images.
+
+## Guarded and logical patterns
+
+Both backends test the inner pattern before evaluating its guard. A
+pattern guard tests the same subject again. An expression guard evaluates
+a Boolean expression with the successful bindings in scope. Failure in
+either step proceeds to the enclosing failure path.
+
+On .NET, PatternEmission dispatches both Boolean and branching tests.
+Negation consumes the value already on the stack. Logical patterns reuse
+a saved subject and short-circuit the second operand. A type test on the
+left of `and` can narrow a collection on the right, which must then use
+the narrowed receiver. Portable lowering stores the subject for a pattern
+guard and emits an expression guard directly after the inner match.
+
+## Union case patterns
+
+A case pattern calls the extractor selected by binding before it inspects
+the payload. Both targets resolve a required case parameter to one property
+by its projected name. Bare discards need no accessor. A typed discard
+still tests the element. A whole-case binding receives the extracted case
+only after all required elements match.
+
+The .NET emitter shares receiver preparation and extraction with union
+member tests. A typed struct uses its address. A boxed struct gets its own
+typed local after the runtime check, preserving the original object for
+later alternatives. Target metadata supplies storage types independently
+of method proxies. The portable emitter uses the same property lookup and
+its own target capability checks for the getter.
+
+## Typed tuple patterns
+
+Both backends evaluate a typed tuple once and test elements in order with
+their declared types. Discards need no field read. A whole-tuple capture
+uses the original value after all element tests succeed.
+
+On .NET, matching and assignment share the field path through nested
+`ValueTuple.Rest` storage. Matching a statically known value tuple avoids
+boxing it or its elements through `ITuple`. Dynamic inputs retain the
+runtime interface and length checks. The `ITuple` path reads the length
+once, skips bare discards, and stops at the first mismatch. Each nested
+test receives its own element as an object. A whole-pattern capture still
+refers to the original input.
+
+When an object carries a statically narrowed sequence, the sequence
+emitter resolves the collection contract once and prepares the receiver
+with the same type and null checks as other member patterns.
+
+On neoCLR, portable lowering requires structural tuple storage and the
+target's `LoadTupleElement` capability. It uses the tuple's logical indices
+and the existing payload matcher. This covers fixed-arity matching.
+It does not add dynamic tuple discovery or rest patterns.
+
+## Constant pattern equality
+
+`ConstantPatternEmission` uses the bound subject type for numeric literals.
+For example, the literal 42 can match a present `long?` or a decimal 42.00
+without comparing differently typed boxes. An object subject keeps its
+runtime identity for boxed numeric types. A boxed single-precision NaN
+does not match the double-precision NaN constant.
+
+The .NET emitter tests nullable presence before reading the value, uses
+decimal equality for decimal subjects and binds a designation only on
+success. It shares the union getter lookup with type patterns. For a class
+union, null matches a null carrier or null payload. Struct unions consult
+`HasValue`. Runtime value patterns still evaluate their expression once.
+
+## Numeric comparison patterns
+
+The .NET pattern emitter and portable lowering use the same numeric
+operator selection as portable arithmetic. Signed and unsigned operands
+retain their ordering. Inclusive floating-point tests account for unordered
+operands before negating the result. Comparing through a sorting comparer
+would incorrectly allow NaN to match an upper bound.
+
+On .NET, an ordered test fails for an absent nullable operand. A boxed
+tuple element must pass the bound type test before the emitter unboxes it.
+Projected characters retain their character comparer. The ordinary
+non-nullable numeric path consumes the input directly without a comparer
+lookup or temporary locals.
+
+## Deconstruction pattern receivers
+
+In `Counter(42) original`, the designation binds the value that passed
+the type test, even when `Deconstruct` changes the struct it receives.
+The binding occurs after every output pattern succeeds. A discard still
+requires an output argument, but matching does not read that output.
+
+On .NET, property and deconstruction patterns share narrowing, null
+checks and preservation of the original value. The receiver can be
+more specific than the owner of an inherited method. Matching and
+assignment share the call and output storage. An extension receiver
+occupies the first parameter and is excluded from output indexing.
+
+Portable lowering retains the original receiver separately for a whole
+capture. It still requires a supported instance method with `out`
+parameters. See the [neoCLR fixture](../../test/fixtures/neoclr/deconstruct-pattern).
+
+## Property pattern captures
+
+The whole-pattern designation becomes visible only after every member
+matches. For example, after a closure captures `text` in
+`string { Length: > 3 } text`, a later short string must leave that capture
+intact. Both .NET emitters preserve the original struct value before a
+getter can mutate its working copy. The portable emitter already binds
+the whole designation after testing the members.
+
+Matching and deconstruction share field, getter and array length reads.
+Deconstruction still evaluates a discarded getter once for its side effects.
+
+## Dictionary pattern receivers
+
+On .NET, matching checks each key with `TryGetValue` in source order.
+A missing key or failed subpattern stops the match before later lookups
+and before the whole-pattern capture. Deconstruction uses the indexer so
+missing keys retain the dictionary's exception behavior.
+
+`DictionaryPatternEmission` keeps the original typed value for a whole
+capture. Non-nullable structs use constrained interface calls on a working
+copy, avoiding boxing and keeping lookup mutations out of the capture.
+The portable neoCLR emitter already retains the input separately from the
+result of `Map.Find`.
+
+## Sequence pattern reads
+
+`SequencePatternEmission` shares .NET matching and deconstruction across
+arrays, strings and indexable collections. It reads the length once and
+keeps the original receiver for whole-pattern captures. A directly
+indexable struct is addressed in place. Access through a reference
+interface boxes a struct once. A failed length or element test skips
+all remaining reads.
+
+The emitter sums fixed widths once and advances a fixed offset even for
+discarded positions. After an open rest, the start is the runtime length
+minus the remaining fixed width. Array segments use `Array.Copy`, string
+segments use `Substring` and indexable segments read just the selected
+positions into an array before any required collection conversion. A
+plain element or discarded segment needs no temporary collection.
+The portable `LinearPatterns` emitter also skips discarded single items.
+
+## .NET declaration patterns and captures
+
+`DeclarationPatternEmission` checks the tested value before assigning a
+capture. A failed reference type test must leave the capture untouched.
+For example, if a loop saves a closure over a matched string and the next
+iteration receives an integer, the closure still reads the string.
+Even an exact reference type can receive null across a CLI boundary.
+A generic capture uses storage of the declared type after a successful test.
+
+`PatternCaptureEmission` stores a successful value in a scoped local or a
+closure field. It reuses an existing source local when loading the closure
+owner. A discarded stack value is consumed without creating a local.
+
+Declaration and member patterns share the union extraction path. Accessor
+selection checks the output type with `UnionPatternTargets.SameMember` so
+two closed types sharing a generic definition stay distinct. Class union
+fallbacks for declarations and constants read the carrier's `Value` without
+allocating an emitter callback. A null carrier skips the getter.
+
+## .NET patterns on imported unions with member providers
+
+When an imported union supplies an `IUnionMembers` contract, pattern
+matching uses the provider interface even if the carrier exposes public
+members with the same names. An inferred binding keeps the carrier.
+A null reference matches against null without calling the provider.
+
+For a null pattern, `UnionProviderPatternEmission` uses the provider's
+public instance `HasValue` getter when available. For typed declarations,
+patterns and conversions share `DiscriminatedUnionConversion.FindExtractor`.
+The public instance `TryGetValue` must return a Boolean and its single
+`out` parameter must match the requested type, including type arguments.
+A failed extraction fails the pattern. When no specialized accessor applies,
+the ordinary pattern emitter matches the provider's `Value`. Struct
+carriers use constrained interface calls.
+
+## .NET emission coordinator
+
+`CodeGenerator` creates a persisted assembly and one dynamic module. It
+binds runtime attributes and the unit representation before type discovery.
+Entry-point resolution can synthesize a bridge, so it runs before member
+definition. Assembly attributes precede body emission. Module attributes
+follow type creation. The emitter completes deferred types and then closes
+the metadata proxies so late attribute and member references are included.
+
+Each builder is completed by its owner. The emitter no longer examines
+private fields of the runtime module or attempts to finish arbitrary
+builders after entry-point resolution. The PE writer obtains portable PDB
+metadata from the persisted assembly, independently of module creation.
+
+## .NET type builder ordering
+
+Before registering type builders, `BodyLoweringPreparation` asks the
+semantic model for the bound bodies that can introduce synthesized types.
+For each file it prepares file-scope code first, including async entry point
+rewriting, followed by methods, function statements, accessors and lambdas.
+Block-bodied methods and functions request the original body before the
+lowered one. Accessors and arrow expressions request the lowered view.
+
+The preparation pass also records extension declarations with their
+semantic models. `TypeBuilderEmission` resolves those symbols only after
+preparing all files and gathering the declared types. This keeps symbol
+lookup order independent of where an extension appeared during traversal.
+
+`TypeBuilderEmission` coordinates one emission’s type generators. After
+lowering, it registers declarations, extensions, union cases, companions,
+and synthesized state machines and delegates before defining builders.
+Companions can be requested by other generators without becoming independent
+roots. Constructed types share the generator of the generic definition.
+The dependency walk marks definitions on entry so a type can occur in
+its own base or interface arguments. It still visits the arguments of
+each construction, including types reached through arrays and tuples.
+
+The emitter prepares inherited interface slots before defining any members.
+It takes a fresh snapshot for interface completion because member definition
+can register new types. Runtime creation is stable within each nesting depth,
+with enclosing types first. Late async types and unfinished declaring types
+are completed before entry point resolution. This ordering concerns the
+.NET Reflection.Emit backend.
+
+## .NET runtime type lookup
+
+`TypeBuilderEmission` owns the generator registry for a single emission.
+Runtime lookup first checks the definition by symbol identity and prefers
+its builder while emitting signatures. Direct `GetTypeBuilder` requests
+prefer the completed type when available. Generic constructions resolve
+the definition before translating arguments in declaration order.
+
+A synthesized type can be recreated between phases. If the exact owner
+has no available type, lookup uses the ordinal, fully qualified metadata
+name. The first fallback builds an index of generators. Later registrations
+join the index and matching owners are checked in registration order.
+Keeping the generator lets a newly defined builder become visible after
+a miss. Only the exact registered definition can be forced into existence.
+This fallback is local to Reflection.Emit and does not change symbol
+equality, metadata import or native neoCLR type identity.
+
+## .NET metadata proxy emission
+
+`MetadataProxyEmission` owns the temporary field, constructor and method
+builders for one emission. Constructors and methods share a name sequence
+and capture the current generic aliases. Their provisional parameter lists
+preserve by-reference arguments. The temporary return body only exists
+to let Reflection.Emit allocate a token.
+
+The default emitter still uses proxies for imported init-only setters,
+eligible unresolved non-generic methods and imported rank-one non-vector
+array fields. Explicit target metadata also uses them for imported methods,
+constructors and eligible fields on closed owners. The emitter finishes
+the temporary types before writing the PE. `AssemblyReferenceNormalizer`
+replaces their uses with the target signatures and removes the temporary
+definitions. Native neoCLR emission does not need these Reflection.Emit
+tokens.
+
+## .NET final PE emission
+
+`PeImageEmission` resolves the selected entry point after member creation.
+Entry point synthesis still precedes member definition so async bridges are
+available. Libraries without an entry point use a nil method handle.
+The image writer generates metadata, resets method attribution before
+resource serialization, and passes the same entry point handle to the
+portable PDB and PE builders. A file-backed PDB supplies its basename for
+CodeView. Other outputs use the assembly name with a `.pdb` suffix.
+
+The writer sizes its temporary stream from the serialized PE blob. It
+keeps caller-owned streams open and disposes any provisional and aligned
+PDB buffers after the final write.
+
+`FinalPeEmission` uses one `CompilationReferenceAssemblyResolver` per write.
+Each explicit PE reference supplies two lookups from one identity read.
+Cecil resolves definitions by full assembly identity, so multiple versions
+can coexist. Metadata normalization selects the first identity by simple
+name, ignoring case. Implementation assemblies from the matching shared
+framework supplement missing names after all explicit references have
+been indexed. They do not enter the explicit definition lookup.
+
+An explicit target core identity selects retargeting. The default path
+resolves forwarded type scopes through the compilation. Both paths pass
+the configured unit representation, metadata proxies, array accessor
+policy and optional PDB streams to `AssemblyReferenceNormalizer`. These
+choices apply to .NET PE output and do not define native neoCLR metadata.
+
+## .NET managed resource emission
+
+The emitter opens each resource once per emission and disposes the stream
+before opening the next one. It reserves a length prefix in the resource
+blob, reads until end of stream and fills the prefix with the actual byte
+count. Resources start at eight-byte boundaries. This supports short reads
+and non-seekable streams without staging entire payloads in memory before
+copying them into the final blob.
+
+An emission with resources rents one scratch buffer and returns it cleared
+even when the provider fails. Resource failures propagate independently of
+method body emission. Output and symbol streams remain caller-owned.
+
+## .NET portable PDB emission
+
+When a caller supplies a named PDB FileStream, CodeView uses its basename
+even when the final assembly needs rewriting. Cecil buffers stream-backed
+PDBs in memory and otherwise substitutes the assembly name. The .NET
+writer preserves Cecil’s final CodeView signature, GUID and age, replacing
+only the UTF-8 filename and its data length. The timestamp and PDB checksum
+still come from the rewritten symbols. The compiler does not reopen the
+caller’s file or embed the output directory.
+
+The .NET emitter serializes the portable PDB to obtain the CodeView content
+ID. It only buffers a provisional PDB stream when the caller requests symbols.
+When the method and debug row counts agree, the emitter rewinds that stream
+and passes it directly to the final PE writer.
+
+Some Reflection.Emit outputs have one debug row per method body. In that case
+PortablePdbEmission assigns each body its original debug row and inserts empty
+rows for methods without bodies. This also covers a module with methods but
+no bodies. A different number of rows is an error. Alignment preserves the
+content ID, local scope ownership and state-machine links. It does not reorder
+methods, so the emitter can copy the scopes in metadata order. An explicit
+method permutation instead maps the scopes, kickoff methods and method-owned
+custom debug information to their new owners.
+
+## Loaded assembly discovery on the .NET host
+
+When searching assemblies already loaded in the host, DotNetHostRuntime
+skips a candidate if reading its identity throws BadImageFormatException.
+The first readable name matching the requested name, ignoring case, still
+wins that search. This applies to emission core discovery, runtime assembly
+registration and trusted platform assembly discovery. The metadata assembly
+explicitly passed for registration must still have a readable identity.
+This host behavior also applies to the CLI-backed neoCLR path.
+
+## .NET embedded core types
+
+The .NET emitter resolves the configured union interface on first use and
+keeps it for the emission. A referenced interface takes precedence over
+embedding. When embedding is enabled and no reference supplies the interface,
+the output defines it with a read-only object-valued `Value` property.
+
+The embedded `System.Unit` is an empty value type with a static readonly
+`Value` field. All instances compare equal and format as `()`. The emitter
+can use a runtime-provided unit when embedding is disabled. A configured
+unit contract still controls the final storage representation. These
+Reflection.Emit choices do not change native neoCLR type definitions.
+
+## .NET runtime attribute lifetime
+
+Each CodeGenerator owns one RuntimeAttributeEmission instance. It reuses
+parameterless marker builders within a single emission. Extension marker
+names and fixed array lengths vary by use, so only their constructors are
+cached. The emitter scans syntax for extension declarations only if the
+runtime lacks the marker type, embedding a fallback on the first match.
+
+Array parameters marked as variadic use ParamArrayAttribute. Other variadic
+collections use ParamCollectionAttribute. An explicit matching attribute
+suppresses synthesis. These Reflection.Emit choices are local to the .NET
+backend and do not define native neoCLR metadata.
+
+Signature attributes use the same emission lifetime. The single-byte and
+byte-array constructors for nullable flags come from one embedded type.
+Tuple names, union cases, companion names and parameter patterns carry
+use-specific payloads. Constructor lookup can be shared, but each signature
+gets its own arguments.
+
+For a closed class, the .NET emitter uses IsClosedTypeAttribute when
+a referenced assembly exposes a public marker with a public parameterless
+constructor. An internal compatibility marker in a compiler dependency
+must not create a reference to that assembly in the emitted program.
+Interfaces and targets without a usable marker use the embedded
+ClosedHierarchyAttribute. The constructors are cached separately
+because the framework marker takes permitted types as a named argument and
+the fallback takes them as a constructor argument. Each root supplies its
+own list, even when both encodings occur in one module.
+
+## .NET method generator lifetime
+
+`MethodGenerator` owns the method or constructor builder for one emitted
+symbol. Signature definition registers generic parameters before resolving
+types. The generator retains those builders for body emission. Static
+constructors use the parameterless type initializer directly.
+
+Ordinary and lambda bodies share one registration scope. Each emission
+registers method parameters first and closure aliases second, then removes
+them in reverse order even when rewriting or emission fails. A successful
+emission marks the body complete. Abstract, external and declaration-only
+interface methods need no body. A lambda uses its own closure and rewrites
+iterator bodies before considering classic async state machines. Runtime
+async lambdas bypass the classic state machine rewrite.
+
+## Reflection IL builder ownership (2026-12-03)
+
+IILBuilder, IILocal, ILLabel and ILabelTrackingILBuilder are maintained in C# and
+Raven, together with ReflectionEmitILBuilder. Both implementations of
+`ReflectionEmitILBuilderFactory` select the IL generator from the method or
+constructor builder supplied by `MethodGenerator`. The reflection builder
+retains local/label identity rather than assigning value equality to wrappers.
+Each wrapper records its owning builder; using one through another builder fails
+before changing the target IL stream. MarkAllLabels records labels it finalizes,
+so repeated finalization leaves previously marked branch destinations intact.
+
+Shared C# contracts execute generated methods through both implementations and
+cover branches/locals, constant and member operands, catch/filter/finally execution,
+ownership rejection and repeated finalization. They assert behavior rather than
+emitted instruction sequences. Validation is on modern .NET only.
+
+### Runtime symbol resolution for CLI emission
+
+`RuntimeSymbolResolver` maps symbols to reflection objects. A target metadata
+field proxy takes precedence over ordinary field resolution. Tuple fields
+delegate to their underlying field, source fields use member builders, and
+substituted fields resolve against their constructed owner. Imported fields
+match by ordinal metadata name, static or instance membership and compatible
+field type on the declaring type.
+
+`RuntimeTypeMap` passes the intended use of a type parameter to the code
+generator. Both type parameter and field proxy lookups guarantee a non-null
+result on success. A miss can return null. These contracts apply to CLI
+emission and leave native neoCLR metadata resolution unchanged.
+
+### Boxing and open function results
+
+A value can box to object, ValueType, an implemented interface, or Enum for
+an enum value. The reverse conversion requires explicit unboxing.
+The compiler consults `SupportsFunctionReturnTypeProjection` before ordinary
+reference conversion so an open neoCLR result retains boxing semantics until
+specialization. The separate `ErasedValueCarrierMetadataName` contract defaults
+to null on .NET. neoCLR selects `System.Runtime.Value` and the compiler also
+checks that the carrier belongs to the selected core assembly. An unresolved
+owner cannot establish that identity, even when the object type also lacks an
+owner. Both conversion classification and portable lowering use
+`ErasedValueConversion.CarrierOwner` and compare the result with the assembly
+that defines the selected `System.Object`. Advertising `ValueUnpack` alone
+does not select a carrier. Ordinary reference unboxing remains separate.
+
+`LinearConversions` selects a conversion before evaluating the operand.
+`LinearOperandLowering` preserves the enclosing return boundary during
+evaluation and emits the selected conversion only after the operand succeeds.
+A typed null produces the target default directly. Missing source or destination
+types reject the portable plan at the conversion site. These are internal
+target policies with no new project settings.
+
+The neoCLR contract looks up the interpolation writer only when an Object
+provider is configured. A writer must belong to that assembly. An unrelated
+type with the same name or a symbol without an assembly leaves the ordinary
+string conversion path in place. The .NET contract always uses the ordinary
+library path.
+
+For target-typed capture, the neoCLR binding contract requires both an
+explicitly selected Object provider and a matching containing assembly for
+`System.Text.FormattableText`. An unowned symbol never selects capture,
+even when the provider is unset. The .NET contract always declines capture.
 
 The neoCLR target can render structured interpolation holes with the runtime-owned UTF-8 writer. See [interpolated UTF-8 output](neoclr-cli-bridge.md#interpolated-utf-8-output-2026-12-26) for provider selection and lowering.

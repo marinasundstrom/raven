@@ -1,0 +1,125 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder {
+    private field _semanticQueryScopeDepth: int
+
+    override func GetOrBind(node: SyntaxNode) -> BoundNode {
+        use scope = EnterExecutionScope()
+        let arrow: ArrowExpressionClauseSyntax = node else {
+            return base.GetOrBind(node)
+        }
+
+        if let cached: BoundNode = TryGetCachedBoundNode(arrow) {
+            return cached
+        }
+
+        let body = arrow.Expression
+        var expression = BindWithReturnContext(body, allowReturn: true, allowReturnInBlockExpressionsOnly: false)
+        if let target: TypeSymbol = GetContainingReturnTargetType() {
+            if target.SpecialType is not (SpecialType.System_Unit or SpecialType.System_Void) &&
+                ReportStructUnionReturnMayBeDefault(target, expression, body) {
+                expression = BoundErrorExpression(target, null, BoundExpressionReason.OtherError)
+            }
+        }
+
+        let bound = match expression {
+            BoundBlockExpression block => BoundBlockStatement(block.Statements, block.LocalsToDispose)
+            _ => BoundBlockStatement([BoundExpressionStatement(expression)])
+        }
+        CacheBoundNode(arrow, bound)
+        return bound
+    }
+
+    override func GetOrBindForSemanticQuery(node: SyntaxNode) -> BoundNode {
+        use scope = EnterSemanticQueryScope()
+        return GetOrBind(node)
+    }
+
+    protected override func EnterInitializerQuery() -> IDisposable => EnterSemanticQueryScope()
+
+    private func EnterNestedBinderExecutionScope(binder: BlockBinder) -> IDisposable =>
+        if _semanticQueryScopeDepth > 0 {
+            binder.EnterSemanticQueryScope()
+        } else {
+            binder.EnterExecutionScope()
+        }
+
+    private func EnterSemanticQueryScope() -> IDisposable {
+        Monitor.Enter(_executionGate)
+        try {
+            return SemanticQueryScope(self)
+        } catch {
+            Monitor.Exit(_executionGate)
+            throw
+        }
+    }
+
+    private class SemanticQueryScope : IDisposable {
+        private readonly field _binder: BlockBinder
+
+        private readonly field _diagnosticsScope: IDisposable
+
+        private readonly field _locals: KeyValuePair<string, (Symbol: LocalSymbol, Depth: int)>[]
+
+        private readonly field _localsToDispose: (Local: LocalSymbol, Depth: int)[]
+
+        private readonly field _statementDeclarationProgress: Dictionary<SyntaxReferenceKey, int>
+
+        private readonly field _narrowed: Symbol[]
+
+        private readonly field _scopeDepth: int
+
+        private readonly field _keyword: SyntaxKind
+
+        private field _disposed: bool
+
+        init(binder: BlockBinder) {
+            _binder = binder
+            // Only restoration enumerates these snapshots. Empty arrays are shared.
+            _locals = binder._locals.ToArray()
+            _localsToDispose = binder._localsToDispose.ToArray()
+            _statementDeclarationProgress = binder._statementDeclarationProgress.CreateSnapshot()
+            _narrowed = binder._isNotNullNarrowedSymbols.ToArray()
+            _scopeDepth = binder._scopeDepth
+            _keyword = binder._ambientPatternDeclarationBindingKeyword
+            _diagnosticsScope = binder.Diagnostics.CreateNonReportingScope()
+            binder._semanticQueryScopeDepth++
+        }
+
+        func Dispose() {
+            if _disposed {
+                return
+            }
+
+            _disposed = true
+            try {
+                _diagnosticsScope.Dispose()
+                _binder._locals.Clear()
+                for entry in _locals {
+                    _binder._locals[entry.Key] = entry.Value
+                }
+
+                _binder._localsToDispose.Clear()
+                _binder._localsToDispose.AddRange(_localsToDispose)
+                _binder._statementDeclarationProgress.Restore(_statementDeclarationProgress)
+                _binder._isNotNullNarrowedSymbols.Clear()
+                for symbol in _narrowed {
+                    _binder._isNotNullNarrowedSymbols.Add(symbol)
+                }
+
+                _binder._scopeDepth = _scopeDepth
+                _binder._ambientPatternDeclarationBindingKeyword = _keyword
+            } finally {
+                _binder._semanticQueryScopeDepth--
+                Monitor.Exit(_binder._executionGate)
+            }
+        }
+    }
+}

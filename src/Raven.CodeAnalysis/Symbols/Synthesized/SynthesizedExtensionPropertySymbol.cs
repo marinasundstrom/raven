@@ -7,26 +7,29 @@ using Raven.CodeAnalysis.Documentation;
 
 namespace Raven.CodeAnalysis.Symbols;
 
-sealed partial class SynthesizedExtensionPropertySymbol : Symbol, IPropertySymbol
+sealed partial class SynthesizedExtensionPropertySymbol : SymbolBase, PropertySymbol
 {
-    private ITypeSymbol? _type;
+    private TypeSymbol? _type = null;
+    private readonly TypeSymbol? _declaredType;
     private string? _name;
-    private readonly Func<ISymbol, DocumentationComment?>? _documentationProvider;
+    private readonly Func<Symbol, DocumentationComment?>? _documentationProvider;
 
     public SynthesizedExtensionPropertySymbol(
-        INamedTypeSymbol containingType,
+        NamedTypeSymbol containingType,
         Location[] locations,
         SyntaxReference[] declaringReferences,
-        IMethodSymbol? getMethod = null,
-        IMethodSymbol? setMethod = null,
+        MethodSymbol? getMethod = null,
+        MethodSymbol? setMethod = null,
         string? name = null,
-        Func<ISymbol, DocumentationComment?>? documentationProvider = null)
+        Func<Symbol, DocumentationComment?>? documentationProvider = null,
+        TypeSymbol? declaredType = null)
         : base(containingType, containingType, containingType.ContainingNamespace, locations, declaringReferences)
     {
         GetMethod = getMethod;
         SetMethod = setMethod;
         _name = name;
         _documentationProvider = documentationProvider;
+        _declaredType = declaredType;
     }
 
     public override DocumentationComment? GetDocumentationComment() =>
@@ -35,9 +38,9 @@ sealed partial class SynthesizedExtensionPropertySymbol : Symbol, IPropertySymbo
 
     public override SymbolKind Kind => SymbolKind.Property;
 
-    public override IAssemblySymbol? ContainingAssembly => ContainingType?.ContainingAssembly;
+    public override AssemblySymbol? ContainingAssembly => ContainingType?.ContainingAssembly;
 
-    public override IModuleSymbol? ContainingModule => ContainingType?.ContainingModule;
+    public override ModuleSymbol? ContainingModule => ContainingType?.ContainingModule;
 
     public override string Name
     {
@@ -59,7 +62,7 @@ sealed partial class SynthesizedExtensionPropertySymbol : Symbol, IPropertySymbo
         }
     }
 
-    public ITypeSymbol Type
+    public TypeSymbol Type
     {
         get
         {
@@ -74,8 +77,10 @@ sealed partial class SynthesizedExtensionPropertySymbol : Symbol, IPropertySymbo
 
             // Setter-only: property type is the "value" parameter (last parameter).
             var set = SetMethod;
+            // Source declarations can be queried before accessors are attached,
+            // or remain accessor-less during error recovery. Keep their known type.
             if (set is null)
-                throw new InvalidOperationException("Synthesized extension property has no accessors attached.");
+                return _declaredType ?? throw new InvalidOperationException("Synthesized extension property has no accessors attached.");
 
             if (set.Parameters.IsDefaultOrEmpty)
                 throw new InvalidOperationException("Setter-only synthesized property has no parameters to determine the value type.");
@@ -85,10 +90,10 @@ sealed partial class SynthesizedExtensionPropertySymbol : Symbol, IPropertySymbo
         }
     }
 
-    public IMethodSymbol? GetMethod { get; internal set; }
-    public IMethodSymbol? SetMethod { get; internal set; }
+    public MethodSymbol? GetMethod { get; internal set; }
+    public MethodSymbol? SetMethod { get; internal set; }
 
-    public IPropertySymbol OriginalDefinition => this;
+    public PropertySymbol OriginalDefinition => this;
 
     public bool IsRequired => false;
 
@@ -101,12 +106,12 @@ sealed partial class SynthesizedExtensionPropertySymbol : Symbol, IPropertySymbo
 
     public bool IsIndexer => Name == "Item" && (GetMethod?.Parameters.Length > 1 || SetMethod?.Parameters.Length > 2);
 
-    public ImmutableArray<IParameterSymbol> Parameters => !IsIndexer ? [] :
+    public ImmutableArray<ParameterSymbol> Parameters => !IsIndexer ? [] :
         GetMethod is { } getter ? getter.Parameters.RemoveAt(0) : SetMethod!.Parameters.RemoveAt(SetMethod.Parameters.Length - 1).RemoveAt(0);
 
     public bool IsExtensionProperty => true;
 
-    public ImmutableArray<IPropertySymbol> ExplicitInterfaceImplementations => ImmutableArray<IPropertySymbol>.Empty;
+    public ImmutableArray<PropertySymbol> ExplicitInterfaceImplementations => ImmutableArray<PropertySymbol>.Empty;
 
     public override void Accept(SymbolVisitor visitor) => visitor.VisitProperty(this);
 
@@ -132,22 +137,19 @@ sealed partial class SynthesizedExtensionPropertySymbol : Symbol, IPropertySymbo
         return accessorName;
     }
 
-    internal void SetAccessors(IMethodSymbol? getMethod, IMethodSymbol? setMethod)
+    internal void SetAccessors(MethodSymbol? getMethod, MethodSymbol? setMethod)
     {
         GetMethod = getMethod;
         SetMethod = setMethod;
 
         // Reset caches so Name/Type reflect the newly attached accessors.
-        _name = null;
+        if (getMethod is not null || setMethod is not null)
+            _name = null;
         _type = null;
     }
 
-    public IPropertySymbol Construct(params ITypeSymbol[] typeArguments)
-    {
-        var constructed = new SynthesizedExtensionPropertySymbol(ContainingType, [], [], name: _name);
-        constructed.SetAccessors(
+    public PropertySymbol Construct(params TypeSymbol[] typeArguments) =>
+        new ConstructedExtensionPropertySymbol(this,
             GetMethod?.Construct(typeArguments),
             SetMethod?.Construct(typeArguments));
-        return constructed;
-    }
 }

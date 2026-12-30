@@ -182,3 +182,20 @@ provenance appropriate to that case.
 
 See also [The meaning of Raven features](../../lang/feature-meaning.md) and the
 [macro authoring guide](../../macro-authoring.md).
+
+## Internal emission values
+
+EmitContext retains readonly-record value semantics, non-destructive copies,
+deconstruction and its existing static field metadata. RequiredValue remains a
+mutable field; the other presets remain readonly fields.
+
+EmitInfo remains an ordinary readonly struct with a private constructor. Explicit
+IEquatable, object equality, hash and operators preserve the original stored-value
+comparison: Symbol and IILocal payloads use object.Equals rather than switching to
+typed symbol equality. Missing payloads are intentionally nullable. Kind, captured
+state and spill state are independent parts of the value. Hash sets and equality
+operators agree with boxed comparison in both compiler implementations.
+
+The shared C# contracts execute against the C# bootstrap and isolated Raven sources
+on modern .NET. Full-library integration is separately required; no native neoCLR
+execution is established by these tests.

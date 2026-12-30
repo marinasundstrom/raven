@@ -1,0 +1,27 @@
+namespace Raven.CodeAnalysis
+
+internal partial class BoundLiteralExpression : BoundExpression {
+    init(kind: BoundLiteralExpressionKind, value: object?, type: TypeSymbol, convertedType: TypeSymbol? = null) : base(type) {
+        Kind = kind
+        Value = value
+        ConvertedType = convertedType
+    }
+
+    val Value: object? { get; }
+
+    val ConvertedType: TypeSymbol? { get; }
+
+    val Kind: BoundLiteralExpressionKind { get; }
+
+    override func GetConvertedType() -> TypeSymbol? => ConvertedType
+}
+
+internal enum BoundLiteralExpressionKind {
+    NumericLiteral,
+    StringLiteral,
+    CharLiteral,
+    TrueLiteral,
+    FalseLiteral,
+    NullLiteral,
+    TaggedTemplateShape,
+}

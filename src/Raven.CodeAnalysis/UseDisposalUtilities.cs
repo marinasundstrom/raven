@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 
 using Raven.CodeAnalysis.Symbols;
@@ -9,18 +10,18 @@ namespace Raven.CodeAnalysis;
 internal static class UseDisposalUtilities
 {
     public static bool SupportsUseDisposal(
-        Compilation compilation,
-        ITypeSymbol type,
+        UseDisposalServices compilation,
+        TypeSymbol type,
         bool preferAsync)
     {
         return TryResolveUseDisposeMethod(compilation, type, preferAsync, out _, out _);
     }
 
     public static bool TryResolveUseDisposeMethod(
-        Compilation compilation,
-        ITypeSymbol type,
+        UseDisposalServices compilation,
+        TypeSymbol type,
         bool preferAsync,
-        out IMethodSymbol? disposeMethod,
+        out MethodSymbol? disposeMethod,
         out bool useAwait)
     {
         disposeMethod = null;
@@ -29,7 +30,7 @@ internal static class UseDisposalUtilities
         if (type.TypeKind == TypeKind.Error)
             return false;
 
-        if (compilation.Options.RuntimeDisposalContract is null && preferAsync &&
+        if (compilation.DisposalContract is null && preferAsync &&
             TryGetInterfaceMethod(compilation, type, "System.IAsyncDisposable", "DisposeAsync", out var asyncDisposeMethod) &&
             asyncDisposeMethod is not null &&
             AwaitablePattern.TryFind(asyncDisposeMethod.ReturnType, isAccessible: null, out _, out _, out _))
@@ -48,9 +49,9 @@ internal static class UseDisposalUtilities
         return false;
     }
 
-    public static string GetExpectedUseTargetDisplay(Compilation compilation, bool preferAsync)
+    public static string GetExpectedUseTargetDisplay(UseDisposalServices compilation, bool preferAsync)
     {
-        if (!preferAsync || compilation.Options.RuntimeDisposalContract is not null)
+        if (!preferAsync || compilation.DisposalContract is not null)
             return GetDisposableDisplay(compilation);
 
         var parts = new List<string>();
@@ -71,9 +72,9 @@ internal static class UseDisposalUtilities
     }
 
     public static BoundExpression CreateDisposeInvocationExpression(
-        Compilation compilation,
+        UseDisposalServices compilation,
         BoundExpression receiver,
-        IMethodSymbol disposeMethod,
+        MethodSymbol disposeMethod,
         bool useAwait)
     {
         var invocation = new BoundInvocationExpression(
@@ -101,9 +102,9 @@ internal static class UseDisposalUtilities
     }
 
     public static BoundExpression CreateBlockingDisposeInvocationExpression(
-        Compilation compilation,
+        UseDisposalServices compilation,
         BoundExpression receiver,
-        IMethodSymbol disposeMethod,
+        MethodSymbol disposeMethod,
         bool useAwait)
     {
         var invocation = new BoundInvocationExpression(
@@ -132,19 +133,17 @@ internal static class UseDisposalUtilities
     }
 
     private static bool TryGetDisposableMethod(
-        Compilation compilation,
-        ITypeSymbol type,
-        out IMethodSymbol? disposeMethod)
+        UseDisposalServices compilation,
+        TypeSymbol type,
+        out MethodSymbol? disposeMethod)
     {
-        if (compilation.Options.RuntimeDisposalContract is { } contract)
+        if (compilation.DisposalContract is { } contract)
         {
             disposeMethod = null;
-            var protocol = compilation.Assembly.Name == contract.AssemblyName
-                ? compilation.Assembly.GetTypeByMetadataName(contract.InterfaceTypeName)
-                : compilation.GetTypeByMetadataName(contract.InterfaceTypeName, contract.AssemblyName);
-            if (protocol is not INamedTypeSymbol { TypeKind: TypeKind.Interface, Arity: 0, DeclaredAccessibility: Accessibility.Public } named || !ImplementsOrEquals(type, named))
+            var protocol = compilation.GetDisposalType(contract.InterfaceTypeName, contract.AssemblyName);
+            if (protocol is not NamedTypeSymbol { TypeKind: TypeKind.Interface, Arity: 0, DeclaredAccessibility: Accessibility.Public } named || !ImplementsOrEquals(type, named))
                 return false;
-            disposeMethod = named.GetMembers("Dispose").OfType<IMethodSymbol>().FirstOrDefault(method =>
+            disposeMethod = named.GetMembers("Dispose").OfType<MethodSymbol>().FirstOrDefault(method =>
                 !method.IsStatic && !method.IsGenericMethod && method.DeclaredAccessibility == Accessibility.Public &&
                 method.Parameters.Length == 0 && method.ReturnType.SpecialType is SpecialType.System_Void or SpecialType.System_Unit);
             return disposeMethod is not null;
@@ -154,11 +153,11 @@ internal static class UseDisposalUtilities
     }
 
     private static bool TryGetInterfaceMethod(
-        Compilation compilation,
-        ITypeSymbol type,
+        UseDisposalServices compilation,
+        TypeSymbol type,
         string metadataName,
         string methodName,
-        out IMethodSymbol? method)
+        out MethodSymbol? method)
     {
         method = null;
 
@@ -170,24 +169,24 @@ internal static class UseDisposalUtilities
 
         method = interfaceType
             .GetMembers(methodName)
-            .OfType<IMethodSymbol>()
+            .OfType<MethodSymbol>()
             .FirstOrDefault(static member => !member.IsStatic && member.Parameters.Length == 0);
 
         return method is not null;
     }
 
     private static bool TryGetNamedType(
-        Compilation compilation,
+        UseDisposalServices compilation,
         string metadataName,
-        out INamedTypeSymbol namedType)
+        [NotNullWhen(true)] out NamedTypeSymbol? namedType)
     {
-        namedType = compilation.GetTypeByMetadataName(metadataName) as INamedTypeSymbol ?? null!;
+        namedType = compilation.GetDisposalType(metadataName);
         return namedType is not null && namedType.TypeKind != TypeKind.Error;
     }
 
-    private static bool ImplementsOrEquals(ITypeSymbol type, INamedTypeSymbol interfaceType)
+    private static bool ImplementsOrEquals(TypeSymbol type, NamedTypeSymbol interfaceType)
     {
-        if (type is INamedTypeSymbol named &&
+        if (type is NamedTypeSymbol named &&
             SymbolEqualityComparer.Default.Equals(named, interfaceType))
         {
             return true;
@@ -196,9 +195,9 @@ internal static class UseDisposalUtilities
         return SemanticFacts.ImplementsInterface(type, interfaceType, SymbolEqualityComparer.Default);
     }
 
-    private static string GetDisposableDisplay(Compilation compilation)
+    private static string GetDisposableDisplay(UseDisposalServices compilation)
     {
-        if (compilation.Options.RuntimeDisposalContract is { } contract)
+        if (compilation.DisposalContract is { } contract)
             return contract.InterfaceTypeName;
 
         var disposableType = compilation.GetSpecialType(SpecialType.System_IDisposable);

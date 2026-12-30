@@ -8,140 +8,55 @@ using System.Runtime.CompilerServices;
 
 using Raven.CodeAnalysis.Metadata;
 
+using Raven.CodeAnalysis.Documentation;
+
 namespace Raven.CodeAnalysis.Symbols;
 
-internal partial class PEMethodSymbol : PESymbol, IMethodSymbol, IMethodLookupIdentity, IMethodParameterInfo, IParameterConversionClassifier, IMethodOverloadPriority
+internal partial class PEMethodSymbol : PESymbol, MethodSymbol, Raven.CodeAnalysis.Metadata.ReflectionMethodSymbol, IMethodLookupIdentity, IMethodParameterInfo, IParameterConversionClassifier, IMethodOverloadPriority
 {
+    internal override string DocumentationMemberId => DocumentationCommentIdBuilder.GetMethodMemberId(ReflectionMethodBase);
+
     private static readonly ConditionalWeakTable<MethodBase, ParameterInfo[]> s_parameterInfoCache = new();
     private static readonly ConcurrentDictionary<MetadataMethodKey, int> s_parameterCountCache = new();
 
-    private readonly ReflectionTypeLoader _reflectionTypeLoader;
+    private readonly ReflectionMethodTypeProvider _reflectionTypeLoader;
     private readonly MethodBase _methodInfo;
-    private ITypeSymbol? _returnType;
-    private ImmutableArray<IParameterSymbol>? _parameters;
-    private ImmutableArray<ITypeParameterSymbol>? _typeParameters;
-    private ImmutableArray<ITypeSymbol>? _typeArguments;
+    private TypeSymbol? _returnType;
+    private ImmutableArray<ParameterSymbol>? _parameters;
+    private ImmutableArray<TypeParameterSymbol>? _typeParameters;
+    private ImmutableArray<TypeSymbol>? _typeArguments;
     private Accessibility? _accessibility;
-    private ImmutableArray<IMethodSymbol>? _explicitInterfaceImplementations;
+    private ImmutableArray<MethodSymbol>? _explicitInterfaceImplementations;
     private ImmutableArray<AttributeData>? _attributes;
     private ImmutableArray<AttributeData>? _returnTypeAttributes;
     private int? _parameterCount;
 
-    public PEMethodSymbol(ReflectionTypeLoader reflectionTypeLoader, MethodBase methodInfo, INamedTypeSymbol containingType, Location[] locations, ISymbol? associatedSymbol = null, bool addAsMember = true)
+    public PEMethodSymbol(ReflectionMethodTypeProvider reflectionTypeLoader, MethodBase methodInfo, NamedTypeSymbol containingType, Location[] locations, Symbol? associatedSymbol = null, bool addAsMember = true)
         : base(containingType, containingType, containingType.ContainingNamespace, locations, addAsMember: addAsMember)
     {
         _reflectionTypeLoader = reflectionTypeLoader;
         _methodInfo = methodInfo;
         _reflectionTypeLoader.RegisterMethodSymbol(_methodInfo, this);
 
-        var name = _methodInfo.Name;
-
-        if (name is "op_Implicit" or "op_Explicit" or "op_CheckedExplicit")
-        {
-            MethodKind = MethodKind.Conversion;
-        }
-        else if (name.StartsWith("op_"))
-        {
-            MethodKind = MethodKind.UserDefinedOperator;
-        }
-        else if (name.StartsWith(".ctor"))
-        {
-            MethodKind = MethodKind.Constructor;
-        }
-        else if (name.StartsWith(".cctor"))
-        {
-            MethodKind = MethodKind.StaticConstructor;
-        }
-        else if (name.StartsWith("get_"))
-        {
-            MethodKind = MethodKind.PropertyGet;
-        }
-        else if (name.StartsWith("set_"))
-        {
-            MethodKind = MethodKind.PropertySet;
-        }
-        else if (name.StartsWith("add_"))
-        {
-            MethodKind = MethodKind.EventAdd;
-        }
-        else if (name.StartsWith("remove_"))
-        {
-            MethodKind = MethodKind.EventRemove;
-        }
-        else if (name.Contains('.'))
-        {
-            MethodKind = MethodKind.ExplicitInterfaceImplementation;
-        }
-        else
-        {
-            MethodKind = MethodKind.Ordinary;
-        }
+        MethodKind = PEMethodKind.Classify(_methodInfo);
 
         AssociatedSymbol = associatedSymbol;
     }
 
-    public PEMethodSymbol(ReflectionTypeLoader reflectionTypeLoader, MethodBase methodBaseInfo, ISymbol containingSymbol, INamedTypeSymbol? containingType, Location[] locations, ISymbol? associatedSymbol = null, bool addAsMember = true)
+    public PEMethodSymbol(ReflectionMethodTypeProvider reflectionTypeLoader, MethodBase methodBaseInfo, Symbol containingSymbol, NamedTypeSymbol? containingType, Location[] locations, Symbol? associatedSymbol = null, bool addAsMember = true)
     : base(containingSymbol, containingType, containingType?.ContainingNamespace, locations, addAsMember: addAsMember)
     {
         _reflectionTypeLoader = reflectionTypeLoader;
         _methodInfo = methodBaseInfo;
         _reflectionTypeLoader.RegisterMethodSymbol(_methodInfo, this);
 
-        var name = _methodInfo.Name;
-
-        if (name is "op_Implicit" or "op_Explicit" or "op_CheckedExplicit")
-        {
-            MethodKind = MethodKind.Conversion;
-        }
-        else if (name.StartsWith("op_"))
-        {
-            MethodKind = MethodKind.UserDefinedOperator;
-        }
-        else if (name.StartsWith(".ctor"))
-        {
-            MethodKind = MethodKind.Constructor;
-        }
-        else if (name.StartsWith(".cctor"))
-        {
-            MethodKind = MethodKind.StaticConstructor;
-        }
-        else if (name.StartsWith("get_"))
-        {
-            MethodKind = MethodKind.PropertyGet;
-        }
-        else if (name.StartsWith("set_"))
-        {
-            if (methodBaseInfo is MethodInfo methodInfo)
-            {
-                if (methodInfo.ReturnParameter.GetRequiredCustomModifiers().Any(x => x.Name == typeof(IsExternalInit).Name))
-                {
-                    MethodKind = MethodKind.InitOnly;
-                }
-            }
-            MethodKind = MethodKind.PropertySet;
-        }
-        else if (name.StartsWith("add_"))
-        {
-            MethodKind = MethodKind.EventAdd;
-        }
-        else if (name.StartsWith("remove_"))
-        {
-            MethodKind = MethodKind.EventRemove;
-        }
-        else if (name.Contains('.'))
-        {
-            MethodKind = MethodKind.ExplicitInterfaceImplementation;
-        }
-        else
-        {
-            MethodKind = MethodKind.Ordinary;
-        }
+        MethodKind = PEMethodKind.Classify(_methodInfo);
 
         AssociatedSymbol = associatedSymbol;
     }
 
     public override SymbolKind Kind => SymbolKind.Method;
-    internal MethodBase ReflectionMethodBase => _methodInfo;
+    public MethodBase ReflectionMethodBase => _methodInfo;
 
     public override string Name
     {
@@ -166,7 +81,7 @@ internal partial class PEMethodSymbol : PESymbol, IMethodSymbol, IMethodLookupId
     }
 
     public override string MetadataName => _methodInfo.Name;
-    public ITypeSymbol ReturnType
+    public TypeSymbol ReturnType
     {
         get
         {
@@ -175,19 +90,18 @@ internal partial class PEMethodSymbol : PESymbol, IMethodSymbol, IMethodLookupId
                 if (_methodInfo is MethodInfo methodInfo)
                 {
                     _returnType = _reflectionTypeLoader.ResolveType(methodInfo.ReturnParameter)
-                        ?? _reflectionTypeLoader.Compilation.ErrorTypeSymbol;
-                    if (_reflectionTypeLoader.Compilation.Options.TargetPlatform == TargetPlatform.DotNet &&
-                        methodInfo.ReturnType.FullName == "System.Void" &&
+                        ?? _reflectionTypeLoader.ErrorTypeSymbol;
+                    if (methodInfo.ReturnType.FullName == "System.Void" &&
                         methodInfo.CustomAttributes.Any(a => a.AttributeType.FullName == "System.Diagnostics.CodeAnalysis.DoesNotReturnAttribute") &&
-                        _reflectionTypeLoader.Compilation.NeverType is { TypeKind: not TypeKind.Error } never)
+                        _reflectionTypeLoader.GetSpecialType(SpecialType.Never) is { Name: "Never", ContainingAssembly.Name: "Raven.Core" } never)
                         _returnType = never;
                     else if (_returnType.SpecialType == SpecialType.System_Void)
-                        _returnType = _reflectionTypeLoader.Compilation.UnitTypeSymbol;
+                        _returnType = _reflectionTypeLoader.GetSpecialType(SpecialType.System_Unit);
                 }
                 else if (MethodKind is MethodKind.Constructor or MethodKind.StaticConstructor)
                 {
                     _returnType = _reflectionTypeLoader.ResolveType(typeof(void))
-                        ?? _reflectionTypeLoader.Compilation.ErrorTypeSymbol;
+                        ?? _reflectionTypeLoader.ErrorTypeSymbol;
                 }
                 else
                 {
@@ -198,7 +112,7 @@ internal partial class PEMethodSymbol : PESymbol, IMethodSymbol, IMethodLookupId
         }
     }
 
-    public ImmutableArray<IParameterSymbol> Parameters
+    public ImmutableArray<ParameterSymbol> Parameters
     {
         get
         {
@@ -218,7 +132,7 @@ internal partial class PEMethodSymbol : PESymbol, IMethodSymbol, IMethodLookupId
                           _reflectionTypeLoader,
                           param, this, this.ContainingType, this.ContainingNamespace,
                           [new MetadataLocation(ContainingModule!)]);
-                }).OfType<IParameterSymbol>().ToImmutableArray();
+                }).OfType<ParameterSymbol>().ToImmutableArray();
             }
             catch
             {
@@ -231,7 +145,7 @@ internal partial class PEMethodSymbol : PESymbol, IMethodSymbol, IMethodLookupId
                 [
                     new SourceParameterSymbol(
                         "__unreadable",
-                        _reflectionTypeLoader.Compilation.ErrorTypeSymbol,
+                        _reflectionTypeLoader.ErrorTypeSymbol,
                         this,
                         this.ContainingType,
                         this.ContainingNamespace,
@@ -251,7 +165,7 @@ internal partial class PEMethodSymbol : PESymbol, IMethodSymbol, IMethodLookupId
     }
 
     bool IMethodParameterInfo.TryGetParameterType(int index,
-        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out ITypeSymbol? type)
+        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out TypeSymbol? type)
         => TryGetParameterType(index, out type);
 
     bool IMethodParameterInfo.TryGetParameterUsage(int index, out bool isOptional, out bool isVariadic)
@@ -299,7 +213,7 @@ internal partial class PEMethodSymbol : PESymbol, IMethodSymbol, IMethodLookupId
         return false;
     }
 
-    internal bool TryGetParameterType(int index, out ITypeSymbol? type)
+    internal bool TryGetParameterType(int index, out TypeSymbol? type)
     {
         type = null;
 
@@ -334,7 +248,7 @@ internal partial class PEMethodSymbol : PESymbol, IMethodSymbol, IMethodLookupId
         catch
         {
             _hasUnreadableSignature = true;
-            type = _reflectionTypeLoader.Compilation.ErrorTypeSymbol;
+            type = _reflectionTypeLoader.ErrorTypeSymbol;
             return false;
         }
     }
@@ -389,10 +303,7 @@ internal partial class PEMethodSymbol : PESymbol, IMethodSymbol, IMethodLookupId
             hasExplicitDefaultValue = parameterInfo.IsOptional || parameterInfo.HasDefaultValue;
             isParams = parameterInfo
                 .GetCustomAttributesData()
-                .Any(static attribute => string.Equals(
-                    attribute.AttributeType.FullName,
-                    typeof(ParamArrayAttribute).FullName,
-                    StringComparison.Ordinal));
+                .Any(static attribute => PEParameterSymbol.IsParamsAttribute(attribute.AttributeType.FullName));
             return true;
         }
         catch
@@ -527,16 +438,24 @@ internal partial class PEMethodSymbol : PESymbol, IMethodSymbol, IMethodLookupId
 
     public MethodKind MethodKind { get; }
 
-    public IMethodSymbol? OriginalDefinition => this;
+    public MethodSymbol? OriginalDefinition => this;
 
-    public ISymbol? AssociatedSymbol { get; }
+    public Symbol? AssociatedSymbol { get; }
 
     public bool IsAbstract => _methodInfo.IsAbstract;
 
-    public bool IsAsync =>
-        (_methodInfo as MethodInfo)?.ReturnType == typeof(Task) ||
-        (_methodInfo as MethodInfo)?.ReturnType.IsGenericType == true &&
-        (_methodInfo as MethodInfo)?.ReturnType.GetGenericTypeDefinition() == typeof(Task<>);
+    public bool IsAsync
+    {
+        get
+        {
+            if (_methodInfo is not MethodInfo method)
+                return false;
+
+            var returnType = method.ReturnType;
+            return returnType == typeof(Task) ||
+                returnType.IsGenericType && returnType.GetGenericTypeDefinition() == typeof(Task<>);
+        }
+    }
 
     public bool IsCheckedBuiltin => false; // No metadata indicator; default to false or customize
 
@@ -545,6 +464,7 @@ internal partial class PEMethodSymbol : PESymbol, IMethodSymbol, IMethodLookupId
     private bool? _lazyIsExtensionMethod;
     private string? _name;
     private string? _extensionMarkerName;
+    private bool? _isOverride;
     private bool? _setsRequiredMembers;
     private bool _hasUnreadableSignature;
 
@@ -564,7 +484,7 @@ internal partial class PEMethodSymbol : PESymbol, IMethodSymbol, IMethodLookupId
         {
             foreach (var attribute in _methodInfo.GetCustomAttributesData())
             {
-                if (attribute.AttributeType.FullName != "System.Runtime.CompilerServices.ExtensionMarkerNameAttribute")
+                if (attribute.AttributeType.FullName is not ("System.Runtime.CompilerServices.ExtensionMarkerAttribute" or "System.Runtime.CompilerServices.ExtensionMarkerNameAttribute"))
                     continue;
 
                 if (attribute.ConstructorArguments is [{ Value: string name }])
@@ -595,18 +515,9 @@ internal partial class PEMethodSymbol : PESymbol, IMethodSymbol, IMethodLookupId
 
         try
         {
-            var hasExtensionAttribute = HasExtensionAttribute(_methodInfo.GetCustomAttributesData());
-            if (hasExtensionAttribute)
-                return true;
-
-            if (TryGetExtensionMarkerName(out _))
-                return false;
-
-            var declaringType = _methodInfo.DeclaringType;
-            if (!hasExtensionAttribute && declaringType is not null)
-                hasExtensionAttribute = HasExtensionAttribute(declaringType.GetCustomAttributesData());
-
-            return hasExtensionAttribute;
+            // A container marker identifies a type that contains extensions, not
+            // every static method in that type. The method itself must be marked.
+            return HasExtensionAttribute(_methodInfo.GetCustomAttributesData());
         }
         catch (Exception)
         {
@@ -631,29 +542,12 @@ internal partial class PEMethodSymbol : PESymbol, IMethodSymbol, IMethodLookupId
 
     public bool IsGenericMethod => _methodInfo.IsGenericMethod;
 
-    public bool IsOverride
-    {
-        get
-        {
-            if (_methodInfo is not MethodInfo method || !method.IsVirtual)
-                return false;
+    public bool IsOverride => _isOverride ??= PEMethodKind.IsOverride(_methodInfo);
 
-            // CLI slot reuse remains available in metadata-only reflection contexts,
-            // where GetBaseDefinition is not supported.
-            if ((method.Attributes & MethodAttributes.NewSlot) == 0)
-                return true;
-
-            try
-            {
-                return method.GetBaseDefinition().DeclaringType != method.DeclaringType;
-            }
-            catch (NotSupportedException) { return false; }
-        }
-    }
-
-    public bool IsReadOnly =>
-        (_methodInfo as MethodInfo)?.ReturnParameter?.GetRequiredCustomModifiers()
-            .Contains(typeof(IsReadOnlyAttribute)) == true;
+    public bool IsReadOnly => !IsStatic &&
+        MethodKind is not (MethodKind.Constructor or MethodKind.StaticConstructor or MethodKind.InitOnly) &&
+        (ContainingType?.IsReadOnly == true || _methodInfo.CustomAttributes.Any(attribute =>
+            attribute.AttributeType.FullName == "System.Runtime.CompilerServices.IsReadOnlyAttribute"));
 
     public bool IsFinal =>
         (_methodInfo as MethodInfo)?.IsFinal == true &&
@@ -665,9 +559,9 @@ internal partial class PEMethodSymbol : PESymbol, IMethodSymbol, IMethodLookupId
 
     public IteratorMethodKind IteratorKind => IteratorMethodKind.None;
 
-    public ITypeSymbol? IteratorElementType => null;
+    public TypeSymbol? IteratorElementType => null;
 
-    public ImmutableArray<IMethodSymbol> ExplicitInterfaceImplementations
+    public ImmutableArray<MethodSymbol> ExplicitInterfaceImplementations
     {
         get
         {
@@ -677,14 +571,14 @@ internal partial class PEMethodSymbol : PESymbol, IMethodSymbol, IMethodLookupId
             // Fast-path: most methods are not explicit impls
             if (!_methodInfo.Name.Contains('.'))
             {
-                _explicitInterfaceImplementations = ImmutableArray<IMethodSymbol>.Empty;
+                _explicitInterfaceImplementations = ImmutableArray<MethodSymbol>.Empty;
                 return _explicitInterfaceImplementations.Value;
             }
 
             var declaringType = _methodInfo.DeclaringType;
             if (declaringType is null)
             {
-                _explicitInterfaceImplementations = ImmutableArray<IMethodSymbol>.Empty;
+                _explicitInterfaceImplementations = ImmutableArray<MethodSymbol>.Empty;
                 return _explicitInterfaceImplementations.Value;
             }
 
@@ -693,25 +587,25 @@ internal partial class PEMethodSymbol : PESymbol, IMethodSymbol, IMethodLookupId
             var lastDot = metadataName.LastIndexOf('.');
             if (lastDot <= 0)
             {
-                _explicitInterfaceImplementations = ImmutableArray<IMethodSymbol>.Empty;
+                _explicitInterfaceImplementations = ImmutableArray<MethodSymbol>.Empty;
                 return _explicitInterfaceImplementations.Value;
             }
 
-            var ifaceMetadataName = metadataName.Substring(0, lastDot);     // "Namespace.IFoo`1"
+            var ifaceMetadataName = PEExplicitInterfaceNames.Normalize(metadataName.Substring(0, lastDot));     // "Namespace.IFoo`1"
             var memberName = metadataName.Substring(lastDot + 1);           // "Bar" or "get_Bar"
 
-            var builder = ImmutableArray.CreateBuilder<IMethodSymbol>();
+            var builder = ImmutableArray.CreateBuilder<MethodSymbol>();
 
             foreach (var iface in declaringType.GetInterfaces())
             {
-                // Compare to generic *definition* name, because the metadata prefix uses that
-                var candidateName = GetFormattedTypeName(iface);
+                // Match the constructed interface encoded in the explicit member name.
+                var candidateName = PEExplicitInterfaceNames.Format(iface);
                 if (!string.Equals(candidateName, ifaceMetadataName, StringComparison.Ordinal))
                     continue;
 
                 // We have the right interface. Now find the matching method on that interface.
                 foreach (var ifaceMethod in iface.GetMethods(
-                             BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
+                             BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static))
                 {
                     if (!string.Equals(ifaceMethod.Name, memberName, StringComparison.Ordinal))
                         continue;
@@ -719,7 +613,7 @@ internal partial class PEMethodSymbol : PESymbol, IMethodSymbol, IMethodLookupId
                     if (!HasSameSignature((MethodInfo)_methodInfo, ifaceMethod))
                         continue;
 
-                    // Map interface MethodInfo -> IMethodSymbol via ReflectionTypeLoader
+                    // Map interface MethodInfo -> MethodSymbol via ReflectionMethodTypeProvider
                     var ifaceMethodSymbol = _reflectionTypeLoader.ResolveMethodSymbol(ifaceMethod);
                     if (ifaceMethodSymbol is not null)
                         builder.Add(ifaceMethodSymbol);
@@ -731,33 +625,6 @@ internal partial class PEMethodSymbol : PESymbol, IMethodSymbol, IMethodLookupId
         }
     }
 
-    private static string GetFormattedTypeName(Type t)
-    {
-        // For generic constructed interfaces, we want the definition name
-        if (t.IsGenericType && !t.IsGenericTypeDefinition)
-            t = t.GetGenericTypeDefinition();
-
-        // Metadata-style full name (includes `1, + for nested, etc.)
-        var name = t.FullName ?? t.Name;
-        var i = name.LastIndexOf('`');
-        if (i > -1)
-        {
-            name = name[..i];
-            var param = t.GetGenericArguments().Select(x => x.Name);
-            name = $"{name}<{string.Join(",", param)}>";
-        }
-
-        return name;
-
-        /*
-        // For generic constructed interfaces, we want the definition name
-        if (t.IsGenericType && !t.IsGenericTypeDefinition)
-            t = t.GetGenericTypeDefinition();
-
-        // Metadata-style full name (includes `1, + for nested, etc.)
-        return t.FullName ?? t.Name;
-        */
-    }
 
     private static bool HasSameSignature(MethodInfo impl, MethodInfo iface)
     {
@@ -792,21 +659,21 @@ internal partial class PEMethodSymbol : PESymbol, IMethodSymbol, IMethodLookupId
         return PEReflectionTypeIdentity.AreEquivalent(a, b);
     }
 
-    public ImmutableArray<ITypeParameterSymbol> TypeParameters =>
+    public ImmutableArray<TypeParameterSymbol> TypeParameters =>
         _typeParameters ??= !_methodInfo.IsGenericMethodDefinition
-            ? ImmutableArray<ITypeParameterSymbol>.Empty
+            ? ImmutableArray<TypeParameterSymbol>.Empty
             : ((MethodInfo)_methodInfo).GetGenericArguments()
-                .Select(t => (ITypeParameterSymbol)_reflectionTypeLoader.ResolveMethodTypeParameter(t, this)!)
+                .Select(t => (TypeParameterSymbol)_reflectionTypeLoader.ResolveMethodTypeParameter(t, this)!)
                 .ToImmutableArray();
 
-    public ImmutableArray<ITypeSymbol> TypeArguments =>
+    public ImmutableArray<TypeSymbol> TypeArguments =>
         _typeArguments ??= TypeParameters.IsDefaultOrEmpty
-            ? ImmutableArray<ITypeSymbol>.Empty
-            : TypeParameters.Select(static tp => (ITypeSymbol)tp).ToImmutableArray();
+            ? ImmutableArray<TypeSymbol>.Empty
+            : TypeParameters.Select(static tp => (TypeSymbol)tp).ToImmutableArray();
 
-    public IMethodSymbol? ConstructedFrom => this;
+    public MethodSymbol? ConstructedFrom => this;
 
-    public IMethodSymbol Construct(params ITypeSymbol[] typeArguments)
+    public MethodSymbol Construct(params TypeSymbol[] typeArguments)
     {
         if (typeArguments is null)
             throw new ArgumentNullException(nameof(typeArguments));
@@ -818,7 +685,7 @@ internal partial class PEMethodSymbol : PESymbol, IMethodSymbol, IMethodLookupId
     {
         get
         {
-            return _setsRequiredMembers ??= _methodInfo.GetCustomAttributesData().Any(attribute => attribute.AttributeType.FullName != "System.Runtime.CompilerServices.SetsRequiredMembersAttribute");
+            return _setsRequiredMembers ??= _methodInfo.GetCustomAttributesData().Any(attribute => attribute.AttributeType.FullName == "System.Diagnostics.CodeAnalysis.SetsRequiredMembersAttribute");
         }
     }
 

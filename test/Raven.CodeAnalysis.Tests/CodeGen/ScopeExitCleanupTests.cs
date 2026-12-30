@@ -41,6 +41,16 @@ public sealed class ScopeExitCleanupTests
     [Theory]
     [InlineData("""
         public static func Run() -> int {
+            let item = 9
+            use item = Resource(1) in {
+                use second = Resource(2)
+                Record(item.Id)
+            }
+            return Record(item)
+        }
+        """, 7, 1219)]
+    [InlineData("""
+        public static func Run() -> int {
             use a = Resource(1)
             use b = Resource(2)
             return Record(9)
@@ -216,6 +226,41 @@ public sealed class ScopeExitCleanupTests
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
+    public async Task DotNet_AsyncLoopExitsReleaseOnlyTheInnerResourcesBeforeCompletion()
+    {
+        var compilation = Create("""
+            public static async func Run(gate: Task<int>) -> Task<int> {
+                use outer = Resource(1)
+                var i = 0
+                while i < 2 {
+                    use first = Resource(2)
+                    use second = Resource(3)
+                    i = i + await gate
+                    if i == 1 {
+                        continue
+                    }
+                    break
+                }
+                return Record(9)
+            }
+            """, retainedAsyncScopes: true);
+        using var image = new MemoryStream();
+        var emitted = compilation.Emit(image);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var probe = loaded.Assembly.GetType("Probe", throwOnError: true)!;
+        var log = probe.GetMethod("ReadLog")!;
+        var gate = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var operation = (Task<int>)probe.GetMethod("Run")!.Invoke(null, [gate.Task])!;
+        Assert.False(operation.IsCompleted);
+        Assert.Equal(0, log.Invoke(null, null));
+        gate.SetResult(1);
+        Assert.Equal(7, await operation.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Equal(323291, log.Invoke(null, null));
+    }
+
+    [Fact]
     public void RetainedAsyncScopesPermitSynchronousUseCleanup()
     {
         var compilation = Create("""
@@ -228,28 +273,19 @@ public sealed class ScopeExitCleanupTests
         Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
     }
 
-    [Fact]
-    public void RetainedAsyncScopesDoNotPermitIteratorCleanup()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void IteratorUseIsDiagnosedRegardlessOfAsyncScopeRetention(bool retainedAsyncScopes)
     {
         var compilation = Create("""
             public static func Work() -> IEnumerable<int> {
                 use a = Resource(1)
-                yield return 7
+                yield 7
             }
-            """, retainedAsyncScopes: true);
-        Assert.Contains(compilation.GetDiagnostics(), d => d.Id == "RAVT006");
-    }
-
-    [Fact]
-    public void IteratorUseIsDiagnosed()
-    {
-        var compilation = Create("""
-            public static func Work() -> IEnumerable<int> {
-                use a = Resource(1)
-                yield return 7
-            }
-            """);
-        Assert.Contains(compilation.GetDiagnostics(), d => d.Id == "RAVT006");
+            """, retainedAsyncScopes: retainedAsyncScopes);
+        var error = Assert.Single(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        Assert.Equal("RAVT006", error.Id);
     }
 
     [Fact]
@@ -257,8 +293,11 @@ public sealed class ScopeExitCleanupTests
         => Assert.Contains(Create("public static func Run() { use a = Resource(1) }", "Missing").GetDiagnostics(),
             d => d.Severity == DiagnosticSeverity.Error);
 
-    [Fact]
-    public void PortableBodyPlannerAcceptsCleanupWithoutExceptionRegions()
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public void PortableBodyPlannerRequiresReferenceNullChecksForCleanup(bool supportsNullCheck, bool supportsPatterns)
     {
         var compilation = Create("""
             public static func Run() -> int {
@@ -269,12 +308,16 @@ public sealed class ScopeExitCleanupTests
         Assert.DoesNotContain(compilation.GetDiagnostics(), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
         var tree = compilation.SyntaxTrees.Single();
         var syntax = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single(method => method.Identifier.ValueText == "Run");
-        var symbol = (IMethodSymbol)compilation.GetSemanticModel(tree).GetDeclaredSymbol(syntax)!;
-        var capabilities = new EmissionCapabilities(Enum.GetValues<EmissionPrimitiveType>(), Enum.GetValues<LinearInstructionKind>(),
+        var symbol = (MethodSymbol)compilation.GetSemanticModel(tree).GetDeclaredSymbol(syntax)!;
+        var instructions = Enum.GetValues<LinearInstructionKind>()
+            .Where(kind => supportsNullCheck || kind != LinearInstructionKind.ReferenceIsNull);
+        var capabilities = new EmissionCapabilities(Enum.GetValues<EmissionPrimitiveType>(), instructions,
             Enum.GetValues<EmissionDeclarationKind>(), Enum.GetValues<Accessibility>(), Enum.GetValues<Accessibility>(), Enum.GetValues<Accessibility>(),
-            allowsRootClassLocals: true, allowsRootClassSignatures: true, allowsInterfaceSignatures: true, allowsInterfaceDispatch: true);
+            allowsRootClassLocals: true, allowsRootClassSignatures: true, allowsInterfaceSignatures: true, allowsInterfaceDispatch: true,
+            allowsCasePatterns: supportsPatterns);
         Assert.True(SourceCallablePlan.TryCreate(symbol, out var plan, capabilities));
-        Assert.True(plan!.TryLowerBody(compilation, _ => false, out _, out var failure, capabilities), failure?.Detail);
+        var admitted = plan!.TryLowerBody(compilation, _ => false, out _, out var failure, capabilities);
+        Assert.True(admitted == supportsNullCheck, failure?.Detail);
     }
 
     [Fact]

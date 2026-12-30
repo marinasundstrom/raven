@@ -4,7 +4,7 @@ using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
 
-internal partial class BoundIfExpression : BoundExpression
+internal sealed partial class BoundIfExpression : BoundExpression
 {
     public BoundExpression Condition { get; }
     public BoundExpression ThenBranch { get; }
@@ -18,7 +18,7 @@ internal partial class BoundIfExpression : BoundExpression
         ElseBranch = elseBranch;
     }
 
-    private static ITypeSymbol Handle(BoundExpression thenBranch, BoundExpression? elseBranch)
+    private static TypeSymbol Handle(BoundExpression thenBranch, BoundExpression? elseBranch)
     {
         var thenType = thenBranch.Type;
         var elseType = elseBranch?.Type;
@@ -28,6 +28,10 @@ internal partial class BoundIfExpression : BoundExpression
 
         if (elseType is null || SymbolEqualityComparer.Default.Equals(elseType, thenType))
             return thenType;
+
+        var exitsThen = BoundNodeFacts.IsAbruptExpression(thenBranch);
+        if (exitsThen != BoundNodeFacts.IsAbruptExpression(elseBranch))
+            return exitsThen ? elseType : thenType;
 
         return TypeSymbolNormalization.GetBestCommonType(new[] { thenType, elseType });
     }

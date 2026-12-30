@@ -1,0 +1,228 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+import Raven.CodeAnalysis.Metadata.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    internal func TryChooseAvailableInvocationMethodCandidate(methods: ImmutableArray<MethodSymbol>,
+        invocation: InvocationExpressionSyntax, [NotNullWhen(true)] out method: MethodSymbol?) -> bool {
+        method = TryChooseAvailablePipeInvocationMethodCandidate(methods, invocation) ??
+            TryChooseAvailableInvocationMethodCandidate(methods, invocation)
+        return method is not null
+    }
+
+    private static func TryGetFastRequiredParameterCount(method: MethodSymbol, parameterOffset: int,
+        out requiredCount: int, out hasParams: bool) -> bool =>
+        MethodParameterQueries.TryGetRequiredCount(method, parameterOffset, out requiredCount, out hasParams)
+
+    private func TryChooseAvailableInvocationMethodCandidate(methods: IEnumerable<MethodSymbol>,
+        invocation: InvocationExpressionSyntax) -> MethodSymbol? {
+        let argumentTypes: TypeSymbol?[] = GetAvailableArgumentTypes(invocation) else {
+            return null
+        }
+
+        var selected: MethodSymbol? = null
+        var selectedScore = int.MinValue
+        var ambiguous = false
+        for method in methods {
+            if !TryScoreAvailableInvocationCandidate(method, invocation, argumentTypes, out let score) {
+                continue
+            }
+
+            if score > selectedScore {
+                selected = method
+                selectedScore = score
+                ambiguous = false
+            } else if score == selectedScore {
+                ambiguous = true
+            }
+        }
+
+        return if ambiguous then null else selected
+    }
+
+    private func GetAvailableArgumentTypes(invocation: InvocationExpressionSyntax) -> TypeSymbol?[]? {
+        let arguments = invocation.ArgumentList.Arguments
+        if arguments.Count == 0 {
+            return Array.Empty<TypeSymbol?>()
+        }
+        for argument in arguments {
+            if argument.NameColon is not null {
+                return null
+            }
+        }
+
+        let types = TypeSymbol?[](arguments.Count)
+        var index = 0
+        while index < arguments.Count {
+            let expression = arguments[index].Expression
+            if expression is not FunctionExpressionSyntax {
+                let type: TypeSymbol = TryGetNonContextualAvailableArgumentType(expression) else {
+                    return null
+                }
+                if type.TypeKind == TypeKind.Error {
+                    return null
+                }
+                types[index] = type
+            }
+            index++
+        }
+
+        return types
+    }
+
+    private func TryScoreAvailableInvocationCandidate(method: MethodSymbol, invocation: InvocationExpressionSyntax,
+        argumentTypes: TypeSymbol?[], out score: int) -> bool {
+        score = 0
+        let offset = if IsAvailableExtensionReceiverInvocation(method, invocation) then 1 else 0
+        if offset == 1 && !TryScoreAvailableExtensionReceiver(method, invocation, ref score) {
+            return false
+        }
+
+        if !TryGetFastParameterCount(method, out let count) || count < offset ||
+            !TryGetFastRequiredParameterCount(method, offset, out let required, out let hasParams) ||
+            argumentTypes.Length < required || argumentTypes.Length > count - offset || hasParams {
+            return false
+        }
+
+        let arguments = invocation.ArgumentList.Arguments
+        var i = 0
+        while i < argumentTypes.Length {
+            let index = i + offset
+            let expression = arguments[i].Expression
+            let argumentType = argumentTypes[i]
+            i++
+            if let function: FunctionExpressionSyntax = expression {
+                if !TryGetFastParameterType(method, index, out let callable) {
+                    return false
+                }
+                let target: TypeSymbol = callable else {
+                    return false
+                }
+                if !TryScoreAvailableFunctionExpressionArgument(function, target, ref score) {
+                    return false
+                }
+                continue
+            }
+
+            if method is IMethodParameterInfo {
+                if ParameterConversionQueries.TryScore(argumentType, method, index, ref score, out let handled) {
+                    continue
+                }
+                if handled {
+                    return false
+                }
+            }
+
+            if !TryGetFastParameterType(method, index, out let parameter) {
+                return false
+            }
+            let parameterType: TypeSymbol = parameter else {
+                return false
+            }
+            if !TryScoreAvailableArgumentConversion(argumentType, parameterType, ref score) {
+                return false
+            }
+        }
+
+        return true
+    }
+
+    private func TryScoreAvailableExtensionReceiver(method: MethodSymbol, invocation: InvocationExpressionSyntax,
+        ref score: int) -> bool {
+        let access: MemberAccessExpressionSyntax = invocation.Expression else {
+            return false
+        }
+        let receiver: TypeSymbol = TryGetAvailableReceiverType(access.Expression) ?? TryGetCachedReceiverType(access.Expression) else {
+            return false
+        }
+        if receiver.TypeKind == TypeKind.Error {
+            return false
+        }
+
+        if ParameterConversionQueries.TryScore(receiver, method, 0, ref score, out let handled) {
+            return true
+        }
+        if handled {
+            return false
+        }
+
+        return TryGetFastParameterType(method, 0, out let parameter) && parameter is TypeSymbol target &&
+            TryScoreAvailableArgumentConversion(receiver, target, ref score)
+    }
+
+    private static func TryScoreAvailableFunctionExpressionArgument(function: FunctionExpressionSyntax,
+        parameterType: TypeSymbol, ref score: int) -> bool {
+        if !TryUnwrapCallableDelegateType(parameterType, out let delegateType) ||
+            delegateType?.GetDelegateInvokeMethod() is not MethodSymbol invokeMethod {
+            if IsSystemDelegateType(parameterType) {
+                score += 1
+                return true
+            }
+
+            return false
+        }
+
+        let explicitCount = function match {
+            SimpleFunctionExpressionSyntax simple when !simple.Parameter.Identifier.IsMissing => 1
+            ParenthesizedFunctionExpressionSyntax parenthesized => parenthesized.ParameterList.Parameters.Count
+            _ => 0
+        }
+        if invokeMethod.Parameters.Length != explicitCount {
+            return false
+        }
+
+        score += if IsExpressionTreeDelegateParameter(parameterType) then 7 else 6
+        return true
+    }
+
+    private static func IsSystemDelegateType(type: TypeSymbol) -> bool {
+        let plain = type.GetNonNullableType()
+        return string.Equals(plain.ContainingNamespace?.ToDisplayString(), "System", StringComparison.Ordinal) &&
+            (plain.Name == "Delegate" || plain.Name == "MulticastDelegate")
+    }
+
+    private func TryScoreAvailableArgumentConversion(argumentType: TypeSymbol?, parameterType: TypeSymbol, ref score: int) -> bool {
+        let argument: TypeSymbol = argumentType else {
+            return false
+        }
+        if argument.TypeKind == TypeKind.Error || parameterType.TypeKind == TypeKind.Error {
+            return false
+        }
+
+        if SymbolEqualityComparer.Default.Equals(argument, parameterType) ||
+            SymbolEqualityComparer.Default.Equals(argument.GetNonNullableType(), parameterType.GetNonNullableType()) {
+            score += 8
+            return true
+        }
+
+        let conversion = Compilation.ClassifyConversion(argument, parameterType, includeUserDefined: false)
+        if !conversion.Exists || !conversion.IsImplicit {
+            return false
+        }
+
+        score += if conversion.IsIdentity then 8 else 4
+        return true
+    }
+
+    private func IsAvailableExtensionReceiverInvocation(method: MethodSymbol, invocation: InvocationExpressionSyntax) -> bool {
+        if !method.IsExtensionMethod {
+            return false
+        }
+        let access: MemberAccessExpressionSyntax = invocation.Expression else {
+            return false
+        }
+        return !TryResolveAvailableTypeExpression(access.Expression, out _)
+    }
+
+    private static func TryGetFastParameterCount(method: MethodSymbol, out count: int) -> bool =>
+        MethodParameterQueries.TryGetCount(method, out count)
+
+    private static func TryGetFastParameterType(method: MethodSymbol, index: int, [NotNullWhen(true)] out type: TypeSymbol?) -> bool =>
+        MethodParameterQueries.TryGetType(method, index, out type)
+}

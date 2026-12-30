@@ -33,20 +33,24 @@ emits their calls, so no target-specific opcode rewrite is needed. Semantic quer
 see the same inferred loop element type. Optional copies retain the contract, and changing
 it blocks transfer of previous semantic state. No syntax or TextMate grammar changed.
 
-## Known discrepancy: iterator disposal
+## Iterator disposal
 
-Inspection on 2026-09-12 found that `EmitEnumeratorForLoop` currently emits acquisition,
-MoveNext and Current but no automatic Dispose call, including on the default .NET path.
-This is a behavior gap, not the desired contract. The target option does not fix it or
-make a new guarantee about cleanup. Normal completion, break and return can execute
-without disposing the cursor; explicit iterator use can still call Dispose itself.
+Ordinary synchronous .NET `for` emission disposes an acquired disposable enumerator
+on exhaustion, `break`, `return`, outward jumps and exceptions from advancement,
+current-value access or the body. `continue` retains the enumerator for the next
+iteration. Acquisition occurs before the cleanup region, so failed acquisition
+never disposes an uninitialized cursor. Value-type enumerators use constrained
+interface dispatch without boxing; reference enumerators are null-checked. On the
+default .NET path, an unsealed reference enumerator whose declared type is not
+IDisposable is checked for that interface at runtime.
 
-Plan a separate correction covering normal exhaustion, break, return, nesting and
-fault/exception exits. Keep .NET's disposal/unwinding expectations on the default target;
-neoCLR needs a defined terminal-fault cleanup policy. Do not silently omit cleanup when
-a target lacks a disposal member or exception-handling import support. The author asked
-that this discrepancy be recorded and considered for a fix; no cleanup implementation
-is claimed by this slice.
+This corrects the ordinary emitter gap recorded on 2026-09-12. Iterator/generator
+state machines retain their own lifetime lowering and require separate validation.
+A selected RuntimeDisposalContract supplies the nominal disposal method instead of
+.NET IDisposable. Contracts with UseExceptionHandling=false continue through their
+existing scoped portable cleanup path; this correction does not introduce CLI
+exception regions or promise terminal-fault unwinding for those targets. Protocol
+selection alone still does not establish a native cleanup guarantee.
 
 The subsequent author discussion proposed `defer` as a possible language construct for
 neoCLR, which has no recoverable guest exception flow. Record this for now; no defer
@@ -78,9 +82,8 @@ retained and diagnosed when binding an affected loop, rather than silently falli
 These properties select compiler contracts; they do not install a target runtime or
 configure an executable importer.
 
-Future deterministic resource cleanup for neoCLR must be target-specific and opt-in.
-It must not change existing .NET/CLR behavior as a side effect. Any correction to the
-existing .NET disposal gap is a separate work item. Scope cleanup, object destruction,
+Deterministic resource cleanup for neoCLR remains target-specific and opt-in.
+The ordinary .NET disposal correction is separate from native terminal-fault policy. Scope cleanup, object destruction,
 and deconstruction are distinct; Disposable/Closable are candidate hooks, not a newly
 implemented lifetime rule. Aliases alone do not establish cleanup ownership.
 
@@ -159,3 +162,23 @@ This diagnostic rule requires both an iterator body and AllowGeneratorBodies; it
 leaves ordinary awaitless Task warnings and default .NET behavior intact. There is
 no change to bound await flags, metadata or emission. Focused contract regressions
 cover method/namespace generators and an awaitless Task control.
+
+
+## Element inference for macro fragments and completion
+
+SequenceTypeUtilities in both compiler sources consumes the internal
+SequenceTypeServices contract. Compilation owns canonical interface selection:
+without an explicit RuntimeIterationContract it selects the standard .NET generic
+IEnumerable and IAsyncEnumerable definitions; with a contract it selects the
+configured synchronous/asynchronous iterable names and requires the configured
+assembly, interface kind and single type parameter. An absent asynchronous
+selection produces no asynchronous definition. Unrelated types sharing a simple
+name are not recognized as sequences.
+
+The shared helper unwraps nullable/literal inputs, handles arrays by their element
+symbol and strings by the selected character special type, then checks the named
+type followed by its interfaces using original-definition identity. It preserves
+first-match ordering. This is nominal element inference for tooling and macro
+locals, not proof that acquisition, advancement or disposal members are usable;
+the iteration binder retains full protocol validation. It does not add a new
+neoCLR CLI encoding or change native iteration rules.

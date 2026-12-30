@@ -1,0 +1,196 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface VariablePatternServices : DeclarationPatternServices {
+    val AmbientKeyword: SyntaxKind { get; }
+
+    val Positional: PositionalPatternServices { get; }
+
+    func ResolveAnnotation(syntax: TypeSyntax) -> TypeSymbol
+
+    func PatternMatches(input: TypeSymbol, declared: TypeSymbol) -> bool
+
+    func ReportMismatch(input: TypeSymbol, declared: TypeSymbol, location: Location) -> unit
+
+    func CacheDesignation(syntax: VariableDesignationSyntax, designator: BoundDesignator) -> unit
+}
+
+internal static class VariablePatternBinding {
+    internal static func Bind(services: VariablePatternServices, diagnostics: DiagnosticBag,
+        syntax: VariablePatternSyntax, expected: TypeSymbol?) -> BoundPattern =>
+        BindVariable(services, diagnostics, syntax.Designation, Mutable(syntax.BindingKeyword, services.AmbientKeyword), expected)
+
+    internal static func BindVariable(services: VariablePatternServices, diagnostics: DiagnosticBag,
+        syntax: VariableDesignationSyntax, mutable: bool, expected: TypeSymbol?) -> BoundPattern {
+        let input = expected ?? services.ObjectType
+        match syntax {
+            ParenthesizedVariableDesignationSyntax tuple => {
+                return PositionalPatternBinding.BindVariables(services.Positional, diagnostics, tuple, input, mutable, false)
+            }
+            TypedVariableDesignationSyntax typed => {
+                CheckKeywords(diagnostics, typed, BlockDeclarationSyntax.IsDeclarationBindingKeyword(services.AmbientKeyword))
+                let annotation = typed.TypeAnnotation.Type
+                let declared = services.ResolveAnnotation(annotation)
+                let source = TypeSymbolNormalization.NormalizeForInference(input).GetNonNullableType()
+                if !services.PatternMatches(source, declared.GetNonNullableType()) {
+                    services.ReportMismatch(source, declared, annotation.GetLocation())
+                }
+                return BindVariable(services, diagnostics, typed.Designation, mutable, declared)
+            }
+            SingleVariableDesignationSyntax single => {
+                let normalized = TypeSymbolNormalization.NormalizeForInference(input)
+                let type = if normalized.TypeKind == TypeKind.Error { services.ErrorType } else { normalized }
+                if single.Identifier.IsMissing || single.Identifier.Text == "_" {
+                    return BoundDiscardPattern(type)
+                }
+
+                let writable = if HasKeyword(single.BindingKeyword) {
+                    single.BindingKeyword.Kind == SyntaxKind.VarKeyword
+                } else {
+                    mutable
+                }
+                let accessible = services.AccessibleType(type, single.Identifier.GetLocation())
+                return BoundDeclarationPattern(accessible, services.Capture(single, single.Identifier.ValueText, writable, accessible))
+            }
+            _ => {
+                return BoundDiscardPattern(input)
+            }
+        }
+    }
+
+    internal static func BindStandalone(services: VariablePatternServices, diagnostics: DiagnosticBag,
+        single: SingleVariableDesignationSyntax) -> BoundDesignator? {
+        let identifier = single.Identifier
+        if identifier.IsMissing || identifier.Text == "_" || string.IsNullOrEmpty(identifier.ValueText) {
+            return null
+        }
+
+        var type = services.ObjectType
+        var current = single.Parent
+        while let node: SyntaxNode = current {
+            if let typed: TypedVariableDesignationSyntax = node {
+                if !HasKeyword(single.BindingKeyword) && !BlockDeclarationSyntax.IsDeclarationBindingKeyword(services.AmbientKeyword) &&
+                    !HasEnclosingKeyword(typed) {
+                    DiagnosticBagExtensions.ReportPatternTypedBindingRequiresKeyword(diagnostics, identifier.ValueText,
+                        typed.TypeAnnotation.Type.ToString(), identifier.GetLocation())
+                }
+                type = services.ResolveAnnotation(typed.TypeAnnotation.Type)
+                break
+            }
+            if let declaration: DeclarationPatternSyntax = node {
+                type = services.ResolveAnnotation(declaration.Type)
+                break
+            }
+            if node is PatternSyntax {
+                break
+            }
+            current = node.Parent
+        }
+
+        type = services.AccessibleType(type, identifier.GetLocation())
+        let mutable = !single.BindingKeyword.IsMissing && single.BindingKeyword.Kind == SyntaxKind.VarKeyword
+        return services.Capture(single, identifier.ValueText, mutable, type)
+    }
+
+    internal static func BindWhole(services: VariablePatternServices, syntax: VariableDesignationSyntax?, expected: TypeSymbol) -> BoundDesignator? {
+        let designation: VariableDesignationSyntax = syntax else {
+            return null
+        }
+
+        let type = services.AccessibleType(expected, designation.GetLocation())
+        match designation {
+            SingleVariableDesignationSyntax single => {
+                let identifier = single.Identifier
+                if !identifier.IsMissing && !string.IsNullOrEmpty(identifier.ValueText) && identifier.Text != "_" {
+                    return services.Capture(single, identifier.ValueText, Mutable(single.BindingKeyword, services.AmbientKeyword), type)
+                }
+
+                let discard = BoundDiscardDesignator(type)
+                services.CacheDesignation(single, discard)
+                return discard
+            }
+            TypedVariableDesignationSyntax typed => {
+                let declared = services.ResolveAnnotation(typed.TypeAnnotation.Type)
+                let inner = BindWhole(services, typed.Designation, declared)
+                if let capture: BoundDesignator = inner {
+                    services.CacheDesignation(typed, capture)
+                }
+                return inner
+            }
+            _ => {
+                return null
+            }
+        }
+    }
+
+    internal static func BindNamedElement(services: VariablePatternServices, diagnostics: DiagnosticBag,
+        element: PositionalPatternElementSyntax, pattern: BoundPattern) -> BoundPattern {
+        let name: IdentifierNameSyntax = element.NameColon?.Name else {
+            return pattern
+        }
+        let declaration: BoundDeclarationPattern = pattern else {
+            return pattern
+        }
+        if name.Identifier.IsMissing || declaration.Designator is not BoundDiscardDesignator {
+            return pattern
+        }
+
+        let identifier = name.Identifier
+        let type = declaration.DeclaredType
+        DiagnosticBagExtensions.ReportPatternTypedBindingRequiresKeyword(diagnostics, identifier.ValueText,
+            type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), identifier.GetLocation())
+        let capture = services.Capture(name, identifier.ValueText, false, type)
+        return BoundDeclarationPattern(type, capture, declaration.Reason)
+    }
+
+    internal static func CheckKeywords(diagnostics: DiagnosticBag, typed: TypedVariableDesignationSyntax, ambient: bool) -> unit {
+        // A named entry has its own binding context. Its label cannot supply a binding keyword.
+        let named = typed.Parent is VariablePatternSyntax { Parent: PositionalPatternElementSyntax { NameColon: not null } or PropertySubpatternSyntax or DictionaryPatternEntrySyntax }
+        if (ambient && !named) || HasEnclosingKeyword(typed) {
+            return
+        }
+
+        CheckInner(diagnostics, typed.Designation, typed.TypeAnnotation.Type)
+    }
+
+    private static func CheckInner(diagnostics: DiagnosticBag, syntax: VariableDesignationSyntax, annotation: TypeSyntax) -> unit {
+        match syntax {
+            SingleVariableDesignationSyntax single => {
+                let identifier = single.Identifier
+                if !identifier.IsMissing && identifier.Text != "_" && !string.IsNullOrEmpty(identifier.ValueText) &&
+                    !HasKeyword(single.BindingKeyword) {
+                    DiagnosticBagExtensions.ReportPatternTypedBindingRequiresKeyword(diagnostics,
+                        identifier.ValueText, annotation.ToString(), identifier.GetLocation())
+                }
+            }
+            ParenthesizedVariableDesignationSyntax tuple => {
+                for child in tuple.Variables {
+                    CheckInner(diagnostics, child, annotation)
+                }
+            }
+            TypedVariableDesignationSyntax nested => {
+                CheckInner(diagnostics, nested.Designation, nested.TypeAnnotation.Type)
+            }
+            _ => {}
+        }
+    }
+
+    private static func HasEnclosingKeyword(typed: TypedVariableDesignationSyntax) -> bool {
+        var current = typed.Parent
+        while let node: SyntaxNode = current {
+            if let pattern: PatternSyntax = node {
+                return pattern is VariablePatternSyntax variable && HasKeyword(variable.BindingKeyword)
+            }
+            current = node.Parent
+        }
+        return false
+    }
+
+    private static func HasKeyword(token: SyntaxToken) -> bool =>
+        !token.IsMissing && token.Kind != SyntaxKind.None
+
+    private static func Mutable(token: SyntaxToken, ambient: SyntaxKind) -> bool =>
+        token.Kind == SyntaxKind.VarKeyword || token.Kind == SyntaxKind.None && ambient == SyntaxKind.VarKeyword
+}

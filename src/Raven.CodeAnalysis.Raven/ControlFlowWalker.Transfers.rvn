@@ -1,0 +1,154 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal partial class ControlFlowWalker {
+    private class LoopContext(val Loop: StatementSyntax) {
+        var HasReachableBreak: bool { get; set; }
+    }
+
+    private func AnalyzeLoopBody(owner: StatementSyntax, body: StatementSyntax, isReachable: bool) -> bool {
+        let context = LoopContext(owner)
+        _loopContexts.Push(context)
+        try {
+            _ = AnalyzeStatement(body, isReachable)
+            return context.HasReachableBreak
+        } finally {
+            _loopContexts.Pop()
+        }
+    }
+
+    private func MarkReachableBreak(identifier: SyntaxToken, transfer: SyntaxNode) {
+        if _loopContexts.Count == 0 {
+            return
+        }
+
+        if identifier.IsMissing || identifier.Kind == SyntaxKind.None {
+            _loopContexts.Peek().HasReachableBreak = true
+            return
+        }
+
+        for ancestor in transfer.Ancestors() {
+            let label: LabeledStatementSyntax = ancestor else {
+                continue
+            }
+
+            if label.Identifier.ValueText != identifier.ValueText {
+                continue
+            }
+
+            var target = label.Statement
+            while let nested: LabeledStatementSyntax = target {
+                target = nested.Statement
+            }
+
+            for context in _loopContexts {
+                if object.ReferenceEquals(context.Loop, target) {
+                    context.HasReachableBreak = true
+                    return
+                }
+            }
+
+            return
+        }
+    }
+
+    private func AnalyzeTryStatement(attempt: TryStatementSyntax, isReachable: bool) -> bool {
+        let bound = _semanticModel.TryGetCachedBoundNode(attempt) as BoundTryStatement
+        var states: List<(LoopContext, bool)>? = null
+        if attempt.FinallyClause is not null && _loopContexts.Count > 0 {
+            let snapshot = List<(LoopContext, bool)>(_loopContexts.Count)
+            for context in _loopContexts {
+                snapshot.Add((context, context.HasReachableBreak))
+            }
+            states = snapshot
+        }
+
+        var reachesEnd = AnalyzeStatement(attempt.Block, isReachable)
+        var index = 0
+        while index < attempt.CatchClauses.Count {
+            let clause = attempt.CatchClauses[index]
+            var entry = isReachable
+            if let guard: ExpressionSyntax = clause.WhenClause?.Guard {
+                let boundGuard: BoundExpression? = if bound is BoundTryStatement handler && index < handler.CatchClauses.Length {
+                    handler.CatchClauses[index].Guard
+                } else {
+                    null
+                }
+                entry = AnalyzeRequiredExpression(guard, entry, boundGuard)
+                if ConstantValueEvaluator.TryEvaluate(guard, out let value) && value is false {
+                    entry = false
+                }
+            }
+
+            let completes = AnalyzeStatement(clause.Block, entry)
+            reachesEnd = reachesEnd || completes
+            index++
+        }
+
+        if let cleanup: FinallyClauseSyntax = attempt.FinallyClause {
+            if let saved: List<(LoopContext, bool)> = states {
+                var slot = 0
+                while slot < saved.Count {
+                    let (context, before) = saved[slot]
+                    saved[slot] = (context, context.HasReachableBreak)
+                    context.HasReachableBreak = before
+                    slot++
+                }
+            }
+
+            let completes = AnalyzeStatement(cleanup.Block, isReachable)
+            if !completes {
+                return false
+            }
+
+            if let pending: List<(LoopContext, bool)> = states {
+                for item in pending {
+                    let (context, hasBreak) = item
+                    context.HasReachableBreak = context.HasReachableBreak || hasBreak
+                }
+            }
+        }
+
+        return reachesEnd
+    }
+
+    override func VisitGotoStatement(node: GotoStatementSyntax) => VisitJump(node, false)
+
+    private func VisitJump(node: GotoStatementSyntax, reachable: bool) {
+        let destination = if _analyzeJumpPoints {
+            _semanticModel.GetLabelTarget(node)
+        } else {
+            _semanticModel.GetRegisteredLabelTarget(node)
+        }
+        if let target: LabeledStatementSyntax = destination {
+            if reachable && target.Position > node.Position {
+                let targets = _forwardTargets ?? HashSet<int>()
+                _forwardTargets = targets
+                targets.Add(target.Position)
+            }
+
+            if _analyzeJumpPoints && _region is ControlFlowRegion region {
+                let inside = region.Contains(node)
+                let targetInside = region.Contains(target)
+                if inside && !targetInside && !_exitPoints.Contains(node) {
+                    _exitPoints.Add(node)
+                } else if !inside && targetInside && !_entryPoints.Contains(target) {
+                    _entryPoints.Add(target)
+                }
+            }
+        }
+
+        base.VisitGotoStatement(node)
+    }
+
+    override func VisitLabeledStatement(node: LabeledStatementSyntax) {
+        if _analyzeJumpPoints && _region is ControlFlowRegion region && region.Contains(node) &&
+            _semanticModel.HasExternalGotoToLabel(node, region) && !_entryPoints.Contains(node) {
+            _entryPoints.Add(node)
+        }
+
+        base.VisitLabeledStatement(node)
+    }
+}

@@ -1,0 +1,11 @@
+namespace Raven.CodeAnalysis.Macros
+
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface MacroResolutionServices {
+    func TryResolveAttachedMacro(context: SyntaxNode, name: string, out macro: LoadedAttachedMacro, out isAmbiguous: bool) -> bool
+
+    func TryResolveFreestandingMacro(context: SyntaxNode, name: string, out macro: LoadedFreestandingMacro, out isAmbiguous: bool) -> bool
+
+    func TryResolveLocalMacro(context: SyntaxNode, name: string, arity: int, out kind: MacroKind, out isAmbiguous: bool) -> bool
+}

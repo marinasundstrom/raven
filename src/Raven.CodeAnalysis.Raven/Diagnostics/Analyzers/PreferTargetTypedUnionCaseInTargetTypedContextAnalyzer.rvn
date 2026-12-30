@@ -1,0 +1,165 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public class PreferTargetTypedUnionCaseInTargetTypedContextAnalyzer : DiagnosticAnalyzer {
+    const DiagnosticId: string = "RAV9011"
+
+    private static readonly field Descriptor: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        id: DiagnosticId,
+        title: "Prefer target-typed union case syntax",
+        description: null,
+        helpLinkUri: string.Empty,
+        messageFormat: "Target type is already '{0}' here — you can use a case directly.",
+        category: "Typing",
+        defaultSeverity: DiagnosticSeverity.Info)
+
+    override func Initialize(context: AnalysisContext) {
+        context.RegisterSyntaxNodeAction(AnalyzeInvocation, SyntaxKind.InvocationExpression)
+        context.RegisterSyntaxNodeAction(AnalyzeLocalDeclaration, SyntaxKind.LocalDeclarationStatement)
+    }
+
+    private static func AnalyzeInvocation(context: SyntaxNodeAnalysisContext) {
+        if !SuggestionsDiagnosticProperties.IsSuggestionModeEnabled(context.Compilation) {
+            return
+        }
+        let invocation: InvocationExpressionSyntax = context.Node else {
+            return
+        }
+        if invocation.Expression is ReceiverBindingExpressionSyntax {
+            return
+        }
+
+        var method: MethodSymbol? = null
+        let arguments = invocation.ArgumentList.Arguments
+        var i = 0
+        while i < arguments.Count {
+            let index = i
+            i++
+            let argument = arguments[index]
+            if UnionCaseAccess.GetMember(argument.Expression) is null {
+                continue
+            }
+            if method is null {
+                try {
+                    method = context.SemanticModel.GetSymbolInfo(invocation, context.CancellationToken).Symbol as MethodSymbol
+                } catch (NotSupportedException) {
+                    return
+                }
+            }
+            let target: MethodSymbol = method else {
+                return
+            }
+            let parameter: ParameterSymbol = GetTargetParameter(target, argument, index) else {
+                continue
+            }
+            if TryCreateSuggestion(argument.Expression, parameter.Type, context.SemanticModel, out let suggestion) {
+                Report(context, suggestion)
+            }
+        }
+    }
+
+    internal static func TryCreateSuggestion(expression: ExpressionSyntax, targetType: TypeSymbol,
+        semanticModel: SemanticModel, out suggestion: Suggestion) -> bool {
+        suggestion = default
+        let member: MemberAccessExpressionSyntax = UnionCaseAccess.GetMember(expression) else {
+            return false
+        }
+        let targetUnion: UnionSymbol = targetType.TryGetUnion() else {
+            return false
+        }
+        let qualifiedType: TypeSymbol = semanticModel.GetTypeInfo(member.Expression).Type else {
+            return false
+        }
+        if qualifiedType.TypeKind == TypeKind.Error {
+            return false
+        }
+        let qualifiedUnion: UnionSymbol = qualifiedType.TryGetUnion() else {
+            return false
+        }
+        if !SymbolEqualityComparer.Default.Equals(qualifiedUnion, targetUnion) ||
+            !UnionCaseAccess.IsCase(qualifiedUnion, member) {
+            return false
+        }
+
+        let rewritten = UnionCaseAccess.Rewrite(expression, member)
+        let original = expression.ToString().TrimEnd()
+        if original == rewritten {
+            return false
+        }
+        let targetTypeText = targetUnion.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+        suggestion = Suggestion(expression.GetLocation(), original, rewritten, targetTypeText)
+        return true
+    }
+
+    internal static func TryCreateSuggestion(expression: ExpressionSyntax, semanticModel: SemanticModel,
+        out suggestion: Suggestion) -> bool {
+        suggestion = default
+        if UnionCaseAccess.GetMember(expression) is null {
+            return false
+        }
+        let converted: TypeSymbol = semanticModel.GetTypeInfo(expression).ConvertedType else {
+            return false
+        }
+        if converted.TypeKind == TypeKind.Error {
+            return false
+        }
+        return TryCreateSuggestion(expression, converted, semanticModel, out suggestion)
+    }
+
+    private static func AnalyzeLocalDeclaration(context: SyntaxNodeAnalysisContext) {
+        if !SuggestionsDiagnosticProperties.IsSuggestionModeEnabled(context.Compilation) {
+            return
+        }
+        let declaration: LocalDeclarationStatementSyntax = context.Node else {
+            return
+        }
+        for declarator in declaration.Declaration.Declarators {
+            let annotation: TypeAnnotationClauseSyntax = declarator.TypeAnnotation else {
+                continue
+            }
+            let initializer: ExpressionSyntax = declarator.Initializer?.Value else {
+                continue
+            }
+            let targetType: TypeSymbol = context.SemanticModel.GetTypeInfo(annotation.Type).Type else {
+                continue
+            }
+            if targetType.TypeKind == TypeKind.Error {
+                continue
+            }
+            if TryCreateSuggestion(initializer, targetType, context.SemanticModel, out let suggestion) {
+                Report(context, suggestion)
+            }
+        }
+    }
+
+    private static func Report(context: SyntaxNodeAnalysisContext, suggestion: Suggestion) {
+        let properties = SuggestionsDiagnosticProperties.CreateRewriteSuggestion(
+            suggestion.OriginalExpressionText, suggestion.RewrittenExpressionText)
+        context.ReportDiagnostic(Diagnostic(Descriptor, suggestion.Location,
+            [suggestion.TargetUnionTypeText], properties: properties))
+    }
+
+    private static func GetTargetParameter(method: MethodSymbol, argument: ArgumentSyntax, index: int) -> ParameterSymbol? {
+        let parameters = method.Parameters
+        let label: NameColonSyntax = argument.NameColon else {
+            return if index < parameters.Length { parameters[index] } else { null }
+        }
+        let name = label.Name.Identifier.ValueText
+        for parameter in parameters {
+            if string.Equals(parameter.Name, name, StringComparison.OrdinalIgnoreCase) {
+                return parameter
+            }
+        }
+        return null
+    }
+
+    internal readonly record struct Suggestion(
+        Location: Location,
+        OriginalExpressionText: string,
+        RewrittenExpressionText: string,
+        TargetUnionTypeText: string)
+}

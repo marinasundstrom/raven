@@ -12,6 +12,76 @@ namespace Raven.CodeAnalysis.Tests;
 
 public class AsyncEntryPointBridgeTests
 {
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TopLevelAwaitUsesExtensionAndCapturedLocalAcrossTrees(bool programFirst)
+    {
+        var program = SyntaxTree.ParseText("""
+            import System.Threading.Tasks.*
+
+            await Task.Yield()
+            return Values.Seed.Doubled()
+            """);
+        var declarations = SyntaxTree.ParseText("""
+            import System.*
+
+            class Values {
+                static val Seed: int {
+                    get => Create(20)
+                }
+
+                static func Create(seed: int) -> int {
+                    func Next() -> int => seed + 1
+                    let read: Func<int> = () => Next()
+                    return read()
+                }
+            }
+
+            public extension Arithmetic for int {
+                public func Doubled() -> int => self * 2
+            }
+            """);
+        SyntaxTree[] trees = programFirst ? [program, declarations] : [declarations, program];
+        var compilation = Compilation.Create("PreparedBodies", trees, TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.ConsoleApplication));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        Assert.Equal(42, loaded.Assembly.EntryPoint!.Invoke(null, [Array.Empty<string>()]));
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(OptimizationLevel.Debug)]
+    [InlineData(OptimizationLevel.Release)]
+    public void DotNet_TopLevelAwaitCallsFactoryWithCapturedLocalFunction(OptimizationLevel optimization)
+    {
+        const string source = """
+            import System.*
+            import System.Threading.Tasks.*
+
+            func Create(seed: int) -> Func<int> {
+                func Add(delta: int) -> int => seed + delta
+                return () => Add(2)
+            }
+
+            await Task.Yield()
+            let read = Create(40)
+            return read()
+            """;
+        var compilation = Compilation.Create("TopLevelFactory", [SyntaxTree.ParseText(source)],
+            TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.ConsoleApplication).WithOptimizationLevel(optimization));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        Assert.Equal(42, loaded.Assembly.EntryPoint!.Invoke(null, [Array.Empty<string>()]));
+    }
+
     [Fact]
     public void TopLevelAwait_PreparesFunctionsAndPropagatesExitCode()
     {
@@ -120,18 +190,21 @@ async func Main(args: string[]) -> Task<int> {
         Assert.Equal(args.Length, Assert.IsType<int>(exitCode));
     }
 
-    [Fact]
-    public void ProgramMain_ReturningResult_ErrorCaseIsStringifiedAndReturnsFailureExitCode()
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("string", "\"Wrong args\"", "Wrong args")]
+    [InlineData("int", "42", "42")]
+    public void DotNet_ResultFailure_PrintsPayloadAndReturnsFailureExitCode(string errorType, string payload, string expected)
     {
-        var code = """
-import System.*
+        var code = $$"""
+            import System.*
 
-class Program {
-    static func Main() -> Result<int, string> {
-        return .Failure("Wrong args")
-    }
-}
-""";
+            class Program {
+                static func Main() -> Result<int, {{errorType}}> {
+                    return .Failure({{payload}})
+                }
+            }
+            """;
 
         var syntaxTree = SyntaxTree.ParseText(code);
         var references = TestMetadataReferences.DefaultWithRavenCore;
@@ -159,7 +232,7 @@ class Program {
                 ? entryPoint.Invoke(null, null)
                 : entryPoint.Invoke(null, new object?[] { Array.Empty<string>() });
             Assert.Equal(1, Assert.IsType<int>(exitCode));
-            Assert.Contains("Wrong args", errorWriter.ToString(), StringComparison.Ordinal);
+            Assert.Equal(expected + Environment.NewLine, errorWriter.ToString());
         }
         finally
         {

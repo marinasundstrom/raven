@@ -457,7 +457,7 @@ Behavior-focused timeline covering **2025-09-12** to **2026-09-27**.
 - **2026-10-16:** Carry main e44a7ca96: materialize numeric binary constants during lowering, preserving valid unchecked constant division/remainder without runtime faults and retaining semantic operation shape. Carry main 49ca35b30: bind arithmetic parameter defaults with the typed evaluator and preserve overflow diagnostics. Native optional-parameter declarations remain explicitly unsupported. Carry main 84bdf63bf: evaluate constant division/remainder, bitwise operations, complement and masked shifts, with RAV0375 for integer/decimal zero divisors. Carry main 489cc12a4: diagnose built-in numeric constant overflow with RAV0374, evaluate typed const locals/fields and preserve explicit unchecked wrapping. Emit Int32 class constants as storage-free literal metadata and inline source/imported accesses. Validate source and separate-provider consumers on interpreter/JIT/AOT with matching native metadata SDK/runtime. Other literal types and guest field reflection remain gaps. Carry main 3fa828516: add checked/unchecked blocks with lexical context and ordinary block scope/control flow. Support checked compound assignments and increment/decrement, including checked overload selection, small-integer write-back and unchanged storage on built-in overflow. Preserve single evaluation of mutation locations and discarded checked-expression emission. Nullable/pointer checked mutations remain diagnosed; deliberately carry main 9dd7ea722. Normalize wrapped mutation statements in native lowering. Native checked arithmetic/conversion instructions retain terminal ArithmeticOverflow; no Runtime Contract switch.
 
 
-- **2026-10-16:** Support checked numeric casts and checked explicit conversion selection, including imported pairs, signed/unsigned range checks and floating-to-integer overflow. Preserve checked context through lowering and expose IConversionOperation.IsChecked; numeric expression trees use ConvertChecked. Nullable/pointer checked casts and checked user-defined conversion trees remain diagnosed. Correct floating/decimal-to-integral classification and distinguish conversion declarations by their return type while retaining duplicate rejection. Carry main 0c272f423 deliberately and map numeric casts to existing native checked conversion instructions. Correct native op_CheckedExplicit symbol classification and validate separate-provider selection. No Runtime Contract switch; checked failures remain terminal ArithmeticOverflow on NeoCLR.
+- **2026-10-16:** Support checked numeric casts and checked explicit conversion selection, including imported pairs, signed/unsigned range checks and floating-to-integer overflow. Preserve checked context through lowering and expose ConversionOperation.IsChecked; numeric expression trees use ConvertChecked. Nullable/pointer checked casts and checked user-defined conversion trees remain diagnosed. Correct floating/decimal-to-integral classification and distinguish conversion declarations by their return type while retaining duplicate rejection. Carry main 0c272f423 deliberately and map numeric casts to existing native checked conversion instructions. Correct native op_CheckedExplicit symbol classification and validate separate-provider selection. No Runtime Contract switch; checked failures remain terminal ArithmeticOverflow on NeoCLR.
 
 
 - **2026-10-16:** Consolidate native numerics integration documentation into the current source/import contract, removing superseded blocker and chronological follow-up notices while retaining matched validation revisions.
@@ -466,7 +466,7 @@ Behavior-focused timeline covering **2025-09-12** to **2026-09-27**.
 
 - **2026-10-16:** Add Raven.Core `IDictionary<K,V>.Entry(key)` with reusable live MapEntry lookup, insertion and synchronous transformation helpers. Specify callback reentry, failure and non-atomic behavior. Add HashSet/SortedSet GetOrInsert preserving the stored equivalent value; arbitrary ISet lacks the canonical lookup contract. Validate focused .NET 10 binding/runtime tests. No compiler or Runtime Contract change; neoCLR's MutableMap/MutableSet extensions are maintained separately. Carry main 513b24eb6 deliberately onto codex/neoclr, preserving the newer checked-expression work.
 
-- **2026-10-16:** Add checked operator declarations (`func checked`) with standard .NET metadata names, matching ordinary-counterpart validation and distinct source/imported symbols, including checked explicit conversions. Support arithmetic, explicit conversion and supported instance compound/increment forms; diagnose unsupported forms. Add checked/unchecked parenthesized expressions, runtime overflow checks for integer binary +, - and *, and checked binary overload selection with ordinary fallback only when no checked candidate applies. Preserve nested context precedence and diagnose unimplemented checked conversions, mutation operations and lifted/pointer arithmetic. Support checked signed integer unary negation and checked unary overload lookup with ordinary fallback, preserve floating-point negation and small-integer promotion, expose IUnaryOperation.IsChecked, and lower checked unary expression trees to .NET NegateChecked. Checked binary expression trees remain follow-up work; ordinary expressions retain their behavior. Route operator arrow bodies through normal method-body lowering to prevent invalid IL for unit block expressions. Deliberately carry main 307f3b55c and map native negation to checked subtraction. Validate 73 focused tests and interpreter/JIT/AOT success and int/long overflow consumers. Recoverable arithmetic APIs remain a separate design question. No Runtime Contract switch.
+- **2026-10-16:** Add checked operator declarations (`func checked`) with standard .NET metadata names, matching ordinary-counterpart validation and distinct source/imported symbols, including checked explicit conversions. Support arithmetic, explicit conversion and supported instance compound/increment forms; diagnose unsupported forms. Add checked/unchecked parenthesized expressions, runtime overflow checks for integer binary +, - and *, and checked binary overload selection with ordinary fallback only when no checked candidate applies. Preserve nested context precedence and diagnose unimplemented checked conversions, mutation operations and lifted/pointer arithmetic. Support checked signed integer unary negation and checked unary overload lookup with ordinary fallback, preserve floating-point negation and small-integer promotion, expose UnaryOperation.IsChecked, and lower checked unary expression trees to .NET NegateChecked. Checked binary expression trees remain follow-up work; ordinary expressions retain their behavior. Route operator arrow bodies through normal method-body lowering to prevent invalid IL for unit block expressions. Deliberately carry main 307f3b55c and map native negation to checked subtraction. Validate 73 focused tests and interpreter/JIT/AOT success and int/long overflow consumers. Recoverable arithmetic APIs remain a separate design question. No Runtime Contract switch.
 
 - **2026-10-16:** Add paired static `true`/`false` overloads with standard metadata names and use them in if/while conditions and short-circuit `&&`/`||` (including `and`/`or`). Evaluate the left operand once and invoke `&`/`|` only when required. Reject direct logical operator declarations; migrate to bitwise operators plus a truth pair. Restore `func !` declarations and disambiguate parenthesized bitwise/member and relational/logical expressions (main 75607f005); 87 parser/operator regressions and the full .NET/interpreter/JIT/AOT matrix pass. Carry main 7039b3e23 deliberately; 109 focused tests and interpreter/JIT/AOT consumers pass. No Runtime Contract switch.
 
@@ -2636,7 +2636,7 @@ Behavior-focused timeline covering **2025-09-12** to **2026-09-27**.
   with a C#/.NET fixture, without NeoCLR dependencies. Indexer resolution now also
   checks accessor accessibility, including assignment fallback to readable indexers;
   private indexed setters no longer bypass access checks. Setter-only indexers now
-  bind assignments using IPropertySymbol.Parameters, excluding the setter value. Reads
+  bind assignments using PropertySymbol.Parameters, excluding the setter value. Reads
   and compound assignments still require an accessible getter. A C#/.NET consumer
   executes the imported setter successfully; PE parameter lists are cached.
 
@@ -3100,7 +3100,7 @@ Behavior-focused timeline covering **2025-09-12** to **2026-09-27**.
 - **2026-09-30:** Expose resolved binary operator kind, lifting, checked arithmetic
   and operator-method facts through the public Operations API. Correct invocation
   Instance to return the bound receiver (null for static calls), rather than a
-  callee method group. External IBinaryOperation implementers need the new members;
+  callee method group. External BinaryOperation implementers need the new members;
   binding and ordinary .NET/CLI emission are unchanged.
 
 - **2026-09-30:** Preserve provider type-default facts through constructed method
@@ -3435,7 +3435,7 @@ Behavior-focused timeline covering **2025-09-12** to **2026-09-27**.
   a context diagnostic instead of reaching emission.
 
 - **2026-09-28:** Preserve parameter patterns in `PatternParameterAttribute` and
-  expose source/imported binding structure through `IParameterSymbol.BindingPattern`.
+  expose source/imported binding structure through `ParameterSymbol.BindingPattern`.
   Show patterns in shared symbol display and editor signature help, retain them
   through generic substitution, and suppress generated argument-name inlays.
   Unknown or malformed metadata falls back to ordinary parameter presentation.
@@ -3883,7 +3883,7 @@ Behavior-focused timeline covering **2025-09-12** to **2026-09-27**.
 
 - **2026-09-24:** Recognize explicitly attributed CLI custom unions with nested
   cases, case constructors and paired `IsCase`/`GetCase` accessors, even without
-  a boxed `Value` property. Import them as `IUnionSymbol` so RavenDoc renders union
+  a boxed `Value` property. Import them as `UnionSymbol` so RavenDoc renders union
   signatures, U icons and grouped cases. Unmarked and malformed carriers remain
   ordinary types. This adds metadata recognition, not a new extraction ABI.
   Keep same-named namespace types visible beside union cases, retain case
@@ -4696,7 +4696,7 @@ Behavior-focused timeline covering **2025-09-12** to **2026-09-27**.
 ### Breaking changes
 
 - Compiler API consumers must account for `FromKeyword` in yield syntax factories
-  and the new `IYieldOperation.IsDelegating` property.
+  and the new `YieldOperation.IsDelegating` property.
 
 ### Added
 
@@ -5994,7 +5994,7 @@ Behavior-focused timeline covering **2025-09-12** to **2026-09-27**.
 
 - Simplified Raven-authored macro declarations to `macro Name(...)`, removing
   the redundant `func` keyword. The compiler API now exposes
-  `MacroDeclarationSyntax`, `IMacroDeclarationSymbol`, and `SymbolKind.Macro`,
+  `MacroDeclarationSyntax`, `MacroDeclarationSymbol`, and `SymbolKind.Macro`,
   while semantic tokens classify macro names distinctly for editor clients.
 
 - Simplified Raven-authored macro control flow: `expand` now supplies the final
@@ -6584,7 +6584,7 @@ Behavior-focused timeline covering **2025-09-12** to **2026-09-27**.
 - Removed the unused placeholder local table and throwing declaration path from
   `LocalScopeBinder`. Lexical locals remain owned by `BlockBinder`, leaving the
   local-scope binder as the forwarding semantic boundary it actually provides.
-- `IForLoopOperation` now exposes source `for let` patterns and no longer
+- `ForLoopOperation` now exposes source `for let` patterns and no longer
   reports the binder's synthetic iteration temporary as the loop local.
   `while let` and pattern-based `for` loops are covered as first-class public
   operation shapes.
@@ -6878,7 +6878,7 @@ Behavior-focused timeline covering **2025-09-12** to **2026-09-27**.
   from the source tree and cleaned after execution. A first-line
   `#!/usr/bin/env rvn` shebang is preserved as trivia, enabling executable
   Raven files on Unix-like systems.
-- Macro completion items now carry `IMacroSymbol` and map to VS Code's distinct
+- Macro completion items now carry `MacroSymbol` and map to VS Code's distinct
   snippet icon instead of appearing as ordinary classes or untyped text.
 - Added compiler symbols for loaded and intrinsic macros. `nameof` now accepts
   macro names and preserves the resolved alias or canonical spelling, while
@@ -6925,7 +6925,7 @@ Behavior-focused timeline covering **2025-09-12** to **2026-09-27**.
   such as `on property: PropertyDeclarationSyntax`, and ordinary synchronous bodies can
   conditionally combine `expand`, `replace`, and `introduce` contribution
   statements. The compiler lowers them to isolated provider adapters and typed
-  parameter objects while preserving `IMacroDeclarationSymbol` as their semantic
+  parameter objects while preserving `MacroDeclarationSymbol` as their semantic
   identity.
 - Removed the separate macro target-clause syntax. Attached target bindings now
   participate in the shared parameter-role model as `AttachedTarget`, with
@@ -7021,9 +7021,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-09-27**.
 - Added the initial `macro` declaration boundary at compilation-unit and
   namespace-member scope. It uses a dedicated
   `MacroDeclarationSyntax`, treats `macro` contextually, and exposes a
-  distinct `IMacroDeclarationSymbol` with macro-owned parameters, generic
+  distinct `MacroDeclarationSymbol` with macro-owned parameters, generic
   parameters, constraints, and call-site return type. Macro declarations do not
-  implement `IMethodSymbol`, enter ordinary runtime method binding, or support
+  implement `MethodSymbol`, enter ordinary runtime method binding, or support
   `async`/`await`; semantic activation and lowering remain future work.
 - Added the compiler-owned expression-only `quote!{ ... }` intrinsic. It
   preserves tokens and trivia, rejects malformed or trailing input at authored
@@ -7255,7 +7255,7 @@ Behavior-focused timeline covering **2025-09-12** to **2026-09-27**.
   `allows ref struct` anti-constraints in both inline and `where` constraint
   lists.
 - Recognized `ScopedRefAttribute` on consumed .NET parameters and exposed the
-  result through the Roslyn-like `IParameterSymbol.ScopedKind` API, including
+  result through the Roslyn-like `ParameterSymbol.ScopedKind` API, including
   constructed generic symbols.
 - Added `scoped` parameter syntax and source-symbol classification for both
   scoped ref-like values and by-reference parameters.
@@ -8263,7 +8263,7 @@ Impact:
 - `for` loop headers now accept an optional outer binding keyword before the iteration target. Forms like `for val item in items { ... }` and `for val Person(1, name, _) in persons { ... }` are supported, and for pattern targets the outer binding keyword supplies the binding mode for otherwise bare captures using the same shorthand rule as deconstruction assignment.
 - `match` arms now accept an optional outer binding keyword before the arm pattern. Forms like `val [first, second, ...rest] => ...` and `val Some((x, y)) => ...` are supported, and the outer keyword supplies the binding mode for otherwise bare captures in the arm pattern.
 - Structural patterns now support trailing whole-pattern designations consistently across `if val pattern = expr`, `for val pattern in values`, and match arms. Forms like `if val (2, > 0.5) point = input`, `for val Person(1, name, _) person in persons`, and `val Some((x, y)) pair => ...` bind the full matched value when the pattern succeeds.
-- Explicit pattern comparisons now use a single comparison-pattern family across `==`, `!=`, `<`, `<=`, `>`, and `>=`. The parser no longer produces a separate explicit-value-pattern syntax node for `== expr`; compiler APIs now expose `ComparisonPatternSyntax` / `BoundComparisonPattern` / `IComparisonPatternOperation` consistently for all operator-led pattern comparisons.
+- Explicit pattern comparisons now use a single comparison-pattern family across `==`, `!=`, `<`, `<=`, `>`, and `>=`. The parser no longer produces a separate explicit-value-pattern syntax node for `== expr`; compiler APIs now expose `ComparisonPatternSyntax` / `BoundComparisonPattern` / `ComparisonPatternOperation` consistently for all operator-led pattern comparisons.
 - Comparison and range patterns now require the operand/bound type to match the scrutinee type after plain-type unwrapping. Raven no longer applies ordinary implicit numeric widening inside patterns, so forms like matching an `int` against `> 0.5` now report `RAV1606` instead of silently converting the operand.
 - Record-pattern diagnostics now describe the real requirement: the nominal type must support deconstruction, not merely carry the `record` modifier.
 - `RAV2704` now suggests the concrete `Task<...>` wrapper Raven expects when an `async` method, property getter, or function expression is annotated with a non-task return type, and async lambdas with that error now suppress the confusing follow-on body conversion diagnostic that previously obscured the root cause.

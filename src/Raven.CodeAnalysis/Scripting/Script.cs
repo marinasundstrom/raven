@@ -63,7 +63,7 @@ public sealed class Script
         return Compilation.CreateScriptCompilation(
             $"Raven.Script.{Guid.NewGuid():N}",
             syntaxTree,
-            Options.MetadataReferences.ToArray(),
+            RuntimeMetadataReferenceResolver.ForSubmission(Options.MetadataReferences, ScriptOptions.Default.MetadataReferences.Length),
             new CompilationOptions(OutputKind.ConsoleApplication),
             previousCompilation,
             previousReference)

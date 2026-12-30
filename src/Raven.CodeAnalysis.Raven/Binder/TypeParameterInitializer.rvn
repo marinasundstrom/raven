@@ -1,0 +1,194 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class TypeParameterInitializer {
+    internal static func InitializeTypeParameters(typeSymbol: SourceNamedTypeSymbol, typeParameterList: TypeParameterListSyntax?,
+        constraintClauses: SyntaxList<TypeParameterConstraintClauseSyntax>) -> () {
+        if typeParameterList is null && typeSymbol.TypeKind == TypeKind.Interface &&
+            typeSymbol.ContainingAssembly is SourceAssemblySymbol { Compilation.Options.TargetPlatform: TargetPlatform.NeoCLR } {
+            let requirements = AssociatedTypeBinding.DirectRequirements(typeSymbol)
+            if !requirements.IsEmpty {
+                let parameters = ImmutableArray.CreateBuilder<TypeParameterSymbol>(requirements.Length)
+                for requirement in requirements {
+                    parameters.Add(SourceTypeParameterSymbol("__Associated_" + requirement.Identifier.ValueText,
+                        typeSymbol, typeSymbol, typeSymbol.ContainingNamespace, [requirement.GetLocation()], [requirement.GetReference()],
+                        parameters.Count, TypeParameterConstraintKind.None, [], VarianceKind.None))
+                }
+                typeSymbol.SetTypeParameters(parameters.MoveToImmutable())
+                return
+            }
+        }
+
+        if typeParameterList is { Parameters: { Count: > 0 } } {
+            typeSymbol.SetTypeParameters(Create(typeSymbol, typeSymbol, typeParameterList, constraintClauses, null))
+        }
+    }
+
+    static func InitializeLambdaTypeParameters(lambdaSymbol: SourceLambdaSymbol, containingType: NamedTypeSymbol,
+        typeParameterList: TypeParameterListSyntax?, constraintClauses: SyntaxList<TypeParameterConstraintClauseSyntax>,
+        syntaxTree: SyntaxTree?, diagnostics: DiagnosticBag? = null) -> () {
+        ReportUnknownConstraintClauseTypeParameters(typeParameterList, constraintClauses, diagnostics)
+        if typeParameterList is { Parameters: { Count: > 0 } } {
+            lambdaSymbol.SetTypeParameters(Create(lambdaSymbol, containingType, typeParameterList, constraintClauses, syntaxTree))
+        }
+    }
+
+    static func InitializeMethodTypeParameters(methodSymbol: SourceMethodSymbol, containingType: NamedTypeSymbol,
+        typeParameterList: TypeParameterListSyntax?, constraintClauses: SyntaxList<TypeParameterConstraintClauseSyntax>,
+        syntaxTree: SyntaxTree?, diagnostics: DiagnosticBag? = null, receiverParameters: ImmutableArray<TypeParameterSymbol> = default) -> () {
+        ReportUnknownConstraintClauseTypeParameters(typeParameterList, constraintClauses, diagnostics)
+        if typeParameterList is { Parameters: { Count: > 0 } } || !receiverParameters.IsDefaultOrEmpty {
+            methodSymbol.SetTypeParameters(Create(methodSymbol, containingType, typeParameterList, constraintClauses, syntaxTree, receiverParameters))
+        }
+    }
+
+    static func InitializeMacroTypeParameters(macroSymbol: SourceMacroSymbol, typeParameterList: TypeParameterListSyntax?,
+        constraintClauses: SyntaxList<TypeParameterConstraintClauseSyntax>, syntaxTree: SyntaxTree?, diagnostics: DiagnosticBag? = null) -> () {
+        ReportUnknownConstraintClauseTypeParameters(typeParameterList, constraintClauses, diagnostics)
+        if typeParameterList is { Parameters: { Count: > 0 } } {
+            macroSymbol.SetTypeParameters(Create(macroSymbol.DefinitionType, macroSymbol.DefinitionType, typeParameterList, constraintClauses, syntaxTree))
+        }
+    }
+
+    internal static func CreateReceiverParameters(owner: SourceMethodSymbol, containingType: NamedTypeSymbol) -> ImmutableArray<TypeParameterSymbol> =>
+        Create(owner, containingType, null, default, null, containingType.TypeParameters)
+
+    private static func Create(owner: Symbol, containingType: NamedTypeSymbol, list: TypeParameterListSyntax?,
+        clauses: SyntaxList<TypeParameterConstraintClauseSyntax>, syntaxTree: SyntaxTree?,
+        receiverParameters: ImmutableArray<TypeParameterSymbol> = default) -> ImmutableArray<TypeParameterSymbol> {
+        let parameters: SeparatedSyntaxList<TypeParameterSyntax> = list?.Parameters ?? default
+        let prefix = if receiverParameters.IsDefaultOrEmpty then 0 else receiverParameters.Length
+        let builder = ImmutableArray.CreateBuilder<TypeParameterSymbol>(prefix + parameters.Count)
+        for i in 0..prefix {
+            let source: SourceTypeParameterSymbol = receiverParameters[i] else {
+                continue
+            }
+
+            let clone = SourceTypeParameterSymbol(source.Name, owner, containingType, owner.ContainingNamespace,
+                source.Locations.ToArray(), source.DeclaringSyntaxReferences.ToArray(), builder.Count,
+                source.ConstraintKind, source.ConstraintTypeReferences, source.Variance)
+            if source.HasResolvedConstraintTypes {
+                clone.SetConstraintTypes(source.ConstraintTypes)
+            }
+
+            builder.Add(clone)
+        }
+
+        // Index only when both sides have multiple entries. Most declarations need no map.
+        let index: ILookup<string, TypeParameterConstraintClauseSyntax>? = if clauses.Count > 1 && parameters.Count > 1 {
+            clauses.ToLookup(func(clause) => clause.TypeParameter.Identifier.ValueText, StringComparer.Ordinal)
+        } else {
+            null
+        }
+
+        for parameter in parameters {
+            let identifier = parameter.Identifier
+            let name = identifier.ValueText
+            let (inlineKind, inlineRefs) = TypeParameterConstraintAnalyzer.AnalyzeInline(parameter)
+            var kind = inlineKind
+            var references = inlineRefs
+            if clauses.Count > 0 {
+                let matches: IEnumerable<TypeParameterConstraintClauseSyntax> = if let lookup: ILookup<string, TypeParameterConstraintClauseSyntax> = index {
+                    lookup[name]
+                } else {
+                    clauses
+                }
+                for clause in matches {
+                    if index is null && clause.TypeParameter.Identifier.ValueText != name {
+                        continue
+                    }
+
+                    let (additional, constraints) = TypeParameterConstraintAnalyzer.AnalyzeClause(clause)
+                    kind = kind | additional
+                    references = references.AddRange(constraints)
+                }
+            }
+
+            let variance = parameter.VarianceKeyword.Kind match {
+                SyntaxKind.OutKeyword => VarianceKind.Out
+                SyntaxKind.InKeyword => VarianceKind.In
+                _ => VarianceKind.None
+            }
+            let location = syntaxTree?.GetLocation(identifier.Span) ?? parameter.GetLocation()
+            builder.Add(SourceTypeParameterSymbol(name, owner, containingType, owner.ContainingNamespace,
+                [location], [parameter.GetReference()], builder.Count, kind, references, variance))
+        }
+
+        if owner is SourceMethodSymbol && list?.Parent is FunctionStatementSyntax &&
+            owner.ContainingAssembly is SourceAssemblySymbol assembly && assembly.Compilation.HasNativeSelfContract {
+            let count = builder.Count
+            for i in 0..count {
+                if let receiver: SourceTypeParameterSymbol = builder[i] {
+                    AddAssociatedBounds(receiver, builder, assembly.Compilation)
+                }
+            }
+        }
+        return builder.DrainToImmutable()
+    }
+
+    private static func AddAssociatedBounds(receiver: SourceTypeParameterSymbol,
+        parameters: ImmutableArray<TypeParameterSymbol>.Builder, compilation: Compilation) {
+        for reference in receiver.ConstraintTypeReferences {
+            let name: NameSyntax = reference.GetSyntax() else {
+                continue
+            }
+            if name is not (IdentifierNameSyntax or QualifiedNameSyntax { Right: IdentifierNameSyntax }) {
+                continue
+            }
+            let metadataName = string.Concat(name.DescendantTokens().Select(t => t.ValueText))
+            let owners = compilation.ReferencedAssemblySymbols.Prepend(compilation.Assembly)
+                .SelectMany(a => [a.GetTypeByMetadataName(metadataName + "`1"), a.GetTypeByMetadataName(metadataName + "`2")])
+                .OfType<NamedTypeSymbol>().Where(t => t.TypeKind == TypeKind.Interface &&
+                    !AssociatedTypeBinding.DeclarationNames(t).IsEmpty).Take(2).ToArray()
+            if owners.Length != 1 {
+                continue
+            }
+            let owner = owners[0]
+            let witnesses = List<TypeSymbol>()
+            for member in AssociatedTypeBinding.DeclarationNames(owner) {
+                var witnessName = "__${receiver.Name}_${parameters.Count}_${member}"
+                while parameters.Any(p => p.Name == witnessName) {
+                    witnessName += "_"
+                }
+                let witness = SourceTypeParameterSymbol(witnessName,
+                    receiver.ContainingSymbol!, receiver.ContainingType, receiver.ContainingNamespace,
+                    [name.GetLocation()], [], parameters.Count, TypeParameterConstraintKind.None, [], VarianceKind.None)
+                parameters.Add(witness)
+                witnesses.Add(witness)
+            }
+            let view = owner.Construct(witnesses.ToArray())
+            receiver.AssociatedBounds = receiver.AssociatedBounds.Add(reference, (NamedTypeSymbol)view)
+        }
+    }
+
+    internal static func ReportUnknownConstraintClauseTypeParameters(typeParameterList: TypeParameterListSyntax?,
+        constraintClauses: SyntaxList<TypeParameterConstraintClauseSyntax>, diagnostics: DiagnosticBag?) -> () {
+        let bag: DiagnosticBag = diagnostics else {
+            return
+        }
+
+        if constraintClauses.Count == 0 {
+            return
+        }
+
+        let declared = HashSet<string>(StringComparer.Ordinal)
+        if let list: TypeParameterListSyntax = typeParameterList {
+            for parameter in list.Parameters {
+                declared.Add(parameter.Identifier.ValueText)
+            }
+        }
+
+        for clause in constraintClauses {
+            let name = clause.TypeParameter.Identifier.ValueText
+            if !declared.Contains(name) {
+                bag.ReportUnknownTypeParameterInConstraintClause(name, clause.TypeParameter.GetLocation())
+            }
+        }
+    }
+}

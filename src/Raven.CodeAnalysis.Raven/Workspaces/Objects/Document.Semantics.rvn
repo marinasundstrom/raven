@@ -1,0 +1,60 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Threading.*
+import System.Threading.Tasks.*
+import Raven.CodeAnalysis.Syntax.*
+
+public partial class Document {
+    /// Gets the semantic model for this document, if supported.
+    func GetSemanticModelAsync(cancellationToken: CancellationToken = default) -> Task<SemanticModel?> =>
+        Task.FromResult<SemanticModel?>(GetSemanticModelCore(null, cancellationToken))
+
+    /// Gets the model owning an authored position. Local macro declarations use the
+    /// compile-time projection. Query nodes from the returned model's syntax tree.
+    func GetSemanticModelAsync(position: int, cancellationToken: CancellationToken = default) -> Task<SemanticModel?> {
+        if position < 0 || position > Text.Length {
+            throw ArgumentOutOfRangeException(nameof(position))
+        }
+        return Task.FromResult<SemanticModel?>(GetSemanticModelCore(position, cancellationToken))
+    }
+
+    /// Gets the expanded syntax root for this document, if supported.
+    func GetExpandedSyntaxRootAsync(cancellationToken: CancellationToken = default) -> Task<CompilationUnitSyntax?> =>
+        Task.FromResult<CompilationUnitSyntax?>(GetSemanticModelCore(null, cancellationToken)?.GetExpandedRoot(cancellationToken))
+
+    private func GetSemanticModelCore(position: int?, cancellationToken: CancellationToken) -> SemanticModel? {
+        cancellationToken.ThrowIfCancellationRequested()
+
+        // Resolve the tree and the project from the same snapshot, even for a stale facade.
+        let workspace = Solution.Workspace
+        let current = if let owner: Workspace = workspace {
+            owner.CurrentSolution.GetDocument(Id)
+        } else {
+            self
+        }
+        let document: Document = current else {
+            return null
+        }
+        if !document.SupportsSemanticModel {
+            return null
+        }
+        let tree: SyntaxTree = document.SyntaxTree else {
+            return null
+        }
+
+        let compilation = (workspace ?? AdhocWorkspace(Solution.Services)).GetCompilation(document.Project)
+        cancellationToken.ThrowIfCancellationRequested()
+        if let authoredPosition: int = position {
+            return compilation.GetSemanticModel(tree, authoredPosition)
+        }
+
+        if compilation.TryGetSemanticModel(tree, out let model) {
+            return model
+        }
+
+        // A mixed document defaults to the consumer projection, just as in diagnostics.
+        let projections = compilation.GetDocumentSemanticTrees(tree)
+        return if projections.IsEmpty then null else compilation.GetSemanticModel(projections[0])
+    }
+}

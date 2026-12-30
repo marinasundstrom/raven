@@ -1,3 +1,125 @@
+> **Generic construction, 2026-12-29.** The shared binder accepts the
+> constructor guarantee from `new()` or `struct`. The bridge preserves
+> generic constraint flags but lacks an activation operation for `T()`.
+> `TypeParameterActivation` declines the .NET helper and binding reports
+> RAVT009. Native support needs a generic activation operation that can
+> run an explicit parameterless value constructor as well as allocate
+> a class. `NeoClrDoesNotSubstituteTheDotNetActivator` checks the diagnostic
+> on both compiler implementations using the neoCLR semantic model with
+> .NET references. No native program was emitted or executed.
+
+> **Qualified type arguments, 2026-12-29.** The shared binder resolves
+> qualified names and checks accessibility before constructing the generic
+> type. No bridge encoding changes. The C# reference and both Raven hybrids
+> compiled calls to `Identity<int>` and `Identity<System.Int32>`, plus a
+> separate program constructing `Box<int>` and `Box<Box<int>>` with an
+> explicit `init`. Each program printed 8 and 6 on the native interpreter
+> and JIT. The C# reference rejected `class Box<T>(val Value: T)` with
+> NEOMETA001. The native emitter currently rejects class parameter lists.
+> Supporting that form needs native primary constructor and member
+> initialization emission. This is a backend gap, not a generic type rule.
+
+> **Grouped comparisons, 2026-12-29.** Grouping a leading-dot enum
+> member preserves its expected type from the opposite operand of
+> `==` or `!=`. The shared parser and binder resolve the member before
+> lowering. No new CLI encoding, metadata or runtime operation is needed.
+> Native interpreter and JIT runs of `((.A)) == v` and `v != (.B)` printed
+> 8 and 6 with the C# compiler and both Raven hybrids.
+
+> **Native name constants, 2026-12-29.** The binder resolves `nameof`
+> to the source name. Portable lowering now emits an ordinary string
+> constant, as the .NET emitter already does. No runtime reflection,
+> member invocation or additional CLI encoding is needed. A native
+> method printing `nameof(Console.WriteLine)` produced `WriteLine` on
+> the interpreter and JIT. A separate `typeof` comparison in the same
+> method exercised the existing runtime type contract. The JIT warned
+> with DAM2004 about reflection in dynamically dispatched methods for
+> the combined probe. The isolated name query ran without that warning.
+
+> **Function elements in native tuples, 2026-12-28.** Raven binds a method
+> reference against its tuple slot on both targets. The native neoCLR
+> metadata writer currently excludes structural function signatures as
+> direct tuple elements. `Int32Emitter` checks the mapped element signature
+> and reports NEOMETA001 with its name before writing an image. No CLI
+> delegate substitute is emitted. Remove this check once the native tuple
+> writer, reader and runtime support storing and invoking those functions.
+> `NeoClrMetadataProbe --native-source-core` checks the diagnostic and empty
+> output. The .NET execution test stores and calls the function.
+
+> **Static local functions (native only), 2026-12-28.** The neoCLR
+> emitter assigns static locals distinct internal names and resolves calls
+> by method symbol. This uses existing native assembly functions and
+> requires no CLI bridge encoding. The [native fixture](../../test/fixtures/neoclr/static-local-function)
+> covers forward, nested and same-named declarations.
+
+> **Native integer constant patterns, 2026-12-28.** LinearConstantPattern
+> converts an accepted Int32 literal to the native signed or unsigned type
+> of the subject before testing equality. The native backend already
+> supports both conversions. No bridge encoding, metadata change or new
+> runtime instruction is required. The [constant pattern fixture](../../test/fixtures/neoclr/constant-pattern)
+> checks both matches and misses. Nullable native integers are covered
+> separately on .NET.
+
+> **Guarded patterns, 2026-12-28.** Portable lowering now tests the inner
+> pattern before evaluating a pattern or expression guard. Existing local
+> storage and branches suffice. Guard operands remain subject to ordinary
+> target support. The [native fixture](../../test/fixtures/neoclr/guarded-pattern)
+> exercises a comparison guard and a Boolean guard using two captured
+> payloads on the interpreter and JIT. No new CLI encoding is needed.
+
+> **Union case payloads, 2026-12-28.** Portable pattern lowering checks
+> the case with its selected extractor, then reads only required payload
+> properties. Both emitters share the property lookup. This uses existing
+> method calls and local storage without a new CLI encoding or runtime API.
+> The [native fixture](../../test/fixtures/neoclr/union-case-pattern) covers
+> a struct union with a discarded parameter, a failed constant followed by
+> a capture, and an empty case on the interpreter and JIT.
+
+> **Structural tuple matching, 2026-12-27.** Portable pattern lowering
+> stores the input once and reads each required element by logical index.
+> It uses existing native tuple signatures, locals and tuple reads without
+> a new CLI encoding or runtime API. The [native fixture](../../test/fixtures/neoclr/tuple-pattern)
+> checks fixed-arity numeric comparisons, a discard and a capture on the
+> interpreter and JIT. Dynamic tuple discovery remains outside this path.
+
+> **Numeric constant patterns, 2026-12-27.** Portable lowering converts
+> compatible integer literals to floating-point storage before testing
+> equality. A NaN constant tests whether the subject differs from itself.
+> This uses existing locals, conversions, equality and branches. The
+> [native fixture](../../test/fixtures/neoclr/constant-pattern) tests a
+> computed double NaN, 42.0 and 42.5 on the interpreter and JIT. It does
+> not qualify nullable or decimal storage. No new CLI encoding, metadata
+> marker or runtime instruction is required.
+
+> **Numeric patterns, 2026-12-27.** Portable lowering now accepts numeric
+> comparisons and conjunctions beyond signed 32-bit and 64-bit inputs.
+> Range lowering evaluates the subject once and tests the upper bound only
+> after the lower bound succeeds. The existing numeric operations preserve
+> unsigned ordering and exclude NaN from ordered comparisons. This requires
+> matching operand types and target support for the selected operations.
+> No CLI encoding, metadata change or new native instruction is needed.
+> The interpreter and JIT fixture in `test/fixtures/neoclr/numeric-pattern`
+> exercises double bounds, including an unordered input.
+
+> **Whole deconstruction captures, 2026-12-27.** The portable emitter
+> preserves the matched receiver in a local before invoking an instance
+> `Deconstruct` on a working copy. It binds that original value only
+> when the output patterns succeed. This extends the earlier native
+> deconstruction support without adding a CLI encoding, metadata marker
+> or runtime instruction. Extension methods remain outside the portable
+> path. The interpreter and JIT fixture in
+> `test/fixtures/neoclr/deconstruct-pattern` covers synthesized record
+> outputs, a mutating struct method and rejected matches.
+
+> **Async provider lookup, 2026-12-20.** When neoCLR selects an async
+> library, the compiler resolves metadata names for the generic task,
+> builder and state-machine interface through the same provider as the
+> special-type API. The target contract supplies the names. A missing
+> owner leaves the type unresolved. This happens before emission and
+> changes neither CLI encoding nor native metadata. MetadataTypeLookupTests
+> and NeoClrProfileTests cover missing and selected providers on the .NET
+> host, including both query orders.
+
 > **Conditional builder chains, 2026-12-20.** The portable emitter uses
 > the bound case test and payload getter when the receiver, successful
 > member and overall expression share one Result or Optional type. It
@@ -41,9 +163,12 @@
 > Ordinary CLI structs cannot express this opaque lifetime contract.
 > Rebuild consumers against matching libraries. Earlier Slice type names
 > below describe prior builds. No new configuration or syntax is required.
-> Ordinary .NET array ranges still use GetSubArray and copy. The focused
-> array range, span semantic and code generation tests passed (23 tests).
-> The neoCLR compiler built System.Runtime with the new declarations.
+> Ordinary .NET array ranges still use GetSubArray and copy. The port
+> mirrors the result check in Raven and C# and exercises helper selection
+> in RuntimeTargetContractTests.
+> Main commit `e4b5a17a9` recorded 23 passing array range, span semantic
+> and code generation tests and a successful neoCLR compiler build of
+> System.Runtime with the new declarations.
 
 > 2026-11-14: [Opt-in extended CLI persistence](neoclr-extended-cli.md) now selects
 > the authoritative table/signature/body writer for bounded global forwarding
@@ -53,6 +178,587 @@
 > in the companion neoCLR `raven-extended-cli-20261114` receipt. No port-branch merge.
 
 # neoCLR CLI bridge and native metadata replacement
+
+## Compound operators in initializers (2026-12-15)
+
+The shared binder selects the operator, conversions and any null guard.
+Object creation lowering substitutes the new instance into this operation
+before target emission. The CLI bridge uses its existing operator calls,
+member stores and conditional control flow. No additional encoding is
+needed. Native code generation must preserve the same operand order and
+conditional write wherever the underlying operations are available.
+The .NET tests for imported operators, concatenation and pointer arithmetic
+do not establish native availability of those APIs or operations.
+
+## Compound writes through references (2026-12-15)
+
+The shared binder evaluates a computed reference once and uses the same
+location for reading and writing. The CLI backend uses its existing managed
+reference locals and indirect accesses. The bridge needs no new metadata.
+A native backend must preserve location identity and lifetime across the
+operation wherever it supports these addresses. Shared binder checks and
+.NET 11 execution cover this change. Native execution remains unverified.
+
+## Unit pointer type expressions (2026-12-15)
+
+With the neoCLR unit contract selecting `System.Void` and
+`MapClrVoidToUnit` disabled, a pointer to unit represents an untyped
+pointer. Both declarations and type expressions now consult
+`NeoClrCliRuntimeContract.GetPointerElementType` through the compilation.
+The CLI bridge represents this as PTR VOID. The pointer carries no
+nominal unit identity in that encoding. Unrelated types named Void keep
+their own identity. The native metadata path uses the existing pointer
+element signature and requires no new image encoding.
+
+`TargetBindingCapabilityTests` compares the two binding paths on .NET
+with host references. `RuntimeTargetContractTests` checks the selected
+unit and unrelated types. These tests cover semantic selection only.
+
+The syntax mapping does not apply when `AddressBinding` pins storage.
+`AddressServices.StoragePointer` preserves the address handle’s element
+so the implicit conversion remains valid. The fixed-pointer cases in
+`TargetBindingCapabilityTests` supply unit storage directly to the binder
+under the .NET and neoCLR profiles. They do not establish native pinning
+support or change the CLI encoding.
+
+## Compound writes through reference indexers (2026-12-15)
+
+When a getter returns a writable reference, the shared binder captures
+the selected storage once before the compound update. The CLI emitter
+uses a managed reference local and an indirect store. The read-only
+return marker prevents writes even if the receiver is mutable. A native
+backend needs to preserve the same alias, lifetime and mutability if it
+supports this signature. This change adds no native metadata encoding.
+The .NET tests exercise getter counts, writable and read-only returns
+and short-circuiting of `??=`. Native neoCLR execution is unverified.
+
+## Constrained accessor dispatch (2026-12-15)
+
+A generic receiver can read or write an accessible property or indexer
+through its constraints. The shared binder resolves the accessor. The
+CLI emitter supplies an object reference for a class receiver or a
+managed address for constrained interface dispatch. No native metadata
+encoding changes. Native dispatch must preserve receiver identity,
+writability and single evaluation without depending on CLI instructions.
+The .NET regression covers class and struct instantiations and IL
+verification. Native neoCLR execution remains unverified.
+
+## Exception capture and carrier propagation (2026-12-29)
+
+The .NET expression `try value` requires a catch handler to construct
+`System.Result<T, Exception>`. The binder reports RAV1926 for a missing
+exception or result contract. Native cleanup regions alone cannot provide
+this behavior. No CLI encoding or native metadata change was made.
+
+For native neoCLR, postfix `?` still propagates an existing result through
+the enclosing function. A native probe returned `Ok(7)` or `Failure("6")`,
+incremented the successful payload through `?`, then unwrapped the success
+with `!` and matched the failure. The interpreter and JIT printed 8 and 6
+for programs compiled by the C# reference and both Raven binder hybrids.
+
+## Planned native try/finally support (2026-12-15)
+
+neoCLR plans to support protected regions with `finally` for scope cleanup.
+`catch` remains unsupported. Model cleanup and exception handling as separate
+target capabilities. Keep the existing .NET lowering and CLI exception region
+encoding on the bridge. Native support for cleanup alone cannot implement
+recovery, exception filters or conversion of thrown exceptions to results.
+
+The native async lowerer currently tracks pending cleanups and inserts them
+at exits. Once the native writer, reader and runtime agree on protected
+regions and control transfers, preserve eligible regions through lowering.
+Before removing the explicit cleanup path, verify exactly-once cleanup in
+nested scopes on fallthrough, return, break, continue and cancellation.
+Check suspension and resumption separately so an await does not prematurely
+dispose a resource. Keep a negative test for catch. This is a migration plan,
+without a native execution claim.
+
+## Resource identity checks (2026-12-13)
+
+Scope exit must skip null references and dispose acquired resources
+without invoking a user comparison. Both lowerers use the same null
+pattern for locals and hoisted fields. The portable body planner can
+branch on the reference null test directly, without requiring general
+case patterns. The neoCLR adapter already supports this operation
+through `IsNull`. The CLI bridge uses the corresponding .NET null test.
+No new metadata encoding or runtime service is required.
+
+The shared cleanup contracts and portable planner tests cover the
+generated guards. The overloaded comparison regression executes on
+.NET. Native execution still needs verification with a resource whose
+inequality operator has an observable side effect.
+
+## Async completion and receiver representation (2026-12-13)
+
+Shared completion lowering asks the selected builder whether completion
+takes a value. CLI projection uses the actual machine and builder types
+for receiver addressing, including heap machines with struct builders.
+Typed defaults use the existing portable default-value operation where
+the target admits the type. This adds no metadata rows or writer options.
+
+The shared tests exercise both receiver combinations. The suspended
+nested-task regression uses .NET. A native neoCLR backend must preserve
+the result across suspension using its own builder and storage contracts.
+These checks do not establish native async execution.
+
+## Checked expression tree factories (2026-12-13)
+
+The shared lowerer preserves overflow checking for built-in integer
+addition, subtraction and multiplication when constructing .NET
+expression trees. It selects standard checked factory methods from
+the referenced library. This affects library calls, with no change to
+direct arithmetic instructions or metadata persistence. Native neoCLR
+execution would require an expression tree API with equivalent overflow
+semantics. The .NET execution tests do not establish native support.
+
+## Lock statements (2026-12-13)
+
+The language requires mutual exclusion on one evaluated gate and release
+on every exit from the protected body. The neoCLR CLI profile currently
+inherits the monitor lookup in `CliRuntimeContract.ResolveLockMethods`.
+`LockLowering` emits calls to the selected methods around a try/finally
+region. Without compatible monitor methods the binder reports RAVT008.
+This bridge assumes support for finally cleanup. It does not define a
+native synchronization primitive or require native exception semantics.
+
+A native backend can replace the CLI calls with runtime synchronization
+and guaranteed scope-exit cleanup, preserving gate identity and release
+on early return. `LockLoweringContractTests` checks the neoCLR profile
+with symbol fixtures. Runtime execution coverage is currently on .NET.
+
+## Value constructor initialization (2026-12-12)
+
+A value constructor initializes owned storage or delegates to another constructor.
+MethodBodyGenerator uses CLI value initialization for source structs and synthesized
+record struct copies. It avoids a reference base call on a managed address.
+LinearMethodBody already restricts base calls to reference types and represents
+implicit self initialization with default field assignments. Native writers must
+preserve that ordering for supported value declarations. This change adds no
+native record storage capability or metadata rows. The regression checks execute
+nested struct constructors and verify the resulting .NET image.
+
+## Explicit integer/pointer conversion bridge (2026-12-03)
+
+Native intent is explicit conversion between integer values and native addresses,
+without dereferencing memory. Shared classification owns the accepted integral
+types and implicit rejection. Generator owns temporary CLI numeric encoding;
+LinearMethodBody requests native-unsigned numeric conversions and pointer casts
+through target capabilities. Missing type or operation support rejects the body.
+
+Native address conversion operations with equivalent width/sign behavior must
+replace this CLI transport. Native pointer tracking and integer/address interchange
+remain runtime admission concerns; compiler classification does not establish that
+neoCLR can execute the body. Checked pointer lowering remains a compiler gap, not
+a permanent neoCLR language restriction. Current evidence compares unchecked .NET
+runtime results against C# on a 64-bit host and exercises controlled neoCLR
+classification plus portable admission; no native execution or metadata format
+change is claimed.
+
+
+## Pointer address comparisons (2026-12-03)
+
+Native semantic intent is unsigned native-address comparison for all six operators
+on two pointer operands, independent of their element types. Shared operator
+binding owns the Boolean result and operand identity. The temporary CLI path uses
+unsigned address comparisons; the shared portable plan requests equality/unsigned
+comparison and inversion operations through explicit target capabilities. Missing
+operations reject the body rather than changing comparison semantics.
+
+There is no additional semantic loss for an admitted comparison. This does not
+establish pointer/null or integer/pointer conversion support. Native body emission
+with equivalent unsigned-address operations replaces the CLI transport. Validation
+covers controlled neoCLR binding/lowering and modern .NET runtime boundary values,
+not execution on native neoCLR. No metadata format or permanent target restriction
+was added.
+
+
+## Emitter validation ownership during porting (2026-11-14)
+
+The shared CLI bridge still uses DotNetCompilationEmitter. Its C#/Raven policy now
+reads validated compilation facts through DotNetEmissionServices; the C# adapter
+creates CodeGenerator per call and supplies the selected metadata core identity.
+Structural tuples, source Object roots and non-CLI semantic references continue to
+require a native-capable backend and are rejected before CLI output is written.
+No new encoding, native semantic rule or permanent restriction is introduced.
+Native tuple/root authoring and native semantic-reference emission replace these
+CLI limitations. Shared emitter contracts validate rejection and option dispatch
+on modern .NET; they do not execute generated artifacts on native neoCLR.
+
+## Interface nullability import (2026-11-14)
+
+The C# and Raven reflection loaders keep implemented interfaces as nominal roots
+after applying CLI nullable contexts and interface flags. Nullable generic
+arguments remain intact. An enclosing nullable context no longer makes an
+interface disappear from the imported list. ReflectionTypeLoader owns this shared
+CLI normalization; native interface metadata import retains its own representation.
+No new CLI encoding or permanent neoCLR restriction is introduced. Shared loader
+contracts exercise the behavior on .NET, not on the native neoCLR runtime.
+
+## Shared deconstruction locations (2026-11-14)
+
+Existing-target deconstruction uses shared assignment validation and captures target
+locations before RHS evaluation, then converts values before stores. The binder
+produces ordinary blocks, locals and assignments for both backends. No new CLI
+encoding or native restriction is introduced; native field/indexer storage remains
+owned by portable lowering and the backend. A neoCLR portable-body test validates
+field deconstruction lowering, while runtime ordering tests execute on .NET only.
+This is not evidence of native neoCLR execution.
+
+
+## Named-type classification ownership (2026-11-14)
+
+ReflectionTypeLoader exposes special-type policy through ReflectionNamedTypeProvider
+and delegates selection to compilation-owned ReflectionTypeServices. The loader
+does not read Compilation.Options or reach through to the .NET host runtime.
+The existing CLI bridge still maps value-type System.Tuple names from NeoCLR.CoreProbe
+to ValueTuple special types; ordinary owners and reference tuples remain unchanged.
+Shared C#/Raven PESpecialTypeFacts maps normalized metadata names, without depending
+on target policy. This changes ownership only, not the temporary encoding, losses
+or native semantics. Native tuple metadata/type identity must replace this CLI-name
+normalization. Tests exercise the bridge guards on modern .NET and shared mapping
+against emitted Raven; native neoCLR execution is not claimed.
+
+## Parameter callback transport and reference identity (2026-11-14)
+
+The C# and Raven PE parameter importers now use ReflectionParameterTypeProvider for
+structural callback construction, preserving the reserved RuntimeServices-only
+Func/Action bridge and target capability check. Ordinary imported delegates remain
+nominal, and Action transport preserves a no-result return. This refactoring adds
+no CLI encoding or native restriction; native function metadata replaces the
+nominal CLI transport as described in the callback bridge sections below.
+
+Shared binary lookup now permits reference equality between compatible distinct
+reference types, including object and a more specific reference type. Both
+implementations use standard conversions and preserve operator overload precedence.
+CLI emission compares identity; native lowering must preserve identity using native
+reference representation. Shared contracts test enabled/disabled callback projection
+and ordinary-owner exclusion against C# and emitted Raven. Modern .NET runtime
+tests cover nullable object/DBNull identity. No native execution is claimed.
+
+## Inherited collection-interface properties (2026-11-14)
+
+Sequence matching must resolve the input interface's inherited Count/Length and
+integer indexer members. Shared binding and the CLI emitter now use the same
+inherited-interface enumeration, maintained in C# and Raven. CLI execution calls
+the selected accessor even when its declaring interface differs from the input
+interface; this introduces no new encoding. Native metadata lookup and sequence
+lowering must preserve that inheritance relationship when providing equivalent
+collection contracts. Modern .NET runtime tests exercise IList<T>/IReadOnlyList<T>;
+this does not establish native collection-pattern execution or impose CLR interface
+names on native metadata.
+
+## Nested CLI conversion containers (2026-11-14)
+
+Both PE assembly-state implementations now resolve nested conversion containers
+using the full CLR declaring-type path, matching reflection fallback. This fixes
+CLI metadata acquisition without adding an encoding or changing native conversion
+semantics. Native metadata providers must resolve their own nested type identities;
+CLR `+` names remain a host representation, not a native naming rule. Validation
+uses file-backed and in-memory CLR assemblies against C# and emitted Raven. No
+native neoCLR execution is claimed.
+
+## Nested closure receivers (2026-11-14)
+
+The CLI emitter now initializes a child frame's receiver capture from the incoming
+closure chain rather than copying the closure object as a source instance. An
+escaped `@self` parameter retains ordinary parameter identity. Native closure
+metadata/codegen must preserve that same lexical receiver and parameter identity;
+CLI carrier objects are temporary implementation details, not native language
+semantics. The owning layers are MethodBodyGenerator and ExpressionGenerator.
+This adds no encoding or native restriction. Validation uses modern .NET runtime
+regressions and the emitted Raven PE component; native neoCLR is not executed.
+
+## PE conversion shortcut fallback (2026-11-14)
+
+The CLR reflection adapter now declines unproven conversion pairs instead of
+rejecting them. Both maintained implementations preserve positive shortcut scores;
+full symbol analysis remains authoritative for type relationships and character
+policy. This affects CLI-backed metadata consumption, adds no encoding, and creates
+no native restriction. Native metadata providers must likewise distinguish an
+unavailable shortcut from a proven failed conversion. Validation covers modern
+.NET reflection and shared helper execution, not native neoCLR execution.
+
+## Initializer lambda identity (2026-11-14)
+
+The shared C# and Raven symbol implementations now distinguish initializer lambdas
+by declaration order and source tree, including partial declarations. The CLI
+backend uses these identities for separate closure carriers and callback bodies.
+Native closure metadata/codegen must preserve distinct lambda identities too;
+this fix introduces no new CLI encoding or permanent native restriction. Evidence
+covers shared symbols and modern .NET execution, not native neoCLR execution.
+
+## Initializer closure lexical ownership (2026-11-14)
+
+Shared lambda binding now preserves a type initializer's lexical owner rather than
+its enclosing type. The existing CLI closure frame can therefore nest in the
+correct type and access private primary-parameter storage. This adds no bridge
+encoding and does not widen captured fields. Native closure lowering must likewise
+preserve the lexical owner and generic context; native execution is not validated
+by the modern .NET runtime tests.
+
+## Optional-before-params declaration validation (2026-11-14)
+
+The shared binder no longer rejects a variadic parameter merely because a previous
+parameter is optional. This is common declaration validation, not a new CLI bridge
+encoding. Existing params/default lowering and target capability restrictions
+remain in force. Native metadata must eventually preserve optional defaults and
+variadic parameter identity. Runtime regression evidence is from modern .NET;
+no native neoCLR execution is claimed.
+
+## Namespace member identity during synthesis (2026-12-12)
+
+The CLI runtime contract supplies `UsesNativeNamespaceMemberIdentity` when
+Compilation creates a namespace member container. The .NET contract keeps
+the carrier in documentation IDs. The neoCLR override selects the namespace
+as owner even while CLI emission still needs a carrier. The setting does not
+change the image format. Native metadata can replace this projection when
+it represents ownership directly. Both Raven contract implementations were
+exercised on .NET 11, alongside the C# XML and Markdown sidecar tests.
+
+## Documentation namespace identity parity (2026-11-14)
+
+The Raven documentation-ID port preserves the existing native namespace identity
+policy: the temporary source carrier does not appear in neoCLR member IDs when
+UsesNativeMemberIdentity is true. .NET IDs retain that carrier. This adds no CLI
+encoding or native language restriction. Native symbol metadata must continue to
+expose namespace ownership directly when the temporary carrier is replaced.
+Separate target-policy tests run against C# and emitted Raven on the .NET host;
+no native loader or codegen execution is claimed.
+
+## Nullable-reference conversion discovery during porting (2026-11-14)
+
+Shared conversion classification now discovers operators on the declarations
+underlying nullable reference annotations, retaining annotated applicability checks.
+Portable lowering already admits selected static conversion calls when storage
+types, signatures and target capabilities allow them; no new bridge encoding or
+native nullable/Optional policy is introduced. Native metadata/codegen must retain
+operator identity and the admitted null-input contract. The regression executes
+imported and source-defined operators on modern .NET, not a native runtime.
+
+## Structural Function accessor identity (2026-11-14)
+
+The synthesized structural Function property now identifies its getter as
+MethodKind.PropertyGet in both C# and Raven, preserving property association and
+the existing RuntimeTypeOfBinding tuple of type/context getter/resolver. This is
+shared compiler API correctness for the native feature, not a new CLI encoding or
+runtime capability. Existing bridge restrictions and the native function metadata
+that replaces them remain unchanged. Shared symbol contracts execute C# and Raven
+on .NET; adjacent native-function binding tests are host validation, not native
+execution evidence.
+
+
+## Namespace documentation identity ownership (2026-11-14)
+
+The source namespace-member carrier now stores an explicit UsesNativeMemberIdentity
+flag supplied by Compilation instead of retaining Compilation solely for documentation
+lookup. The ID builder preserves existing native namespace/module member IDs;
+ordinary .NET still uses NamespaceMembers carrier IDs. This changes ownership only,
+not the temporary CLI representation or its restrictions. Native metadata ownership
+will eventually remove the temporary source carrier from native member identity.
+Namespace documentation and sidecar tests pass on the .NET host; this is not native
+runtime execution evidence.
+
+
+## Entry-point service boundary (2026-11-14)
+
+The C#/Raven signature layer now receives startup ownership through
+EntryPointServices.UsesTargetEntryPoint. The existing configured heap-async policy
+still preserves the selected Main for target startup instead of introducing a
+host CLR bridge. Ordinary .NET task/Result returns retain their CLI bridge return
+adaptation. No native entry-point encoding changes: target startup, task dispatch
+and process-result adaptation remain owned by the target runtime. Host-side
+TargetEntryPointTests and .NET async bridge tests validate this separation; native
+execution is not claimed.
+
+## Native Self adapter source port (2026-11-14)
+
+The C#/Raven NativeSelfMethodSymbol and NativeSelfPropertySymbol adapters now use
+RuntimeSelfTypeServices rather than concrete Compilation. This preserves the
+existing CLI bridge: source signatures substitute the implementing type while
+method adapters retain AdapterMethod for lowering/codegen. Property accessors
+retain cached method adapters. No metadata encoding or native replacement
+capability changes. Four shared adapter contracts run against both source
+implementations on .NET; adjacent Self-contract tests validate host behavior,
+not native runtime execution. The native backend and CLI emitter remain separate
+consumers of the same projected signatures.
+
+## Managed manifest resources (2026-11-14)
+
+ResourceDescription/EmitOptions express named binary payloads with visibility and
+lazy input providers. The CLI emitter stores these as ManifestResource rows and
+length-prefixed managed resource data; final PE rewriting preserves them. This
+allows .NET Assembly.GetManifestResourceStream to consume compiler catalog data.
+The native binary and JSON backends currently reject resource options with
+NEOMETA002 before reading providers or writing output. Native named-resource
+metadata, payload storage and loader/reflection APIs must replace that CLI
+representation; lack of those capabilities is not a permanent language rule.
+Validation: modern .NET resource reflection, including PDB/retargeting paths,
+and the optional `NeoClrMetadataProbe --managed-resources` rejection checks. The
+latter validate host-side capability rejection, not native runtime execution.
+
+
+## Synthesized nullable-value guards (2026-11-13)
+
+Lifted equality must distinguish an absent value from the underlying struct value.
+The CLI literal emitter now uses the bound literal type when no converted type is
+present, emitting an initialized `System.Nullable<T>` rather than a reference null
+for synthesized nullable guards. The binder already records the required type in
+both maintained sources; no source-language or target-policy change is involved.
+
+The portable backend does not currently admit nullable-value storage through its
+`LowerTypedNull` path. Native nullable-value representation and lifted equality
+remain capability work; this correction does not enable nullable declarations on
+neoCLR or replace its Optional preference. Validation executes CLI comparisons
+and the token-info component on modern .NET, not native neoCLR.
+
+## Guarded exception handlers (2026-12-12)
+
+A handler evaluates its guard after the exception matches its pattern. A failed
+match or false guard lets handler selection continue. In the CLI emitter,
+`StatementGenerator.EmitCatchFilter` receives an object and checks it against
+the target exception base type before storing it in a typed local. This also
+protects guards without an explicit pattern. The CLI stack type is an encoding
+detail. A native neoCLR implementation needs exception regions and dispatch
+that preserve the same matching order. Native execution remains unverified.
+`UntypedCatchFilterTests` exercises both forms on .NET and checks IL validity
+when ILVerify is available.
+
+## Catch-context rethrow (2026-11-13)
+
+Shared intent: bare `throw` resumes propagation of the currently handled exception,
+retaining identity and stack history. Syntax and bound models represent the absent
+operand explicitly. The .NET CLI emitter uses CLR rethrow for synchronous handlers;
+suspending async catches capture `ExceptionDispatchInfo` before moving the handler
+body and replay it afterward. Filtered handlers capture before evaluating the
+guard. Suspending finally blocks also preserve dispatch state across cleanup. This requires the .NET dispatch-info runtime API.
+The API operation has no exception operand for a rethrow.
+
+The portable native backend does not yet support general exception handlers or
+rethrow. Native exception metadata, handler dispatch, suspension-safe captured
+exception state and cleanup must replace this CLI encoding. This limitation does
+not make rethrow permanently .NET-exclusive or translate it into an ordinary
+`Result` failure. Native validation remains outstanding; .NET runtime tests cover
+the CLI behavior.
+
+## Source enum relational comparers (2026-11-13)
+
+Relational patterns compare enum values according to their underlying ordering.
+The CLI emitter implements relational patterns through `System.Collections.Generic.Comparer<T>`;
+when `T` is a source enum still being emitted, it now maps the comparer methods
+from the generic definition instead of reflecting over an unfinished constructed
+type. `ExpressionGenerator.EmitCompare` owns this temporary CLI implementation.
+No source syntax or target policy changes accompany the correction.
+
+Native code generation must preserve the same enum ordering without relying on
+CLR reflection or `Comparer<T>` metadata. The portable backend currently restricts
+its relational-pattern path to supported integer inputs; enum relational patterns
+remain a capability gap there, not a permanent native language restriction.
+Regression validation executes source enum patterns on modern .NET, including
+signed/unsigned boundaries and nullable inputs. It does not establish native
+neoCLR execution or enable nullable source declarations in native profiles.
+
+## Auto-property readonly storage (2026-11-05)
+
+Shared semantic intent gives get-only and init-only auto-properties readonly
+storage; ordinary setters and custom `field` accessor bodies keep mutable
+storage. The property binder owns the field fact. The CLI bridge encodes it with
+FieldAttributes.InitOnly, preserving permitted constructor/init writes. This is
+an existing CLI readonly-field representation, not a new native layout rule.
+
+Native metadata/codegen must preserve the field's readonly initialization contract
+using its own field attributes and initialization rules. No native capability is
+established by this correction. Validation compares C# emitted fields and .NET
+execution, and checks both targets' bound field symbols with CLI references.
+No native neoCLR execution was performed.
+
+## Imported nullable value identity (2026-11-05)
+
+Shared metadata intent preserves nullable values independently of source-declaration
+policy. The CLI representation remains core `System.Nullable<T>`; `ReflectionTypeLoader`
+now recognizes constructed instances across metadata reflection contexts and keeps
+the open generic definition intact. No additional CLI encoding is introduced.
+
+The native loader must supply equivalent nullability facts from its native
+signatures and metadata when that capability is supported. CLI recognition does
+not establish native nullable-value code generation, remove the profile's default
+source restriction, or turn that implementation gap into a permanent language rule.
+Validation covers neoCLR semantic binding with CLI references and source nullable
+value declarations disabled, plus .NET execution of imported fields/properties,
+method calls and generic substitutions. Native neoCLR execution was not performed.
+
+## Generic interface implementation parameter identity (2026-11-03)
+
+Shared intent follows .NET: interface and implementation method type parameters
+correspond by ordinal, with matching generic arity and static/instance shape;
+their source names and owner symbols may differ. CLI emission now substitutes
+the interface method parameters with the implementation parameters before
+matching signatures. This repairs missing virtual implementation/override maps
+without weakening shared symbol equality.
+
+The owning layer is `CodeGen.TypeGenerator`, used by the CLI emission path.
+Native `Int32Emitter` authors interface method signatures through its native
+metadata builder and does not use this CLR signature-matching helper. Its
+supported generic method admission and native metadata mapping remain separate;
+this fix introduces no native restrictions or new CLI encoding. Validation covers
+.NET loading, dispatch and interface maps, including inherited and renamed
+generic methods. Native neoCLR execution was not performed for this slice.
+
+## Same-type constructor delegation (2026-11-01)
+
+`: self(...)` selects another constructor on the existing receiver. Shared
+binding owns overload selection and cycle/instance-access diagnostics. CLI
+emission uses a direct constructor call, with an address for value-type receivers.
+Native portable planning uses its direct-instance-call operation rather than
+allocating another object. Both paths skip instance field initialization in a
+delegating constructor; the terminal constructor owns that initialization.
+This is shared language behavior, not a CLI-only restriction or temporary bridge
+encoding. Native signature and declaration capability limits still apply.
+
+The native source-core probe checks class and struct delegation, initializer
+side effects, body order, nullable reference casts and record copying. The port
+ledger records the actual runtime evidence; no native JIT/AOT claim is implied.
+
+## Nullable reference `as` casts (2026-11-01)
+
+Shared semantics: a safe reference cast evaluates its operand once and returns
+null when the reference is null or has an incompatible runtime type. Binding
+compares underlying reference types rather than requiring a nullable operand to
+convert to a non-nullable target. The expression result remains nullable.
+
+CLI emission already uses its safe runtime type test. The native portable planner
+now explicitly handles the bound safe-cast expression using a type test, a guarded
+reference conversion and a null default. This uses native metadata/codegen
+operations directly; it does not require a new CLI encoding or bridge policy.
+Existing bounded signature/type eligibility still applies. Nullable value-type
+casts and boxed-value extraction are outside this reference-only correction.
+The native source-core probe's record-copy artifact checks null, mismatched and
+matching nullable references. Runtime evidence is recorded in the port ledger.
+
+## Record-class copy contract (2026-11-01)
+
+Native semantic intent is a shallow, nonmutating copy preserving the runtime
+record type, including when `with` uses a base-record reference. This is shared
+language behavior. Synthesis and lowering live in the shared compiler; the target
+Runtime Contract owns the clone metadata name. The CLI encoding uses a public
+parameterless `<Clone>$` method, virtual for open roots and overridden in derived
+records, with a root-record return type and a conversion at the call site.
+It enables C# `with` consumers without requiring covariant-return metadata.
+
+The native emitter's independent generated-member allowlist and the portable
+callable planner now include the clone. Native metadata/codegen consumes the same
+synthesized copy body and virtual-call semantics. The current native spelling also
+uses `<Clone>$`; this compatibility name is not a native language restriction.
+A future native record-copy descriptor can replace that spelling while preserving
+runtime-type dispatch. Existing bounded native record eligibility still applies.
+This change does not claim C#-authored record inheritance from Raven records.
+
+Validation: the final focused .NET selection passes 88 record, copy/`with`,
+C# consumer and conditional-directive checks. `NeoClrMetadataProbe --native-source-core` passes with the added
+`RecordCopy.dll` emission/metadata regression. On the local neoCLR interpreter,
+its base-typed copy returns 42, checking derived-state retention and unchanged
+original state. Native JIT/AOT, generic record inheritance, .NET Framework and
+NanoFramework were not executed for this slice. No native runtime source change
+was needed; the integration correction is in Raven's native backend.
 
 ## Imported generic base arguments (2026-11-14)
 
@@ -128,15 +834,27 @@ availability. See [target platforms](target-platforms.md) and the
 Native `Self` is owned by the runtime contract and binder; the native emitter
 writes a Self signature for interface results and concrete result types for
 implementations. The former CLI marker-type encoding cannot establish native
-metadata correctness. Semantic tests retain inheritance, redeclaration and generic
-caller checks; the source-core native probe checks emitted Self signatures,
-interface arity, explicit reimplementations and generic method result signatures.
+metadata correctness. The explicit interface binder projects native Self onto
+the implementing type for signature comparisons and retains the original slot.
+`NativeSelfContractTests` covers explicit method results, parameters, properties
+and indexer keys at binding time. Semantic tests retain inheritance,
+redeclaration and generic caller checks. The source-core native probe checks
+emitted Self signatures, interface arity, explicit reimplementations and generic
+method result signatures.
 Two native metadata-library gaps are tracked by rejection controls: nominal-bound
 instance calls require structural bounds, and inherited-only class conformance
 incorrectly rebinds Self to the derived class during validation. These are
 implementation gaps, not Raven language restrictions. Semantic coverage retains
 Base-returning inheritance and overrides. Native positive signature fixtures use
 identity bodies for generic methods; they do not claim generic Self dispatch.
+
+The compiler port routes Self lookup/substitution through RuntimeSelfTypeServices,
+with capability and marker configuration still supplied by the target-owned
+Compilation contract. Recursive array substitution retains rank and compile-time
+fixed length in both maintained implementations. This corrects semantic shape
+loss; it introduces no new CLI marker or native signature encoding. Shared tests
+run on the .NET compiler host and do not establish native array storage/layout or
+resolve the native metadata-library gaps above.
 
 ## Generic function signature investigation 2026-10-29
 
@@ -348,7 +1066,7 @@ library. Successful C# reflection or CLI emission alone does not validate this c
 The reference exporter and application importer are both bridge components.
 Replacing only the reference input does not remove the CLI output bridge.
 `ISemanticDataLoader` is the current input seam; its `MetadataReference` and
-`IAssemblySymbol` surface and the reflection-backed symbol implementation still
+`AssemblySymbol` surface and the reflection-backed symbol implementation still
 need evaluation for native metadata. Their current CLI shape is not a requirement
 on neoCLR. Preserve snapshot-owned symbols and incremental correctness throughout.
 
@@ -379,7 +1097,7 @@ replacement direction, not a claim of an implemented native loader or backend.
 | Tuples | The profile selects value-type `System.Tuple` names. Import normalizes those probe types to Raven's existing tuple special-type identifiers, historically named System_ValueTuple. | Expose tuple structure and members from native metadata. CLI family names and the special-type alias are compatibility machinery, not native reference-type semantics. |
 | Assembly-level functions / terminal Fault | CLI containers and a TopLevel marker stand in for assembly-level functions. Shared lookup consumes INamespaceMemberContainer; the PE provider interprets the attribute. Fault classification checks assembly, namespace, static nongeneric signature, one by-value string parameter and void/unit result. It currently also applies through legacy imported-assembly recognition. | Represent callable ownership and terminal behavior in the native contract. Avoid permanent dependence on CLR container spelling, probe identity or attribute encoding. |
 | Iteration and arrays | Contract maps Iterable/Iterator and member names; a generic array-shape type describes APIs over CLI array transport. Array covariance defaults off. | Load actual neoCLR array/protocol relationships and capabilities. Retain target semantics; replace CLI projection assumptions. |
-| Propagation | Explicit three-parameter `System.Propagatable` protocol is projected through nominal CLI references and Raven binding. | Preserve output/residual relationships and protocol semantics using native types. The protocol is platform behavior; CLI representation is replaceable. |
+| Propagation | Explicit three-parameter `System.Propagatable` protocol is projected through nominal CLI references. Shared carrier binding requires a by-value residual factory, checked against imported metadata by `RuntimePropagationContractTests`. | Preserve output/residual relationships and protocol semantics using native types. The protocol is platform behavior; CLI representation is replaceable. |
 | typeof | Runtime context and TypeInfo names are configured; the current compiler checks a RuntimeTypeHandle-taking provider and emits the CLI path. | Define native type identity/token and introspection operations without requiring CLR reflection handles. Keep language typeof semantics and target introspection APIs distinct. |
 | Characters | Profile enables grapheme representation and disables Unicode-scalar mode. Existing binder/emitter options implement the mapping. | Model the runtime's character/text contract directly; neither CLR Char nor an emitter option alone defines neoCLR semantics. |
 | Async | Heap state machines, cancellation propagation and disabled exception capture are current profile defaults. Task naming also has a legacy heap-state/core-name trigger. | Separate platform async capabilities from lowering/backend representation. Document which behavior is semantic and which is transport before replacing it. |
@@ -421,6 +1139,25 @@ ownership change preserves current bridge encodings and importer inputs. Validat
 passed 96 compiler tests on .NET 11, including resolved-contract rejection with
 supplied diagnostics and macro-plugin emission; builds cover .NET 10/11. This is
 compiler/CLI evidence, not native runtime execution.
+
+The terminal-fault classifier is maintained in matching C# and Raven
+`NeoClrCliCompatibility.RuntimeFaults` partials. Shared C# contract cases exercise
+its exact legacy identity, signature and provider rules against either emitted
+implementation: all ten signature/owner cases pass against the emitted Raven
+partial and C# classifier on .NET 11. The rest of the legacy options/mapping helper remains C# pending
+its compilation-configuration dependencies; this split does not change policy.
+
+Legacy terminal-fault classification consumes `ICliRuntimeNamespaceContainer`,
+an internal provider fact defined in both compiler languages. Synthesized source
+namespace carriers supply it directly; PE carriers require the exact
+`System.Runtime.CompilerServices.TopLevelAttribute` metadata name. This is
+separate from `INamespaceMemberContainer`, whose broader marker matching must not
+widen terminal classification. The target policy still checks the legacy assembly,
+namespace and method signature. Native callable ownership and terminal metadata
+must eventually replace this CLI-specific fact; it does not enable native execution.
+Validation: 20 focused C# flow/runtime-contract tests passed on .NET 11, covering
+exact versus broad metadata markers and source carrier assembly identity. The
+matching Raven provider contract emits successfully; native execution is untested.
 
 Namespace-member discovery now accepts a provider-owned container fact without
 requiring a PE symbol or resolving attributes in shared lookup. Source namespace
@@ -472,6 +1209,18 @@ runtime props. The props change and proposed Function-dependent smoke fixture we
 withdrawn before committing. Existing installed bundles and apps were untouched.
 No native metadata loader, native emitter or neoCLR-main feature qualification is
 established by this result.
+
+## Delegate parameter defaults during bootstrapping
+
+A default belongs to the declared delegate signature. Shared binding keeps
+it on the `Invoke` parameter for omitted arguments. The CLI emitter writes
+the same optional flags, constants and special default markers as for
+methods. `DelegateDefaultMetadataTests` checks reflection and invocation
+on .NET and checks neoCLR source binding with host references. A structural
+function signature alone does not carry nominal delegate parameter metadata.
+Native round trips require support for the delegate declaration and its
+parameter defaults in the native writer and reader, independently of CLI
+emission. This test does not qualify native delegate execution.
 
 ## Retain compiler groundwork without enabling deferred semantics
 
@@ -1255,7 +2004,7 @@ reconciliation; native policy stays in the optional adapter.
 ## Compiler-lowered native bodies — 2026-10-01
 
 The shared linear instruction planner now consumes `BoundTreeView.Lowered`, replacing
-its source `IOperation` traversal. Both eligible release .NET methods and the optional
+its source `Operation` traversal. Both eligible release .NET methods and the optional
 native backend use the existing compiler Lowerer before backend instruction encoding.
 Implicit Int32 returns now work without a second return-rewriting implementation;
 simple named calls whose lowered arguments fit the subset also work. Static qualified
@@ -2359,7 +3108,7 @@ collection/LINQ/union dependencies; no substitute dependencies were introduced.
 
 The native collector now accepts explicit `field` declarations on supported root classes:
 mutable Int32/Int64/Boolean/String instance fields with public, internal or private access.
-Canonical IFieldSymbol identity feeds the existing shared load/store instructions and
+Canonical FieldSymbol identity feeds the existing shared load/store instructions and
 FieldInitializationPlan. Backend field definitions preserve access rather than treating
 all storage as private. No property or accessor is invented for an explicit field. This
 matches existing .NET field emission and the metadata API's CLI/native field contract;
@@ -4064,7 +4813,7 @@ unchanged; existing execution evidence does not prove the proposed separation.
 ### First symbol-only emission slice (2026-10-02)
 
 Native assembly-level functions with primitive, method-parameter and single-vector signatures
-now reconstruct output references using IMethodSymbol and a compiler-owned
+now reconstruct output references using MethodSymbol and a compiler-owned
 ResolvedAssemblyArtifact value. The latter contains exact assembly identity and the
 selected input image's SHA-256, not a reader handle. The importer copies method flags
 into symbol state. The backend maps the signature from symbols, compares the host
@@ -4436,6 +5185,10 @@ Version 1 contains `libraries` entries (`assemblyName`, `sources`, `types`) and 
 existing runtime contracts; null/omitted means the profile does not supply them. Source
 paths are used by acceptance tooling, not automatically compiled by the driver. The
 iteration interface names must have the same declared owner as the contract assembly.
+A `disposal` contract must also name an interface owned by its declared assembly.
+An omitted or null `interfaceTypeName` fails manifest validation with
+`InvalidDataException` before the host configures the compiler. This check is
+independent of how either target represents cleanup.
 Unknown JSON members/versions, duplicate owners, missing declarations and conflicting
 core/source declarations fail before publishing output.
 
@@ -4886,9 +5639,28 @@ was exposed by these checks and validated separately on the main-based fixes bra
 c96305e50 (ten tests); it is not a dependency on experimental metadata for ordinary .NET.
 Fourteen focused integration tests pass, plus the ten expression-body execution tests.
 
+## Constrained receiver storage (2026-12-28)
+
+For a call on an interface-constrained type parameter, the portable
+receiver planner borrows writable storage and copies readonly values
+into an addressable temporary. Native emission uses the existing
+`FieldAddress`, `ElementAddress` and `ConstrainedCall` operations.
+There is no new CLI encoding or metadata change. The instance field
+operation cannot represent mutable static storage. That requires an
+explicit target capability and native static field address support.
+
+A native counter starting at 40 returned 41 then 42 through a mutable
+field and 41 then 41 through a readonly field on the interpreter and JIT.
+An array element starting at 50 returned 51 then 52 on the interpreter.
+The JIT rejected `ArrayAddress(Named(...))` for the struct element in
+both tested SDKs (2026-12-27 and 2026-12-28). This is a runtime code
+generation gap. Replacing the receiver with a temporary would lose the
+mutation. Recheck both calls after the JIT supports named struct element
+addresses. The native run used the metadata image path.
+
 ## Owned field-address continuation (2026-10-03)
 
-The FieldAddress shared operation carries IFieldSymbol, while NeoClrFieldReference
+The FieldAddress shared operation carries FieldSymbol, while NeoClrFieldReference
 selects the owned definition or constructed metadata reference inside the target adapter.
 Mutable source fields can supply value-type getter/method receivers and explicit addresses;
 recursive receivers borrow the original storage. No temporary value copy is substituted.
@@ -6347,7 +7119,9 @@ The native adapter opts into `AllowsLocalClassInheritance`, bounded to ordinary
 nongeneric source classes in the same output. The shared type plan carries the
 semantic base identity; declarations are ordered by dependencies rather than source
 order. Shared lowering carries `BaseConstructorCall` with the bound constructor and
-argument expressions, before field initializers. The native adapter resolves its
+argument expressions. Class field initializers evaluate before the base
+constructor call. Native field stores follow the base call as described below.
+Implicit value-type zeroing still precedes declared initializers. The native adapter resolves its
 own output method builder and emits Call through IILGenerator; it does not consult
 metadata loader objects. Root Object initialization remains adapter policy.
 
@@ -7084,6 +7858,15 @@ output streams at the emission boundary. No .NET behavior fix requires backporti
 
 ### Native heap state-machine emission (2026-10-05)
 
+**Kickoff update (2026-12-20).** The shared `AsyncKickoffLowering` passes
+the receiver, when present, and ordered arguments to the heap constructor
+once. The native `Int32Emitter` constructor body stores these inputs using
+`ConstructorFields`, as the .NET emitter does. Kickoff no longer repeats
+those stores. This leaves the native metadata format unchanged. The .NET
+runtime tests cover receiver and argument preservation across suspension.
+The native constructor mapping was inspected but native execution was
+not rerun for this update.
+
 The selected native async provider must also own the public, nongeneric
 `System.Runtime.CompilerServices.IAsyncStateMachine` interface. Task, builder and
 state-machine identities remain nominal references, not primitive storage mappings.
@@ -7292,6 +8075,15 @@ LSP invalidation/navigation and VS Code build/run are not connected by this slic
 `RavenTargetPlatform=NeoCLR` continues to support the legacy CLI bridge. A project
 must additionally select `RavenMetadataFormat=NeoCLR` to request native import.
 Omitted format or `CLI` retains the existing project loader, including ordinary .NET.
+
+The repository's `Raven.Language.targets` discovers the .NET `Raven.Core.dll`
+only for those CLI projects. A native project inside a Raven checkout used to
+inherit the local .NET build as an extra reference, which failed native image
+validation before binding. Native projects use their selected core and explicit
+references. Selecting the legacy bridge still permits .NET core discovery.
+The MSBuild reference tests cover both formats. The in-repository enum field
+reflection probe passed on the interpreter and JIT with explicit reflection
+roots for the JIT using all three compiler builds.
 
 ```xml
 <PropertyGroup>
@@ -8154,6 +8946,13 @@ It does not import dependency sources or inject host CLI references. Each projec
 keeps its own explicit primitive-core, retained-seed and ownership configuration.
 Object/async selection may name artifacts supplied transitively by the graph.
 
+The shared [metadata graph](workspace-snapshots.md#explicit-metadata-project-graphs)
+checks platform identity even when both projects name the same metadata format.
+The .NET-hosted `NeoCLRGraphRejectsDotNetDependencyWithMatchingFormat` test
+uses a test provider and verifies rejection and recovery after a project edit.
+Native artifact loading, signature validation and execution require separate
+neoCLR integration checks.
+
 Publication remains atomic per assembly, not a transaction across the whole graph.
 A later failure may leave earlier successful dependency builds; it cannot replace
 the failing project's output. Package/framework resolution, incremental builds,
@@ -8396,7 +9195,7 @@ The neoCLR Runtime Contract names the boxed-active-case CLI bridge interface
 `System.Runtime.CompilerServices.UnionValue`. The existing explicit legacy
 `NeoCLR.CoreProbe` target-core compatibility contract selects the same identity.
 Lookup, generated interface definitions and imported interface reuse use this one
-contract. Ordinary .NET retains `IUnion`; `IUnionSymbol` and related compiler API
+contract. Ordinary .NET retains `IUnion`; `UnionSymbol` and related compiler API
 interfaces are unchanged. Rebuild matched neoCLR references, runtime and consumers.
 The native backend's native union metadata is unchanged; this naming correction
 does not add native general boxing or reflection. Sixteen focused profile, .NET union-protocol and output-initialization checks pass.
@@ -8462,7 +9261,7 @@ in benchmarks/native-web/math-lookup-validation.json.
 
 The native backend now collects public/internal namespace const declarations of
 finite Double type and emits their values into neoCLR constants metadata.
-The native reader exposes them as IFieldSymbol constants in the actual namespace;
+The native reader exposes them as FieldSymbol constants in the actual namespace;
 ordinary GetConstantValue and qualified/wildcard lookup supply the value. The portable
 body planner inlines Double field constants. No target Runtime Contract option is
 added; ordinary .NET namespace literal-field emission remains unchanged.
@@ -8700,7 +9499,7 @@ services and nonempty value boxing still limit AOT coverage.
 
 Native intent: assembly identity owns independently named logical modules, which
 own types, free functions and constants. Raven accepts `module` through the existing
-file/block namespace grammar and exposes `INamespaceSymbol.IsModule`; imports and
+file/block namespace grammar and exposes `NamespaceSymbol.IsModule`; imports and
 qualified names retain their established binding behavior. The native backend writes
 explicit module names, including empty declarations, and its loader marks native
 module scopes without creating CLR container types.
@@ -10501,6 +11300,12 @@ switch. neoCLR's runtime-async experiment owns cross-mode executable evidence.
 
 ### Native retained-body generator production (2026-10-11)
 
+Porting note (2026-11-14): async-return recognition now consumes
+AsyncReturnTypeServices in both maintained compiler sources. Compilation still
+owns the selected iteration contract and canonical symbol lookup; capability,
+assembly and interface checks are unchanged. The port adds shared .NET-hosted
+contract coverage, not native generator execution or a replacement for this bridge.
+
 The explicit runtime-async POC selection now enables
 `RuntimeIterationContract.Async.AllowGeneratorBodies`. Shared main commit `8d787feca` is deliberately carried; the binder recognizes
 selected async iterable/iterator returns, including module functions and delegation.
@@ -11107,7 +11912,7 @@ both report client/server pairs. See neoCLR's
 The native declaration collector now accepts `readonly field`, matching the
 existing private `val` storage path. Native field metadata carries the existing
 InitOnly flag; the reference projection preserves it as CLI `FieldAttributes.InitOnly`
-and native imports expose `IFieldSymbol.IsReadOnly`. Constructor and field
+and native imports expose `FieldSymbol.IsReadOnly`. Constructor and field
 initializer assignments work; ordinary writes remain RAV0191. No new bridge encoding,
 Runtime Contract setting or ordinary .NET behavior is introduced. The owner of this
 fix is Raven.CodeAnalysis.NeoClr; the runtime already verifies readonly stores.
@@ -13061,6 +13866,12 @@ Int32.MaxValue and from-end zero reject. A valid translated Index is constructed
 through the existing factory. No receiver length or new metadata representation
 is required. Range.End exposes the translated exclusive boundary, not source spelling.
 
+Both contract validation and portable range lowering use the same namespace
+lookup. Ambiguous namespace paths and distinct matching functions fail
+planning. Repeated references to one symbol are accepted. The shared
+runtime failure policy tests exercise those cases without encoding a CLI
+exception or changing the native call contract.
+
 The configured RuntimeFailureContract selects the native terminal failure function.
 Invalid conversion calls it through the ordinary call ABI so pending enclosing
 expression operands are safe. Impossible-return guards remain at empty-stack
@@ -14094,7 +14905,7 @@ lookup is used; ambiguity is diagnosed rather than hidden by fallback.
 
 Nullable/pointer conversions and mutations, and lifted/pointer arithmetic
 are diagnosed until their lowering is implemented. Broader constant-expression
-coverage and checked binary expression trees remain gaps. This slice does
+coverage remains a gap. See the December update for .NET expression trees. This slice does
 not expand the backend's existing primitive/type admission profile or resume
 broader structural work. The Raven binder and backend adapter own the remaining
 compiler work; the runtime already provides checked arithmetic/conversion operations.
@@ -14111,22 +14922,28 @@ subtraction and multiplication, checking status 2 and untouched native result sl
 
 ### Checked unary negation (2026-10-16)
 
-Deliberately carry main `307f3b55c`. Checked signed unary negation emits a zero of
-the promoted result width, evaluates the operand once, then uses the existing
-checked subtraction instruction. Small integer operands convert to the ordinary
-promoted int result before subtraction. Checked unary overload selection uses
+The portable C# and Raven operator helpers evaluate checked signed negation
+once at the promoted result width. At an empty-stack boundary, the neoCLR
+profile supports checked multiplication by negative one. This keeps the stack
+empty for an early return while preserving the minimum-value overflow fault.
+With an enclosing operand, or without checked multiplication, lowering retains
+checked subtraction from zero and disallows returns across pending operands.
+Small integers promote to int before negation. Checked unary overload selection uses
 `op_CheckedUnaryNegation` and ordinary fallback; floating-point negation retains
 its existing IEEE behavior. No Runtime Contract switch, CLI bridge representation,
 SDK extension or runtime opcode is added. Native overflow uses ArithmeticOverflow;
 ordinary .NET uses OverflowException.
 
-`IUnaryOperation.IsChecked` exposes built-in checked integer semantics. The .NET
+`UnaryOperation.IsChecked` exposes built-in checked integer semantics. The .NET
 expression-tree path uses `Expression.NegateChecked`; this does not add native
 expression-tree APIs. Existing unsigned/native-integer unary admission is unchanged.
-Nullable/pointer checked conversions and mutations, broader constant-expression coverage
-and checked binary expression trees remain compiler gaps. Broader structural work stays parked.
+Nullable/pointer checked conversions and mutations and broader constant-expression coverage
+remain compiler gaps. See the December update for .NET expression trees. Broader structural work stays parked.
 
-Validation: 73 focused compiler tests pass on each compiler line. The expanded
+The bootstrap port tests cover boundary propagation with and without checked
+multiplication on .NET. Native execution of the revised path remains unverified.
+
+Earlier validation: 73 focused compiler tests passed on each compiler line. The expanded
 consumer returns 42 on .NET and native interpreter/JIT/AOT. Separate int/long
 minimum-negation consumers report ArithmeticOverflow on all three native backends
 and preserve the native result slot. The bundle and runtime baseline above remain
@@ -14729,7 +15546,7 @@ configurations. No new project property or ordinary .NET behavior change.
 
 ## Native union exhaustiveness (2026-10-17)
 
-The shared match evaluator now consumes `IStructuralUnionTypeSymbol.ConstituentTypes`
+The shared match evaluator now consumes `StructuralUnionTypeSymbol.ConstituentTypes`
 for native targets, reusing nominal alternative coverage without a CLI carrier.
 The compiler owns this analysis; no bridge encoding or information loss is added.
 Runtime Contract selection and emission remain unchanged. Complete and guarded
@@ -18273,6 +19090,1024 @@ concrete methods on generic interfaces; generic static helpers remain unsupporte
 Native static extension properties are a separate unresolved capability, not a
 fallback representation for these members.
 
+### Runtime-length array construction (porting stabilization)
+
+`T[](count)` expresses default-initialized rank-one array storage. Binding owns
+count validation; the portable body uses the existing target-checked NewArray
+instruction. The CLI bridge retains its existing vector representation and
+runtime default values; this adds no new CLI encoding. Native array storage and
+allocation capabilities remain the eventual owning runtime contracts.
+`Array<Token>(count: 10)` is being considered for later design, not a
+currently implemented neoCLR spelling. Fixed lengths remain source constraints
+while local body storage uses ordinary vectors. This does not admit fixed-length callable signatures: preserving their
+metadata contracts remains a separate native capability requirement. The native
+source-core probe validates zero-length and default-initialized arrays, mutation,
+nullable references and single evaluation of a dynamic count. The neoCLR
+interpreter returns 42. Native JIT/AOT and negative runtime lengths were not
+executed; .NET runtime tests cover negative lengths.
+
+### Shared binding stabilization during lexer porting
+
+Unsigned constant operand conversions and definite assignment of forwarded `out`
+parameters are shared language behavior. The native source-core probe includes a
+UInt64 fixture declaration and executes both behaviors with the interpreter
+(result 42). The existing native primitive/by-reference encodings are reused;
+there is no new CLI bridge representation or permanent target restriction.
+String-range values in expression blocks were validated on .NET; native string
+slicing remains the separate implementation gap documented above.
+
+
+### Implicit Index access: captured mutable locations
+
+Implicit indexing through `Length`/`Count` uses shared language binding and
+lowering. Native intent matches .NET: preserve the original value-type receiver
+storage and evaluate the receiver, Index and offset once. The bridge encodes
+captured addresses as managed-reference locals, with ordinary CLI BYREF local
+signatures in its projection. Native metadata already has a reference type;
+there is no new CLI-only language rule or replacement instruction to design.
+
+Portable lowering owns the captures and reference load; target capability
+admission remains explicit. neoCLR metadata authoring/reading required the fix
+in `ed3bcf4c2` (`codex/raven-constructor-delegation`). Reference returns and escape
+rules are unchanged. The source-core probe now supplies Index factories and
+GetOffset for positive-index checks and exercises a mutable struct indexer;
+this does not qualify the full native Index runtime API. Native emission and
+interpreter execution pass with `Int32(42)`, using the explicit System seed and
+SourceCore object root. JIT/AOT and .NET Framework/NanoFramework are not claimed.
+
+
+### Captured local-function CLI parameter positions
+
+The semantic requirement is unchanged: captured local functions receive their
+lexical environment and preserve authored value, optional, ref and out arguments.
+CLI emission through `MethodGenerator` encodes a static captured function's
+environment as a leading hidden parameter. Its metadata slot must precede authored
+parameters; otherwise loads/stores can address the environment instead of the
+source argument. The corrected indexing is covered by .NET runtime tests for all
+four parameter shapes. It also applies to any bridge using that CLI emitter, but
+these tests do not claim native neoCLR execution. Native portable closure
+emission owns its environment representation and does not use this CLI parameter
+metadata fix; native function/environment metadata replaces this bridge encoding.
+
+
+### Iterator callbacks and shared capture storage
+
+The shared iterator lowerer keeps nested callables independent and records source
+local storage. CLI emission uses persistent display-class storage for synchronous
+iterator callbacks, shared with the enclosing MoveNext body across `yield`.
+This fixes a missing-local emission failure exposed by the Raven visitor-generator
+port. Native semantics still require callbacks and the iterator to agree on
+capture lifetime and mutation; the CLI closure is a temporary representation,
+not a native language rule. The owning layers are IteratorLowerer and CLI
+MethodBodyGenerator. Native portable function environments retain their existing
+capability restrictions; this change does not prove native iterator-capture
+support. Native closure environments and state-machine storage integration must
+replace the CLI display-class mechanism. Validation here is .NET-only: loop and
+parameter capture, reads across suspension, and mutation through a callback.
+
+
+### Generator-port binding corrections
+
+Abstract conditional result types and callback input pre-inference after overload
+shape filtering are shared semantic corrections, not CLI bridge rules. A
+collection-builder factory taking `ReadOnlySpan<T>` now receives one packed span
+argument through existing bound collection construction. The CLI path uses its
+current span representation; no new native metadata or span capability is added.
+Native target implementations must retain their own collection/span capability
+checks and use native collection storage when those APIs are available. Validation
+for these corrections uses .NET metadata and execution; it does not establish
+native collection-builder support or change the default target.
+
+### Captured for-variable initialization
+
+Shared semantics require the body and its callbacks to see the current iteration
+value. CLI StatementGenerator stores that value into its display-class capture
+field before running the body; previously enumeration initialized only an IL
+local while captured reads used a default-valued field. This applies to any
+bridge using the CLI emitter. Six .NET runtime cases cover arrays, spans, ranges,
+generic/non-generic enumerators and reference elements, alongside 32 adjacent
+tests. No native execution is claimed. Retained callback lifetime across
+iterations is outside this initialization fix.
+
+The native portable path was inspected: LinearMethodBody lowers supported
+reference enumeration through TryLowerPortableEnumeration and captures supported
+immutable locals from their local storage. It does not use this CLI display-class
+store and needs no duplicated fix. Native function environments and loop-local
+storage remain responsible for capture initialization and lifetime, replacing
+CLI display-class metadata; existing native capability restrictions still apply.
+
+### Nullable conditional target preservation
+
+The shared binder keeps a contextual nullable target when converting conditional
+branches. CLI emission uses the existing nullable representation; this correction
+adds no bridge encoding. Native portable lowering consumes the same bound branch
+types and retains its existing nullable capability checks. No duplicated native
+policy change is required, and .NET runtime regressions do not claim native
+execution. Native nullable metadata/storage remains the replacement for any CLI
+Nullable<T> encoding; contextual target preservation is shared language behavior.
+
+
+### Overrides and nullable slots exposed by Raven syntax-tree output
+
+Generic method override matching, overridden-candidate suppression, nominal
+reference constraint membership and constructor-initializer target typing are
+shared binder semantics. Native lowering receives the corrected symbols and bound
+arguments; no duplicated target-specific binding fix is introduced. Existing
+native generic-method and collection capability checks remain authoritative.
+
+Covariant return intent is shared reference substitutability with virtual dispatch.
+The current CLI encoding uses a new virtual method, MethodImpl mapping to the base
+slot and PreserveBaseOverridesAttribute to retain transitive overriding. The
+CliRuntimeContract capability gate inspects target metadata for the runtime feature
+and attribute constructor. A native target lacking that CLI metadata remains gated;
+this is an experimental implementation limitation, not neoCLR-only or .NET-only
+language syntax. Native covariant slot/override metadata and dispatch support must
+replace the CLI mapping/attribute requirement. No native admission is claimed.
+
+Getter-only property and indexer overrides use that same covariant method
+mapping for their getters. The member binder checks both accessor sets and
+the reference conversion. The CLI backend maps the getter to its base slot.
+A native backend needs equivalent getter dispatch. Target-selection tests
+exercise property binding with host references, and the .NET execution test
+checks property and indexer access through base and derived receivers.
+
+Validation includes modern .NET runtime dispatch through three inheritance levels
+and generic calls through both base and derived receivers. On reimport, the PE
+reader recognizes the preservation attribute even when reflection reports a new
+slot. Shared lookup ignores reference nullability when matching the overridden
+signature. A two-assembly .NET regression covers calls with and without an
+explicit receiver and an unrelated inherited overload. Native readers need to
+supply equivalent override identity from native metadata. Semantic-only fixtures
+also check generic/covariant override binding under both .NET and neoCLR target
+selection with host reference symbols; those are not full native compilations. Nullable slot annotations
+preserve existing CLI reference arrays and absent children; native nullable-reference
+storage remains target-owned. No native neoCLR runtime was executed for this slice.
+
+
+### Expression-property override flags after rebinding
+
+Shared property binding now refreshes modifiers on a reused expression-bodied
+getter rather than retaining preliminary nonvirtual flags. This preserves the
+canonical symbol while allowing both CLI and native consumers to identify the
+resolved override. No bridge encoding or native capability is added. CLI runtime
+validation loads and executes generated derived classes; native execution is not
+claimed. Native accessor/override metadata remains the target-owned representation.
+
+
+### Delegate signature diagnostic ownership
+
+Reusing a discovered delegate Invoke symbol now rechecks signature accessibility
+in the completing binder. This is shared declaration diagnostics, not a CLI bridge
+encoding or a native capability change. Delegate member identity is preserved;
+existing target delegate/function representation contracts remain unchanged. Tests
+use .NET reference symbols and do not claim native execution.
+
+
+### Source-base signature availability during override validation
+
+Shared override lookup now declares the matching source-base signature before
+validation, including later partial declarations. This prevents premature invalid
+override flags from reaching either backend. It adds no CLI bridge encoding or
+native capability and does not alter target-owned covariance support. Validation
+executes generated hierarchies on modern .NET; native execution is not claimed.
+
+
+### Generic null-test intent and CLI representation
+
+Generic null patterns distinguish an absent reference/nullable value from a present
+value. Shared CLI emission now boxes the generic value for the null comparison,
+so empty Nullable<T> and reference null have the expected result while ordinary
+values remain non-null. This temporary CLI representation is not a requirement
+that native neoCLR box null tests: native codegen must use its target-owned generic
+value representation to preserve the same observable semantics. Validation executes
+reference, value, nullable-value and constrained-reference cases on modern .NET;
+no native-runtime execution is claimed. Nullable reference constraint relationship
+queries are shared semantic logic and do not introduce a bridge encoding.
+
+
+### Conditional-access chains during compiler porting (2026-11-02)
+
+Follow-up (2026-11-05): lowered extension calls store their receiver in argument
+zero. The CLI emitter traverses that receiver's member/method chain within the
+non-null branch before emitting the static call. This preserves the same native
+semantic intent: skip the whole chain for null, otherwise evaluate each receiver
+once. No new CLI metadata encoding is introduced; the native backend must retain
+these evaluation facts when lowering extension calls. Six .NET runtime regression
+cases and adjacent conditional-access tests validate the CLI correction; no native
+execution is claimed.
+
+Shared syntax and binding keep member, invocation and index trailers inside a
+conditional-access branch. Nullable receivers are evaluated once, and a null
+receiver skips the branch including argument/index evaluation. Carrier access
+maps the complete branch over its success payload. Parentheses terminate the
+chain; this is shared language behavior, not a neoCLR restriction.
+
+The shared bound tree uses `BoundConditionalReceiverExpression` for the
+already-evaluated nullable receiver. It survives rewrites without retaining a
+second executable receiver expression. The CLI emitter keeps the original
+receiver in a temporary, tests for null, and supplies its unwrapped value while
+emitting the access chain. The marker itself has no emitted metadata identity.
+The native backend must preserve the same control/data dependence using native
+locals/blocks; it must not evaluate the original receiver again. This change
+adds no native layout or metadata requirement and does not make the temporary
+CLI encoding a language rule. Validation for this porting slice is .NET only;
+native neoCLR execution has not been performed.
+
+Carrier payloads use an ordinary lexical emission scope shared by nested
+expression generators. Optional extraction resolves the receiver's `Some<T>`
+metadata, independently of the output `Some<U>` constructor. The native path
+must likewise distinguish input extraction from output wrapping; a payload-type
+change is not an unsupported language feature.
+
+### Nullable wrapper member ownership during compiler porting
+
+The .NET contract exposes `System.Nullable<T>` wrapper instance members for .NET
+nullable values. The native contract deliberately supplies no such member-lookup
+mapping: the CLI bridge must not silently turn .NET wrapper APIs into native
+language requirements. Shared nullable checking is unchanged. No new native CLI
+encoding is introduced; native nullable metadata, storage and runtime API support
+must provide any eventual corresponding mapping in the native target contract.
+The absence of a mapping is an implementation boundary, not a permanent ban on
+native nullable APIs. Validation includes a native-contract policy test with a
+.NET-created input symbol; native runtime execution was not performed.
+
+### Array-valued source attribute constants during porting
+
+Shared attribute binding now materializes arbitrary-length constant arrays without
+requiring the immutable builder's count to equal its capacity. Both targets consume
+that semantic constant before their metadata encoders; no CLI encoding, native
+restriction or target policy changes. Native attribute arrays must retain their
+ordered typed elements when replacing temporary CLI attribute encoding. Validation
+covers .NET source symbols and emitted type-array metadata; no native execution
+was performed for this correction.
+
+### Qualified source constructor ownership during declaration binding
+
+Shared expression lookup now admits the indexed source declaration before taking
+a same-named bootstrap metadata type during reentrant declaration binding.
+This aligns namespace-qualified construction with source type syntax and removes
+query-order-dependent accessibility diagnostics. There is no new CLI encoding or
+native metadata policy. Native source consumers use the shared binder correction;
+validation executes source/bootstrap collision fixtures on modern .NET, not the
+native runtime. Native metadata replaces the bridge without changing source
+ownership precedence.
+
+### Explicit casts from nullable references during porting
+
+Shared conversion classification now recognizes underlying identity, upcast and
+downcast relationships for an explicit nullable-reference cast. This is common
+reference behavior, not a target capability: null passes through, successful
+casts retain identity, and incompatible runtime objects fail a type check. Raven
+keeps implicit reference-annotation narrowing disallowed. The CLI bridge uses its
+existing annotated-reference projection and cast encoding; no carrier, metadata
+format or target policy is added. Native reference casts must preserve those
+outcomes with native metadata/codegen. Modern .NET execution is checked against
+an equivalent C# cast; native guest execution was not performed for this slice.
+
+## Shared init-property construction binding — 2026-11-02
+
+Native semantic intent is construction-time assignment through self/base, including
+inherited properties and calls from another init accessor. The shared binder now
+admits those contexts for ordinary assignment and updates while retaining receiver
+and callable restrictions. The .NET CLI path executes source init setter bodies
+and imported C# init setters with their existing accessor contracts. This correction
+introduces no additional temporary CLI encoding or target-specific language rule.
+
+Three neoCLR semantic cases using host references validate implicit/self writes and
+rejection of another instance. They exercise SemanticModel diagnostics, not a native
+core configuration, metadata emission or guest execution. Modern .NET runtime tests
+validate custom setter invocation and C# metadata interoperability. The native
+backend's init-accessor metadata/dispatch capability remains separately owned;
+these binding tests do not qualify that capability or remove its experimental gaps.
+
+The PE importer also retains `MethodKind.InitOnly` after detecting the existing
+CLI `IsExternalInit` required modifier. Previously a later unconditional assignment
+changed it back to `PropertySet`, losing the construction restriction. Two further
+neoCLR semantic cases with host metadata references validate self-construction and
+other-instance rejection. This fixes a loss in CLI metadata import; it introduces
+no new encoding. Native init-accessor metadata remains the replacing capability.
+
+## Implicit metadata value construction — 2026-11-02
+
+Shared semantic intent is zero-initializing a value type that has no declared
+parameterless constructor. A declared parameterless constructor executes normally.
+The PE importer now supplies a canonical implicit constructor symbol even though
+there is no corresponding CLI method row. This is a semantic symbol, not a new
+physical metadata encoding. .NET emission uses value initialization; shared linear
+lowering uses the target's existing DefaultValue capability and does not fall back
+to a phantom external constructor reference.
+
+Two neoCLR semantic cases using host references validate scalar and generic value
+construction. They do not qualify a native core or guest execution. Native value
+layout/default-initialization support owns executable admission and replaces CLI
+value initialization. The .NET execution fixture compares zero values, explicit
+and optional constructors, an initializer and HashCode behavior with C# oracles.
+No new native metadata/codegen capability is claimed by these checks.
+
+## Shared common-interface inference — 2026-11-02
+
+Shared semantic inference includes each interface's own contract and retains a
+unique most-specific shared generic interface. Reference branches use the same
+nominal rule; incomparable common interfaces use the class/object fallback.
+This changes inferred semantic types before target-specific representation and
+introduces no temporary CLI encoding. Native interface inheritance/type metadata
+owns the equivalent hierarchy facts; no new native codegen capability is claimed.
+An explicit neoCLR semantic case with host references validates typed coalescing,
+while modern .NET execution checks selected value identity and fallback laziness.
+These are not native-core or guest execution checks.
+
+Array operands now contribute their existing base/interface contracts to this
+shared search. Two additional neoCLR semantic cases with host references check
+array/enumerable coalescing in both orders. Array interface facts still belong to
+the selected target's symbol providers; this does not synthesize CLI collection
+contracts for a native array or establish native execution support. No encoding
+or native metadata/codegen capability changes in this correction.
+
+## Same-named enum value/type receivers — 2026-11-02
+
+Shared binding selects the enum type interpretation of a simple name when a
+same-typed value shadows that name and the selected member is an enum constant.
+This includes constructor assignments and optional defaults; a property getter
+is not evaluated. Two neoCLR semantic tests with host references cover cold/warm
+queries. Native enum metadata and constant emission retain their existing target
+ownership. No new CLI encoding or native guest execution capability is claimed.
+
+## Nullable interface-implementation metadata — 2026-11-02
+
+The CLI importer now reads NullableAttribute on InterfaceImpl rows from the
+session's captured metadata image, retaining nullable generic arguments on declared
+and inherited interface edges. Host-reference neoCLR semantic queries use this
+same path. This reads an existing CLI encoding; it does not add a bridge encoding
+or weaken shared nullable/variance rules. The modern .NET runtime tests exercise
+HashCode with StringComparer and null/non-null string values.
+
+NativeNamedTypeSymbol currently obtains GetDeclaredInterfaces/GetInterfaces views
+and maps their types without MapAnnotatedView. The native introspection interface
+edge APIs expose TypeInfo lists and no edge nullable-transform parameter. Native
+interface-edge annotation metadata plus projection is the capability needed to
+preserve the same foundational contract there. This is an implementation gap, not
+a neoCLR language restriction. No native core or guest execution is qualified.
+
+## Variance-aware generic inference — 2026-11-02
+
+Lower, upper and exact inference bounds are shared language behavior, driven by
+symbol variance rather than the target name. Host-reference neoCLR tests cover
+non-null string values with nullable comparers in both parameter orders. No new
+CLI encoding is introduced: selected type arguments flow through existing target
+metadata and code-generation contracts. Native variance and nullable interface-edge
+projection must supply equivalent facts; the interface annotation gap above remains
+open. This evidence is semantic testing with host references, not native execution.
+
+## Abstract property storage — 2026-11-02
+
+Shared binding now represents abstract properties solely as accessor contracts,
+without synthesized backing fields. The CLI representation emits abstract
+accessors without storage, matching the native semantic intent. This removes
+accidental storage rather than introducing a bridge encoding or a target-specific
+restriction. A neoCLR host-reference symbol test verifies the contract; modern
+.NET metadata tests verify field absence and abstract accessors. Native metadata
+and guest execution are not qualified by those checks.
+
+## Nullable source-struct coalescing in CLI emission — 2026-11-02
+
+The CLI emitter maps Nullable<T> accessors from their generic definition when T
+contains a source type builder. This repairs a Reflection.Emit lookup failure;
+the representation and shared coalescing semantics are unchanged. Execution
+coverage is modern .NET only. The native format-5 emitter's documented primitive
+subset does not provide a corresponding nullable source-struct implementation to
+patch or qualify. Native value/optional metadata and codegen remain a later
+capability, not a different rule for evaluation or fallback selection.
+
+### Imported nullable operator parameters
+
+The shared CLI emitter normalizes imported `System.Nullable<T>` parameters using
+conversion classification's nullable shape, then applies the target's nullable ABI
+projection. Closed metadata nullable construction keeps definition and argument
+in the target metadata context. This fixes .NET operator invocation discovered
+while porting syntax reflection helpers. The same shared emitter is used by the
+neoCLR CLI bridge; this is not evidence of native neoCLR nullable execution.
+Native nullable metadata and codegen remain the replacement for this CLI encoding.
+
+The shared CLI emitter also preserves annotated-underlying generic parameter
+slots during argument handling and maps nullable constructors when conditional
+access lifts source enums. Both follow the target's nullable projection contract;
+these corrections were validated on modern .NET (113 focused/adjacent tests),
+not a native neoCLR guest. Native generic/nullable representation remains owned
+by the native backend rather than these temporary CLI member mappings.
+
+Writable `ref` arguments can satisfy read-only `in` parameters in the shared
+overload resolver, preserving storage identity and the callee's read-only
+contract. This also repairs imported numeric Volatile.Read selection in the CLI
+host. The 54-test by-reference validation ran on .NET; native neoCLR execution of
+these APIs is not established by this correction.
+
+### Collection-parameter CLI metadata during compiler porting
+
+Non-array collectors use ParamCollectionAttribute in the shared CLI emitter when
+the selected references supply it. The attribute records expanded-call intent;
+the physical parameter remains the declared collection. This does not add native
+neoCLR collection support or change its vector-only parameter-array capability.
+Native expansion/import still needs target-owned collection capability and
+metadata support. C# consumer compile/runtime tests exercise methods, constructors
+and delegates on .NET 11; no native neoCLR execution is claimed.
+
+The PE importer recognizes ParamCollectionAttribute alongside ParamArrayAttribute
+in both lightweight method facts and materialized parameters. This applies to
+CLI reference import; it does not change native neoCLR metadata import or admit
+new native collector shapes. Import execution coverage uses C#-produced
+IEnumerable<int>/IList<int> methods and constructors on .NET 11.
+
+### Generic closure field references during compiler porting
+
+Shared captured-variable semantics require the outer method and callback to
+access the same storage. The CLI backend now maps outer-method field references
+to the constructed closure type, retaining the enclosing method's generic
+arguments. This corrects CLI metadata encoding, not source capture semantics.
+Native neoCLR emission must retain the corresponding instantiated owner in its
+own field references; this Reflection.Emit correction does not validate or
+change native code generation. Validation executes generic capture regressions
+and the Raven-ported SyntaxNormalizer on modern .NET.
+
+### Property-pattern receiver storage during compiler porting
+
+The CLI emitter now loads its existing reference input local when a property
+pattern needs a receiver cast without boxing or narrowing. An optional object
+local must not be assumed to exist. This preserves shared null-test and member
+matching semantics; it changes neither native pattern rules nor native metadata.
+Validation executes nullable List<SourceType> Count patterns on .NET 11. The
+native emitter remains responsible for its own receiver storage and was not
+executed in this validation.
+
+
+### Iterator receiver preservation during compiler porting
+
+Instance iteration keeps the original object's identity and fields across
+suspension. Shared `IteratorLowerer` routes original instance access through the
+CLI state machine's captured receiver; state-machine storage keeps its own
+receiver. This corrects accidental reads/writes against the CLI enumerator
+object. No native semantic restriction is introduced. A native iterator backend
+must preserve the original receiver in its own suspension representation.
+Validation: 33 .NET iterator/adjacent tests and 11 Raven component parity checks;
+no native neoCLR execution was performed for this correction.
+
+
+### Enum relational comparisons discovered during compiler porting
+
+Native semantic intent is the shared same-enum comparison contract: `<`, `<=`,
+`>` and `>=` compare underlying numeric values. Shared binding now admits these
+operators. Portable `LinearMethodBody` lowering uses the existing enum-to-Int32
+conversion and comparison operations, including inversion for inclusive forms.
+The CLI emitter selects signedness from the enum underlying type rather than the
+enum symbol's own special-type classification.
+
+The portable enum capability still admits only Int32-backed enums; this change
+must not make that experimental restriction a permanent neoCLR language rule.
+Native enum metadata and code generation for the remaining underlying widths
+must replace that restriction before portable support can be widened. The change
+requires no new bridge instruction. Validation records below distinguish portable
+contract admission from native runtime execution.
+
+
+Validation for the enum comparison change: four .NET runtime cases cover Int32,
+UInt32, Int64 and UInt64 signedness, including unsigned values above the signed
+range; four portable contract cases admit `<`, `>`, `<=` and `>=` for Int32-backed
+enums. These are contract/lowering checks, not execution on a native neoCLR VM.
+The self-only sibling local-function fix is owned by CLI closure-frame emission;
+no new native metadata encoding is introduced by that correction.
+
+
+### Generic selector closure ownership and enum constants during porting
+
+The CLI lambda emitter now retains enclosing generic-method context even when a
+lambda captures no value. Its generated frame owns the necessary type slots;
+method aliases follow any enclosing-type slots. This repairs invalid CLI lambda
+signatures without introducing a new native closure encoding. Native generic
+function/capture support remains capability-gated; .NET closure tests do not
+establish native execution parity.
+
+Enum initializer constant evaluation and implicit-increment overflow diagnostics
+are shared semantic behavior before target selection. Accessible metadata constants
+are evaluated through the existing binder constant evaluator. Native enum width
+restrictions remain temporary backend capabilities, not shared semantic rules.
+
+
+### Pattern operand boundaries and conditional out assignments
+
+Pattern-combinator boundaries and assignments made by `out` calls in `if`
+conditions are shared parser/binder contracts. The Raven parser port exposed
+both defects; corrections apply before target-specific lowering. No new CLI
+bridge encoding or native capability is introduced. Modern .NET tests verify
+these compiler contracts; they do not establish native neoCLR execution.
+
+
+Local function declarations are also excluded from enclosing control-flow
+reachability results and unreachable-code diagnostics. Their bodies retain
+independent analysis. This shared semantic-model correction introduces no CLI
+bridge encoding and applies before either target's lowering. Validation uses
+modern .NET compiler/API tests and the Raven parser component, not native neoCLR
+execution.
+
+
+### Explicit indexer implementation links
+
+Explicit `Interface.self[...]` parsing and property/accessor implementation links
+belong to the shared parser and binder. CLI emission consumes those links through
+its existing interface method mappings, including expression-bodied getters;
+this correction introduces no new bridge representation. A native backend must
+preserve equivalent interface-slot dispatch when it admits indexers. Modern .NET
+symbol and runtime tests cover the correction; no native VM execution is claimed.
+
+### Interpolation port stabilization
+
+Parenthesized statement-header boundaries and declaration-scoped local-function
+identity are shared parser/symbol contracts, before target-specific lowering.
+The interpolation port exposed both defects. Neither fix introduces a CLI
+bridge representation. In particular, native implementations must preserve
+distinct local-function bodies even when signatures match. Validation here
+uses modern .NET compiler tests and Raven components; it does not claim native
+neoCLR execution.
+
+Missing expression-delimiter diagnostics and definite assignment from `while`
+conditions are also shared parser/binder behavior. They introduce no target
+encoding changes. The Raven expression-parser port consumes the corrected
+bootstrap binder until binding is ported; native execution is not claimed by
+the modern .NET regression checks.
+
+Readonly output initialization and inferred output-declaration types are shared
+binder/overload contracts. They preserve the existing address/storage encoding;
+the binding-only unknown-type marker is resolved before either target's lowering.
+Runtime regressions execute source and framework calls on modern .NET. These
+checks do not establish native neoCLR execution.
+
+Static-local sibling lookup is shared binder behavior: explicitly static local
+functions remain visible across a static function's enclosing-scope boundary;
+captured locals and nonstatic local functions remain excluded. This uses the
+existing static-call encoding and introduces no new CLI bridge representation.
+The bootstrap port exposed the defect; validation executes on modern .NET,
+not the native neoCLR runtime.
+
+### Syntax quoter stabilization
+
+Nested-type static lookup, local-function parameter scope, inference through
+constructed lambda return types, and tuple capture traversal are shared compiler
+contracts. Both targets use the corrected binder and capture walker. Neither
+requires a target-specific language rule or new bridge encoding.
+
+The CLI emitter now uses protected-region exits for loop control leaving a try
+or catch, so finally blocks execute. Generic delegates with array arguments
+containing source type parameters retain their constructed signatures through a
+reflection projection adapter. This compensates for the preview persisted
+Reflection.Emit member-definition lookup, not a Raven or native neoCLR restriction.
+The adapter belongs to CLI code generation; a native backend uses native member
+references and its own exception-region control flow instead. Validation executes
+modern .NET only; native neoCLR, .NET Framework and NanoFramework were not run.
+
+
+Recursive generic argument inference is also shared overload-resolution behavior.
+Ordinary argument types may supply the enclosing type parameter itself; contextual
+callback placeholders cannot. This does not change either target's generic
+encoding. Focused diagnostics and runtime checks run on modern .NET only.
+
+
+Iterator pattern bindings also retain their values across suspension. This shared
+semantic requirement is implemented in the CLI emitter by resolving iterator-owned
+hoisted fields when storing pattern designators, alongside its existing async-field
+handling. The temporary CLI state-machine encoding adds no native language rule;
+native code generation must provide the equivalent suspended-local storage.
+Validation here executes modern .NET, not native neoCLR.
+
+
+Field and storage-property initializers preserve object-initializer effects in
+both static and instance construction. The CLI constructor driver now lowers the
+shared field plan before emission; the portable body planner already performs
+this lowering. This is shared language semantics, not a neoCLR restriction or a
+new encoding. A native emitter must consume the lowered initialization effects
+with the same evaluation order. The regression executes modern .NET; inspection
+of the portable path is not a claim of native neoCLR execution.
+
+
+## Record body storage and C# compatibility — 2026-11-03
+
+Native semantic intent follows the shared C# record compatibility direction:
+body storage participates in equality/hash/copy, and computed getters participate
+only in printable public state. Shared binding no longer forbids record body
+fields, stored properties or secondary constructors. This is not a native
+backend capability claim.
+
+The CLI bridge uses ordinary fields/backing fields for stored state and
+StringBuilder plus PrintMembers for C#-compatible generated display. Existing
+clone/copy lowering remains in place. Owners are SemanticModel.Binding and the
+record synthesized-body factory; the native backend's separately implemented
+record equality/display and declaration admission still need corresponding work.
+Its historical positional-only limits remain experimental implementation gaps,
+not permanent neoCLR language rules. Native metadata/codegen must eventually
+represent and execute all record instance storage, constructor delegation and
+customizable equality/display without this CLI encoding.
+
+Validation: 65 focused record tests execute on modern .NET, including nine
+C# differential display/deconstruction cases. No native execution was performed
+for this extension. See record-inheritance-equality.md for remaining common
+compatibility gaps; no external neoCLR runtime files were changed in this slice.
+
+
+### Typed record equality contract — 2026-11-03
+
+Shared record declarations now expose C#-compatible EqualityContract and typed
+virtual equality slots. CLI bodies use a System.Type-valued contract and direct
+base typed equality calls; object equality and operators dispatch to typed
+Equals. Synthesized getters produce the declaring constructed type. This makes
+custom record payload equality visible to union comparisons too.
+
+Native semantic intent is the same typed customization and runtime-type identity.
+The native backend's separate equality implementation must preserve those rules
+using native type identity/metadata and virtual slots; System.Type is the current
+CLI representation, not a requirement on its native encoding. Portable record
+planning tests pass within the 67-test focused cohort, but native execution and
+admission of the new equality-contract getter remain unvalidated. This limitation
+must be resolved before claiming complete neoCLR record compatibility.
+
+
+### Readonly record and union value metadata — 2026-11-03
+
+Readonly value semantics are shared: constructors initialize record/union storage,
+readonly receivers do not mutate that storage, and a readonly reference return is
+separate from receiver mutability. Source IsReadOnly now includes readonly record
+structs and union value carriers/immutable case types; generated union fields are
+readonly. Portable planning observes those shared symbols and field flags.
+
+The CLI bridge emits IsReadOnlyAttribute on types or individual readonly methods
+and CompilerGeneratedAttribute on synthesized record/union members. Native
+metadata/codegen should encode equivalent readonly type/member/field semantics,
+without depending on those CLI attribute classes. Native execution is unvalidated
+for this slice; no external runtime code was changed. The readonly getter/display
+selection deliberately preserves mutable getter behavior, as verified against C#.
+
+## Implicit source value constructors — port stabilization
+
+Shared struct/record-struct semantics retain the implicit zero-argument constructor
+when parameterized constructors exist. It denotes zero-initialized storage, not a
+physical method. `self()` in an explicit constructor uses that initialization and
+then runs the explicit constructor's field initializers and body, matching C#.
+The CLI path initializes the receiver directly; no constructor metadata row is
+added. The portable plan zeroes owned storage, and the neoCLR emitter omits the
+semantic-only constructor from method declarations. The symbol/binder own
+resolution; shared initialization planning owns the behavior; backends own storage
+encoding. Native value initialization can replace per-field planning when admitted
+by the native backend; the CLI encoding is not a distinct language rule.
+Validation: .NET runtime/metadata cases, neoCLR semantic queries, shared constructor
+plan admission, and a configured neoCLR adapter build. Native execution remains
+unverified for these new cases.
+
+The existing portable record admission limit remains: modern .NET's imported
+`IEquatable<T>` has an `allows ref struct` constraint that the bounded interface
+contract does not yet admit. Portable-plan validation here covers ordinary structs;
+record structs are validated through .NET execution and both semantic targets.
+This is an implementation gap, not permanent neoCLR language exclusivity.
+
+## CLI enum base classification — port stabilization
+
+An enum value has value storage, while the framework base `System.Enum` is a
+reference type. The shared CLI importer now preserves that distinction even
+though `System.Enum` derives from `System.ValueType`. This restores inherited
+instance calls without changing the CLI emitter's dispatch policy. The ownership
+is `PENamedTypeSymbol` metadata classification; native import already reads
+`view.IsValueType` directly and has no corresponding inheritance heuristic.
+
+Validation covers eleven .NET runtime cases and eight import-shape cases across
+.NET and neoCLR with CLI references, plus 48 adjacent tests. Native execution
+remains unverified. Native metadata must retain the same value/reference
+distinction rather than reproducing this temporary CLI import defect. No new
+bridge encoding or language restriction is introduced.
+
+## External enum default references — port stabilization
+
+Shared semantic intent preserves an optional enum parameter's declared constant
+and nominal enum type. The CLI bridge writes that constant into parameter
+metadata. Cecil may need the external enum definition to determine its integral
+storage while writing; the final PE writer now resolves it by assembly identity
+from explicit compilation references, including files with unrelated names.
+
+`CodeGenerator.WriteFinalPe` owns this resolution policy and lifetime;
+`CompilationReferenceAssemblyResolver` supplies the definitions to the existing
+normalizer. This removes a CLI-writing failure without adding a language
+restriction or changing native enum layout. Native metadata/codegen should encode
+constant values using its resolved enum type and underlying storage, replacing
+this Cecil lookup. The regression validates normal and retargeted modern .NET
+emission and execution only; native neoCLR execution is not established.
+
+The reference resolver has a direct Raven source port with shared .NET component
+tests for the same identity and ownership behavior. This changes neither the
+bridge encoding nor native semantics. It remains a CLI final-writer dependency,
+not a proposed native runtime assembly loader.
+
+## Nullable types in imported CLI member signatures — port stabilization
+
+The shared semantic intent is to preserve the nullable parameter or result type
+and the imported member's identity. The temporary CLI encoding uses
+`System.Nullable<T>` for nullable value types. Its wrapper is a core-library
+type even when its payload comes from another assembly.
+
+`AssemblyReferenceNormalizer` now includes newly created member signatures when
+retargeting and retaining assembly references. This fixes incorrect CLI member
+identities without adding a language restriction or changing nullable ABI
+selection. Native metadata/codegen must represent the resolved nullable type and
+member identity directly, replacing this Cecil assembly-scope normalization.
+The 76 operator and adjacent metadata/runtime checks establish modern .NET
+behavior; native neoCLR execution remains unverified.
+
+For imported generic signatures, the CLI bridge preserves generic parameter
+ownership and recursively maps primitive elements inside arrays and generic
+arguments to their CLI encodings. `AssemblyReferenceNormalizer` owns this step.
+Retargeted nested tuple field references and modern .NET execution exercise
+these encodings. Native code generation will use resolved native type and member
+identities directly.
+
+A nested generic parameter or return type uses the complete CLI argument list
+in outermost-to-innermost order. The normalizer matches this list against the
+constructed symbol before rewriting primitive elements. A count mismatch
+leaves the imported signature intact. This is a CLI representation detail.
+Shared normalizer tests exercise the encoded metadata, and the .NET runtime
+fixture calls a method returning a type with three generic owners. Native
+neoCLR metadata retains ownership through native type references and does
+not require Cecil. Native execution remains unverified.
+
+## Overload selection for unit callbacks in CLI metadata
+
+A neoCLR callback returning unit produces a value. When imported CLI overloads
+offer both a no-result delegate and a delegate whose generic result is inferred
+as unit, the shared overload resolver uses the target's callback result policy.
+For otherwise matching signatures, the neoCLR CLI contract prefers the generic
+result. The default .NET contract prefers the no-result delegate.
+
+`UnitCallbackTests` binds both declaration orders against CLI reference metadata
+for the explicit neoCLR target, ordinary .NET and the legacy probe-core profile.
+The modern .NET runtime test executes the completion-only `Task.Run` overload.
+Native metadata should distinguish the two result conventions directly when
+importing callable signatures. These checks cover binding for the bridge.
+
+
+### Defensive reference conditional access (2026-11-07)
+
+The shared binder permits conditional access on reference receivers regardless
+of nullable annotations. The intended operation tests the actual receiver once,
+skips the continuation when null, and produces a nullable result. The existing
+CLI bridge uses the ordinary reference null-check representation; this change
+adds no encoding or native language restriction. Carrier-specific access and the
+existing nullable value-type restrictions are unchanged.
+
+Cold and diagnostics-first semantic queries are covered under the explicit
+neoCLR CLI configuration for reference members, conditional invocation, indexing
+and literal receivers. This validates shared binding, not native execution. The
+native backend must preserve the same single evaluation, skipped continuation
+and nullable reference result when implementing reference conditional access;
+no additional metadata capability is required by this binding relaxation.
+
+
+### Explicit base accessor dispatch (2026-11-12)
+
+Explicit base access has the same nonvirtual meaning for methods, properties and
+indexers. The shared receiver classifier and mutation capture retain that meaning
+through temporary locals. Portable lowering selects direct instance calls for
+base accessors, matching the .NET IL emitter. Ordinary receivers retain the
+existing virtual/interface call policy. The bridge introduces no new encoding or
+restriction; native code generation must preserve direct base dispatch too.
+
+Modern .NET runtime tests cover reads, writes, compound updates and increments.
+The portable path is corrected, but these results do not establish native neoCLR
+execution. See [base receiver dispatch](architecture/base-receiver-dispatch.md).
+
+## Generic iterator state ownership — 2026-11-12
+
+The shared CLI iterator lowering now owns copied method type parameters on the
+synthesized state type and substitutes its interfaces, fields and constraints.
+The originating method constructs the state with its method arguments; state-body
+emission scopes aliases for the original lowered body's parameter references.
+This corrects generic CLI signature ownership without changing target selection
+or language policy. Native callable-plan/runtime-helper iterator lowering remains
+separate and must express the same foundational generic behavior using native
+metadata; CLI state types are not a permanent native representation requirement.
+Validation uses modern .NET, including generic enumerable/enumerator and async
+iterator execution. No native runtime validation is implied.
+
+### Reflected attribute identity during CLI import
+
+The reflection importer shared by .NET and CLI bridge inputs preserves the actual
+attribute constructor signature and enum typed-constant kind. Its
+`PEAttributeDataFactory` resolves declared metadata parameter types through
+`ReflectionAttributeTypeProvider`; boxed value types do not redefine the
+constructor signature. An unresolved signature is omitted rather than associated
+with an unrelated overload. This is an import limitation, not a neoCLR language
+restriction. The native metadata importer must supply its own constructor identity
+and typed enum payloads when it replaces reflection/CLI import.
+
+Validation: 67 C# tests and 10 shared C# cases against the Raven factory on modern
+.NET, including equal-arity overloads, object-boxed arguments, unresolvable
+signatures and UInt64 enum values in scalar/array/named positions. No native
+neoCLR execution is claimed. Evidence: `artifacts/compiler-port/pe-attribute-semantics/`.
+
+### Value collection pattern receivers
+
+List-pattern semantics are shared. The common CLI emitter boxes a value collection
+when its selected indexing contract is an interface, uses a value receiver for
+members declared on the struct itself, and retains the original value for whole
+captures. Boxing is a CLI representation choice, not a native neoCLR language
+requirement; native lowering must implement the selected indexing contract with
+its own receiver representation. Validation includes immutable collections,
+direct struct indexers, ordinary/iterator bodies and whole captures on modern
+.NET (177 combined C# cases); native neoCLR execution was not performed.
+
+
+### Ref indexer mutability during CLI import
+
+The shared binder now distinguishes a readonly receiver from a readonly returned
+reference using getter return attributes. CLI-imported readonly references use
+`System.Runtime.CompilerServices.IsReadOnlyAttribute`; writable references may
+come from readonly structs. This is foundational semantics shared with .NET,
+not a native restriction or a Span-name policy. Native metadata must eventually
+supply equivalent return-reference mutability independently of receiver mutability.
+Validation executes imported CLI indexers on modern .NET only; native neoCLR
+execution is not claimed. See `runtime-contracts.md` and the ref-indexer regression
+suite for the implementation and evidence.
+
+
+### Source member synthesized attribute classification
+
+Source-member attribute cache invalidation and event visitor dispatch are shared
+compiler semantics. The CLI representation of DebuggerBrowsable uses an enum typed
+constant for DebuggerBrowsableState, rather than a primitive constant with an enum
+type. The source symbol owns this classification; the metadata backend owns encoding.
+This does not impose a native debugger attribute requirement. A native backend must
+preserve enum argument identity where equivalent metadata is supported. Shared
+contract tests run on modern .NET against both implementations; native neoCLR
+execution and native debugger metadata support remain unverified.
+
+
+### Source container lookup during bootstrapping
+
+Source container services preserve compilation ownership of namespace/module
+semantics and declaration completion. The current referenced-type lookup adapter
+retains PEAssemblySymbol selection for the CLI bridge; native assembly lookup is
+not implemented by this refactoring. A native integration should supply equivalent
+metadata-name discovery through the same service boundary without depending on PE
+reader types. Namespace policy can be exercised through service contracts on .NET;
+that is not evidence of native neoCLR execution.
+
+### Source-type service boundary during porting
+
+The existing source-core special-type and configured array-shape projections
+are now owned by Compilation.SourceTypes through SourceTypeDeclarationServices.
+SourceNamedTypeSymbol consumes this contract, including declaration readiness.
+The native intent, temporary CLI representation, rank/owner restrictions and
+replacement by native metadata/codegen are unchanged. No new bridge behavior
+is introduced. Focused source-root, iteration-contract and provider tests run
+on the modern .NET host; this refactor does not claim native execution.
+
+### Folded native integer constants during compiler porting (2026-11-13)
+
+The shared binder recognizes native integer predefined arithmetic and the ordinary
+integer-constant-zero conversion to enums. The portable body planner now accepts
+folded `nint`/`nuint` values, representing them as a 64-bit constant followed by the
+existing signed/unsigned native-integer conversion. The .NET emitter uses the
+corresponding CLI representation. Constant evaluation admits native integer
+results only when representable on both 32- and 64-bit runtimes; width-dependent
+shifts remain runtime expressions. These are shared foundational semantics, not
+neoCLR-exclusive rules or permission to infer target pointer width from the host.
+
+Ownership: `BoundNumericConstantEvaluator` and `BoundExpressionConversions` own
+constant/conversion semantics; `BoundBinaryOperator` owns predefined operators;
+`LinearMethodBody` owns the portable encoding. Native backends remain responsible
+for their actual native-integer width and supported conversion capabilities.
+A direct native constant representation can replace this temporary encoding
+without changing the language contract. Unsupported backend capabilities must
+remain explicit failures.
+
+Validation is modern .NET execution, shared binder tests under both target
+policies with host metadata, and portable-body contract tests. Evidence is under
+`artifacts/compiler-port/macro-validation/` and
+`artifacts/compiler-port/native-enum-operators/`. No native neoCLR execution or
+expanded native API support is claimed by this compiler slice.
+
+
+## Project resources reach the native backend (2026-11-14)
+
+Evaluated EmbeddedResource project items now travel through workspace snapshots and
+both project driver paths. The explicit native driver forwards lazy descriptors in
+EmitOptions; its backend rejects them with NEOMETA002 before reading streams or
+writing the output image. The ordinary .NET driver embeds CLI manifest-resource
+metadata and payloads. No CLI encoding is silently imposed on native artifacts.
+Native resource metadata, image sections, loader and reflection access remain the
+replacement capabilities needed for support. Raw .resx conversion and satellite
+assembly generation are not implemented by the Raven project system on either path.
+
+Validation: the optional .NET 10-hosted driver builds; NeoClrMetadataProbe
+`--managed-resources` passes for binary and JSON, including ProjectResourceInfo
+providers pointing to nonexistent files. Both reject before opening a stream and
+preserve caller output. No native runtime resource execution is claimed.
+
+
+## Nullable relational semantics found during extension-property port (2026-11-14)
+
+Shared C#/Raven operator lookup now gives nullable numeric relational comparisons
+a Boolean result and admits mixed operands. The .NET emission path implements
+nullable value storage checks and underlying comparison. The native portable
+primitive path was reviewed: it does not erase Lifted flags or admit nullable
+numeric storage as an ordinary primitive comparison. Native nullable-value policy
+and storage/codegen capabilities remain unchanged; this is not a claim of native
+execution. A future native nullable-value implementation must preserve false for
+an absent operand, evaluation of both operands exactly once, numeric promotion
+and NaN behavior. Optional/Result carriers retain their separate semantics.
+
+
+## Compilation-options port and static data lookup
+
+The Raven options implementation retains the experimental NeoCLR.CoreProbe CLI
+preset, explicit runtime protocol ownership, native-metadata configuration checks,
+and failure-contract selection. The default compiler target remains .NET.
+WithTargetCoreAssemblyName now honors an explicitly supplied unit contract in both
+implementations; omitting it preserves the prior independently owned contract.
+This does not add native metadata or emission capabilities or relax profile checks.
+
+The shared binder's same-name rule now selects static fields/properties when the
+simple value receiver has the matching named type, without evaluating a getter.
+This is shared language meaning, not an added CLI encoding. Ownership remains in
+member binding and semantic queries, so native codegen must preserve the same
+resolved static member. Existing CLI/native losses and replacement requirements
+are unchanged. Validation includes neoCLR semantic queries using host references
+and profile/failure-policy contracts in the 130-case Raven component run; actual
+native execution is not claimed. See the compilation-options port-progress entry.
+
+
+## Ported CLI target policies and semantic services
+
+CliRuntimeContract and its .NET/neoCLR implementations are now translated to Raven
+against RuntimeContractServices. Compilation continues to own semantic symbols,
+lookup and source completion; policies retain the same configuration diagnostics
+and mapping choices. Legacy probe-core detection remains separate from explicit
+neoCLR feature availability. The fault helper shares the compatibility core-name
+constant. No symbols are retained across compilation snapshots by these policies.
+
+The port preserves the temporary CLI representations: native Void-unit pointers
+map to CLI void pointers, neoCLR array slicing requires the selected ref-like Slice
+shape, native function/tuple/composition capabilities remain target-selected, and
+native string/span slicing does not silently borrow .NET helpers. Existing native
+metadata/codegen replacements and bridge restrictions remain unchanged. Moving
+policy to Raven does not complete any native runtime capability.
+
+Evidence: 28 new shared policy contracts run against C# and emitted Raven (158
+component cases total), plus C# configuration, nullable/source-root/failure/Self and
+runtime regression coverage. Tests execute on a modern .NET compiler host; no
+native neoCLR execution is claimed. The parser gap exposed by qualified negative
+property patterns is shared and fixed in both source parsers separately.
+
+
+## Semantic-reference dispatch port
+
+The C# and Raven native/composite loaders now share ISemanticMetadataReference's
+unchanged compilation-based contract. Native-only loading rejects CLI references
+before file access; composite loading dispatches semantic inputs directly and
+leaves CLI inputs to the configured CLI loader. Neither caches provider symbols,
+repeats configuration validation or silently falls back after provider failure.
+CompilationReference retains compilation-identity equality and internal construction.
+
+This is a compiler-source port with no additional CLI encoding, native capability,
+or change to NeoClrMetadataReference's external implementation contract. Existing
+bridge restrictions and native replacement requirements remain unchanged. Sixteen
+Raven component tests include eleven shared routing/identity contracts; their
+compilation objects are identity tokens, not evidence of completed Raven semantic
+setup. Native execution is not claimed. See the semantic-routing port-progress entry.
+
+### Target-composition source port
+
+The C# and Raven `CompilationTarget` implementations select runtime policy and
+semantic loading through `CompilationTargetServices`. The original compilation
+identity still reaches external semantic-reference validation and symbol creation;
+the `ISemanticMetadataReference` API and neoCLR adapter remain unchanged. Native
+metadata mode rejects CLI references before file access and continues to reject
+reflection `CoreAssembly` access. Host runtime compatibility handles remain .NET
+services; their availability does not imply native metadata or emission capability.
+This port introduces no new CLI encoding, loss or native language restriction.
+The existing native loader/backend work replaces bridge representations as recorded
+above; the composition boundary does not make the bridge permanent.
+
+Validation evidence for this slice is recorded in
+[the port progress log](architecture/raven-port-progress.md). Target-policy and
+routing tests execute on modern .NET, not the native neoCLR runtime.
+
+### Runtime unit projection and pinned CLI locals
+
+The direct Raven source port retains the CLI bridge's selected unit representation
+and ordinary CLI void returns. A correction shared with C# preserves pinned local
+wrappers when projecting their unit element; matching an element's full name must
+not erase its wrapper metadata. The owning layer is RuntimeUnitProjection in the
+final PE path. Native metadata/codegen must represent the selected unit and local
+storage semantics directly, replacing this intermediate-carrier projection.
+Event signatures are also mapped alongside their accessors, fixing stale references
+to the removed intermediate carrier. Shared event/indexer metadata round trips
+cover this traversal correction.
+No new CLI encoding or permanent native restriction is introduced. Shared tests
+validate metadata round trips and unit/branch behavior on modern .NET; they do not
+establish native neoCLR execution. See the port progress log for validation counts.
+
 
 ## Source-owned Value transport (2026-11-14)
 
@@ -18286,7 +20121,12 @@ Explicit casts from the core Value owner now classify as checked extraction on t
 neoCLR target and lower to value.unpack T. Identity casts remain identity operations.
 This does not enable implicit packing or change .NET conversions. It does not unpack
 a union's active alternative, coerce numbers or grant Object ancestry. Application
-namesakes are excluded by core assembly identity. Native metadata retains structural
+namesakes are excluded by core assembly identity. Binding and portable lowering
+both check the target-selected carrier name, value type shape, destination and
+owner. A missing owner cannot authorize extraction. Tests on .NET exercise
+the core owner, an application namesake, unresolved owners and the default
+.NET target in both C# and Raven. These tests do not execute the native runtime.
+Native metadata retains structural
 type operands; executable CLI projection remains unsupported rather than encoding
 these values as Object. The compiler owns classification/emission, while neoCLR owns
 exact checking, copying, lifetime restrictions and the private native snapshot layout.
@@ -21023,8 +22863,16 @@ null and InvalidCast behavior remain unchanged. Terminal faults remain exception
 Raven's portable planner also admits inferred/explicit projection locals and their
 conversions to/from object through the existing projection and boxing capability contracts.
 This corrects an implementation gap; it adds no syntax or Runtime Contract setting.
-The porting branch at 56632bd18 was inspected: the same local and conversion admission gaps were present there too.
-No branch integration was performed. The sample uses the existing native-core
+
+The compiler now checks the target projection capability before ordinary object
+reference conversions. An open result may specialize to a value, so converting
+to `object` or `object?` uses implicit boxing and the reverse uses explicit
+unboxing. The portable planner uses the existing extended TypeSpec above.
+`NativeStructuralFunctionTests.NeoClrOpenReturnProjectionUsesObjectBoxing`
+checks classification on the .NET host. This check does not exercise native
+specialization or change the CLI representation.
+
+The sample uses the existing native-core
 reference to supply neoCLR contracts; the ordinary .NET target remains unchanged.
 
 Evidence: neoCLR `docs/validation/cli-projected-boxing-20261126/README.md`. Full source-core
@@ -23381,6 +25229,112 @@ Further integration fixes are deferred until Raven main and the compiler port
 worktree have been reconciled and validated, per the author's latest direction.
 
 
+### Ordinary enumerator cleanup correction during compiler porting (2026-12-03)
+
+The shared CLI emitter now disposes ordinary synchronous enumerators through
+try/finally when the selected disposal policy permits exception handling. Default
+.NET additionally checks runtime IDisposable for unsealed reference cursors and
+uses constrained dispatch for disposable structs. This introduces no new native
+metadata encoding. RuntimeDisposalContract.UseExceptionHandling=false remains
+owned by the existing scoped portable cleanup pass; no terminal-fault unwinding
+or new native cursor guarantee is implied. Validation covers 22 .NET loop-cleanup
+cases and 84 adjacent .NET runtime/contract cases; native execution was not rerun.
+The future Raven emitter port must preserve this correction and the policy boundary.
+
+
+## Lexical shadowing of imported enum members (2026-12-03)
+
+Locals and parameters shadow same-named imported enum constants even when an enum
+is the expected type. BlockBinder owns this shared lexical rule before target
+representation or emission; the CLI bridge does not replace a lexical value with
+an enum field. Explicit qualified and target-typed member access remain available.
+The regression checks symbol/operation agreement under .NET and neoCLR CLI core
+profiles, and observable emitted values on .NET. It does not execute native neoCLR.
+There is no new bridge encoding, loss or restriction; a native backend consumes
+the correctly bound local/parameter access without a replacement metadata feature.
+
+### Array-length property patterns (2026-12-03)
+
+Array property patterns share non-null receiver inference and member lookup with
+.NET. The portable lowerer uses the existing capability-gated `ArrayLength`
+operation rather than importing a CLI getter for this intrinsic. CLI execution
+uses ordinary array length and retains null/type tests and captures. There is no
+new metadata bridge encoding or permanent language restriction: an adapter lacking
+array-length support rejects lowering until it implements that operation. Native
+validation here is binding/lowering with host references, not native execution.
+
+### Collection literal default contracts (2026-12-03)
+
+Ordinary bracket literals use contextual types; with no expected collection type,
+neoCLR selects System.Collections.List<T>/Map<K,V> and ArrayList<T>/HashMap<K,V>
+construction providers through the target runtime contract. The intended exposed
+interfaces are readonly views, without an immutable-storage promise. No fallback
+to .NET List/Dictionary or immutable collections is allowed for missing providers.
+
+Native runtime gaps remain: the current List interface exposes mutation; HashMap
+requires a comparer and lacks the parameterless-constructor/Add surface used by
+the current construction path. Set overwrites duplicates and cannot simply
+replace Add when duplicate rejection is required. Native comparer selection,
+construction/insertion lowering and runtime execution need explicit integration.
+These are temporary implementation gaps, not permanent native language rules.
+Controlled source-provider tests check interface exposure and verify that
+binding rejects a comparer-only HashMap constructor, a private constructor
+or a private Add. CollectionDefaultBinding checks the current construction
+contract before emission. The ordinary .NET tests exercise mutable List and
+Dictionary construction and mutation.
+No new CLI metadata encoding is introduced. Native providers and native collection
+construction lowering replace these bounded construction assumptions.
+
+## Single-array spread storage (2026-12-03)
+
+A spread copies elements; it must not alias mutable source storage. The shared CLI
+emitter now applies its allocation/copy path even to a lone array spread, rather
+than returning the source. Array/enumerable runtime tests on modern .NET verify
+independent storage and single evaluation. This also applies when that emitter
+serves a CLI bridge. Portable lowering currently rejects ordinary array spreads;
+native array allocation/copy lowering must preserve the same semantics when added.
+No native execution or additional native collection support is claimed.
+
+## Assembly-reference normalizer port (2026-12-03)
+
+The CLI normalizer now has a matching Raven implementation. It retains temporary
+host-to-target assembly scope mappings, method/field proxy replacement, unit
+projection, generic CLI signature reconstruction and portable symbols. This is a
+source port, not a new bridge encoding or a change to native semantics. Native
+metadata/codegen must replace host CLI scope and proxy transport while preserving
+resolved target identities. Eight shared C# metadata contracts execute against the
+isolated Raven implementation on .NET; native runtime execution is not claimed.
+
+## Projected delegate reflection adapter port (2026-12-03)
+
+The Reflection.Emit delegate adapter is now maintained in both compiler sources.
+This preserves existing CLI definition-identity recovery for builder element shapes;
+it introduces no native function encoding or native pointer-generic support. Native
+function/member metadata lookup replaces this host reflection workaround. Shared
+reflection contracts execute on .NET only and do not establish native execution.
+
+## Field initialization planner source parity (2026-12-03)
+
+The shared FieldInitializationPlan now has a Raven translation. .NET, portable and
+neoCLR constructor callers pass their own compilation's unit symbol to the plan;
+target-specific identity selection remains with Compilation. Canonical field order,
+static/instance filtering, initializer identity, primary-parameter ownership and
+same-type delegation policy are preserved, including default value-type zeroing.
+The planner no longer depends on the unported Compilation host. This introduces no
+new CLI encoding or native capability. Shared contracts run against both source
+implementations on .NET; portable lowering validation is not native execution.
+
+## Reflection IL builder port and ownership (2026-12-03)
+
+The shared CLI reflection emission adapter now has a Raven implementation with
+builder-owned labels and locals and idempotent remaining-label finalization. This
+corrects host adapter invariants without adding CLI encodings or native backend
+capabilities. Native body writers retain their own label/local representation and
+must enforce their equivalent method ownership. Ten shared runtime contracts run
+on .NET; native execution is not claimed. The MethodGenerator-dependent factory
+remains a C# bootstrap adapter until that consumer is ported.
+
+
 ## neoCLR managed-reference local dependency on main (2026-12-10)
 
 The metadata-local fix previously isolated in neoCLR `ed3bcf4c2` is now integrated
@@ -23415,32 +25369,59 @@ and its running .NET build were left unchanged. That task uses frozen compiler
 inputs and does not consume this integration while its build runs. A dedicated
 neoCLR bootstrap worktree after integration remains a coordinated proposal.
 
-### Early exits in native array literals
 
-For an ordinary array literal whose items can exit the method, shared lowering
-evaluates each item into a typed local in source order before materializing
-the array. The enclosing call can then evaluate earlier arguments before the
-array without leaving them on the operand stack. A failed `?` returns its
-residual, and a failed `!` takes the terminal failure path. Neither evaluates
-later items. Existing array and local instructions suffice on both backends.
-Runtime Contract configuration and CLI bridge metadata are unchanged.
+## Shared struct value-copy semantics (2026-12-10)
 
-### Target-typed string map literals (2026-12-20)
+Struct `with` expressions now use an ordinary value copy in shared binding and
+lowering, including imported Raven/C# record structs. The receiver is evaluated
+once and updates apply to the copy; user copy constructors and reference-type
+copy conventions are not invoked. Writable instance-member checks are shared.
+The resulting bound locals and member assignments need no new CLI or native
+metadata encoding and no Metadata Reader/Writer API change.
 
-When the target is neoCLR's read-only or mutable string map interface, the
-compiler resolves the collection types from the configured iteration assembly.
-It evaluates keys and values once in source order, collects typed pairs, and
-calls the checked HashMap constructor with StringComparer.Ordinal. A duplicate
-ordinal key faults during map construction. A propagated failure skips later
-entries and the constructor. An empty literal constructs an empty map.
+Validation here is .NET producer/consumer execution and neoCLR-configured
+host-reference semantic queries. It is not evidence that native record/value-type
+declaration emission, storage or field updates are complete. Those remain owned
+by native declaration admission, value storage and code generation; the existing
+native record declaration gap must not become a permanent language restriction.
 
-The CLI bridge and the native image encode existing locals, pair construction
-and ordinary calls. They do not retain literal syntax or add a runtime opcode.
-The concrete map can be replaced by a native intrinsic in a future backend
-provided it preserves evaluation order, key equality and duplicate behavior.
-This binding covers target-typed entries, including single-entry spreads.
-Whole-collection spreads, comprehensions and comparer arguments are outside
-this binding. The ordinary .NET dictionary path remains independent.
+Imported CLI init-only setters also retain the `IsExternalInit` required return
+modifier. The C# and Raven CLI normalizers import the full metadata signature for
+both direct and constructed PE methods; the .NET emitter routes imported init
+setters through that normalization path. This preserves existing CLI identity,
+not a new native metadata format. Native metadata must represent initialization
+restrictions according to its own method/property contracts; this correction
+does not add a CLI modifier requirement to native neoCLR images. No Reader/Writer
+API or native image schema changes are made by this slice.
+
+
+## Interface coalescing result identity in .NET emission (2026-12-10)
+
+Shared binding continues to select the result interface for `??`; selection and
+short-circuit rules do not change. The Reflection.Emit expression emitter now uses
+a typed local for interface result joins, preventing the CLI verifier from choosing
+a different shared operand interface. This is a physical CLI emission correction,
+with no new Metadata Reader/Writer API, native image encoding or language marker.
+
+The neoCLR portable path owns its separate null-test/branch lowering in
+`LinearMethodBody`. It preserves single evaluation and lazy fallback; native type
+merging and admission remain native backend responsibilities. Host-reference
+neoCLR semantic tests cover result inference, not native execution or verifier
+behavior. The modern .NET fixture and translated Reflection.Emit adapter establish
+only the .NET correction. Any future CLI encoding of native interface joins must
+preserve the bound result contract rather than treating a CLI merge artifact as a
+native language restriction.
+
+
+## Null-valued block cleanup in .NET emission (2026-12-10)
+
+The .NET expression emitter preserves CLI null stack typing across block cleanup
+instead of spilling a statically null result through an object-typed local. Shared
+null semantics and Metadata Reader/Writer APIs are unchanged. The portable/native
+value-block path does not use this emitter and still explicitly rejects scoped
+value-block disposal; that admission gap is not a permanent neoCLR language rule.
+Validation covers modern .NET ordinary/captured functions, reference returns,
+effect/disposal order and IL verification, not native execution or native cleanup.
 
 ## Native initialized value arrays (2026-12-10)
 
@@ -23568,6 +25549,162 @@ The neoCLR function_budget tests exercise exact and over-limit selection,
 host roots and header agreement. Larger images can cost more to compile.
 See neoCLR docs/validation/native-function-capacity-20261212/README.md.
 
+## Iterator cleanup and planned finally support (2026-12-15)
+
+The native direction is try/finally without catch. The shared
+`IteratorDisposalLowering` composes pending cleanup with empty handler
+lists. The .NET cancellation-source wrapper and async exception capture
+are separate concerns. Neither is required by that composition.
+
+The qualified CLI subset above covers a bounded normal-exit region.
+`NeoClrCliProfile` continues to select explicit scope-exit cleanup.
+When the native writer and reader can round-trip nested finally regions
+with cleanup calls, verify execution on early return, loop exits and
+iterator disposal before enabling them in the target policy. An
+exceptional exit or suspension inside cleanup requires its own evidence.
+The shared compiler tests check catch-free composition. Native execution
+was not exercised by this port.
+
+
+## Native constructor receiver restrictions (2026-12-15)
+
+The neoCLR metadata writer requires a direct base call before field access
+on a class under construction. The portable driver consults
+`RequiresBaseBeforeFieldStores`. When enabled, the shared C# and Raven
+`DeferredFieldStores` implementations capture each initializer in its own
+typed local before evaluating base arguments. The driver writes those values
+after the base call and before the derived body. Same-type delegation still
+skips repeated evaluation. The .NET driver continues to store before the call.
+
+This preserves initializer side effects and declaration order. It cannot
+provide .NET's visibility of derived fields during a base virtual call.
+Revisit the temporary locals when the native metadata writer and runtime
+permit writes to owned fields before base construction. No CLI encoding
+or runtime configuration change is involved.
+
+Native positional record planning also excludes the synthesized
+`EqualityContract` property and getter from positional storage. The existing
+native record implementation owns runtime type comparison. The CLI
+`System.Type` getter remains unavailable in native metadata. Derived record
+copying does not prove full typed equality or custom equality parity.
+
+The source-core probe's RecordCopy image checks derived initializer values
+1 and 2, base initializer value 3, exactly three side effects, constructor
+delegation and derived record copying. It returned 42 in the neoCLR interpreter.
+
+## Native extension operator receivers (2026-12-29)
+
+An extension operator is static. Its operands stay in declaration order
+even when the second operand supplies the type used for lookup.
+`Int32Emitter` keeps the native extension container marker and emits an
+internal, parameterless `System.Runtime.CompilerServices.RavenExtensionReceiverAttribute`
+on the first operand whose type matches the declared receiver. Equal
+operand types need only one marker. The emitter reports NEOMETA001 when
+no operand matches. This encoding covers implemented static operators
+without declaration attributes. It does not change .NET emission.
+
+`NativeMethodSymbol` reads the position on static operators in marked
+containers. It rejects duplicate markers and marker arguments.
+`NativeNamedTypeSymbol` exposes the corresponding parameter type through
+`IExtensionReceiverResolver` on the requested method. No parameter is
+removed. A method without a receiver marker cannot establish static
+extension membership from its first parameter alone. Native metadata
+with a dedicated extension receiver reference could replace this
+compiler marker and represent receivers independent of the operands.
+
+The [source-core probe](../../tools/NeoClrMetadataProbe/README.md)
+imports unary negation and addition on `Storage` from a separate image.
+It checks both receivers, including `int + Storage`. The consumer
+returned 42 on the neoCLR interpreter and JIT. Generic extension
+operators and AOT have not been qualified.
+
+## Imported extension conversions (2026-12-15)
+
+The native emitter uses a container-level `ExtensionAttribute` and static
+`op_Implicit` and `op_Explicit` methods. The native module now indexes those
+marked owners during import and shares them through the imported assembly
+contract. The ordinary .NET importer retains its existing method markers.
+There is no new encoding or fallback through reflection. A dedicated native
+extension table could eventually replace marker discovery without changing
+operator selection.
+
+The source-core probe reproduced a missing Quantity conversion with the
+previous empty index. It now checks both conversion kinds and the imported
+owner, then emits a consumer. ImportedConversions, RecordCopy and Consumer
+each returned 42 with the debug neoCLR interpreter, the empty System seed
+and SourceCore as the explicit Object root. This verifies nongeneric imported
+conversions. Native generic extension execution, JIT and AOT remain untested.
+
+### Early exits in native array literals
+
+For an ordinary array literal whose items can exit the method, shared lowering
+evaluates each item into a typed local in source order before materializing
+the array. The enclosing call can then evaluate earlier arguments before the
+array without leaving them on the operand stack. A failed `?` returns its
+residual, and a failed `!` takes the terminal failure path. Neither evaluates
+later items. Existing array and local instructions suffice on both backends.
+Runtime Contract configuration and CLI bridge metadata are unchanged.
+
+The published bootstrap C# host compiled the nested XML contacts sample for
+neoCLR. Both native execution engines produced the expected XML. The matching
+Raven lowerer source group compiled against the preserved compiler reference,
+passed IL verification and passed 233 focused tests including the new array
+case. The separate aggregate Raven compiler-source build was stopped during
+binding after focused qualification. Whole-port integration remains unqualified
+by this slice.
+
+### Inferred string map literals (2026-12-29)
+
+The neoCLR target exposes `Map<string, V>` for inferred string entries.
+After inferring key and value types, both binders ask the target for
+the same checked construction used by an explicit map. This avoids
+requiring a parameterless `HashMap` constructor and a two-argument
+`Add` when the selected iteration library supplies a checked constructor.
+The existing CLI and native representations need no new encoding.
+Non-string keys still require an applicable construction provider.
+
+The neoCLR interpreter and JIT each printed 42 for inferred single-entry
+and multi-entry programs compiled by the C# reference and both Raven
+hybrids. Each engine rejected duplicate keys after evaluating both pairs
+once in source order.
+
+### Target-typed string map literals (2026-12-20)
+
+When the target is neoCLR's read-only or mutable string map interface, the
+compiler resolves the collection types from the configured iteration assembly.
+It evaluates keys and values once in source order, collects typed pairs, and
+calls the checked HashMap constructor with StringComparer.Ordinal. A duplicate
+ordinal key faults during map construction. A propagated failure skips later
+entries and the constructor. An empty literal constructs an empty map.
+
+The CLI bridge and the native image encode existing locals, pair construction
+and ordinary calls. They do not retain literal syntax or add a runtime opcode.
+The concrete map can be replaced by a native intrinsic in a future backend
+provided it preserves evaluation order, key equality and duplicate behavior.
+This binding covers target-typed entries, including single-entry spreads.
+Whole-collection spreads, comprehensions and comparer arguments are outside
+this binding. The ordinary .NET dictionary path remains independent.
+
+In both compiler implementations, `CollectionExpressionBinding` requests
+a map binding for a dictionary or an empty literal with a named target.
+`RuntimeMapBinding` captures the pair list once, binds and converts each
+key before its value and passes the list and comparer to the checked
+constructor. `BlockBinder` supplies temporary locals, conversions and
+diagnostics. Both versions of the neoCLR target contract
+select the pair constructor, list constructor, typed `Add`, checked map
+constructor and public static `StringComparer.Ordinal` getter. Matching
+the parameter count alone can select an unrelated overload. The resolver
+checks the constructed parameter types and requires public instance
+members with by-value parameters. .NET uses the base contract and returns
+no native map binding.
+
+The compiler port verified both target contracts with source symbols on
+.NET, including wrong-owner and incompatible-member fixtures. Earlier
+validation used the published bootstrap branch. The native compiler built
+and ran the contacts sample on both engines. The Raven-language binding slice emitted against the compiler-port
+snapshot, passed ILVerify and passed 21 collection-expression tests. This is
+focused bootstrap evidence, not a full self-host compilation.
+
 ## Nested collection patterns (development, 2026-12-20)
 
 After a type test, a dictionary or sequence pattern on the right of `and` uses
@@ -23592,7 +25729,8 @@ code generation can use the same lookup and indexing contracts.
 
 A neoCLR target with `System.Runtime.CompilerServices.InterpolationWriter` in
 its configured Object provider emits ordinary calls to Begin, append methods and
-Finish. Plain holes retain Concat's string conversion or parameterless object
+Finish. Writer selection requires an assembly identity matching that provider.
+A missing identity or a different provider uses the library fallback. Plain holes retain Concat's string conversion or parameterless object
 display. Formatted holes carry a signed constant alignment and the exact format
 string to AppendFormatted. The runtime shares its composite field renderer.
 A sole unformatted string expression can pass through directly. Older references
@@ -23600,7 +25738,7 @@ use Concat and, for formatted holes, String.Format when available. The .NET
 target uses those library calls. No new configuration switch is required.
 
 The syntax and operations retain the ordered text and expression holes.
-IInterpolationOperation exposes the optional alignment expression, its constant value and format, distinguishing an
+InterpolationOperation exposes the optional alignment expression, its constant value and format, distinguishing an
 empty format from an omitted one. Executable output contains ordinary calls,
 with no persisted template, deferred expression or new metadata opcode.
 A future native lowering can consume the same parts directly.
@@ -23618,6 +25756,12 @@ placeholder string, metadata marker or new VM instruction is needed. The
 library owns rendering and logging dispatch. The .NET target keeps its
 existing string behavior. The neoCLR structured logging sample exercises
 capture, deferred display and composition.
+
+`NeoClrCliRuntimeContract.IsInterpolationCapture` checks the expected type
+before the binder selects the builder. Both the selected Object provider
+and the type's owning assembly must be known and match. The contract tests
+cover absent ownership, wrong assemblies, lookalike names and the .NET
+default. These tests run on the .NET host.
 
 Direct interpolations containing holes are applicable to a by-value FormattableText
 parameter during overload resolution. Between otherwise equally good string and
@@ -23660,6 +25804,27 @@ into older unit-returning cores. Native implicit getter returns use the same
 bottom conversion as explicit returns. Exhaustiveness uses the constructed
 case payload types on both targets.
 
+The bootstrap binder resolves a declared string
+range indexer when the runtime contract supplies no string slicing helper.
+The .NET projection continues to use its slicing helper. This clears the six
+RAV0021 errors in Guid, FileSystemWatcher, StreamReader and SyncStreamReader.
+
+The bootstrap compiler rebuilt all 312 System.Runtime sources at neoCLR
+`13f2c3bf8`. Native emission accepts the clone override on nested cases of
+closed record families. For ordinary reference collection literals, it calls
+the parameterless constructor once and the bound addition method once per
+element in source order. The Hebrew calendar formatter exercises the latter
+path for both integers and strings.
+
+Against this rebuilt image, the unchanged Never sample printed `42` on the
+interpreter and JIT. A grapheme-range consumer also checked bounded, open-start
+and open-end slicing of `"a😀z"` on both engines. The neoCLR integration run at
+`679b34afc` subsequently verified record copying on both engines against the
+bootstrap-built core. Both fixtures printed `17`. The identity check confirmed
+a distinct clone with the same case and payload. The JIT now permits staging
+a non-receiver constructor argument in a local before the base call while
+still rejecting staging the receiver.
+
 ### Virtual dispatch for record copies
 
 Raven emits a public parameterless `<Clone>$` method for record classes.
@@ -23683,10 +25848,28 @@ A consumer-defined record overrides the virtual clone slot exported by its base
 library, retaining the slot's declared return type. Its copy constructor passes
 the original object to the accessible base copy constructor before copying its
 own fields. The runtime contract supplies the clone name on each target.
+The .NET emitter and the portable constructor planner both select the
+accessible instance constructor taking one ordinary parameter of the base
+record type. A by-reference overload does not compete with this constructor.
+The shared planner regression exercises the choice with and without that
+overload. The imported-record execution test runs on .NET.
 Rebuild older libraries that emitted an internal copy constructor before deriving
 records in another assembly. The synthesized constructor on an inheritable
 record class is protected and the one on a sealed record class is private,
 following [C# record copying](https://github.com/dotnet/csharplang/blob/main/proposals/csharp-9.0/records.md#copy-and-clone-members).
+
+When a derived positional record and its base are source types in separate
+files, the binder declares the base primary constructor before deciding which
+positional members the derived record owns. A repeated parameter such as
+`Station` uses the inherited property and contributes no derived field.
+Both targets use this declaration information.
+
+The neoCLR project's [three-level fixture](https://github.com/marinasundstrom/neoCLR/tree/02865ab55/docs/validation/record-copies-20261226/ThreeLevels)
+exercises an empty copy and a property update through a root-typed parameter.
+Its [validation report](https://github.com/marinasundstrom/neoCLR/blob/02865ab55/docs/validation/record-copies-20261226/README.md)
+records interpreter and macOS ARM64 JIT passes with Raven main `d051acbc2`
+and bootstrap `d86cce7c2`. Each copy preserved the leaf type and storage from
+all three levels. The original and the first copy retained their earlier values.
 
 ## Method inference from a dependent interface bound
 
@@ -23732,9 +25915,22 @@ struct requirement with both an open and a closed interface argument.
 
 Native images record each associated member on its declaring interface and identify its invariant type-parameter slot. A conformance supplies that slot through its constructed interface. The metadata reader recovers the member name and slot across assemblies. Generic code can use the projection in a return type and dispatch a static method through the constrained receiver. The neoCLR runtime contract enables this syntax. Under the .NET runtime contract use an explicit generic parameter. The native driver can compile the full System.Runtime containing both static Parse overloads.
 
+The CLI bridge does not encode native associated declarations or reconstruct their
+names from ordinary CLI generic parameters. The native emitter and metadata reader
+own that mapping. Compiler contract tests cover qualified and unqualified bindings
+in reversed source order and rejection of associated types on the default .NET
+target. These tests use a synthetic reference and do not execute a native image.
+
 ### Associated propagation payloads (2026-12-27)
 
 Native runtime contracts select the propagation interface by assembly and metadata name. Raven reads the associated requirements named `Output` and `Residual` from that interface, validates both extraction methods and resolves the carrier's static `FromResidual` factory. The .NET and existing CLI bridge contracts continue to use their three explicit parameters. Native generic method signatures may constrain a parameter to an associated interface declared in the same source file, including a two-member interface.
+
+Using the existing neoCLR bootstrap SDK and metadata project at `462e96248`,
+`docs/validation/associated-types/verify_sdk_candidates.py` in neoCLR passed
+with both the C# compiler and the hybrid containing the Raven binder. The
+interpreter and JIT ran a consumer through a forwarding library with reversed
+associated requirements, plus Result and Optional propagation. DAM2004 still
+warns that reflection in dynamic dispatch bodies may need explicit retention.
 
 ### Native nominal callable declarations
 
@@ -23746,7 +25942,29 @@ field and a forwarding Invoke method. The native image carries the distinction
 between a callable declaration and an ordinary value type with the same fields.
 The .NET target reports RAV0480 for this declaration.
 
+RAV0480 is scoped to the declaring file as well as the compilation. During
+the experiment, the compiler creates a companion syntax tree for each valid
+declaration. A derived compilation replaces earlier companions so a declaration
+does not acquire multiple identities. This expansion is a compiler detail.
+The native invocation signature supplies the identity across assemblies
+without relying on a CLI attribute.
+
+The neoCLR nominal callable fixture at `3b5a46885` ran with the C# seed and
+the hybrid containing the Raven parsers and callable helper. The interpreter
+and JIT exercised overloads, boxed identity and reflective calls. DAM2004
+still warns that reflection inside dynamically dispatched bodies may require
+explicit retention.
+
+Both drivers also rejected ambiguous overloads, incompatible nominal identities,
+invalid generic bounds and unsupported signature constraints.
+
 Native nominal callable parameters accept a method group by binding its method and receiver against the declared function signature and then applying the nominal conversion. Async middleware can capture that bound value across suspension. This uses the native runtime contract.
+
+The [capture fixture](../experiments/nominal-callables/README.md#named-method-capture)
+reproduced NEOMETA001 with the previous compiler. The C# and hybrid compilers
+then passed on the neoCLR interpreter and JIT, including a receiver mutation
+after the closure escaped. This fixture exercises synchronous capture. It
+does not exercise suspension or change the CLI delegate representation.
 
 ### Mixed-error Result member chains
 
@@ -23757,6 +25975,12 @@ boundary. Each individual method retains its declared error type. This uses
 the existing native Result and interface representations. See the
 [rule and executable fixture](../../test/fixtures/neoclr/mixed-error-chain/README.md).
 
+The C# compiler, a .NET 11 hybrid running the Raven conditional access
+binders and Lowerer, and the hybrid rebuilt through that compiler each
+compiled the fixture. The resulting neoCLR modules passed on the interpreter
+and JIT. The tests cover skipped arguments, both original error payloads
+and propagation to the enclosing Result. This path adds no CLI encoding.
+
 
 ### Reporting a native Result entry-point failure
 
@@ -23766,6 +25990,10 @@ payloads use virtual `ToString()` and null produces an empty line. The adapter
 writes to standard error and returns 1. The error formatter follows causes and
 prints one stored trace. This uses the existing class library and native
 Result adapter. The .NET entry-point adapter retains its own display contract.
+
+The mixed-error fixture passes a guest argument to return a contextual
+failure from Main. On both engines the verifier requires status 1 and
+checks that standard error contains the context followed by the cause.
 
 ### Host macro projects in native builds (experiment)
 
@@ -23781,6 +26009,15 @@ plugin and a generated static method calling the target's HtmlWriter.
 
 A union can implement a neoCLR interface by naming it in the base list and binding its associated types in the body. For example, `Result<T, E>: Propagatable` declares `type Output = T` and `type Residual = E`. The compiler matches each binding to its requirement by name, including when the interface comes from another assembly. The emitted interface instantiation uses the existing metadata slots in interface declaration order. The runtime contract selection and .NET propagation behavior are unchanged.
 
+`UnionInterfaceBinding` validates declarations before resolving bases.
+A binding with no matching requirement is diagnosed even on a union
+without a base list. On .NET the same declaration receives the target
+diagnostic only. `NativeSelfContractTests` checks both diagnostic paths
+and the mapping of qualified and unqualified names in reverse order.
+These checks exercise compiler semantics on a .NET host.
+
+### Stopwatch macro expansion
+
 The neoCLR stopwatch demo references the framework's host macro project.
 The compiler executes it on .NET and binds its expanded calls against neoCLR's
 System.Runtime. The standard .NET macro uses the .NET Stopwatch and a finally
@@ -23790,3 +26027,10 @@ does not yet lower general try/finally statements.
 ## Enum member attributes on neoCLR
 
 The binder resolves an enum member as a constant field for attribute target checking. The native emitter writes its attributes to the literal field definition. The matching neoCLR metadata writer retains these field tokens in the native type origin. A method taking the imported System.Enum base can receive a boxed enum from another assembly. The runtime contract configuration stays the same. [Cross-assembly localization consumer](https://github.com/marinasundstrom/neoCLR/tree/main/extensions/Neo.Localization/test/EnumDisplayChecks)
+
+The enum field reflection probe on the compiler port used a boxed
+`System.Enum` receiver and read constructor arguments from two attributed
+members. A third member had no attributes. The interpreter returned both
+labels directly. The JIT required explicit enum field and custom attribute
+retention through `--reflection-roots`. Without those roots the metadata
+was trimmed. DAM2004 still warns about dynamic dispatch with roots enabled.

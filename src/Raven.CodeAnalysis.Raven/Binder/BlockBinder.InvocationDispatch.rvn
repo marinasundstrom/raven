@@ -1,0 +1,36 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : InvocationDispatchServices {
+    private func DispatchInvocation(receiver: BoundExpression?, name: string, syntax: InvocationExpressionSyntax) -> BoundExpression {
+        if receiver is BoundExpression value && HasExpressionErrors(value) {
+            return AsErrorExpression(value)
+        }
+        ReportNullableValueMemberAccess(receiver, syntax.Expression)
+        return InvocationDispatch.Bind(self, receiver, name, syntax)
+    }
+
+    func InvocationDispatchServices.CheckDelegate(method: MethodSymbol, location: Location) -> bool =>
+        EnsureMemberAccessible(method, location, GetSymbolKindForDiagnostic(method))
+
+    func InvocationDispatchServices.AccessibleMethods(methods: ImmutableArray<MethodSymbol>, location: Location) -> ImmutableArray<MethodSymbol> =>
+        GetAccessibleMethods(methods, location)
+
+    func InvocationDispatchServices.NamespaceMethods(owner: NamespaceSymbol, name: string) -> ImmutableArray<MethodSymbol> {
+        let compilation = Compilation
+        return MethodCandidates.Distinct(compilation.GetNamespaceMembers(owner, name, compilation.Options.AllowNamespaceMemberImports)
+            .OfType<MethodSymbol>().ToImmutableArray())
+    }
+
+    func InvocationDispatchServices.AmbiguousCase(syntax: InvocationExpressionSyntax, name: string) -> bool =>
+        ReportAmbiguousUnionCase(syntax, name)
+
+    func InvocationDispatchServices.ConstructOn(type: NamedTypeSymbol, syntax: InvocationExpressionSyntax,
+        receiver: BoundExpression?) -> BoundExpression => BindConstructorInvocation(type, syntax, syntax.Expression, receiver)
+
+    func InvocationDispatchServices.ConvertCall(method: MethodSymbol, arguments: BoundArgument[],
+        syntax: InvocationExpressionSyntax) -> BoundExpression[] => ConvertArguments(method.Parameters, arguments, syntax)
+}

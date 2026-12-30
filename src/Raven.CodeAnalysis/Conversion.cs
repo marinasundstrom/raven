@@ -1,11 +1,11 @@
 namespace Raven.CodeAnalysis;
 
-public struct Conversion
+public readonly struct Conversion : IEquatable<Conversion>
 {
     public bool Exists { get; }
 
     public bool IsImplicit { get; }
-    public bool IsExplicit => !IsImplicit;
+    public bool IsExplicit => Exists && !IsImplicit;
     public bool IsIdentity { get; }
     public bool IsNumeric { get; }
     public bool IsReference { get; }
@@ -17,8 +17,8 @@ public struct Conversion
 
     public bool IsUserDefined { get; }
     public bool IsAlias { get; }
-    public IMethodSymbol? MethodSymbol { get; }
-    public IMethodSymbol? ConstructorSymbol { get; }
+    public MethodSymbol? MethodSymbol { get; }
+    public MethodSymbol? ConstructorSymbol { get; }
 
     public Conversion(
         bool isImplicit = false,
@@ -32,8 +32,8 @@ public struct Conversion
         bool isLifted = false,
         bool isUserDefined = false,
         bool isAlias = false,
-        IMethodSymbol? methodSymbol = null,
-        IMethodSymbol? constructorSymbol = null)
+        MethodSymbol? methodSymbol = null,
+        MethodSymbol? constructorSymbol = null)
     {
         Exists = true;
         IsImplicit = isImplicit;
@@ -92,8 +92,8 @@ public struct Conversion
         hash.Add(IsLifted);
         hash.Add(IsUserDefined);
         hash.Add(IsAlias);
-        hash.Add(MethodSymbol, SymbolEqualityComparer.Default);
-        hash.Add(ConstructorSymbol, SymbolEqualityComparer.Default);
+        hash.Add(MethodSymbol is { } method ? SymbolEqualityComparer.Default.GetHashCode(method) : 0);
+        hash.Add(ConstructorSymbol is { } constructor ? SymbolEqualityComparer.Default.GetHashCode(constructor) : 0);
         return hash.ToHashCode();
     }
 
@@ -122,7 +122,7 @@ public struct Conversion
             constructorSymbol: ConstructorSymbol);
     }
 
-    public static bool IsNullable(ITypeSymbol? typeSymbol)
+    public static bool IsNullable(TypeSymbol? typeSymbol)
     {
         return typeSymbol?.IsNullable ?? false;
     }

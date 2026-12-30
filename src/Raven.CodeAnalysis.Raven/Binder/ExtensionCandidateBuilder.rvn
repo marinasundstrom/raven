@@ -1,0 +1,66 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+
+// Local to one lookup. Keep the first candidate until a second requires deduplication.
+internal struct ExtensionCandidateBuilder<TMember> where TMember: class, Symbol {
+    private field _first: TMember?
+
+    private field _seen: HashSet<string>?
+
+    private field _members: ImmutableArray<TMember>.Builder?
+
+    func AddImports<TState>(
+        scopes: IReadOnlyList<NamespaceOrTypeSymbol>,
+        types: IReadOnlyList<TypeSymbol>,
+        state: TState,
+        lookup: (TState, NamespaceOrTypeSymbol) -> IEnumerable<TMember>) {
+        for i in 0..scopes.Count {
+            AddRange(lookup(state, scopes[i]))
+        }
+        for i in 0..types.Count {
+            AddRange(lookup(state, types[i]))
+        }
+    }
+
+    func AddRange(candidates: IEnumerable<TMember>) {
+        use iterator = candidates.GetEnumerator()
+        while iterator.MoveNext() {
+            let member = iterator.Current
+            let first: TMember = _first else {
+                _first = member
+                continue
+            }
+
+            let seen = _seen ?? HashSet<string>(StringComparer.Ordinal)
+            if _seen is null {
+                seen.Add(first.GetShallowLookupIdentityKey())
+                _seen = seen
+            }
+            if !seen.Add(member.GetShallowLookupIdentityKey()) {
+                continue
+            }
+
+            let members = _members ?? ImmutableArray.CreateBuilder<TMember>()
+            if _members is null {
+                members.Add(first)
+                _members = members
+            }
+            members.Add(member)
+        }
+    }
+
+    func ToImmutable() -> ImmutableArray<TMember> {
+        if let members: ImmutableArray<TMember>.Builder = _members {
+            return members.ToImmutable()
+        }
+        return if let first: TMember = _first {
+            ImmutableArray.Create(first)
+        } else {
+            ImmutableArray<TMember>.Empty
+        }
+    }
+}

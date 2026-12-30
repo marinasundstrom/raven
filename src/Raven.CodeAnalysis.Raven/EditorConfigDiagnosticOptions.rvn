@@ -1,0 +1,429 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.IO.*
+import System.Linq.*
+import System.Text.*
+import System.Text.RegularExpressions.*
+
+public static class EditorConfigDiagnosticOptions {
+    private const EditorConfigFileName: string = ".editorconfig"
+
+    private const DiagnosticSeverityPrefix: string = "dotnet_diagnostic."
+
+    private const DiagnosticSeveritySuffix: string = ".severity"
+
+    private const AnalyzerSeverityKey: string = "dotnet_analyzer_diagnostic.severity"
+
+    static func ApplyDiagnosticSeverityOptions(
+        options: CompilationOptions,
+        projectOrSourcePath: string?,
+        sourceFilePaths: IEnumerable<string?>) -> CompilationOptions {
+        ArgumentNullException.ThrowIfNull(options, nameof(options))
+        return ApplySeverities(options, LoadDiagnosticSeverityOptions(projectOrSourcePath, sourceFilePaths))
+    }
+
+    private static func ApplySeverities(
+        options: CompilationOptions,
+        diagnostics: ImmutableDictionary<string, ReportDiagnostic>) -> CompilationOptions {
+        if diagnostics.Count == 0 {
+            return options
+        }
+
+        return options.WithExactSpecificDiagnosticOptions(options.SpecificDiagnosticOptions.SetItems(diagnostics))
+    }
+
+    static func ApplyOptions(
+        options: CompilationOptions,
+        projectOrSourcePath: string?,
+        sourceFilePaths: IEnumerable<string?>) -> CompilationOptions {
+        ArgumentNullException.ThrowIfNull(options, nameof(options))
+        let generated = ImmutableDictionary.CreateBuilder<string, bool>(StringComparer.OrdinalIgnoreCase)
+        let diagnostics = LoadOptions(projectOrSourcePath, sourceFilePaths, generated, loadSeverity: true)
+        let result = ApplySeverities(options, diagnostics)
+        let generatedCode = generated.ToImmutable()
+        return if GeneratedCodeOptionsEqual(result.GeneratedCodeOptions, generatedCode) {
+            result
+        } else {
+            result.WithGeneratedCodeOptions(generatedCode)
+        }
+    }
+
+    static func LoadDiagnosticSeverityOptions(
+        projectOrSourcePath: string?,
+        sourceFilePaths: IEnumerable<string?>) -> ImmutableDictionary<string, ReportDiagnostic>
+        => LoadOptions(projectOrSourcePath, sourceFilePaths, null, loadSeverity: true)
+
+    static func LoadGeneratedCodeOptions(
+        projectOrSourcePath: string?,
+        sourceFilePaths: IEnumerable<string?>) -> ImmutableDictionary<string, bool> {
+        let generated = ImmutableDictionary.CreateBuilder<string, bool>(StringComparer.OrdinalIgnoreCase)
+        LoadOptions(projectOrSourcePath, sourceFilePaths, generated, loadSeverity: false)
+        return generated.ToImmutable()
+    }
+
+    private static func LoadOptions(
+        projectOrSourcePath: string?,
+        sourceFilePaths: IEnumerable<string?>,
+        generated: IDictionary<string, bool>?,
+        loadSeverity: bool) -> ImmutableDictionary<string, ReportDiagnostic> {
+        ArgumentNullException.ThrowIfNull(sourceFilePaths, nameof(sourceFilePaths))
+        let paths = List<string>()
+        let seen = HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        for source in sourceFilePaths {
+            let path: string = source else {
+                continue
+            }
+            if string.IsNullOrWhiteSpace(path) {
+                continue
+            }
+
+            let fullPath = Path.GetFullPath(path)
+            if seen.Add(fullPath) {
+                paths.Add(fullPath)
+            }
+        }
+
+        let hasSources = paths.Count != 0
+        if !hasSources {
+            let project = projectOrSourcePath ?? string.Empty
+            if !loadSeverity || string.IsNullOrWhiteSpace(project) {
+                return ImmutableDictionary<string, ReportDiagnostic>.Empty
+            }
+
+            let anchor = Path.GetFullPath(project)
+            let directory = if Directory.Exists(anchor) { anchor } else { Path.GetDirectoryName(anchor) ?? string.Empty }
+            if string.IsNullOrWhiteSpace(directory) {
+                return ImmutableDictionary<string, ReportDiagnostic>.Empty
+            }
+
+            paths.Add(Path.Combine(directory, "__editorconfig__" + RavenFileExtensions.Raven))
+        }
+
+        let merged = if loadSeverity {
+            ImmutableDictionary.CreateBuilder<string, ReportDiagnostic>(StringComparer.OrdinalIgnoreCase)
+        } else {
+            null
+        }
+        let directories = Dictionary<string, List<ParsedEditorConfig>>(StringComparer.Ordinal)
+        for sourcePath in paths {
+            let directory = Path.GetDirectoryName(sourcePath) ?? string.Empty
+            if !directories.TryGetValue(directory, out var files) {
+                files = DiscoverApplicableEditorConfigs(directory)
+                directories.Add(directory, files)
+            }
+
+            let properties = LoadPropertiesForSourcePath(sourcePath, files)
+            // The synthetic path supplies project defaults but is never a source file.
+            if hasSources && generated is not null &&
+                properties.TryGetValue("generated_code", out let value) &&
+                bool.TryParse(value, out let isGenerated) {
+                generated[sourcePath] = isGenerated
+            }
+
+            if merged is null {
+                continue
+            }
+
+            for pair in properties {
+                if TryParseDiagnosticOption(pair.Key, pair.Value, out let id, out let option) {
+                    merged[id] = option
+                }
+            }
+        }
+
+        return merged?.ToImmutable() ?? ImmutableDictionary<string, ReportDiagnostic>.Empty
+    }
+
+    private static func LoadPropertiesForSourcePath(
+        sourcePath: string,
+        applicableFiles: List<ParsedEditorConfig>) -> ImmutableDictionary<string, string> {
+        if applicableFiles.Count == 0 {
+            return ImmutableDictionary<string, string>.Empty
+        }
+
+        let result = ImmutableDictionary.CreateBuilder<string, string>(StringComparer.OrdinalIgnoreCase)
+        let fileName = Path.GetFileName(sourcePath) ?? string.Empty
+        for file in applicableFiles {
+            let relativePath = NormalizePath(Path.GetRelativePath(file.DirectoryPath, sourcePath))
+            for section in file.Sections {
+                if !section.IsMatch(relativePath, fileName) {
+                    continue
+                }
+
+                for pair in section.Properties {
+                    result[pair.Key] = pair.Value
+                }
+            }
+        }
+
+        return result.ToImmutable()
+    }
+
+    private static func GeneratedCodeOptionsEqual(
+        left: ImmutableDictionary<string, bool>,
+        right: ImmutableDictionary<string, bool>) -> bool {
+        if left.Count != right.Count {
+            return false
+        }
+
+        for pair in left {
+            if !right.TryGetValue(pair.Key, out let value) || value != pair.Value {
+                return false
+            }
+        }
+
+        return true
+    }
+
+    private static func DiscoverApplicableEditorConfigs(start: string?) -> List<ParsedEditorConfig> {
+        let files = List<ParsedEditorConfig>()
+        var current = start
+        while let directory: string = current {
+            if string.IsNullOrWhiteSpace(directory) {
+                break
+            }
+
+            let filePath = Path.Combine(directory, EditorConfigFileName)
+            if File.Exists(filePath) {
+                let parsed = ParseEditorConfig(filePath, directory)
+                files.Add(parsed)
+                if parsed.IsRoot {
+                    break
+                }
+            }
+
+            current = Directory.GetParent(directory)?.FullName
+        }
+
+        files.Reverse()
+        return files
+    }
+
+    private static func ParseEditorConfig(filePath: string, directoryPath: string) -> ParsedEditorConfig {
+        let sections = List<EditorConfigSection>()
+        var isRoot = false
+        var currentSection: EditorConfigSectionBuilder? = null
+
+        for rawLine in File.ReadLines(filePath) {
+            let line = rawLine.Trim()
+            if line.Length == 0 || line.StartsWith('#') || line.StartsWith(';') {
+                continue
+            }
+
+            if line.StartsWith('[') && line.EndsWith(']') && line.Length >= 2 {
+                if let previous: EditorConfigSectionBuilder = currentSection {
+                    sections.Add(previous.Build())
+                }
+
+                currentSection = EditorConfigSectionBuilder(line[1..^1].Trim())
+                continue
+            }
+
+            var splitIndex = line.IndexOf('=')
+            if splitIndex < 0 {
+                splitIndex = line.IndexOf(':')
+            }
+            if splitIndex <= 0 {
+                continue
+            }
+
+            let key = line[..splitIndex].Trim()
+            let value = line[(splitIndex + 1)..].Trim()
+            if let section: EditorConfigSectionBuilder = currentSection {
+                section.Properties[key] = value
+            } else if key.Equals("root", StringComparison.OrdinalIgnoreCase) &&
+                bool.TryParse(value, out let rootValue) && rootValue {
+                isRoot = true
+            }
+        }
+
+        if let last: EditorConfigSectionBuilder = currentSection {
+            sections.Add(last.Build())
+        }
+
+        return ParsedEditorConfig(directoryPath, isRoot, sections)
+    }
+
+    private static func TryParseDiagnosticOption(
+        key: string, value: string, out diagnosticId: string, out option: ReportDiagnostic) -> bool {
+        if key.Equals(AnalyzerSeverityKey, StringComparison.OrdinalIgnoreCase) {
+            diagnosticId = "*"
+            return TryParseSeverity(value, out option)
+        }
+
+        let idStart = DiagnosticSeverityPrefix.Length
+        let idLength = key.Length - idStart - DiagnosticSeveritySuffix.Length
+        if idLength <= 0 || !key.StartsWith(DiagnosticSeverityPrefix, StringComparison.OrdinalIgnoreCase) ||
+            !key.EndsWith(DiagnosticSeveritySuffix, StringComparison.OrdinalIgnoreCase) {
+            diagnosticId = string.Empty
+            option = ReportDiagnostic.Default
+            return false
+        }
+
+        diagnosticId = key.Substring(idStart, idLength).Trim()
+        if diagnosticId.Length == 0 {
+            option = ReportDiagnostic.Default
+            return false
+        }
+
+        return TryParseSeverity(value, out option)
+    }
+
+    private static func TryParseSeverity(value: string, out option: ReportDiagnostic) -> bool {
+        match value.Trim().ToLowerInvariant() {
+            "none" or "suppress" => option = ReportDiagnostic.Suppress
+            "silent" or "hidden" => option = ReportDiagnostic.Hidden
+            "suggestion" or "info" => option = ReportDiagnostic.Info
+            "warning" or "warn" => option = ReportDiagnostic.Warn
+            "error" => option = ReportDiagnostic.Error
+            "default" => option = ReportDiagnostic.Default
+            _ => {
+                option = ReportDiagnostic.Default
+                return false
+            }
+        }
+
+        return true
+    }
+
+    private static func NormalizePath(path: string) -> string => path.Replace('\\', '/')
+
+    private record class ParsedEditorConfig(
+        val DirectoryPath: string,
+        val IsRoot: bool,
+        val Sections: IReadOnlyList<EditorConfigSection>)
+
+    private class EditorConfigSectionBuilder(val Pattern: string) {
+        val Properties: Dictionary<string, string> { get; } = Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+
+        func Build() -> EditorConfigSection
+            => EditorConfigSection(Pattern, Properties.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase))
+    }
+
+    private class EditorConfigSection {
+        private readonly field _matchRelativePath: bool
+
+        private readonly field _matchers: ImmutableArray<Regex>
+
+        init(pattern: string, properties: ImmutableDictionary<string, string>) {
+            let normalized = NormalizePath(pattern.Trim())
+            _matchRelativePath = normalized.Contains('/')
+            Properties = properties
+            _matchers = BuildMatchers(normalized)
+        }
+
+        val Properties: ImmutableDictionary<string, string> { get; }
+
+        func IsMatch(relativePath: string, fileName: string) -> bool {
+            let target = if _matchRelativePath { relativePath } else { fileName }
+            for regex in _matchers {
+                if regex.IsMatch(target) {
+                    return true
+                }
+            }
+
+            return false
+        }
+
+        private static func BuildMatchers(pattern: string) -> ImmutableArray<Regex> {
+            if pattern.Length == 0 {
+                return ImmutableArray<Regex>.Empty
+            }
+
+            return ExpandBraces(pattern)
+                .Distinct(StringComparer.Ordinal)
+                .Select(static func(p) => Regex("^" + ConvertGlobToRegex(p) + "$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+                .ToImmutableArray()
+        }
+
+        private static func ExpandBraces(pattern: string) -> IEnumerable<string> {
+            let openIndex = pattern.IndexOf('{')
+            if openIndex < 0 {
+                return [pattern]
+            }
+
+            let closeIndex = FindMatchingBrace(pattern, openIndex)
+            if closeIndex <= openIndex {
+                return [pattern]
+            }
+
+            let prefix = pattern[..openIndex]
+            let suffix = pattern[(closeIndex + 1)..]
+            let content = pattern[(openIndex + 1)..closeIndex]
+            let results = List<string>()
+            for alternative in SplitBraceAlternatives(content) {
+                for expanded in ExpandBraces(prefix + alternative + suffix) {
+                    results.Add(expanded)
+                }
+            }
+
+            return results
+        }
+
+        private static func FindMatchingBrace(pattern: string, openIndex: int) -> int {
+            var depth = 0
+            for i in openIndex..pattern.Length {
+                let ch = pattern[i]
+                if ch == '{' {
+                    depth++
+                } else if ch == '}' {
+                    depth--
+                    if depth == 0 {
+                        return i
+                    }
+                }
+            }
+
+            return -1
+        }
+
+        private static func SplitBraceAlternatives(content: string) -> IEnumerable<string> {
+            let parts = List<string>()
+            var depth = 0
+            var start = 0
+            for i in 0..content.Length {
+                let ch = content[i]
+                if ch == '{' {
+                    depth++
+                } else if ch == '}' {
+                    depth--
+                } else if ch == ',' && depth == 0 {
+                    parts.Add(content[start..i])
+                    start = i + 1
+                }
+            }
+
+            parts.Add(content[start..])
+            return parts
+        }
+
+        private static func ConvertGlobToRegex(pattern: string) -> string {
+            let normalized = NormalizePath(pattern)
+            let regex = StringBuilder()
+            var i = if normalized.StartsWith('/') { 1 } else { 0 }
+            while i < normalized.Length {
+                let ch = normalized[i]
+                if ch == '*' && i + 1 < normalized.Length && normalized[i + 1] == '*' {
+                    let hasTrailingSlash = i + 2 < normalized.Length && normalized[i + 2] == '/'
+                    regex.Append(if hasTrailingSlash { "(?:.*/)?" } else { ".*" })
+                    i += if hasTrailingSlash { 3 } else { 2 }
+                    continue
+                }
+
+                if ch == '*' {
+                    _ = regex.Append("[^/]*")
+                } else if ch == '?' {
+                    _ = regex.Append("[^/]")
+                } else {
+                    _ = regex.Append(Regex.Escape(ch.ToString()))
+                }
+                i++
+            }
+
+            return regex.ToString()
+        }
+    }
+}

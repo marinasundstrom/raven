@@ -1,0 +1,56 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Targets.*
+
+internal class AsyncRethrowRewriter(
+    dispatch: DotNetExceptionDispatch,
+    dispatchInfo: LocalSymbol,
+    exceptionType: TypeSymbol
+) : BoundTreeRewriter {
+    internal static func ContainsRethrow(block: BoundBlockStatement) -> bool {
+        let finder = Finder()
+        finder.VisitBlockStatement(block)
+        return finder.Found
+    }
+
+    override func VisitCatchClause(node: BoundCatchClause) -> BoundNode? => node
+
+    override func VisitFunctionExpression(node: BoundFunctionExpression) -> BoundNode? => node
+
+    override func VisitFunctionStatement(node: BoundFunctionStatement) -> BoundNode? => node
+
+    override func VisitThrowStatement(node: BoundThrowStatement) -> BoundNode? {
+        return if node.Expression is null {
+            dispatch.Rethrow(dispatchInfo, exceptionType)
+        } else {
+            base.VisitThrowStatement(node)
+        }
+    }
+
+    private class Finder : BoundTreeWalker {
+        internal val Found: bool { get; private set; }
+
+        override func VisitBlockStatement(node: BoundBlockStatement) {
+            for statement in node.Statements {
+                if Found {
+                    break
+                }
+                VisitStatement(statement)
+            }
+        }
+
+        override func VisitThrowStatement(node: BoundThrowStatement) {
+            if node.Expression is null {
+                Found = true
+            } else {
+                base.VisitThrowStatement(node)
+            }
+        }
+
+        override func VisitCatchClause(node: BoundCatchClause) { }
+
+        override func VisitFunctionExpression(node: BoundFunctionExpression) { }
+
+        override func VisitFunctionStatement(node: BoundFunctionStatement) { }
+    }
+}

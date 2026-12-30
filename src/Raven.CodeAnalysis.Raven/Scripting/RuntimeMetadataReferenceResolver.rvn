@@ -1,0 +1,85 @@
+namespace Raven.CodeAnalysis.Scripting
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.IO.*
+import System.Linq.*
+
+internal static class RuntimeMetadataReferenceResolver {
+    internal static func CreateReferences(additionalReferences: IEnumerable<MetadataReference>? = null) -> ImmutableArray<MetadataReference> {
+        let paths: string[] = if let platform: string = AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") {
+            platform.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+        } else {
+            Array.Empty<string>()
+        }
+        return CreateReferencesFromPaths(paths, additionalReferences, AppDomain.CurrentDomain.GetAssemblies())
+    }
+
+    internal static func CreateReferencesFromPaths(
+        paths: IEnumerable<string>, additionalReferences: IEnumerable<MetadataReference>?,
+        loaded: System.Reflection.Assembly[]? = null
+    ) -> ImmutableArray<MetadataReference> {
+        let indices = Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+        let references = ImmutableArray.CreateBuilder<MetadataReference>()
+        for path in paths {
+            AddPath(indices, references, path, true)
+        }
+
+        if let assemblies: System.Reflection.Assembly[] = loaded {
+            for assembly in assemblies {
+                if !assembly.IsDynamic {
+                    AddPath(indices, references, assembly.Location, true)
+                }
+            }
+        }
+
+        if let additional: IEnumerable<MetadataReference> = additionalReferences {
+            for reference in additional.OfType<PortableExecutableReference>() {
+                AddPath(indices, references, reference.FilePath, false)
+            }
+        }
+        return references.DrainToImmutable()
+    }
+
+    private static func AddPath(
+        indices: Dictionary<string, int>, references: ImmutableArray<MetadataReference>.Builder,
+        path: string?, discovered: bool
+    ) {
+        if string.IsNullOrWhiteSpace(path) || !File.Exists(path) {
+            return
+        }
+        let fullPath = Path.GetFullPath(path!)
+        if indices.TryGetValue(fullPath, out let index) {
+            // An explicit request takes precedence without changing reference order.
+            if !discovered && references[index] is PortableExecutableReference { IsRuntimeDiscovery: true } {
+                references[index] = MetadataReference.CreateFromFile(fullPath)
+            }
+            return
+        }
+        indices.Add(fullPath, references.Count)
+        references.Add(PortableExecutableReference(fullPath, discovered))
+    }
+
+    // Only the discovered prefix is optional. Preserve explicit references in caller order.
+    internal static func ForSubmission(references: ImmutableArray<MetadataReference>, discoveredCount: int) -> MetadataReference[] {
+        var result = references.ToArray()
+        var count = 0
+        for i in 0..result.Length {
+            let reference = result[i]
+            if i < discoveredCount && reference is PortableExecutableReference file && !File.Exists(file.FilePath) {
+                continue
+            }
+
+            if count != i {
+                result[count] = reference
+            }
+            count += 1
+        }
+
+        if count != result.Length {
+            Array.Resize(ref result, count)
+        }
+        return result
+    }
+}

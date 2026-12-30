@@ -153,7 +153,7 @@ public sealed class MacroReference
                     var loadContext = new MacroAssemblyLoadContext(
                         fullPath,
                         dependencyAssemblyPaths);
-                    var assembly = loadContext.LoadFromAssemblyPath(fullPath);
+                    var assembly = loadContext.LoadImageFromPath(fullPath);
                     return GetExports(assembly, loadContext);
                 });
         },
@@ -217,110 +217,22 @@ public sealed class MacroReference
     private static Func<MacroSnapshot> CreateExportedTypeFactory(Type exportedType)
     {
         ArgumentNullException.ThrowIfNull(exportedType);
-        if (!IsConstructibleExportedType(exportedType))
+        if (!MacroExportDiscovery.IsConstructibleExportedType(exportedType))
         {
             throw new ArgumentException(
-                $"Macro export '{exportedType.FullName}' must be a non-abstract macro class with one supported Expand contract and a public parameterless constructor.",
+                $"Macro export '{exportedType.FullName}' must be a non-abstract macro class with one supported Expand contract and a parameterless constructor.",
                 nameof(exportedType));
         }
 
         return () => new MacroSnapshot(
-            [CreateMacroInstance(exportedType)],
+            [MacroExportDiscovery.CreateMacroInstance(exportedType)],
             Exports: null);
-    }
-
-    private static IMacroDefinition CreateMacroInstance(Type macroType)
-    {
-        try
-        {
-            return (IMacroDefinition)Activator.CreateInstance(macroType, nonPublic: true)!;
-        }
-        catch (Exception exception)
-        {
-            var failure = exception;
-            while (failure is TargetInvocationException { InnerException: not null } invocationException)
-                failure = invocationException.InnerException;
-
-            var detail = string.IsNullOrWhiteSpace(failure.Message)
-                ? failure.GetType().Name
-                : failure.Message;
-            throw new InvalidOperationException(
-                $"Macro provider '{macroType.FullName ?? macroType.Name}' could not be created: {detail}",
-                failure);
-        }
     }
 
     private static MacroAssemblyExports GetExports(
         Assembly assembly,
         AssemblyLoadContext? loadContext = null)
-    {
-        var markers = assembly.GetCustomAttributes<RavenCompilerPluginAttribute>().ToArray();
-        var declaredTypes = markers
-            .Select(static marker => marker.ExportedType)
-            .Where(static type => type is not null)
-            .Cast<Type>()
-            .ToArray();
-
-        if (declaredTypes.Length > 0)
-        {
-            if (markers.Any(static marker => marker.ExportedType is null))
-            {
-                throw new InvalidOperationException(
-                    $"Compiler plugin assembly '{assembly.GetName().Name}' mixes explicit entry points with the fallback-discovery marker.");
-            }
-
-            foreach (var declaredType in declaredTypes)
-                ValidateExportedType(assembly, declaredType);
-
-            return new MacroAssemblyExports(
-                declaredTypes
-                    .Where(static type => typeof(IMacroDefinition).IsAssignableFrom(type))
-                    .Distinct()
-                    .ToArray(),
-                loadContext);
-        }
-
-        var exportedTypes = assembly.GetTypes();
-        if (markers.Length > 0)
-            exportedTypes = exportedTypes.Where(static type => type.IsPublic).ToArray();
-
-        return new MacroAssemblyExports(
-            exportedTypes
-                .Where(IsConstructibleExportedType)
-                .ToArray(),
-            loadContext);
-    }
-
-    private static void ValidateExportedType(Assembly assembly, Type exportedType)
-    {
-        if (exportedType.Assembly != assembly)
-        {
-            throw new InvalidOperationException(
-                $"Compiler plugin export '{exportedType.FullName}' must be declared in assembly '{assembly.GetName().Name}'.");
-        }
-
-        if (!IsConstructibleExportedType(exportedType))
-        {
-            throw new InvalidOperationException(
-                $"Compiler plugin export '{exportedType.FullName}' must be a non-abstract macro class with one supported Expand contract and a public parameterless constructor.");
-        }
-    }
-
-    private static bool IsConstructibleExportedType(Type type)
-        => type.IsClass
-            && typeof(IMacroDefinition).IsAssignableFrom(type)
-            && HasExactlyOneMacroRole(type)
-            && !type.IsAbstract
-            && !type.ContainsGenericParameters
-            && type.GetConstructor(
-                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance,
-                binder: null,
-                Type.EmptyTypes,
-                modifiers: null) is not null;
-
-    private static bool HasExactlyOneMacroRole(Type type)
-        => typeof(IMacroExecutor).IsAssignableFrom(type) ||
-            MethodMacroFacts.TryGetExpandMethod(type, out _);
+        => new(MacroExportDiscovery.GetExportedTypes(assembly), loadContext);
 
     private sealed record MacroAssemblyExports(
         Type[] MacroTypes,
@@ -329,7 +241,7 @@ public sealed class MacroReference
         public MacroSnapshot CreateSnapshot()
             => new(
                 MacroTypes
-                    .Select(CreateMacroInstance)
+                    .Select(MacroExportDiscovery.CreateMacroInstance)
                     .ToImmutableArray(),
                 this);
     }
@@ -364,7 +276,7 @@ public sealed class MacroReference
         private static readonly Assembly s_macroContractsAssembly = typeof(IMacroDefinition).Assembly;
         private readonly AssemblyDependencyResolver? _resolver;
         private readonly string? _mainAssemblyDirectory;
-        private readonly ImmutableArray<string> _dependencyAssemblyPaths;
+        private readonly ImmutableArray<string> _dependencyAssemblyPaths = ImmutableArray<string>.Empty;
         private readonly object _loadGate = new();
 
         public MacroAssemblyLoadContext()
@@ -382,6 +294,14 @@ public sealed class MacroReference
             _dependencyAssemblyPaths = dependencyAssemblyPaths;
         }
 
+        public Assembly LoadImageFromPath(string path)
+        {
+            // A new context alone does not invalidate the CLR's path-based PE
+            // image cache after atomic file replacement. Load the current bytes.
+            using var stream = File.OpenRead(path);
+            return LoadFromStream(stream);
+        }
+
         protected override Assembly? Load(AssemblyName assemblyName)
         {
             var sharedAssembly = TryLoadSharedAssembly(assemblyName);
@@ -397,7 +317,12 @@ public sealed class MacroReference
                 if (loadedAssembly is not null)
                     return loadedAssembly;
 
-                return LoadDependency(assemblyName);
+                if (LoadDependency(assemblyName) is { } dependency)
+                    return dependency;
+
+                return IsFrameworkAssembly(assemblyName)
+                    ? Targets.DotNetHostRuntime.FindLoadedFrameworkAssembly(assemblyName)
+                    : null;
             }
         }
 
@@ -405,7 +330,7 @@ public sealed class MacroReference
         {
             var assemblyPath = _resolver?.ResolveAssemblyToPath(assemblyName);
             if (!string.IsNullOrWhiteSpace(assemblyPath))
-                return LoadFromAssemblyPath(assemblyPath);
+                return LoadImageFromPath(assemblyPath);
 
             if (!string.IsNullOrWhiteSpace(_mainAssemblyDirectory) &&
                 !string.IsNullOrWhiteSpace(assemblyName.Name))
@@ -418,7 +343,7 @@ public sealed class MacroReference
                         assemblyName,
                         AssemblyName.GetAssemblyName(adjacentAssemblyPath)))
                 {
-                    return LoadFromAssemblyPath(adjacentAssemblyPath);
+                    return LoadImageFromPath(adjacentAssemblyPath);
                 }
             }
 
@@ -439,7 +364,7 @@ public sealed class MacroReference
                         assemblyName,
                         AssemblyName.GetAssemblyName(dependencyAssemblyPath)))
                     {
-                        return LoadFromAssemblyPath(dependencyAssemblyPath);
+                        return LoadImageFromPath(dependencyAssemblyPath);
                     }
                 }
                 catch (Exception exception) when (

@@ -1,0 +1,207 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.*
+import System.Linq.*
+import System.Text.*
+import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public class SemanticQueryInstrumentation {
+    readonly record struct Snapshot(
+        SymbolInfoQueries: long,
+        SymbolInfoCacheHits: long,
+        SymbolInfoBoundCacheHits: long,
+        SymbolInfoBinderFallbacks: long,
+        SymbolInfoOperationFallbacks: long,
+        TypeInfoQueries: long,
+        TypeInfoSymbolHits: long,
+        TypeInfoBoundFallbacks: long,
+        TypeInfoDiagnosticFallbacks: long,
+        BoundNodeQueries: long,
+        BoundNodeCacheHits: long,
+        BoundNodeContextualCacheHits: long,
+        BoundNodeBindFallbacks: long,
+        BoundNodeLoweredCacheHits: long,
+        BoundNodeLoweredFallbacks: long)
+
+    private readonly field _isEnabled: bool
+
+    private field _symbolInfoQueries: long = default
+
+    private field _symbolInfoCacheHits: long = default
+
+    private field _symbolInfoBoundCacheHits: long = default
+
+    private field _symbolInfoBinderFallbacks: long = default
+
+    private field _symbolInfoOperationFallbacks: long = default
+
+    private field _typeInfoQueries: long = default
+
+    private field _typeInfoSymbolHits: long = default
+
+    private field _typeInfoBoundFallbacks: long = default
+
+    private field _typeInfoDiagnosticFallbacks: long = default
+
+    private field _boundNodeQueries: long = default
+
+    private field _boundNodeCacheHits: long = default
+
+    private field _boundNodeContextualCacheHits: long = default
+
+    private field _boundNodeBindFallbacks: long = default
+
+    private field _boundNodeLoweredCacheHits: long = default
+
+    private field _boundNodeLoweredFallbacks: long = default
+
+    internal init(isEnabled: bool) {
+        _isEnabled = isEnabled
+    }
+
+    func CaptureSnapshot() -> Snapshot => Snapshot(
+        Volatile.Read(ref _symbolInfoQueries),
+        Volatile.Read(ref _symbolInfoCacheHits),
+        Volatile.Read(ref _symbolInfoBoundCacheHits),
+        Volatile.Read(ref _symbolInfoBinderFallbacks),
+        Volatile.Read(ref _symbolInfoOperationFallbacks),
+        Volatile.Read(ref _typeInfoQueries),
+        Volatile.Read(ref _typeInfoSymbolHits),
+        Volatile.Read(ref _typeInfoBoundFallbacks),
+        Volatile.Read(ref _typeInfoDiagnosticFallbacks),
+        Volatile.Read(ref _boundNodeQueries),
+        Volatile.Read(ref _boundNodeCacheHits),
+        Volatile.Read(ref _boundNodeContextualCacheHits),
+        Volatile.Read(ref _boundNodeBindFallbacks),
+        Volatile.Read(ref _boundNodeLoweredCacheHits),
+        Volatile.Read(ref _boundNodeLoweredFallbacks))
+
+    static func Subtract(end: Snapshot, start: Snapshot) -> Snapshot => Snapshot(
+        end.SymbolInfoQueries - start.SymbolInfoQueries,
+        end.SymbolInfoCacheHits - start.SymbolInfoCacheHits,
+        end.SymbolInfoBoundCacheHits - start.SymbolInfoBoundCacheHits,
+        end.SymbolInfoBinderFallbacks - start.SymbolInfoBinderFallbacks,
+        end.SymbolInfoOperationFallbacks - start.SymbolInfoOperationFallbacks,
+        end.TypeInfoQueries - start.TypeInfoQueries,
+        end.TypeInfoSymbolHits - start.TypeInfoSymbolHits,
+        end.TypeInfoBoundFallbacks - start.TypeInfoBoundFallbacks,
+        end.TypeInfoDiagnosticFallbacks - start.TypeInfoDiagnosticFallbacks,
+        end.BoundNodeQueries - start.BoundNodeQueries,
+        end.BoundNodeCacheHits - start.BoundNodeCacheHits,
+        end.BoundNodeContextualCacheHits - start.BoundNodeContextualCacheHits,
+        end.BoundNodeBindFallbacks - start.BoundNodeBindFallbacks,
+        end.BoundNodeLoweredCacheHits - start.BoundNodeLoweredCacheHits,
+        end.BoundNodeLoweredFallbacks - start.BoundNodeLoweredFallbacks)
+
+    static func FormatDelta(delta: Snapshot) -> string => "symbolInfo=${delta.SymbolInfoQueries}, " +
+        "symbolCacheHits=${delta.SymbolInfoCacheHits}, " +
+        "symbolBoundHits=${delta.SymbolInfoBoundCacheHits}, " +
+        "symbolBinderFallbacks=${delta.SymbolInfoBinderFallbacks}, " +
+        "symbolOperationFallbacks=${delta.SymbolInfoOperationFallbacks}, " +
+        "typeInfo=${delta.TypeInfoQueries}, " +
+        "typeSymbolHits=${delta.TypeInfoSymbolHits}, " +
+        "typeBoundFallbacks=${delta.TypeInfoBoundFallbacks}, " +
+        "typeDiagnosticFallbacks=${delta.TypeInfoDiagnosticFallbacks}, " +
+        "boundNode=${delta.BoundNodeQueries}, " +
+        "boundCacheHits=${delta.BoundNodeCacheHits}, " +
+        "boundContextHits=${delta.BoundNodeContextualCacheHits}, " +
+        "boundBindFallbacks=${delta.BoundNodeBindFallbacks}, " +
+        "loweredCacheHits=${delta.BoundNodeLoweredCacheHits}, " +
+        "loweredFallbacks=${delta.BoundNodeLoweredFallbacks}"
+
+    internal func RecordSymbolInfoQuery() {
+        if _isEnabled {
+            Interlocked.Increment(ref _symbolInfoQueries)
+        }
+    }
+
+    internal func RecordSymbolInfoCacheHit() {
+        if _isEnabled {
+            Interlocked.Increment(ref _symbolInfoCacheHits)
+        }
+    }
+
+    internal func RecordSymbolInfoBoundCacheHit() {
+        if _isEnabled {
+            Interlocked.Increment(ref _symbolInfoBoundCacheHits)
+        }
+    }
+
+    internal func RecordSymbolInfoBinderFallback() {
+        if _isEnabled {
+            Interlocked.Increment(ref _symbolInfoBinderFallbacks)
+        }
+    }
+
+    internal func RecordSymbolInfoOperationFallback() {
+        if _isEnabled {
+            Interlocked.Increment(ref _symbolInfoOperationFallbacks)
+        }
+    }
+
+    internal func RecordTypeInfoQuery() {
+        if _isEnabled {
+            Interlocked.Increment(ref _typeInfoQueries)
+        }
+    }
+
+    internal func RecordTypeInfoSymbolHit() {
+        if _isEnabled {
+            Interlocked.Increment(ref _typeInfoSymbolHits)
+        }
+    }
+
+    internal func RecordTypeInfoBoundFallback() {
+        if _isEnabled {
+            Interlocked.Increment(ref _typeInfoBoundFallbacks)
+        }
+    }
+
+    internal func RecordTypeInfoDiagnosticFallback() {
+        if _isEnabled {
+            Interlocked.Increment(ref _typeInfoDiagnosticFallbacks)
+        }
+    }
+
+    internal func RecordBoundNodeQuery() {
+        if _isEnabled {
+            Interlocked.Increment(ref _boundNodeQueries)
+        }
+    }
+
+    internal func RecordBoundNodeCacheHit() {
+        if _isEnabled {
+            Interlocked.Increment(ref _boundNodeCacheHits)
+        }
+    }
+
+    internal func RecordBoundNodeContextualCacheHit() {
+        if _isEnabled {
+            Interlocked.Increment(ref _boundNodeContextualCacheHits)
+        }
+    }
+
+    internal func RecordBoundNodeBindFallback() {
+        if _isEnabled {
+            Interlocked.Increment(ref _boundNodeBindFallbacks)
+        }
+    }
+
+    internal func RecordBoundNodeLoweredCacheHit() {
+        if _isEnabled {
+            Interlocked.Increment(ref _boundNodeLoweredCacheHits)
+        }
+    }
+
+    internal func RecordBoundNodeLoweredFallback() {
+        if _isEnabled {
+            Interlocked.Increment(ref _boundNodeLoweredFallbacks)
+        }
+    }
+}

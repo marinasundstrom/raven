@@ -1,0 +1,34 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class AttributeOwnerLookup {
+    internal static func ResolvePrimaryConstructor(declaration: TypeDeclarationSyntax, currentBinder: Binder) -> MethodSymbol? {
+        let typeSymbol: NamedTypeSymbol = currentBinder.BindDeclaredSymbol(declaration) else {
+            return null
+        }
+
+        for member in typeSymbol.GetMembers() {
+            let constructor: MethodSymbol = member else {
+                continue
+            }
+
+            if constructor.MethodKind != MethodKind.Constructor {
+                continue
+            }
+
+            for reference in constructor.DeclaringSyntaxReferences {
+                if reference.GetSyntax() == declaration {
+                    return constructor
+                }
+            }
+        }
+
+        return null
+    }
+
+    internal static func HasExplicitAttributeTarget(attributeList: AttributeListSyntax, targetName: string) -> bool =>
+        string.Equals(attributeList.Target?.Identifier.ValueText, targetName, StringComparison.OrdinalIgnoreCase)
+}

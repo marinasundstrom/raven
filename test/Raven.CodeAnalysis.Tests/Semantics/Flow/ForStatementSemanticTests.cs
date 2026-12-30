@@ -14,6 +14,42 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class ForStatementSemanticTests : CompilationTestBase
 {
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData("IEnumerable", false)]
+    [InlineData("IEnumerable", true)]
+    [InlineData("IAsyncEnumerable", false)]
+    [InlineData("IAsyncEnumerable", true)]
+    public void DotNet_LoopVariableUsesEnumeratorElementDespiteSequenceNameCollision(string name, bool diagnosticsFirst)
+    {
+        var source = $$"""
+            class {{name}}<T> {
+                func GetEnumerator() -> System.Collections.Generic.List<int>.Enumerator {
+                    return System.Collections.Generic.List<int>().GetEnumerator()
+                }
+            }
+
+            class Runner {
+                func Run(values: {{name}}<string>) {
+                    for item in values {
+                        let copy = item
+                    }
+                }
+            }
+            """;
+        var (compilation, tree) = CreateCompilation(source);
+        if (diagnosticsFirst)
+            compilation.GetDiagnostics().ShouldBeEmpty();
+
+        var model = compilation.GetSemanticModel(tree);
+        var reference = tree.GetRoot().DescendantNodes().OfType<IdentifierNameSyntax>()
+            .Single(identifier => identifier.Identifier.ValueText == "item" && identifier.Parent is not ForStatementSyntax);
+        model.TryGetSymbolInfo(reference, out var info).ShouldBeTrue();
+        info.Symbol.ShouldBeAssignableTo<LocalSymbol>().Type.SpecialType.ShouldBe(SpecialType.System_Int32);
+        model.GetTypeInfo(reference).Type!.SpecialType.ShouldBe(SpecialType.System_Int32);
+        compilation.GetDiagnostics().ShouldBeEmpty();
+        model.GetSymbolInfo(reference).Symbol.ShouldBeAssignableTo<LocalSymbol>().Type.SpecialType.ShouldBe(SpecialType.System_Int32);
+    }
+
     [Fact]
     public void For_WithDiscardTarget_DoesNotCreateLocal()
     {
@@ -201,6 +237,28 @@ for number: string in numbers {
 
         var diagnostics = compilation.GetDiagnostics();
         diagnostics.Select(d => d.Id).ShouldContain("RAV1504");
+    }
+
+    [Fact]
+    public void For_PatternStorageDoesNotShadowSourceNames()
+    {
+        const string source = """
+            let __forPattern0 = "outer"
+            let persons = [(1, "Ada", 20)]
+            for let (1, name, _) in persons {
+                __forPattern0.Length
+            }
+            """;
+
+        var (compilation, tree) = CreateCompilation(source);
+        compilation.EnsureSetup();
+        compilation.GetDiagnostics().ShouldBeEmpty();
+
+        var model = compilation.GetSemanticModel(tree);
+        var use = tree.GetRoot().DescendantNodes().OfType<IdentifierNameSyntax>()
+            .Single(identifier => identifier.Identifier.ValueText == "__forPattern0");
+        var local = model.GetSymbolInfo(use).Symbol.ShouldBeAssignableTo<LocalSymbol>();
+        local.Type.SpecialType.ShouldBe(SpecialType.System_String);
     }
 
     [Fact]
@@ -542,19 +600,39 @@ for x in 0..=10 by 2 {
         boundFor.Iteration.RangeStep.ShouldBeOfType<BoundLiteralExpression>().Value.ShouldBe(2);
     }
 
-    [Fact]
-    public void ForRange_ByClauseZeroStep_ReportsDiagnostic()
+    [Theory]
+    [InlineData("0")]
+    [InlineData("(0)")]
+    [InlineData("2 - 2")]
+    [InlineData("Zero")]
+    public void ForRange_ByClauseZeroStep_ReportsDiagnostic(string step)
     {
-        const string source = """
-for x in 0..=10 by 0 {
-}
-""";
+        var source = $$"""
+            const Zero: int = 0
+            for x in 0..=10 by {{step}} {
+            }
+            """;
 
         var (compilation, _) = CreateCompilation(source);
         compilation.EnsureSetup();
 
-        var diagnostics = compilation.GetDiagnostics();
-        diagnostics.Select(d => d.Id).ShouldContain("RAV2604");
+        var diagnostic = compilation.GetDiagnostics().Single(d => d.Id == "RAV2604");
+        diagnostic.Location.SourceSpan.Start.ShouldBe(source.LastIndexOf(step, StringComparison.Ordinal));
+        diagnostic.Location.SourceSpan.Length.ShouldBe(step.Length);
+    }
+
+    [Fact]
+    public void ForRange_ByClauseNonzeroConstant_IsAccepted()
+    {
+        const string source = """
+            const Step: int = 3
+            for x in 0..=10 by Step - 1 {
+            }
+            """;
+
+        var (compilation, _) = CreateCompilation(source);
+        compilation.EnsureSetup();
+        compilation.GetDiagnostics().ShouldBeEmpty();
     }
 
     [Fact]
@@ -606,6 +684,48 @@ class C {
         boundFor.Iteration.GetEnumeratorMethod.ShouldNotBeNull();
         boundFor.Iteration.CurrentGetter.ShouldNotBeNull();
         boundFor.Iteration.ElementType.SpecialType.ShouldBe(SpecialType.System_Int32);
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(false, "private ", "", "")]
+    [InlineData(true, "private ", "", "")]
+    [InlineData(false, "", "private ", "")]
+    [InlineData(true, "", "private ", "")]
+    [InlineData(false, "", "", "<T>")]
+    [InlineData(true, "", "", "<T>")]
+    public void EnumerationPatternRequiresCallableMembers(bool asynchronous, string moveAccess, string currentAccess, string generic)
+    {
+        var factory = asynchronous ? "GetAsyncEnumerator" : "GetEnumerator";
+        var move = asynchronous ? "MoveNextAsync" : "MoveNext";
+        var result = asynchronous ? "Task<bool>" : "bool";
+        var value = asynchronous ? "Task.FromResult(false)" : "false";
+        var prefix = asynchronous ? "await " : "";
+        var source = $$"""
+            import System.Threading.Tasks.*
+
+            class Items {
+                func {{factory}}() -> Cursor => Cursor()
+            }
+
+            class Cursor {
+                {{currentAccess}}val Current: int => 1
+
+                {{moveAccess}}func {{move}}{{generic}}() -> {{result}} => {{value}}
+            }
+
+            async func Read() -> Task {
+                {{prefix}}for item in Items() {}
+            }
+            """;
+
+        var (compilation, tree) = CreateCompilation(source);
+        compilation.EnsureSetup();
+        var loop = tree.GetRoot().DescendantNodes().OfType<ForStatementSyntax>().Single();
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error);
+        var diagnostic = Assert.Single(errors);
+        Assert.Equal("RAV1503", diagnostic.Id);
+        Assert.Equal(loop.Expression.Span, diagnostic.Location.SourceSpan);
     }
 
     [Fact]

@@ -24,7 +24,7 @@ label:
 
         var verifier = CreateVerifier(code,
             expectedDiagnostics: [
-                new DiagnosticResult("RAV2500").WithSpan(2, 1, 2, 6).WithArguments("label"),
+                new DiagnosticResult("RAV2500").WithSpan(4, 1, 4, 6).WithArguments("label"),
                 new DiagnosticResult("RAV0162").WithSpan(4, 1, 5, 11)
             ]);
 
@@ -129,7 +129,7 @@ label:
         var model = compilation.GetSemanticModel(tree);
         var labeled = tree.GetRoot().DescendantNodes().OfType<LabeledStatementSyntax>().Single();
 
-        var symbol = Assert.IsAssignableFrom<ILabelSymbol>(model.GetDeclaredSymbol(labeled));
+        var symbol = Assert.IsAssignableFrom<LabelSymbol>(model.GetDeclaredSymbol(labeled));
         Assert.Equal("label", symbol.Name);
     }
 
@@ -149,7 +149,7 @@ label:
         var gotoStatement = tree.GetRoot().DescendantNodes().OfType<GotoStatementSyntax>().Single();
 
         var info = model.GetSymbolInfo(gotoStatement);
-        var symbol = Assert.IsAssignableFrom<ILabelSymbol>(info.Symbol);
+        var symbol = Assert.IsAssignableFrom<LabelSymbol>(info.Symbol);
         Assert.Equal("label", symbol.Name);
     }
 
@@ -169,11 +169,11 @@ func Main() {
         var labeled = tree.GetRoot().DescendantNodes().OfType<LabeledStatementSyntax>().Single();
         var gotoStatement = tree.GetRoot().DescendantNodes().OfType<GotoStatementSyntax>().Single();
 
-        var declared = Assert.IsAssignableFrom<ILabelSymbol>(model.GetDeclaredSymbol(labeled));
+        var declared = Assert.IsAssignableFrom<LabelSymbol>(model.GetDeclaredSymbol(labeled));
         Assert.Equal("loop", declared.Name);
 
         var info = model.GetSymbolInfo(gotoStatement);
-        var symbol = Assert.IsAssignableFrom<ILabelSymbol>(info.Symbol);
+        var symbol = Assert.IsAssignableFrom<LabelSymbol>(info.Symbol);
         Assert.Equal("loop", symbol.Name);
     }
 
@@ -216,5 +216,50 @@ target:
         var region = new ControlFlowRegion(labeled);
 
         Assert.True(model.HasExternalGotoToLabel(labeled, region));
+    }
+
+    [Fact]
+    public void LocalFunctionCannotJumpToEnclosingLabel()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            func Main() {
+                outer: loop {
+                    func Inner() {
+                        goto outer
+                    }
+                    Inner()
+                    break
+                }
+            }
+            """);
+        var model = compilation.GetSemanticModel(tree);
+        var jump = tree.GetRoot().DescendantNodes().OfType<GotoStatementSyntax>().Single();
+        Assert.Contains(compilation.GetDiagnostics(), d => d.Id == "RAV2501");
+        Assert.Null(model.GetLabelTarget(jump));
+        var binder = model.GetBinder(jump);
+        Assert.Empty(binder.LookupSymbols("outer").OfType<LabelSymbol>());
+        Assert.DoesNotContain(binder.LookupAvailableSymbols().OfType<LabelSymbol>(), label => label.Name == "outer");
+    }
+
+    [Fact]
+    public void SameLabelNameInNestedFunctionResolvesToItsOwnDeclaration()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            func Main() {
+                outer: loop {
+                    func Inner() {
+                        goto outer
+                        outer: return
+                    }
+                    Inner()
+                    break
+                }
+            }
+            """);
+        var model = compilation.GetSemanticModel(tree);
+        var root = tree.GetRoot();
+        var jump = root.DescendantNodes().OfType<GotoStatementSyntax>().Single();
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Id is "RAV2500" or "RAV2501");
+        Assert.Equal(root.DescendantNodes().OfType<LabeledStatementSyntax>().Last().Span, model.GetLabelTarget(jump)?.Span);
     }
 }

@@ -1,0 +1,6 @@
+namespace Raven.CodeAnalysis
+
+public open partial class Compilation : MethodConstraintServices {
+    func MethodConstraintServices.SatisfiesTypeConstraint(argument: TypeSymbol, constraint: TypeSymbol) -> bool =>
+        RuntimeSelfTypes.SatisfiesConstraint(self, argument, constraint)
+}

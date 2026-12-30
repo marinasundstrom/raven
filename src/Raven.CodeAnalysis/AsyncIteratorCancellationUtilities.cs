@@ -6,6 +6,11 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
+internal readonly record struct IteratorCancellationAnalysis(ParameterSymbol? FirstToken, ParameterSymbol? Marked, ParameterSymbol? Duplicate)
+{
+    internal ParameterSymbol? Missing => Marked is null ? FirstToken : null;
+}
+
 internal static class AsyncIteratorCancellationUtilities
 {
     private const string CancellationTokenMetadataName = "CancellationToken";
@@ -15,86 +20,105 @@ internal static class AsyncIteratorCancellationUtilities
     private const string AsyncEnumerableMetadataName = "IAsyncEnumerable`1";
     private const string CollectionsGenericNamespace = "System.Collections.Generic";
 
-    public static ImmutableArray<IParameterSymbol> GetCancellationTokenParameters(Compilation compilation, IMethodSymbol method)
-    {
-        return method.Parameters
-            .Where(parameter => IsCancellationTokenParameter(compilation, parameter))
-            .ToImmutableArray();
-    }
-
-    public static ImmutableArray<IParameterSymbol> GetEnumeratorCancellationParameters(Compilation compilation, IMethodSymbol method)
-    {
-        return method.Parameters
-            .Where(parameter =>
-                IsCancellationTokenParameter(compilation, parameter) &&
-                HasEnumeratorCancellationAttribute(parameter))
-            .ToImmutableArray();
-    }
-
-    public static IParameterSymbol? GetEffectiveEnumeratorCancellationParameter(
-        Compilation compilation,
-        IMethodSymbol method,
-        IteratorMethodKind iteratorKind)
+    internal static IteratorCancellationAnalysis Analyze(
+        AttributeValidationServices compilation, MethodSymbol method, IteratorMethodKind iteratorKind)
     {
         if (iteratorKind != IteratorMethodKind.AsyncEnumerable || !method.IsAsync)
-            return null;
+            return default;
 
-        var candidates = GetEnumeratorCancellationParameters(compilation, method);
-        return candidates.Length == 1 ? candidates[0] : null;
+        var parameters = method.Parameters;
+        if (parameters.IsDefaultOrEmpty || GetCancellationTokenType(compilation) is not { } tokenType)
+            return default;
+
+        ParameterSymbol? first = null;
+        ParameterSymbol? marked = null;
+        foreach (var parameter in parameters)
+        {
+            if (!SymbolEqualityComparer.Default.Equals(parameter.Type, tokenType))
+                continue;
+
+            first ??= parameter;
+            if (!HasEnumeratorCancellationAttribute(parameter))
+                continue;
+
+            if (marked is not null)
+                return new(first, marked, parameter);
+
+            marked = parameter;
+        }
+
+        return new(first, marked, null);
     }
 
-    public static bool ShouldWarnAboutMissingEnumeratorCancellation(
-        Compilation compilation,
-        IMethodSymbol method,
-        IteratorMethodKind iteratorKind)
+    public static ParameterSymbol? GetEffectiveEnumeratorCancellationParameter(
+        AttributeValidationServices compilation, MethodSymbol method, IteratorMethodKind iteratorKind)
     {
-        if (iteratorKind != IteratorMethodKind.AsyncEnumerable || !method.IsAsync)
-            return false;
-
-        return !GetCancellationTokenParameters(compilation, method).IsDefaultOrEmpty &&
-               GetEnumeratorCancellationParameters(compilation, method).IsDefaultOrEmpty;
+        var analysis = Analyze(compilation, method, iteratorKind);
+        return analysis.Duplicate is null ? analysis.Marked : null;
     }
 
-    public static bool IsAsyncEnumerable(Compilation compilation, ITypeSymbol type)
+    internal static void ReportDiagnostics(
+        AttributeValidationServices compilation, MethodSymbol method, IteratorMethodKind iteratorKind, DiagnosticBag diagnostics)
     {
-        if (type is not INamedTypeSymbol named)
+        var analysis = Analyze(compilation, method, iteratorKind);
+        var parameter = analysis.Duplicate ?? analysis.Missing;
+        if (parameter is null)
+            return;
+
+        var memberName = method.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
+        var location = parameter.Locations.FirstOrDefault() ?? method.Locations.FirstOrDefault() ?? Location.None;
+        if (analysis.Duplicate is not null)
+            diagnostics.ReportMultipleEnumeratorCancellationParameters(memberName, location);
+        else
+            diagnostics.ReportEnumeratorCancellationAttributeMissing(memberName, parameter.Name, location);
+    }
+
+    public static bool IsAsyncEnumerable(AttributeValidationServices compilation, TypeSymbol type)
+    {
+        if (type is not NamedTypeSymbol named)
             return false;
 
-        var definition = named.ConstructedFrom as INamedTypeSymbol ?? named;
+        var definition = named.ConstructedFrom as NamedTypeSymbol ?? named;
         return definition.MetadataName == AsyncEnumerableMetadataName &&
                NamespaceEquals(definition.ContainingNamespace, CollectionsGenericNamespace);
     }
 
-    public static bool IsCancellationTokenParameter(Compilation compilation, IParameterSymbol parameter)
-    {
-        var cancellationTokenType = compilation.GetTypeByMetadataName($"{CancellationTokenNamespace}.{CancellationTokenMetadataName}");
-        return cancellationTokenType is not null &&
-               SymbolEqualityComparer.Default.Equals(parameter.Type, cancellationTokenType);
-    }
+    internal static NamedTypeSymbol? GetCancellationTokenType(AttributeValidationServices compilation) =>
+        compilation.GetTypeByMetadataName($"{CancellationTokenNamespace}.{CancellationTokenMetadataName}");
 
-    public static bool HasEnumeratorCancellationAttribute(IParameterSymbol parameter)
+    public static bool HasEnumeratorCancellationAttribute(ParameterSymbol parameter)
     {
-        if (parameter.GetAttributes().Any(static attribute =>
-            attribute.AttributeClass is { MetadataName: EnumeratorCancellationAttributeMetadataName } attributeClass &&
-            NamespaceEquals(attributeClass.ContainingNamespace, RuntimeCompilerServicesNamespace)))
+        foreach (var attribute in parameter.GetAttributes())
         {
-            return true;
+            if (attribute.AttributeClass is { MetadataName: EnumeratorCancellationAttributeMetadataName } attributeClass &&
+                NamespaceEquals(attributeClass.ContainingNamespace, RuntimeCompilerServicesNamespace))
+                return true;
         }
 
-        return parameter.DeclaringSyntaxReferences
-            .Select(reference => reference.GetSyntax())
-            .OfType<ParameterSyntax>()
-            .SelectMany(static parameterSyntax => parameterSyntax.AttributeLists)
-            .SelectMany(static attributeList => attributeList.Attributes)
-            .Any(static attribute => MatchesEnumeratorCancellationAttributeName(attribute.Name));
+        foreach (var reference in parameter.DeclaringSyntaxReferences)
+        {
+            if (reference.GetSyntax() is not ParameterSyntax syntax)
+                continue;
+
+            foreach (var list in syntax.AttributeLists)
+            {
+                foreach (var attribute in list.Attributes)
+                {
+                    if (MatchesEnumeratorCancellationAttributeName(attribute.Name))
+                        return true;
+                }
+            }
+        }
+
+        return false;
     }
 
-    private static bool NamespaceEquals(INamespaceSymbol? namespaceSymbol, string qualifiedMetadataName)
+    private static bool NamespaceEquals(NamespaceSymbol? namespaceSymbol, string qualifiedMetadataName)
     {
         if (namespaceSymbol is null)
             return false;
 
-        var current = namespaceSymbol;
+        NamespaceSymbol? current = namespaceSymbol;
         var builder = ImmutableArray.CreateBuilder<string>();
         while (current is not null && !current.IsGlobalNamespace)
         {

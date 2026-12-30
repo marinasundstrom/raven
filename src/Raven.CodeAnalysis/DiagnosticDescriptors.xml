@@ -102,6 +102,10 @@
   <Descriptor Id="RAV0175" Identifier="NotAllCodePathsReturnAValue" Title="Missing return value"
     Message="Not all code paths return a value." Category="compiler" Severity="Error"
     EnabledByDefault="true" Description="" HelpLinkUri="" />
+  <Descriptor Id="RAV0154" Identifier="PropertyCannotBeReadWithoutGetter"
+    Title="Property has no getter"
+    Message="Property '{name}' cannot be read because it has no getter."
+    Category="compiler" Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />
   <Descriptor Id="RAV0162" Identifier="UnreachableCodeDetected" Title="Unreachable code"
     Message="Unreachable code" Category="compiler" Severity="Warning" EnabledByDefault="true"
     Description="" HelpLinkUri="" />
@@ -150,8 +154,8 @@
     Message="External constant '{name}' uses a build-supplied value instead of its source initializer."
     Category="compiler" Severity="Info" EnabledByDefault="true" Description="" HelpLinkUri="" />
   <Descriptor Id="RAV0191" Identifier="ReadOnlyFieldCannotBeAssignedTo"
-    Title="A readonly field cannot be assigned to (except in a constructor or a variable initializer)"
-    Message="A readonly field cannot be assigned to (except in a constructor or a variable initializer)"
+    Title="A readonly field can only be assigned during initialization by its declaring type"
+    Message="A readonly field can only be assigned during initialization by its declaring type"
     Category="compiler" Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />
   <Descriptor Id="RAV0200" Identifier="PropertyOrIndexerCannotBeAssignedIsReadOnly"
     Title="'{name}' is read-only and cannot be assigned to."
@@ -241,7 +245,7 @@
     Message="Type '{typeName}' is closed and cannot be inherited" Category="compiler"
     Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />
   <Descriptor Id="RAV0307" Identifier="OverrideMemberNotFound" Title="No virtual member to override"
-    Message="\'{memberName}': no suitable {memberType} found to override" Category="compiler"
+    Message="'{memberName}': no suitable {memberType} found to override" Category="compiler"
     Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />
   <Descriptor Id="RAV0331" Identifier="MemberHidesInheritedMember"
     Title="Member hides inherited member"
@@ -513,8 +517,8 @@
     Message="Partial event '{name}' implementation must provide at least one accessor body"
     Category="compiler" Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />
   <Descriptor Id="RAV0312" Identifier="ConstructorInitializerNotAllowedOnStaticConstructor"
-    Title="Static constructors cannot specify a base initializer"
-    Message="Static constructors cannot specify a base constructor initializer" Category="compiler"
+    Title="Static constructors cannot specify an initializer"
+    Message="Static constructors cannot specify a constructor initializer" Category="compiler"
     Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />
   <Descriptor Id="RAV0313" Identifier="ExplicitInterfaceSpecifierMustBeInterface"
     Title="Explicit interface specifier must name an interface"
@@ -603,8 +607,8 @@
     Message="The '!' operator treats the operand as non-null"
     Category="compiler" Severity="Warning" EnabledByDefault="true" Description="" HelpLinkUri="" />
   <Descriptor Id="RAV0404" Identifier="ConditionalAccessRequiresNullableReceiver"
-    Title="Conditional access requires nullable receiver"
-    Message="Conditional access requires a nullable receiver; '{receiverType}' is not nullable"
+    Title="Conditional access requires reference or nullable receiver"
+    Message="Conditional access requires a reference or nullable receiver; '{receiverType}' is neither"
     Category="compiler" Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />
   <Descriptor Id="RAV0405" Identifier="StructUnionArgumentMayBeDefault"
     Title="Struct union argument may be default"
@@ -771,6 +775,10 @@
     Title="Catch type must derive from System.Exception"
     Message="Type '{typeName}' is not derived from System.Exception" Category="compiler"
     Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />
+  <Descriptor Id="RAV1029" Identifier="RethrowOutsideCatch"
+    Title="Rethrow requires a catch body"
+    Message="A bare throw is only valid in a catch body, outside nested functions and finally blocks"
+    Category="compiler" Severity="Error" />
   <Descriptor Id="RAV1020" Identifier="ThrowExpressionMustBeException"
     Title="Thrown expression must be an exception type"
     Message="Expression of type '{typeName}' cannot be thrown because it does not derive from System.Exception"
@@ -887,6 +895,14 @@
     Title="Stack allocation count must be an integer"
     Message="The stack allocation count must be implicitly convertible to 'int'; found '{typeName}'."
     Category="compiler" Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />
+  <Descriptor Id="RAV0385" Identifier="ArrayLengthTooLarge"
+    Title="Array length exceeds the supported limit"
+    Message="The array length cannot exceed 2147483647 elements."
+    Category="compiler" Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />
+  <Descriptor Id="RAV0378" Identifier="ArrayLengthCannotBeNegative"
+    Title="Array length cannot be negative"
+    Message="The array length cannot be a negative constant."
+    Category="compiler" Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />
   <Descriptor Id="RAV1922" Identifier="StackAllocCountCannotBeNegative"
     Title="Stack allocation count cannot be negative"
     Message="The stack allocation count cannot be negative."
@@ -921,6 +937,10 @@
   <Descriptor Id="RAV1925" Identifier="TryPropagationSyntaxRemoved"
     Title="Removed try propagation syntax"
     Message="The 'try?' syntax is no longer supported; use '(try expression)?' and propagate each carrier layer explicitly"
+    Category="compiler" Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />
+  <Descriptor Id="RAV1926" Identifier="TryExpressionRequiresResult"
+    Title="Missing try expression runtime support"
+    Message="A 'try' expression requires System.Exception and the System.Result&lt;T, E&gt; union with success and failure payloads"
     Category="compiler" Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />
   <Descriptor Id="RAV1955" Identifier="NonInvocableMember" Title="Non-invocable member"
     Message="Non-invocable member '{memberName}' cannot be used like a method" Category="compiler"
@@ -1386,6 +1406,32 @@
     Category="compiler" Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />
   <Descriptor Id="RAV0374" Identifier="ConstantArithmeticOverflow"
     Title="Constant arithmetic overflow" Message="The constant operation overflows its result type. Use an explicit unchecked context if wrapping is intended."
+    Category="compiler" Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />
+  <Descriptor Id="RAV0377" Identifier="ConstructorInitializerCannotAccessInstance"
+    Title="Instance is unavailable in constructor initializer"
+    Message="Constructor initializer arguments cannot access the instance being initialized"
+    Category="compiler" Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />
+  <Descriptor Id="RAV0376" Identifier="ConstructorDelegationCycle"
+    Title="Constructor delegation cycle"
+    Message="Constructor delegation through 'self' must not form a cycle"
+    Category="compiler" Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />
+  <Descriptor Id="RAV0379" Identifier="CallerInfoRequiresDefaultValue"
+    Title="Caller information requires a default" Message="{attributeName} may only be applied to parameters with default values"
+    Category="compiler" Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />
+  <Descriptor Id="RAV0380" Identifier="CallerInfoRequiresStandardConversion"
+    Title="Caller information requires a standard conversion" Message="{attributeName} requires a standard implicit conversion from '{sourceType}' to '{targetType}'"
+    Category="compiler" Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />
+  <Descriptor Id="RAV0381" Identifier="CallerArgumentExpressionParameterNotFound"
+    Title="Caller expression parameter is invalid" Message="CallerArgumentExpressionAttribute on parameter '{parameterName}' has no effect because its parameter name is invalid"
+    Category="compiler" Severity="Warning" EnabledByDefault="true" Description="" HelpLinkUri="" />
+  <Descriptor Id="RAV0382" Identifier="CallerArgumentExpressionSelfReference"
+    Title="Caller expression is self-referential" Message="CallerArgumentExpressionAttribute on parameter '{parameterName}' has no effect because it is self-referential"
+    Category="compiler" Severity="Warning" EnabledByDefault="true" Description="" HelpLinkUri="" />
+  <Descriptor Id="RAV0383" Identifier="CallerInfoAttributeOverridden"
+    Title="Caller information attribute is overridden" Message="{attributeName} on parameter '{parameterName}' has no effect because it is overridden by {effectiveAttributeName}"
+    Category="compiler" Severity="Warning" EnabledByDefault="true" Description="" HelpLinkUri="" />
+  <Descriptor Id="RAV0384" Identifier="InvalidTupleElementNameMetadata"
+    Title="Invalid tuple element name metadata" Message="Member '{memberName}' has invalid tuple element name metadata."
     Category="compiler" Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />
   <Descriptor Id="RAV0375" Identifier="ConstantDivisionByZero"
     Title="Constant division by zero" Message="Division or remainder by constant zero is not valid for this type."

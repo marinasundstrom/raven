@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Immutable;
 using System.IO;
-using System.Linq;
 
 namespace Raven.CodeAnalysis;
 
@@ -15,15 +14,20 @@ public static class RavenFileExtensions
 
     public static bool HasRavenExtension(string path)
     {
-        if (path is null) throw new ArgumentNullException(nameof(path));
-        var ext = Path.GetExtension(path);
-        return All.Any(e => string.Equals(e, ext, StringComparison.OrdinalIgnoreCase));
+        ArgumentNullException.ThrowIfNull(path);
+        var extension = Path.GetExtension(path.AsSpan());
+        foreach (var candidate in All)
+        {
+            if (extension.Equals(candidate.AsSpan(), StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+
+        return false;
     }
 
     public static bool HasProjectExtension(string path)
     {
-        if (path is null) throw new ArgumentNullException(nameof(path));
-        var ext = Path.GetExtension(path);
-        return string.Equals(Project, ext, StringComparison.OrdinalIgnoreCase);
+        ArgumentNullException.ThrowIfNull(path);
+        return Path.GetExtension(path.AsSpan()).Equals(Project.AsSpan(), StringComparison.OrdinalIgnoreCase);
     }
 }

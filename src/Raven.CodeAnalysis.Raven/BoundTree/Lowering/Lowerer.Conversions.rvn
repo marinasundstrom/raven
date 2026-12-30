@@ -1,0 +1,43 @@
+namespace Raven.CodeAnalysis
+
+internal partial class Lowerer : ConversionLoweringServices, ExpressionTreeLoweringServices {
+    override func VisitConversionExpression(node: BoundConversionExpression) -> BoundNode? =>
+        UnionLowering.RewriteConversion(node, self, self)
+
+    func ConversionLoweringServices.ClassifyArgument(source: TypeSymbol, destination: TypeSymbol) -> Conversion =>
+        _context.Operators.ClassifyConversion(source, destination, includeUserDefined: false)
+
+    func ConversionLoweringServices.TryRewriteExpressionTree(node: BoundConversionExpression,
+        lambda: BoundFunctionExpression) -> BoundExpression? {
+        let target: TypeSymbol = node.Type else {
+            return null
+        }
+        if !ExpressionTreeTypes.TryGetDelegateType(target, out let callback) {
+            return null
+        }
+
+        let expression: NamedTypeSymbol = _context.ExpressionFactoryType else {
+            return null
+        }
+        let parameter: NamedTypeSymbol = _context.ExpressionParameterType else {
+            return null
+        }
+        let systemType = _context.GetSpecialType(SpecialType.System_Type)
+        if systemType.TypeKind == TypeKind.Error {
+            return null
+        }
+
+        return ExpressionTreeLowering(self, expression, parameter, systemType,
+            _context.GetSpecialType(SpecialType.System_String), _context.UnitTypeSymbol)
+            .Lower(lambda, callback!, target)
+    }
+
+    func ExpressionTreeLoweringServices.ParameterLocal(name: string, type: TypeSymbol) -> LocalSymbol =>
+        CreateTempLocal(name, type, isMutable: false)
+
+    func ExpressionTreeLoweringServices.ArrayOf(element: TypeSymbol) -> TypeSymbol =>
+        _context.CreateArrayTypeSymbol(element, 1, null)
+
+    func ExpressionTreeLoweringServices.Classify(source: TypeSymbol, target: TypeSymbol) -> Conversion =>
+        _context.Operators.ClassifyConversion(source, target, includeUserDefined: true)
+}

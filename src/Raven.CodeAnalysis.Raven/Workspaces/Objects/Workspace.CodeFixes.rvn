@@ -1,0 +1,229 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.IO.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class Workspace {
+    func GetCodeFixes(projectId: ProjectId, providers: IEnumerable<CodeFixProvider>,
+        analyzerOptions: CompilationWithAnalyzersOptions? = null,
+        cancellationToken: CancellationToken = default) -> ImmutableArray<CodeFix> {
+        ArgumentNullException.ThrowIfNull(providers, nameof(providers))
+        let project = GetDiagnosticProject(projectId, cancellationToken)
+        let compilation = GetCompilation(project, HashSet<ProjectId>(), _analysisProjectCompilations)
+        let diagnostics = GetDiagnostics(project, compilation, analyzerOptions, cancellationToken)
+        return CollectCodeFixes(project, providers, diagnostics, cancellationToken)
+    }
+
+    func GetCodeFixes(projectId: ProjectId, providers: IEnumerable<CodeFixProvider>,
+        diagnostics: IEnumerable<Diagnostic>, cancellationToken: CancellationToken = default) -> ImmutableArray<CodeFix> {
+        ArgumentNullException.ThrowIfNull(providers, nameof(providers))
+        ArgumentNullException.ThrowIfNull(diagnostics, nameof(diagnostics))
+        let project = GetDiagnosticProject(projectId, cancellationToken)
+        return CollectCodeFixes(project, providers, diagnostics.ToImmutableArray(), cancellationToken)
+    }
+
+    private static func CollectCodeFixes(project: Project, providers: IEnumerable<CodeFixProvider>,
+        diagnostics: ImmutableArray<Diagnostic>, cancellationToken: CancellationToken) -> ImmutableArray<CodeFix> {
+        if diagnostics.IsEmpty {
+            return ImmutableArray<CodeFix>.Empty
+        }
+        let byId = Dictionary<string, List<CodeFixProvider>>(StringComparer.OrdinalIgnoreCase)
+        let wildcard = List<CodeFixProvider>()
+        let extensions = project.AnalyzerReferences.SelectMany(static func(reference) =>
+            reference.Extensions?.Create<CodeFixProvider>() ?? Enumerable.Empty<CodeFixProvider>())
+        for provider in providers.Concat(extensions) {
+            cancellationToken.ThrowIfCancellationRequested()
+            for id in provider.FixableDiagnosticIds {
+                if id == "*" {
+                    wildcard.Add(provider)
+                    continue
+                }
+                if !byId.TryGetValue(id, out var list) {
+                    list = List<CodeFixProvider>()
+                    byId.Add(id, list)
+                }
+                list.Add(provider)
+            }
+        }
+        if byId.Count == 0 && wildcard.Count == 0 {
+            return ImmutableArray<CodeFix>.Empty
+        }
+
+        use documents = DiagnosticDocumentLookup(project)
+        let fixes = ImmutableArray.CreateBuilder<CodeFix>()
+        let seen = HashSet<CodeFixProvider>()
+        for diagnostic in diagnostics {
+            cancellationToken.ThrowIfCancellationRequested()
+            seen.Clear()
+            if byId.TryGetValue(diagnostic.Id, out var specific) {
+                seen.UnionWith(specific)
+            }
+            seen.UnionWith(wildcard)
+            if seen.Count == 0 {
+                continue
+            }
+            let document: Document = documents.Find(diagnostic, cancellationToken) else {
+                continue
+            }
+            for provider in seen {
+                cancellationToken.ThrowIfCancellationRequested()
+                let actions = List<CodeAction>()
+                provider.RegisterCodeFixes(CodeFixContext(document, diagnostic, diagnostics, actions.Add, cancellationToken))
+                for action in actions {
+                    fixes.Add(CodeFix(document.Id, diagnostic, action, provider))
+                }
+            }
+        }
+        cancellationToken.ThrowIfCancellationRequested()
+        return fixes.OrderBy(static func(item) => item.Diagnostic.Location)
+            .ThenBy(static func(item) => item.Action.Title, StringComparer.Ordinal).ToImmutableArray()
+    }
+
+    func GetFixAll(projectId: ProjectId, provider: CodeFixProvider, scope: FixAllScope,
+        codeActionEquivalenceKey: string, documentId: DocumentId? = null,
+        analyzerOptions: CompilationWithAnalyzersOptions? = null,
+        cancellationToken: CancellationToken = default) -> CodeAction? {
+        ArgumentNullException.ThrowIfNull(provider, nameof(provider))
+        if string.IsNullOrWhiteSpace(codeActionEquivalenceKey) {
+            throw ArgumentException("A Fix All action requires a non-empty equivalence key.", nameof(codeActionEquivalenceKey))
+        }
+        let project = GetDiagnosticProject(projectId, cancellationToken)
+        let solution = project.Solution
+        let document: Document? = if let id: DocumentId = documentId { solution.GetDocument(id) } else { null }
+        if scope == FixAllScope.Document && document?.Project.Id != projectId {
+            throw ArgumentException("Document scope requires a document in the requested project.", nameof(documentId))
+        }
+        let fixer: FixAllProvider = provider.GetFixAllProvider() else {
+            return null
+        }
+        if !fixer.GetSupportedFixAllScopes().Contains(scope) {
+            return null
+        }
+
+        let supported = fixer.GetSupportedFixAllDiagnosticIds(provider).ToImmutableHashSet(StringComparer.OrdinalIgnoreCase)
+        let all = supported.Contains("*")
+        let groups = Dictionary<DocumentId, List<Diagnostic>>()
+        let projects: IEnumerable<Project> = if scope == FixAllScope.Solution { solution.Projects } else { [project] }
+        for candidate in projects {
+            cancellationToken.ThrowIfCancellationRequested()
+            let compilation = GetCompilation(candidate, HashSet<ProjectId>(), _analysisProjectCompilations)
+            let diagnostics = GetDiagnostics(candidate, compilation, analyzerOptions, cancellationToken)
+            use documents = DiagnosticDocumentLookup(candidate)
+            for diagnostic in diagnostics {
+                cancellationToken.ThrowIfCancellationRequested()
+                if !all && !supported.Contains(diagnostic.Id) {
+                    continue
+                }
+                let owner: Document = documents.Find(diagnostic, cancellationToken) else {
+                    continue
+                }
+                if scope == FixAllScope.Document && owner.Id != documentId {
+                    continue
+                }
+                if !groups.TryGetValue(owner.Id, out var group) {
+                    group = List<Diagnostic>()
+                    groups.Add(owner.Id, group)
+                }
+                group.Add(diagnostic)
+            }
+        }
+        if groups.Count == 0 {
+            return null
+        }
+        let entries = groups.ToImmutableDictionary(static func(pair) => pair.Key,
+            static func(pair) => pair.Value.ToImmutableArray())
+        let context = FixAllContext(solution, project, document, provider, scope,
+            codeActionEquivalenceKey, entries, cancellationToken)
+        return fixer.GetFixAsync(context).GetAwaiter().GetResult()
+    }
+
+    func ApplyCodeFixes(projectId: ProjectId, providers: IEnumerable<CodeFixProvider>,
+        predicate: ((CodeFix) -> bool)? = null, maxIterations: int = 100,
+        analyzerOptions: CompilationWithAnalyzersOptions? = null,
+        cancellationToken: CancellationToken = default) -> ApplyCodeFixesResult {
+        ArgumentNullException.ThrowIfNull(providers, nameof(providers))
+        if maxIterations < 1 {
+            throw ArgumentOutOfRangeException(nameof(maxIterations))
+        }
+
+        var solution = CurrentSolution
+        let applied = ImmutableArray.CreateBuilder<CodeFix>()
+        while applied.Count < maxIterations {
+            let fixes = GetCodeFixes(projectId, providers, analyzerOptions, cancellationToken)
+            let candidate: CodeFix? = if let filter: (CodeFix) -> bool = predicate {
+                fixes.FirstOrDefault(filter)
+            } else {
+                fixes.FirstOrDefault()
+            }
+            let selected: CodeFix = candidate else {
+                break
+            }
+            let updated = selected.Action.GetChangedSolution(solution, cancellationToken)
+            cancellationToken.ThrowIfCancellationRequested()
+            if updated.Version == solution.Version {
+                break
+            }
+            TryApplyChanges(updated)
+            solution = updated
+            applied.Add(selected)
+        }
+        return ApplyCodeFixesResult(solution, applied.Count, applied.ToImmutable())
+    }
+
+    // Index trees only as far as needed. Resolve external paths only after an identity miss.
+    private class DiagnosticDocumentLookup(project: Project) : IDisposable {
+        private readonly field _remaining: IEnumerator<Document> = project.Documents.GetEnumerator()
+
+        private readonly field _trees: Dictionary<SyntaxTree, Document> =
+            Dictionary<SyntaxTree, Document>(ReferenceEqualityComparer.Instance)
+
+        private field _paths: Dictionary<string, Document>? = null
+
+        func Find(diagnostic: Diagnostic, cancellationToken: CancellationToken) -> Document? {
+            if let source: SyntaxTree = diagnostic.Location.SourceTree {
+                if _trees.TryGetValue(source, out var found) {
+                    return found
+                }
+                while _remaining.MoveNext() {
+                    cancellationToken.ThrowIfCancellationRequested()
+                    let candidate = _remaining.Current
+                    let tree: SyntaxTree = candidate.SyntaxTree else {
+                        continue
+                    }
+                    _trees.TryAdd(tree, candidate)
+                    if object.ReferenceEquals(tree, source) {
+                        return candidate
+                    }
+                }
+            }
+
+            let path = diagnostic.Location.GetLineSpan().Path
+            if string.IsNullOrWhiteSpace(path) {
+                return null
+            }
+            let paths = _paths ?? Dictionary<string, Document>(StringComparer.OrdinalIgnoreCase)
+            if _paths is null {
+                for candidate in project.Documents {
+                    cancellationToken.ThrowIfCancellationRequested()
+                    let file: string = candidate.FilePath else {
+                        continue
+                    }
+                    if !string.IsNullOrWhiteSpace(file) {
+                        paths.TryAdd(Path.GetFullPath(file), candidate)
+                    }
+                }
+                _paths = paths
+            }
+            return paths.GetValueOrDefault(Path.GetFullPath(path))
+        }
+
+        func Dispose() {
+            _remaining.Dispose()
+        }
+    }
+}

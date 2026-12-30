@@ -34,25 +34,19 @@ public sealed class UnusedPropertyAnalyzer : DiagnosticAnalyzer
         if (candidates.Count == 0)
             return;
 
-        var candidateSymbols = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
-        foreach (var candidate in candidates)
-            candidateSymbols.Add(candidate.Symbol.UnderlyingSymbol);
-
-        var candidateNames = candidateSymbols
-            .Select(static symbol => symbol.Name)
-            .ToHashSet(StringComparer.Ordinal);
-        var referenced = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
-        MarkReferences(context.Compilation, candidateSymbols, candidateNames, referenced, context.CancellationToken);
-
+        var remaining = new HashSet<Symbol>(SymbolEqualityComparer.Default);
+        var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (var candidate in candidates)
         {
-            if (referenced.Contains(candidate.Symbol.UnderlyingSymbol))
-                continue;
+            remaining.Add(candidate.Symbol);
+            names.Add(candidate.Symbol.Name);
+        }
 
-            context.ReportDiagnostic(Diagnostic.Create(
-                Descriptor,
-                candidate.Location,
-                candidate.Symbol.Name));
+        RemoveReferences(context.Compilation, remaining, names, context.CancellationToken);
+        foreach (var candidate in candidates)
+        {
+            if (remaining.Contains(candidate.Symbol))
+                context.ReportDiagnostic(Diagnostic.Create(Descriptor, candidate.Location, candidate.Symbol.Name));
         }
     }
 
@@ -82,7 +76,7 @@ public sealed class UnusedPropertyAnalyzer : DiagnosticAnalyzer
                     if (member is not PropertyDeclarationSyntax propertyDecl)
                         continue;
 
-                    if (semanticModel.GetDeclaredSymbol(propertyDecl) is not IPropertySymbol propertySymbol)
+                    if (semanticModel.GetDeclaredSymbol(propertyDecl) is not PropertySymbol propertySymbol)
                         continue;
 
                     if (propertySymbol.IsImplicitlyDeclared ||
@@ -93,7 +87,7 @@ public sealed class UnusedPropertyAnalyzer : DiagnosticAnalyzer
                         continue;
                     }
 
-                    candidates.Add(new Candidate(propertySymbol, propertyDecl.Identifier.GetLocation()));
+                    candidates.Add(new Candidate(AnalyzerContractFacts.GetDeclaration(propertySymbol), propertyDecl.Identifier.GetLocation()));
                 }
             }
         }
@@ -101,76 +95,44 @@ public sealed class UnusedPropertyAnalyzer : DiagnosticAnalyzer
         return candidates;
     }
 
-    private static void MarkReferences(
+    private static void RemoveReferences(
         Compilation compilation,
-        HashSet<ISymbol> candidateSymbols,
-        HashSet<string> candidateNames,
-        HashSet<ISymbol> referenced,
+        HashSet<Symbol> remaining,
+        HashSet<string> names,
         CancellationToken cancellationToken)
     {
+        // References may come from any tree, even when reporting for just one.
         foreach (var tree in compilation.SyntaxTrees)
         {
             var model = compilation.GetSemanticModel(tree);
-            var root = tree.GetRoot(cancellationToken);
-
-            foreach (var node in root.DescendantNodesAndSelf())
+            foreach (var node in tree.GetRoot(cancellationToken).DescendantNodesAndSelf())
             {
-                if (node is not (IdentifierNameSyntax or MemberAccessExpressionSyntax or InvocationExpressionSyntax))
+                var target = node is InvocationExpressionSyntax invocation ? invocation.Expression : node;
+                if (!CanReferenceCandidate(target, names))
                     continue;
 
-                if (!CanReferenceCandidate(node, candidateNames))
-                    continue;
-
-                ISymbol? symbol = null;
+                cancellationToken.ThrowIfCancellationRequested();
                 try
                 {
-                    symbol = node switch
-                    {
-                        InvocationExpressionSyntax invocation => model.GetSymbolInfo(invocation.Expression).Symbol?.UnderlyingSymbol,
-                        _ => model.GetSymbolInfo(node).Symbol?.UnderlyingSymbol
-                    };
+                    if (model.GetSymbolInfo(target).Symbol is { } symbol &&
+                        remaining.Remove(AnalyzerContractFacts.GetDeclaration(symbol)) && remaining.Count == 0)
+                        return;
                 }
-                catch (OperationCanceledException)
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    throw;
-                }
-                catch
-                {
-                    continue;
-                }
-
-                if (symbol is null)
-                    continue;
-
-                // Direct hit: the resolved symbol is itself a candidate property.
-                if (candidateSymbols.Contains(symbol))
-                {
-                    referenced.Add(symbol);
                     continue;
                 }
             }
         }
     }
 
-    private static bool CanReferenceCandidate(SyntaxNode node, HashSet<string> candidateNames)
+    private static bool CanReferenceCandidate(SyntaxNode node, HashSet<string> names)
         => node switch
         {
-            IdentifierNameSyntax identifier => candidateNames.Contains(identifier.Identifier.ValueText),
-            MemberAccessExpressionSyntax { Name: IdentifierNameSyntax name } => candidateNames.Contains(name.Identifier.ValueText),
-            InvocationExpressionSyntax { Expression: IdentifierNameSyntax identifier } => candidateNames.Contains(identifier.Identifier.ValueText),
-            InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name: IdentifierNameSyntax name } } => candidateNames.Contains(name.Identifier.ValueText),
+            IdentifierNameSyntax identifier => names.Contains(identifier.Identifier.ValueText),
+            MemberAccessExpressionSyntax { Name: IdentifierNameSyntax name } => names.Contains(name.Identifier.ValueText),
             _ => false
         };
 
-    private readonly struct Candidate
-    {
-        public Candidate(ISymbol symbol, Location location)
-        {
-            Symbol = symbol;
-            Location = location;
-        }
-
-        public ISymbol Symbol { get; }
-        public Location Location { get; }
-    }
+    private readonly record struct Candidate(Symbol Symbol, Location Location);
 }

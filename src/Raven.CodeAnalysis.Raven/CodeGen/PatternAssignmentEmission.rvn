@@ -1,0 +1,129 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Linq.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class PatternAssignmentEmission {
+    internal static func Emit(host: ExpressionGenerator, node: BoundPatternAssignmentExpression) {
+        let pattern = node.Pattern
+        if pattern is null || !pattern.GetDesignators().Any() {
+            let discardType = ValueTypeOf(node.Right.Type)
+            if discardType is null or { SpecialType: SpecialType.System_Void or SpecialType.System_Unit } {
+                // A discarded unit expression only needs its side effects.
+                ExpressionGenerator(host, node.Right, EmitContext.None).Emit2()
+                return
+            }
+
+            host.EmitRequiredValue(node.Right)
+            host.ILGenerator.Emit(OpCodes.Pop)
+            return
+        }
+
+        let valueType: TypeSymbol = UsableType(ValueTypeOf(node.Right.Type) ?? ValueTypeOf(pattern.Type)) else {
+            host.EmitRequiredValue(node.Right)
+            host.ILGenerator.Emit(OpCodes.Pop)
+            return
+        }
+
+        if node.Right is BoundLocalAccess { Symbol: LocalSymbol rightLocal } &&
+            host.GetLocal(rightLocal) is IILocal existingLocal {
+            Assign(host, pattern, existingLocal, valueType)
+            return
+        }
+
+        host.EmitRequiredValue(node.Right)
+        let valueLocal = host.ILGenerator.DeclareLocal(host.ResolveClrType(valueType))
+        host.ILGenerator.Emit(OpCodes.Stloc, valueLocal)
+        Assign(host, pattern, valueLocal, valueType)
+    }
+
+    internal static func Assign(host: ExpressionGenerator, candidate: BoundPattern?, valueLocal: IILocal, valueType: TypeSymbol) {
+        let pattern: BoundPattern = candidate else {
+            return
+        }
+
+        match pattern {
+            BoundPositionalPattern tuple => {
+                if !tuple.IsSequence || !SequencePatternEmission.TryAssign(host, tuple, valueType, valueLocal) {
+                    TuplePatternEmission.Assign(host, tuple, valueLocal, valueType)
+                }
+            }
+            BoundDictionaryPattern dictionary => DictionaryPatternEmission.Assign(host, dictionary, valueLocal, valueType)
+            BoundPropertyPattern property => PropertyPatternEmission.Assign(host, property, valueLocal, valueType)
+            BoundDeconstructPattern deconstruct => DeconstructPatternEmission.Assign(host, deconstruct, valueLocal, valueType)
+            BoundDeclarationPattern declaration => StoreDeclaration(host, declaration, valueLocal, valueType)
+            BoundDiscardPattern => {}
+            _ => throw NotSupportedException("Unsupported pattern assignment: ${pattern.GetType().Name}")
+        }
+    }
+
+    private static func StoreDeclaration(host: ExpressionGenerator, declaration: BoundDeclarationPattern,
+        valueLocal: IILocal, valueType: TypeSymbol) {
+        match declaration.Designator {
+            BoundSingleVariableDesignator single => Store(host, single.Local, valueLocal, valueType)
+            BoundDiscardDesignator => {}
+        }
+    }
+
+    internal static func TryStore(host: ExpressionGenerator, pattern: BoundPattern, sourceType: TypeSymbol) -> bool {
+        let normalizedSource: TypeSymbol = UsableType(ValueTypeOf(sourceType)) else {
+            return false
+        }
+
+        if pattern is BoundDiscardPattern {
+            host.ILGenerator.Emit(OpCodes.Pop)
+            return true
+        }
+
+        let declaration: BoundDeclarationPattern = pattern else {
+            return false
+        }
+        let single: BoundSingleVariableDesignator = declaration.Designator else {
+            return false
+        }
+        if host.MethodBodyGenerator.GetCapturedField(single.Local) is not null {
+            return false
+        }
+
+        let slot: IILocal = host.GetLocal(single.Local) else {
+            return false
+        }
+        let normalizedTarget: TypeSymbol = UsableType(ValueTypeOf(single.Local.Type)) else {
+            return false
+        }
+
+        if !SymbolEqualityComparer.Default.Equals(normalizedSource, normalizedTarget) ||
+            single.Local.Type is { SpecialType: SpecialType.System_Object } {
+            return false
+        }
+
+        host.ILGenerator.Emit(OpCodes.Stloc, slot)
+        return true
+    }
+
+    private static func Store(host: ExpressionGenerator, local: LocalSymbol, value: IILocal, source: TypeSymbol) {
+        let body = host.MethodBodyGenerator
+        if let capture: CapturedField = body.GetCapturedField(local) {
+            body.EmitLoadCaptureOwner(capture)
+            Load(host, value, source, local.Type)
+            host.ILGenerator.Emit(OpCodes.Stfld, capture.Field)
+        } else if let slot: IILocal = host.GetLocal(local) {
+            Load(host, value, source, local.Type)
+            host.ILGenerator.Emit(OpCodes.Stloc, slot)
+        }
+    }
+
+    private static func Load(host: ExpressionGenerator, value: IILocal, source: TypeSymbol, target: TypeSymbol?) {
+        let stored = SequenceConversionEmission.Load(host, value, source, target)
+        if stored is TypeSymbol { IsValueType: true } boxed && target is { SpecialType: SpecialType.System_Object } {
+            host.ILGenerator.Emit(OpCodes.Box, host.ResolveClrType(boxed))
+        }
+    }
+
+    private static func UsableType(type: TypeSymbol?) -> TypeSymbol? => if type is { TypeKind: TypeKind.Error } then null else type
+
+    internal static func ValueTypeOf(type: TypeSymbol?) -> TypeSymbol? => type?.UnwrapLiteralType() ?? type
+}

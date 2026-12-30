@@ -1,0 +1,14 @@
+namespace Raven.CodeAnalysis
+
+public enum FrameworkProjectionMode {
+    None,
+    Standard,
+}
+
+/// <summary>
+/// Specifies whether compilation favors source-level debugging or optimized output.
+/// </summary>
+public enum OptimizationLevel {
+    Debug,
+    Release,
+}

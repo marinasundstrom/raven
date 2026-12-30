@@ -6,6 +6,22 @@ namespace Raven.CodeAnalysis.Syntax.Tests;
 
 public class CollectionComprehensionSyntaxTests
 {
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData("[:]")]
+    [InlineData("[: 1]")]
+    [InlineData("[1:]")]
+    [InlineData("[...: 1]")]
+    [InlineData("[...1:]")]
+    [InlineData("[for x in xs => : x]")]
+    [InlineData("[for x in xs => x:]")]
+    public void DictionaryEntryRequiresKeyAndValue(string literal)
+    {
+        var tree = SyntaxTree.ParseText($"let values = {literal}");
+        Assert.Contains(tree.GetDiagnostics(), diagnostic => diagnostic.Descriptor == CompilerDiagnostics.ExpressionExpected);
+        Assert.Equal(literal, tree.GetRoot().DescendantNodes().OfType<CollectionExpressionSyntax>().Single().ToString());
+    }
+
     [Fact]
     public void SpreadFactories_UseSpreadPunctuation()
     {
@@ -54,14 +70,14 @@ public class CollectionComprehensionSyntaxTests
     }
 
     [Fact]
-    public void MutableCollectionExpression_ParsesLeadingExclamationToken()
+    public void NegatedCollectionExpression_ParsesLogicalNot()
     {
-        var tree = SyntaxTree.ParseText("let xs = ![1; 2; 3]");
+        var tree = SyntaxTree.ParseText("let xs = ![1, 2, 3]");
         var collection = tree.GetRoot().DescendantNodes().OfType<CollectionExpressionSyntax>().Single();
 
-        Assert.Equal(SyntaxKind.ExclamationToken, collection.ExclamationToken.Kind);
-        Assert.True(collection.IsMutableByDefault);
-        Assert.False(collection.IsImmutableByDefault);
+        Assert.Empty(tree.GetDiagnostics());
+        Assert.Equal(SyntaxKind.LogicalNotExpression, collection.Parent!.Kind);
+        Assert.Equal(3, collection.Elements.Count);
     }
 
     [Fact]
@@ -233,7 +249,7 @@ public class CollectionComprehensionSyntaxTests
         var collection = tree.GetRoot().DescendantNodes().OfType<CollectionExpressionSyntax>().Single();
 
         Assert.Equal(3, collection.Elements.Count);
-        Assert.True(collection.IsImmutableByDefault);
+        Assert.Equal(SyntaxKind.OpenBracketToken, collection.OpenBracketToken.Kind);
     }
 
     [Fact]
@@ -253,7 +269,7 @@ public class CollectionComprehensionSyntaxTests
         Assert.Equal(3, collection.Elements.Count);
         Assert.Equal(SyntaxKind.None, collection.Elements.GetSeparator(0).Kind);
         Assert.Equal(SyntaxKind.None, collection.Elements.GetSeparator(1).Kind);
-        Assert.True(collection.IsImmutableByDefault);
+        Assert.Equal(SyntaxKind.OpenBracketToken, collection.OpenBracketToken.Kind);
     }
 
     [Fact]

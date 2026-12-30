@@ -1,0 +1,308 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.*
+import System.IO.*
+import System.Linq.*
+import System.Xml.*
+import System.Xml.Linq.*
+import Raven.CodeAnalysis.Macros.*
+
+internal static partial class NuGetPackageResolver {
+    private static readonly field s_platformAssemblyNames: ImmutableHashSet<string> = GetPlatformAssemblyNames()
+
+    static func ResolveReferences(
+        projectFilePath: string,
+        targetFramework: string,
+        packageReferences: ImmutableArray<PackageReferenceInfo>,
+        frameworkReferences: ImmutableArray<FrameworkReferenceInfo>,
+        allowRestore: bool = true) -> PackageResolutionResult {
+        if packageReferences.IsDefaultOrEmpty && frameworkReferences.IsDefaultOrEmpty {
+            return PackageResolutionResult.Empty
+        }
+
+        return ResolveInFolder(projectFilePath, GetGlobalPackagesFolder(), targetFramework,
+            packageReferences, frameworkReferences, allowRestore)
+    }
+
+    internal static func ResolveInFolder(
+        projectFilePath: string,
+        globalPackagesFolder: string,
+        targetFramework: string,
+        packageReferences: ImmutableArray<PackageReferenceInfo>,
+        frameworkReferences: ImmutableArray<FrameworkReferenceInfo>,
+        allowRestore: bool) -> PackageResolutionResult {
+        let projectDirectory = Path.GetDirectoryName(projectFilePath) ?? Environment.CurrentDirectory
+        let assetsPath = Path.Combine(projectDirectory, "obj", "project.assets.json")
+        if File.Exists(assetsPath) && File.GetLastWriteTimeUtc(assetsPath) >= File.GetLastWriteTimeUtc(projectFilePath) {
+            return ResolveReferencesFromAssets(assetsPath, globalPackagesFolder, targetFramework)
+        }
+
+        if frameworkReferences.IsDefaultOrEmpty {
+            if let direct: PackageResolutionResult = ResolveDirectlyFromGlobalCache(
+                globalPackagesFolder, targetFramework, packageReferences) {
+                return direct
+            }
+        }
+
+        return if allowRestore {
+            RestoreAndResolveReferencesFromAssets(
+                projectFilePath, globalPackagesFolder, targetFramework, packageReferences, frameworkReferences)
+        } else {
+            PackageResolutionResult.Empty
+        }
+    }
+
+    private static func ResolveDirectlyFromGlobalCache(
+        globalPackagesFolder: string,
+        targetFramework: string,
+        packageReferences: ImmutableArray<PackageReferenceInfo>) -> PackageResolutionResult? {
+        let resolved = ImmutableArray.CreateBuilder<string>()
+        let resolvedMacros = ImmutableArray.CreateBuilder<string>()
+        let resolvedMacroDependencies = ImmutableArray.CreateBuilder<string>()
+        let resolvedAnalyzers = ImmutableArray.CreateBuilder<string>()
+
+        for package in packageReferences {
+            // Only an included lower bound can identify the cached package directly.
+            let range = package.Version.Trim()
+            if range.StartsWith('(') || (range.StartsWith('[') && range.Substring(1).TrimStart().StartsWith(',')) {
+                return null
+            }
+
+            let version = NuGetFrameworkPackResolver.NormalizeVersionRange(range)
+            if string.IsNullOrWhiteSpace(version) {
+                return null
+            }
+
+            let packageRoot = Path.Combine(globalPackagesFolder, package.Id.ToLowerInvariant(), version.ToLowerInvariant())
+            if !Directory.Exists(packageRoot) || HasPackageDependencies(packageRoot) {
+                return null
+            }
+
+            let references = ResolveAssembliesFromGroupFolder(packageRoot, "ref", targetFramework)
+            let implementations = ResolveAssembliesFromGroupFolder(packageRoot, "lib", targetFramework)
+            let analyzers = ResolveAnalyzerAssemblies(packageRoot)
+            if references.IsDefaultOrEmpty && implementations.IsDefaultOrEmpty && analyzers.IsDefaultOrEmpty {
+                return null
+            }
+
+            resolved.AddRange(if references.IsDefaultOrEmpty { implementations } else { references })
+            resolvedMacros.AddRange(implementations.Where(MacroAssemblyMetadata.HasCompilerPluginMarker))
+            resolvedMacroDependencies.AddRange(implementations)
+            resolvedAnalyzers.AddRange(analyzers)
+        }
+
+        if resolvedMacros.Count > 0 && !CanResolveMacroDependenciesDirectly(resolvedMacros, resolvedMacroDependencies) {
+            return null
+        }
+
+        return CreatePackageResolution(resolved, resolvedMacros, resolvedMacroDependencies, resolvedAnalyzers)
+    }
+
+    private static func HasPackageDependencies(packageRoot: string) -> bool {
+        let path: string = Directory.EnumerateFiles(packageRoot, "*.nuspec", SearchOption.TopDirectoryOnly).FirstOrDefault() else {
+            return false
+        }
+
+        try {
+            return XDocument.Load(path).Descendants()
+                .Any(static func(element) => string.Equals(element.Name.LocalName, "dependency", StringComparison.OrdinalIgnoreCase))
+        } catch {
+            // An unreadable manifest requires a full restore.
+            return true
+        }
+    }
+
+    private static func CanResolveMacroDependenciesDirectly(
+        macroAssemblyPaths: IEnumerable<string>,
+        dependencyAssemblyPaths: IEnumerable<string>) -> bool {
+        let availableAssemblyPaths = Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        for path in dependencyAssemblyPaths {
+            if let name: string = MacroAssemblyMetadata.GetAssemblyName(path) {
+                if !string.IsNullOrWhiteSpace(name) {
+                    availableAssemblyPaths.TryAdd(name, path)
+                }
+            }
+        }
+
+        let pending = Queue<string>(macroAssemblyPaths)
+        let visited = HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        while pending.TryDequeue(out let assemblyPath) {
+            if !visited.Add(assemblyPath) {
+                continue
+            }
+
+            for referencedName in MacroAssemblyMetadata.GetReferencedAssemblyNames(assemblyPath) {
+                if IsSharedMacroDependency(referencedName) {
+                    continue
+                }
+
+                if !availableAssemblyPaths.TryGetValue(referencedName, out var dependencyPath) {
+                    return false
+                }
+
+                pending.Enqueue(dependencyPath)
+            }
+        }
+
+        return true
+    }
+
+    private static func IsSharedMacroDependency(assemblyName: string) -> bool =>
+        string.Equals(assemblyName, typeof(IMacroDefinition).Assembly.GetName().Name, StringComparison.OrdinalIgnoreCase) ||
+        s_platformAssemblyNames.Contains(assemblyName)
+
+    private static func GetPlatformAssemblyNames() -> ImmutableHashSet<string> {
+        let paths: string = AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") else {
+            return ImmutableHashSet.Create<string>(StringComparer.OrdinalIgnoreCase)
+        }
+
+        return paths.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+            .Select(Path.GetFileNameWithoutExtension)
+            .OfType<string>()
+            .Where(static func(name) => !string.IsNullOrWhiteSpace(name))
+            .ToImmutableHashSet(StringComparer.OrdinalIgnoreCase)
+    }
+
+    private static func RestoreAndResolveReferencesFromAssets(
+        projectFilePath: string,
+        globalPackagesFolder: string,
+        targetFramework: string,
+        packageReferences: ImmutableArray<PackageReferenceInfo>,
+        frameworkReferences: ImmutableArray<FrameworkReferenceInfo>) -> PackageResolutionResult {
+        let projectDirectory: string = Path.GetDirectoryName(projectFilePath) else {
+            throw InvalidOperationException("Unable to determine project directory for '${projectFilePath}'.")
+        }
+
+        let scratchDir = Path.Combine(projectDirectory, ".raven", "nuget-restore", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(scratchDir)
+        let tempProjectPath = Path.Combine(scratchDir, "Restore.csproj")
+        try {
+            WriteTemporaryRestoreProject(tempProjectPath, targetFramework, packageReferences, frameworkReferences)
+            Restore(tempProjectPath, projectDirectory, globalPackagesFolder)
+
+            let assetsPath = Path.Combine(scratchDir, "obj", "project.assets.json")
+            if !File.Exists(assetsPath) {
+                throw InvalidOperationException("Restore succeeded but '${assetsPath}' was not generated.")
+            }
+
+            return ResolveReferencesFromAssets(assetsPath, globalPackagesFolder, targetFramework)
+        } finally {
+            try {
+                Directory.Delete(scratchDir, recursive: true)
+            } catch {
+                // Best effort cleanup.
+            }
+        }
+    }
+
+    private static func WriteTemporaryRestoreProject(
+        path: string,
+        targetFramework: string,
+        packageReferences: ImmutableArray<PackageReferenceInfo>,
+        frameworkReferences: ImmutableArray<FrameworkReferenceInfo>) {
+        use writer = XmlWriter.Create(path)
+        writer.WriteStartElement("Project")
+        writer.WriteAttributeString("Sdk", "Microsoft.NET.Sdk")
+        writer.WriteStartElement("PropertyGroup")
+        writer.WriteElementString("TargetFramework", targetFramework)
+        writer.WriteEndElement()
+        writer.WriteStartElement("ItemGroup")
+        for package in packageReferences {
+            writer.WriteStartElement("PackageReference")
+            writer.WriteAttributeString("Include", package.Id)
+            writer.WriteAttributeString("Version", package.Version)
+            writer.WriteEndElement()
+        }
+
+        for framework in frameworkReferences {
+            writer.WriteStartElement("FrameworkReference")
+            writer.WriteAttributeString("Include", framework.Name)
+            writer.WriteEndElement()
+        }
+
+        writer.WriteEndElement()
+        writer.WriteEndElement()
+    }
+
+    private static func Restore(tempProjectPath: string, workingDirectory: string, globalPackagesFolder: string) {
+        let startInfo = ProcessStartInfo()
+        startInfo.FileName = "dotnet"
+        startInfo.WorkingDirectory = workingDirectory
+        startInfo.RedirectStandardOutput = true
+        startInfo.RedirectStandardError = true
+        startInfo.UseShellExecute = false
+
+        startInfo.ArgumentList.Add("restore")
+        startInfo.ArgumentList.Add(tempProjectPath)
+        startInfo.ArgumentList.Add("--verbosity")
+        startInfo.ArgumentList.Add("quiet")
+        startInfo.Environment["NUGET_PACKAGES"] = globalPackagesFolder
+        ClearInheritedMsBuildEnvironment(startInfo)
+
+        let started: Process = Process.Start(startInfo) else {
+            throw InvalidOperationException("Unable to start 'dotnet restore'.")
+        }
+
+        use process = started
+        let outputTask = process.StandardOutput.ReadToEndAsync()
+        let errorTask = process.StandardError.ReadToEndAsync()
+        process.WaitForExit()
+        let stdout = outputTask.GetAwaiter().GetResult()
+        let stderr = errorTask.GetAwaiter().GetResult()
+
+        if process.ExitCode != 0 {
+            let messages: string[] = [stdout, stderr]
+            let output = string.Join(Environment.NewLine, messages.Where(static func(text) => !string.IsNullOrWhiteSpace(text)))
+            throw InvalidOperationException("NuGet restore failed for '${tempProjectPath}'.${Environment.NewLine}${output}")
+        }
+    }
+
+    internal static func ClearInheritedMsBuildEnvironment(startInfo: ProcessStartInfo) {
+        // Nested restore must use the SDK selected by normal dotnet discovery.
+        startInfo.Environment.Remove("MSBUILD_EXE_PATH")
+        startInfo.Environment.Remove("MSBuildExtensionsPath")
+        startInfo.Environment.Remove("MSBuildExtensionsPath32")
+        startInfo.Environment.Remove("MSBuildExtensionsPath64")
+        startInfo.Environment.Remove("MSBuildSDKsPath")
+        startInfo.Environment.Remove("DOTNET_MSBUILD_SDK_RESOLVER_CLI_DIR")
+        startInfo.Environment.Remove("DOTNET_MSBUILD_SDK_RESOLVER_SDKS_DIR")
+        startInfo.Environment.Remove("DOTNET_MSBUILD_SDK_RESOLVER_SDKS_VER")
+    }
+
+    private static func ResolveAnalyzerAssemblies(packageRoot: string) -> ImmutableArray<string> {
+        let analyzerRoot = Path.Combine(packageRoot, "analyzers", "dotnet")
+        if !Directory.Exists(analyzerRoot) {
+            return ImmutableArray<string>.Empty
+        }
+
+        return Directory.EnumerateFiles(analyzerRoot, "*.dll", SearchOption.AllDirectories).ToImmutableArray()
+    }
+
+    private static func ResolveAssembliesFromGroupFolder(
+        packageRoot: string, groupFolder: string, targetFramework: string) -> ImmutableArray<string> {
+        let targetDirectory = Path.Combine(packageRoot, groupFolder, targetFramework)
+        if !Directory.Exists(targetDirectory) {
+            return ImmutableArray<string>.Empty
+        }
+
+        return Directory.EnumerateFiles(targetDirectory, "*.dll", SearchOption.TopDirectoryOnly).ToImmutableArray()
+    }
+
+    private static func GetGlobalPackagesFolder() -> string {
+        if let folder: string = Environment.GetEnvironmentVariable("NUGET_PACKAGES") {
+            if !string.IsNullOrWhiteSpace(folder) {
+                return Path.GetFullPath(folder)
+            }
+        }
+
+        let home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
+        if string.IsNullOrWhiteSpace(home) {
+            throw InvalidOperationException("Unable to determine user profile for the NuGet global package cache.")
+        }
+
+        return Path.Combine(home, ".nuget", "packages")
+    }
+}

@@ -1,0 +1,133 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.IO.*
+import System.Linq.*
+import Raven.CodeAnalysis.Text.*
+
+public open partial class PersistenceService {
+    virtual func OpenProject(workspace: Workspace, projectFilePath: string) -> ProjectId {
+        let service: IProjectSystemService = workspace.Services.ProjectSystemService else {
+            throw NotSupportedException("Project persistence requires a project-system service.")
+        }
+        return service.OpenProject(workspace, projectFilePath)
+    }
+
+    virtual func SaveProject(project: Project, filePath: string) {
+        let service: IProjectSystemService = project.Solution.Services.ProjectSystemService else {
+            throw NotSupportedException("Project persistence requires a project-system service.")
+        }
+        service.SaveProject(project, filePath)
+    }
+
+    virtual func EnableFileWatching(workspace: RavenWorkspace) -> IDisposable {
+        ArgumentNullException.ThrowIfNull(workspace, nameof(workspace))
+        return FileWatcher(workspace)
+    }
+
+    private class FileWatcher : IDisposable {
+        private readonly field _workspace: RavenWorkspace
+
+        private readonly field _watchers: Dictionary<ProjectId, FileSystemWatcher> = Dictionary<ProjectId, FileSystemWatcher>()
+
+        init(workspace: RavenWorkspace) {
+            _workspace = workspace
+            for project in workspace.CurrentSolution.Projects {
+                WatchProject(project)
+            }
+            _workspace.WorkspaceChanged += OnWorkspaceChanged
+        }
+
+        private func WatchProject(project: Project) {
+            let path: string = project.FilePath else {
+                return
+            }
+            if path.Length == 0 {
+                return
+            }
+
+            let id = project.Id
+            let watcher = FileSystemWatcher(Path.GetDirectoryName(Path.GetFullPath(path))!)
+            watcher.NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite
+            watcher.IncludeSubdirectories = true
+            watcher.Filter = "*.*"
+            watcher.Created += func(sender, e) => OnChanged(id, e.FullPath)
+            watcher.Changed += func(sender, e) => OnChanged(id, e.FullPath)
+            watcher.Deleted += func(sender, e) => OnDeleted(id, e.FullPath)
+            watcher.Renamed += func(sender, e) => {
+                OnDeleted(id, e.OldFullPath)
+                OnChanged(id, e.FullPath)
+            }
+            _watchers[id] = watcher
+            watcher.EnableRaisingEvents = true
+        }
+
+        private func OnWorkspaceChanged(sender: object?, e: WorkspaceChangeEventArgs) {
+            let id: ProjectId = e.ProjectId else {
+                return
+            }
+            if e.Kind == WorkspaceChangeKind.ProjectAdded {
+                if let project: Project = e.NewSolution.GetProject(id) {
+                    WatchProject(project)
+                }
+            } else if e.Kind == WorkspaceChangeKind.ProjectRemoved {
+                if _watchers.Remove(id, out var watcher) {
+                    watcher.Dispose()
+                }
+            }
+        }
+
+        private func OnChanged(id: ProjectId, path: string) {
+            if !RavenFileExtensions.HasRavenExtension(path) {
+                return
+            }
+            let solution = _workspace.CurrentSolution
+            let project: Project = solution.GetProject(id) else {
+                return
+            }
+            let document = project.Documents.FirstOrDefault(func(d) => string.Equals(d.FilePath, path, StringComparison.OrdinalIgnoreCase))
+            let text: SourceText = ReadSource(path) else {
+                return
+            }
+
+            let updated = if let existing: Document = document {
+                solution.WithDocumentText(existing.Id, text)
+            } else {
+                solution.AddDocument(DocumentId.CreateNew(id), Path.GetFileName(path)!, text, path)
+            }
+            _workspace.TryApplyChanges(updated)
+        }
+
+        private static func ReadSource(path: string) -> SourceText? {
+            try {
+                return SourceText.From(File.ReadAllText(path))
+            } catch (IOException) {
+                return null
+            } catch (UnauthorizedAccessException) {
+                return null
+            }
+        }
+
+        private func OnDeleted(id: ProjectId, path: string) {
+            if !RavenFileExtensions.HasRavenExtension(path) {
+                return
+            }
+            let solution = _workspace.CurrentSolution
+            let project: Project = solution.GetProject(id) else {
+                return
+            }
+            if let doc: Document = project.Documents.FirstOrDefault(func(d) => string.Equals(d.FilePath, path, StringComparison.OrdinalIgnoreCase)) {
+                _workspace.TryApplyChanges(solution.RemoveDocument(doc.Id))
+            }
+        }
+
+        func Dispose() {
+            _workspace.WorkspaceChanged -= OnWorkspaceChanged
+            for watcher in _watchers.Values {
+                watcher.Dispose()
+            }
+            _watchers.Clear()
+        }
+    }
+}

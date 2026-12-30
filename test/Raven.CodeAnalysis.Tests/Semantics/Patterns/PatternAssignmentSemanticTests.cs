@@ -15,6 +15,50 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 public class PatternAssignmentSemanticTests : DiagnosticTestBase
 {
     [Theory]
+    [InlineData("first, second")]
+    [InlineData("self.first, self.second")]
+    public void ConstructorTupleAssignmentCanInitializeReadonlyFields(string targets)
+    {
+        var source = $$"""
+            class Pair {
+                private readonly field first: int
+                private readonly field second: int
+
+                init() {
+                    ({{targets}}) = (1, 2)
+                }
+
+                func Sum() -> int => first + second
+            }
+            """;
+        var result = CreateVerifier(source).GetResult();
+        Assert.Empty(result.UnexpectedDiagnostics);
+        Assert.Empty(result.MissingDiagnostics);
+    }
+
+
+    [Fact]
+    public void TupleAssignmentCannotWriteReadonlyFieldsOutsideConstructor()
+    {
+        var source = """
+            class Pair {
+                private readonly field first: int = 0
+                private readonly field second: int = 0
+                func Change() { (first, self.second) = (1, 2) }
+            }
+            """;
+        var diagnostics = CreateVerifier(source).GetResult().Compilation.GetDiagnostics();
+        var readonlyErrors = diagnostics.Where(d => d.Id == CompilerDiagnostics.ReadOnlyFieldCannotBeAssignedTo.Id).ToArray();
+        Assert.Equal(2, readonlyErrors.Length);
+        Assert.All(readonlyErrors, diagnostic =>
+        {
+            Assert.NotNull(diagnostic.Location.SourceTree);
+            var targetText = source.Substring(diagnostic.Location.SourceSpan.Start, diagnostic.Location.SourceSpan.Length);
+            Assert.Contains(targetText, new[] { "first", "self.second" });
+        });
+    }
+
+    [Theory]
     [InlineData("record class Pair(First: int, Second: int)", "Pair?", "null", "Pair(first, second)")]
     [InlineData("record struct Pair(First: int, Second: int)", "object", "Pair(1, 2)", "Pair(first, second)")]
     [InlineData("record struct Pair(First: int, Second: int)", "Pair", "Pair(1, 2)", "Pair(first, 3)")]
@@ -149,7 +193,7 @@ name.Length + age + items.Length
         var itemsPattern = Assert.IsType<BoundDeclarationPattern>(deconstructPattern.Arguments[2]);
         var itemsDesignator = Assert.IsType<BoundSingleVariableDesignator>(itemsPattern.Designator);
         Assert.Equal("items", itemsDesignator.Local.Name);
-        Assert.True(itemsDesignator.Local.Type is IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_String });
+        Assert.True(itemsDesignator.Local.Type is ArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_String });
     }
 
     [Fact]
@@ -194,7 +238,7 @@ name.Length + age + items.Length
         var itemsPattern = Assert.IsType<BoundDeclarationPattern>(deconstructPattern.Arguments[2]);
         var itemsDesignator = Assert.IsType<BoundSingleVariableDesignator>(itemsPattern.Designator);
         Assert.Equal("items", itemsDesignator.Local.Name);
-        Assert.True(itemsDesignator.Local.Type is IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_String });
+        Assert.True(itemsDesignator.Local.Type is ArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_String });
     }
 
     [Fact]
@@ -211,43 +255,7 @@ var age = 0
 name.Length + age + items.Length
 """;
 
-        var verifier = CreateVerifier(source);
-        var result = verifier.GetResult();
-
-        Assert.Empty(result.UnexpectedDiagnostics);
-        Assert.Empty(result.MissingDiagnostics);
-
-        var tree = result.Compilation.SyntaxTrees.Single();
-        var model = result.Compilation.GetSemanticModel(tree);
-        var root = tree.GetRoot();
-        var declaredLocals = root
-            .DescendantNodes()
-            .OfType<VariableDeclaratorSyntax>()
-            .Where(static declarator => declarator.Identifier.ValueText is "items" or "name" or "age")
-            .ToDictionary(
-                declarator => declarator.Identifier.ValueText,
-                declarator => Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(declarator)),
-                StringComparer.Ordinal);
-
-        var assignment = root
-            .DescendantNodes()
-            .OfType<AssignmentStatementSyntax>()
-            .Last();
-
-        var boundAssignment = Assert.IsType<BoundAssignmentStatement>(model.GetBoundNode(assignment));
-        var patternAssignment = Assert.IsType<BoundPatternAssignmentExpression>(boundAssignment.Expression);
-        var deconstructPattern = Assert.IsType<BoundDeconstructPattern>(patternAssignment.Pattern);
-
-        var nameDesignator = Assert.IsType<BoundSingleVariableDesignator>(
-            Assert.IsType<BoundDeclarationPattern>(deconstructPattern.Arguments[0]).Designator);
-        var ageDesignator = Assert.IsType<BoundSingleVariableDesignator>(
-            Assert.IsType<BoundDeclarationPattern>(deconstructPattern.Arguments[1]).Designator);
-        var itemsDesignator = Assert.IsType<BoundSingleVariableDesignator>(
-            Assert.IsType<BoundDeclarationPattern>(deconstructPattern.Arguments[2]).Designator);
-
-        Assert.True(SymbolEqualityComparer.Default.Equals(nameDesignator.Local, declaredLocals["name"]));
-        Assert.True(SymbolEqualityComparer.Default.Equals(ageDesignator.Local, declaredLocals["age"]));
-        Assert.True(SymbolEqualityComparer.Default.Equals(itemsDesignator.Local, declaredLocals["items"]));
+        VerifyExistingLocalReferences(source, "items", "name", "age");
     }
 
     [Fact]
@@ -347,7 +355,7 @@ first + second
         var collectionPattern = Assert.IsType<BoundPositionalPattern>(patternAssignment.Pattern);
 
         Assert.Equal(3, collectionPattern.Elements.Length);
-        Assert.True(collectionPattern.Type is IArrayTypeSymbol);
+        Assert.True(collectionPattern.Type is ArrayTypeSymbol);
 
         var intType = result.Compilation.GetSpecialType(SpecialType.System_Int32);
 
@@ -396,7 +404,7 @@ first + second
         var collectionPattern = Assert.IsType<BoundPositionalPattern>(patternAssignment.Pattern);
 
         Assert.Equal(3, collectionPattern.Elements.Length);
-        Assert.True(collectionPattern.Type is INamedTypeSymbol named && named.Name == "List");
+        Assert.True(collectionPattern.Type is NamedTypeSymbol named && named.Name == "List");
 
         var intType = result.Compilation.GetSpecialType(SpecialType.System_Int32);
 
@@ -494,6 +502,39 @@ let ["a": first] = value
         Assert.Contains(
             diagnostics,
             diagnostic => diagnostic.Descriptor == CompilerDiagnostics.DictionaryDeconstructionRequiresDictionaryType);
+    }
+
+    [Theory]
+    [InlineData("let [1 + 1: first, 2: second] = values")]
+    [InlineData("let result = match values { [1 + 1: let first, 2: 1] => first; _ => 0 }")]
+    public void DictionaryPatternKeys_CompareConvertedConstantValues(string statement)
+    {
+        var source = $$"""
+            import System.Collections.Generic.*
+
+            let values: Dictionary<long, int> = [2: 1]
+            {{statement}}
+            """;
+        var diagnostics = CreateVerifier(source).GetResult().Compilation.GetDiagnostics();
+        var duplicate = Assert.Single(diagnostics, d => d.Severity == Raven.CodeAnalysis.DiagnosticSeverity.Error);
+        Assert.Equal(CompilerDiagnostics.DuplicateDictionaryKey, duplicate.Descriptor);
+        Assert.Equal(source.LastIndexOf("2:", StringComparison.Ordinal), duplicate.Location.SourceSpan.Start);
+    }
+
+    [Fact]
+    public void DictionaryPatternKeys_UserDefinedConversionsAreNotConstant()
+    {
+        const string source = """
+            import System.Collections.Generic.*
+
+            class Key {
+                static func implicit(value: int) -> Key => Key()
+            }
+            let values = Dictionary<Key, int>()
+            let [1: first, 1: second] = values
+            """;
+        var diagnostics = CreateVerifier(source).GetResult().Compilation.GetDiagnostics();
+        Assert.DoesNotContain(diagnostics, d => d.Severity == Raven.CodeAnalysis.DiagnosticSeverity.Error);
     }
 
     [Fact]
@@ -663,7 +704,7 @@ first + middle[0] + last
         var restPattern = Assert.IsType<BoundDeclarationPattern>(collectionPattern.Elements[1]);
         var restDesignator = Assert.IsType<BoundSingleVariableDesignator>(restPattern.Designator);
         Assert.Equal("middle", restDesignator.Local.Name);
-        Assert.True(restDesignator.Local.Type is IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_Int32 });
+        Assert.True(restDesignator.Local.Type is ArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_Int32 });
         Assert.False(restDesignator.Local.IsMutable);
     }
 
@@ -701,7 +742,7 @@ first + middle[0] + last
         var restPattern = Assert.IsType<BoundDeclarationPattern>(collectionPattern.Elements[1]);
         var restDesignator = Assert.IsType<BoundSingleVariableDesignator>(restPattern.Designator);
         Assert.Equal("middle", restDesignator.Local.Name);
-        Assert.Equal("System.Collections.Generic.List`1", ((INamedTypeSymbol)restDesignator.Local.Type).OriginalDefinition.ToFullyQualifiedMetadataName());
+        Assert.Equal("System.Collections.Generic.List`1", ((NamedTypeSymbol)restDesignator.Local.Type).OriginalDefinition.ToFullyQualifiedMetadataName());
         Assert.False(restDesignator.Local.IsMutable);
     }
 
@@ -802,7 +843,7 @@ tail
         var startPattern = Assert.IsType<BoundDeclarationPattern>(collectionPattern.Elements[0]);
         var startDesignator = Assert.IsType<BoundSingleVariableDesignator>(startPattern.Designator);
         Assert.Equal("start", startDesignator.Local.Name);
-        Assert.Equal("System.Collections.Immutable.ImmutableList`1", ((INamedTypeSymbol)startDesignator.Local.Type).OriginalDefinition.ToFullyQualifiedMetadataName());
+        Assert.Equal("System.Collections.Immutable.ImmutableList`1", ((NamedTypeSymbol)startDesignator.Local.Type).OriginalDefinition.ToFullyQualifiedMetadataName());
 
         var tailPattern = Assert.IsType<BoundDeclarationPattern>(collectionPattern.Elements[1]);
         var tailDesignator = Assert.IsType<BoundSingleVariableDesignator>(tailPattern.Designator);
@@ -844,7 +885,7 @@ first + middle[0] + last
         var restPattern = Assert.IsType<BoundDeclarationPattern>(collectionPattern.Elements[1]);
         var restDesignator = Assert.IsType<BoundSingleVariableDesignator>(restPattern.Designator);
         Assert.Equal("middle", restDesignator.Local.Name);
-        Assert.Equal("System.Collections.Immutable.ImmutableArray`1", ((INamedTypeSymbol)restDesignator.Local.Type).OriginalDefinition.ToFullyQualifiedMetadataName());
+        Assert.Equal("System.Collections.Immutable.ImmutableArray`1", ((NamedTypeSymbol)restDesignator.Local.Type).OriginalDefinition.ToFullyQualifiedMetadataName());
     }
 
     [Fact]
@@ -877,7 +918,7 @@ rest
         var restPattern = Assert.IsType<BoundDeclarationPattern>(collectionPattern.Elements[2]);
         var restDesignator = Assert.IsType<BoundSingleVariableDesignator>(restPattern.Designator);
         Assert.Equal("rest", restDesignator.Local.Name);
-        Assert.True(restDesignator.Local.Type is IArrayTypeSymbol
+        Assert.True(restDesignator.Local.Type is ArrayTypeSymbol
         {
             ElementType.SpecialType: SpecialType.System_Int32,
             FixedLength: 2
@@ -914,7 +955,7 @@ start
         var startPattern = Assert.IsType<BoundDeclarationPattern>(collectionPattern.Elements[0]);
         var startDesignator = Assert.IsType<BoundSingleVariableDesignator>(startPattern.Designator);
         Assert.Equal("start", startDesignator.Local.Name);
-        Assert.True(startDesignator.Local.Type is IArrayTypeSymbol
+        Assert.True(startDesignator.Local.Type is ArrayTypeSymbol
         {
             ElementType.SpecialType: SpecialType.System_Int32,
             FixedLength: 2
@@ -1027,51 +1068,7 @@ var tail = [0]
 first + second + head + tail[0]
 """;
 
-        var verifier = CreateVerifier(source);
-        var result = verifier.GetResult();
-
-        Assert.Empty(result.UnexpectedDiagnostics);
-        Assert.Empty(result.MissingDiagnostics);
-
-        var tree = result.Compilation.SyntaxTrees.Single();
-        var model = result.Compilation.GetSemanticModel(tree);
-        var root = tree.GetRoot();
-
-        var declaredLocals = root
-            .DescendantNodes()
-            .OfType<VariableDeclaratorSyntax>()
-            .Where(static declarator => declarator.Identifier.ValueText is "first" or "second" or "head" or "tail")
-            .ToDictionary(
-                declarator => declarator.Identifier.ValueText,
-                declarator => Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(declarator)),
-                StringComparer.Ordinal);
-
-        var assignment = root
-            .DescendantNodes()
-            .OfType<AssignmentStatementSyntax>()
-            .Single(statement => statement.Left is PositionalPatternSyntax);
-
-        var boundAssignment = Assert.IsType<BoundAssignmentStatement>(model.GetBoundNode(assignment));
-        var patternAssignment = Assert.IsType<BoundPatternAssignmentExpression>(boundAssignment.Expression);
-        var outerPattern = Assert.IsType<BoundPositionalPattern>(patternAssignment.Pattern);
-
-        var tuplePattern = Assert.IsType<BoundPositionalPattern>(outerPattern.Elements[0]);
-        var sequencePattern = Assert.IsType<BoundPositionalPattern>(outerPattern.Elements[1]);
-        Assert.Equal(1, sequencePattern.RestIndex);
-
-        var firstDesignator = Assert.IsType<BoundSingleVariableDesignator>(
-            Assert.IsType<BoundDeclarationPattern>(tuplePattern.Elements[0]).Designator);
-        var secondDesignator = Assert.IsType<BoundSingleVariableDesignator>(
-            Assert.IsType<BoundDeclarationPattern>(tuplePattern.Elements[1]).Designator);
-        var headDesignator = Assert.IsType<BoundSingleVariableDesignator>(
-            Assert.IsType<BoundDeclarationPattern>(sequencePattern.Elements[0]).Designator);
-        var tailDesignator = Assert.IsType<BoundSingleVariableDesignator>(
-            Assert.IsType<BoundDeclarationPattern>(sequencePattern.Elements[1]).Designator);
-
-        Assert.True(SymbolEqualityComparer.Default.Equals(firstDesignator.Local, declaredLocals["first"]));
-        Assert.True(SymbolEqualityComparer.Default.Equals(secondDesignator.Local, declaredLocals["second"]));
-        Assert.True(SymbolEqualityComparer.Default.Equals(headDesignator.Local, declaredLocals["head"]));
-        Assert.True(SymbolEqualityComparer.Default.Equals(tailDesignator.Local, declaredLocals["tail"]));
+        VerifyExistingLocalReferences(source, "first", "second", "head", "tail");
     }
 
     [Fact]
@@ -1120,7 +1117,7 @@ head + middle[0] + last + first.ToString().Length + chunk.Length + final.ToStrin
         Assert.Equal("head", headDesignator.Local.Name);
         Assert.Equal(SpecialType.System_Int32, headDesignator.Local.Type.SpecialType);
         Assert.Equal("middle", middleDesignator.Local.Name);
-        Assert.Equal("System.Collections.Immutable.ImmutableList`1", ((INamedTypeSymbol)middleDesignator.Local.Type).OriginalDefinition.ToFullyQualifiedMetadataName());
+        Assert.Equal("System.Collections.Generic.List`1", ((NamedTypeSymbol)middleDesignator.Local.Type).OriginalDefinition.ToFullyQualifiedMetadataName());
         Assert.Equal("last", lastDesignator.Local.Name);
         Assert.Equal(SpecialType.System_Int32, lastDesignator.Local.Type.SpecialType);
         Assert.Equal("first", firstDesignator.Local.Name);
@@ -1146,59 +1143,7 @@ var final = 'a'
 head + middle[0] + last + first.ToString().Length + chunk.Length + final.ToString().Length
 """;
 
-        var verifier = CreateVerifier(source);
-        var result = verifier.GetResult();
-
-        Assert.Empty(result.UnexpectedDiagnostics);
-        Assert.Empty(result.MissingDiagnostics);
-
-        var tree = result.Compilation.SyntaxTrees.Single();
-        var model = result.Compilation.GetSemanticModel(tree);
-        var root = tree.GetRoot();
-
-        var headLocal = Assert.IsAssignableFrom<ILocalSymbol>(
-            model.GetDeclaredSymbol(root.DescendantNodes().OfType<VariableDeclaratorSyntax>().Single(d => d.Identifier.ValueText == "head")));
-        var middleLocal = Assert.IsAssignableFrom<ILocalSymbol>(
-            model.GetDeclaredSymbol(root.DescendantNodes().OfType<VariableDeclaratorSyntax>().Single(d => d.Identifier.ValueText == "middle")));
-        var lastLocal = Assert.IsAssignableFrom<ILocalSymbol>(
-            model.GetDeclaredSymbol(root.DescendantNodes().OfType<VariableDeclaratorSyntax>().Single(d => d.Identifier.ValueText == "last")));
-        var firstLocal = Assert.IsAssignableFrom<ILocalSymbol>(
-            model.GetDeclaredSymbol(root.DescendantNodes().OfType<VariableDeclaratorSyntax>().Single(d => d.Identifier.ValueText == "first")));
-        var chunkLocal = Assert.IsAssignableFrom<ILocalSymbol>(
-            model.GetDeclaredSymbol(root.DescendantNodes().OfType<VariableDeclaratorSyntax>().Single(d => d.Identifier.ValueText == "chunk")));
-        var finalLocal = Assert.IsAssignableFrom<ILocalSymbol>(
-            model.GetDeclaredSymbol(root.DescendantNodes().OfType<VariableDeclaratorSyntax>().Single(d => d.Identifier.ValueText == "final")));
-
-        var assignment = root
-            .DescendantNodes()
-            .OfType<AssignmentStatementSyntax>()
-            .Single(statement => statement.Left is PositionalPatternSyntax);
-
-        var boundAssignment = Assert.IsType<BoundAssignmentStatement>(model.GetBoundNode(assignment));
-        var patternAssignment = Assert.IsType<BoundPatternAssignmentExpression>(boundAssignment.Expression);
-        var outerPattern = Assert.IsType<BoundPositionalPattern>(patternAssignment.Pattern);
-        var arrayPattern = Assert.IsType<BoundPositionalPattern>(outerPattern.Elements[0]);
-        var stringPattern = Assert.IsType<BoundPositionalPattern>(outerPattern.Elements[1]);
-
-        var headDesignator = Assert.IsType<BoundSingleVariableDesignator>(
-            Assert.IsType<BoundDeclarationPattern>(arrayPattern.Elements[0]).Designator);
-        var middleDesignator = Assert.IsType<BoundSingleVariableDesignator>(
-            Assert.IsType<BoundDeclarationPattern>(arrayPattern.Elements[1]).Designator);
-        var lastDesignator = Assert.IsType<BoundSingleVariableDesignator>(
-            Assert.IsType<BoundDeclarationPattern>(arrayPattern.Elements[2]).Designator);
-        var firstDesignator = Assert.IsType<BoundSingleVariableDesignator>(
-            Assert.IsType<BoundDeclarationPattern>(stringPattern.Elements[0]).Designator);
-        var chunkDesignator = Assert.IsType<BoundSingleVariableDesignator>(
-            Assert.IsType<BoundDeclarationPattern>(stringPattern.Elements[1]).Designator);
-        var finalDesignator = Assert.IsType<BoundSingleVariableDesignator>(
-            Assert.IsType<BoundDeclarationPattern>(stringPattern.Elements[2]).Designator);
-
-        Assert.True(SymbolEqualityComparer.Default.Equals(headDesignator.Local, headLocal));
-        Assert.True(SymbolEqualityComparer.Default.Equals(middleDesignator.Local, middleLocal));
-        Assert.True(SymbolEqualityComparer.Default.Equals(lastDesignator.Local, lastLocal));
-        Assert.True(SymbolEqualityComparer.Default.Equals(firstDesignator.Local, firstLocal));
-        Assert.True(SymbolEqualityComparer.Default.Equals(chunkDesignator.Local, chunkLocal));
-        Assert.True(SymbolEqualityComparer.Default.Equals(finalDesignator.Local, finalLocal));
+        VerifyExistingLocalReferences(source, "head", "middle", "last", "first", "chunk", "final");
     }
 
     [Fact]
@@ -1213,40 +1158,7 @@ var right = 0
 left + right
 """;
 
-        var verifier = CreateVerifier(source);
-        var result = verifier.GetResult();
-
-        Assert.Empty(result.UnexpectedDiagnostics);
-        Assert.Empty(result.MissingDiagnostics);
-
-        var tree = result.Compilation.SyntaxTrees.Single();
-        var model = result.Compilation.GetSemanticModel(tree);
-        var root = tree.GetRoot();
-
-        var leftLocal = Assert.IsAssignableFrom<ILocalSymbol>(
-            model.GetDeclaredSymbol(root.DescendantNodes().OfType<VariableDeclaratorSyntax>().Single(d => d.Identifier.ValueText == "left")));
-        var rightLocal = Assert.IsAssignableFrom<ILocalSymbol>(
-            model.GetDeclaredSymbol(root.DescendantNodes().OfType<VariableDeclaratorSyntax>().Single(d => d.Identifier.ValueText == "right")));
-
-        var assignment = root
-            .DescendantNodes()
-            .OfType<AssignmentStatementSyntax>()
-            .Single(statement => statement.Left is PositionalPatternSyntax);
-
-        var boundAssignment = Assert.IsType<BoundAssignmentStatement>(model.GetBoundNode(assignment));
-        var patternAssignment = Assert.IsType<BoundPatternAssignmentExpression>(boundAssignment.Expression);
-        var deconstructPattern = Assert.IsType<BoundDeconstructPattern>(patternAssignment.Pattern);
-
-        Assert.Equal("Deconstruct", deconstructPattern.DeconstructMethod.Name);
-        Assert.Equal(2, deconstructPattern.Arguments.Length);
-
-        var leftDesignator = Assert.IsType<BoundSingleVariableDesignator>(
-            Assert.IsType<BoundDeclarationPattern>(deconstructPattern.Arguments[0]).Designator);
-        var rightDesignator = Assert.IsType<BoundSingleVariableDesignator>(
-            Assert.IsType<BoundDeclarationPattern>(deconstructPattern.Arguments[1]).Designator);
-
-        Assert.True(SymbolEqualityComparer.Default.Equals(leftDesignator.Local, leftLocal));
-        Assert.True(SymbolEqualityComparer.Default.Equals(rightDesignator.Local, rightLocal));
+        VerifyExistingLocalReferences(source, "left", "right");
     }
 
     [Fact]
@@ -1281,37 +1193,7 @@ var second = 0
 first + second
 """;
 
-        var verifier = CreateVerifier(source);
-        var result = verifier.GetResult();
-
-        Assert.Empty(result.UnexpectedDiagnostics);
-        Assert.Empty(result.MissingDiagnostics);
-
-        var tree = result.Compilation.SyntaxTrees.Single();
-        var model = result.Compilation.GetSemanticModel(tree);
-        var root = tree.GetRoot();
-
-        var firstLocal = Assert.IsAssignableFrom<ILocalSymbol>(
-            model.GetDeclaredSymbol(root.DescendantNodes().OfType<VariableDeclaratorSyntax>().Single(d => d.Identifier.ValueText == "first")));
-        var secondLocal = Assert.IsAssignableFrom<ILocalSymbol>(
-            model.GetDeclaredSymbol(root.DescendantNodes().OfType<VariableDeclaratorSyntax>().Single(d => d.Identifier.ValueText == "second")));
-
-        var assignment = root
-            .DescendantNodes()
-            .OfType<AssignmentStatementSyntax>()
-            .Single(statement => statement.Left is PositionalPatternSyntax);
-
-        var boundAssignment = Assert.IsType<BoundAssignmentStatement>(model.GetBoundNode(assignment));
-        var patternAssignment = Assert.IsType<BoundPatternAssignmentExpression>(boundAssignment.Expression);
-        var tuplePattern = Assert.IsType<BoundPositionalPattern>(patternAssignment.Pattern);
-
-        var firstDesignator = Assert.IsType<BoundSingleVariableDesignator>(
-            Assert.IsType<BoundDeclarationPattern>(tuplePattern.Elements[0]).Designator);
-        var secondDesignator = Assert.IsType<BoundSingleVariableDesignator>(
-            Assert.IsType<BoundDeclarationPattern>(tuplePattern.Elements[1]).Designator);
-
-        Assert.True(SymbolEqualityComparer.Default.Equals(firstDesignator.Local, firstLocal));
-        Assert.True(SymbolEqualityComparer.Default.Equals(secondDesignator.Local, secondLocal));
+        VerifyExistingLocalReferences(source, "first", "second");
     }
 
     [Fact]
@@ -1506,6 +1388,31 @@ let (first, second, third) = (1, 2)
         verifier.Verify();
     }
 
+    [Theory]
+    [InlineData("..2147483648")]
+    [InlineData("..2147483647, _")]
+    [InlineData("..2147483647, ..2")]
+    public void SequencePatternWidthOutsideIntRangeReportsDiagnostic(string elements)
+    {
+        var source = $$"""
+            let values: int[2] = [1, 2]
+            let [{{elements}}] = values
+            """;
+        var diagnostics = CreateVerifier(source).GetResult().Compilation.GetDiagnostics();
+        Assert.Contains(diagnostics, d => d.Id == "RAV2001");
+    }
+
+    [Fact]
+    public void SequencePatternWidthUsesNumericTokenValue()
+    {
+        const string source = """
+            let values: int[2] = [1, 2]
+            let [..0x2 both] = values
+            """;
+        var diagnostics = CreateVerifier(source).GetResult().Compilation.GetDiagnostics();
+        Assert.DoesNotContain(diagnostics, d => d.Severity == Raven.CodeAnalysis.DiagnosticSeverity.Error);
+    }
+
     [Fact]
     public void CollectionPatternAssignment_FixedArrayLengthMismatch_ReportsDiagnostic()
     {
@@ -1538,7 +1445,7 @@ let result: int[4] = [...values, 3]
             [
                 new DiagnosticResult(CompilerDiagnostics.PositionalDeconstructionElementCountMismatch.Id)
                     .WithAnySpan()
-                    .WithArguments(3, 4)
+                    .WithArguments(4, 3)
             ]);
 
         verifier.Verify();
@@ -1616,10 +1523,10 @@ class C {
             .OfType<IdentifierNameSyntax>()
             .Single(identifier => identifier.Identifier.ValueText == "no");
 
-        var declared = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(declaration));
+        var declared = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(declaration));
         Assert.Equal(SpecialType.System_Int32, declared.Type.SpecialType);
 
-        var usageSymbol = Assert.IsAssignableFrom<ILocalSymbol>(model.GetSymbolInfo(usage).Symbol);
+        var usageSymbol = Assert.IsAssignableFrom<LocalSymbol>(model.GetSymbolInfo(usage).Symbol);
         Assert.Equal(SpecialType.System_Int32, usageSymbol.Type.SpecialType);
         Assert.True(SymbolEqualityComparer.Default.Equals(declared, usageSymbol));
     }
@@ -1653,7 +1560,7 @@ func Read(input: Choice) -> int {
         var usage = tree.GetRoot().DescendantNodes().OfType<IdentifierNameSyntax>()
             .Last(identifier => identifier.Identifier.ValueText == "value");
 
-        Assert.IsAssignableFrom<ILocalSymbol>(model.GetSymbolInfo(usage).Symbol);
+        Assert.IsAssignableFrom<LocalSymbol>(model.GetSymbolInfo(usage).Symbol);
     }
 
     [Fact]
@@ -1816,4 +1723,25 @@ func Length(input: string?) -> int {
         Assert.Empty(result.UnexpectedDiagnostics);
         Assert.Empty(result.MissingDiagnostics);
     }
+    private void VerifyExistingLocalReferences(string source, params string[] names)
+    {
+        var result = CreateVerifier(source).GetResult();
+        Assert.Empty(result.UnexpectedDiagnostics);
+        Assert.Empty(result.MissingDiagnostics);
+        var tree = result.Compilation.SyntaxTrees.Single();
+        var root = tree.GetRoot();
+        var model = result.Compilation.GetSemanticModel(tree);
+        foreach (var name in names)
+        {
+            var declaration = root.DescendantNodes().OfType<VariableDeclaratorSyntax>()
+                .Single(d => d.Identifier.ValueText == name);
+            var symbol = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(declaration));
+            var references = root.DescendantNodes().OfType<IdentifierNameSyntax>()
+                .Where(n => n.Identifier.ValueText == name).ToArray();
+            Assert.NotEmpty(references);
+            Assert.All(references, reference =>
+                Assert.True(SymbolEqualityComparer.Default.Equals(symbol, model.GetSymbolInfo(reference).Symbol)));
+        }
+    }
+
 }

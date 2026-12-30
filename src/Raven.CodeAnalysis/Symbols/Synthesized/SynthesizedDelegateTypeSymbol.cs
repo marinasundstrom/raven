@@ -4,21 +4,21 @@ using System.Collections.Immutable;
 
 namespace Raven.CodeAnalysis.Symbols;
 
-internal sealed class SynthesizedDelegateTypeSymbol : SourceNamedTypeSymbol
+internal sealed class SynthesizedDelegateTypeSymbol : SourceNamedTypeSymbol, ISynthesizedDelegateSignature
 {
     private static readonly Location[] s_emptyLocations = Array.Empty<Location>();
     private static readonly SyntaxReference[] s_emptySyntax = Array.Empty<SyntaxReference>();
 
     public SynthesizedDelegateTypeSymbol(
-        Compilation compilation,
+        IntrinsicTypeServices services,
         string name,
-        ImmutableArray<ITypeSymbol> parameterTypes,
+        ImmutableArray<TypeSymbol> parameterTypes,
         ImmutableArray<RefKind> refKinds,
-        ITypeSymbol returnType,
+        TypeSymbol returnType,
         SourceNamespaceSymbol containingNamespace)
         : base(
             name,
-            (INamedTypeSymbol)compilation.GetSpecialType(SpecialType.System_MulticastDelegate),
+            services.GetSpecialType(SpecialType.System_MulticastDelegate),
             TypeKind.Delegate,
             containingNamespace,
             null,
@@ -31,7 +31,7 @@ internal sealed class SynthesizedDelegateTypeSymbol : SourceNamedTypeSymbol
         ParameterTypes = parameterTypes;
         ParameterRefKinds = refKinds;
 
-        Constructor = CreateConstructor(compilation, containingNamespace);
+        Constructor = CreateConstructor(services, containingNamespace);
         InvokeMethod = CreateInvokeMethod(returnType, containingNamespace, parameterTypes, refKinds);
     }
 
@@ -39,9 +39,9 @@ internal sealed class SynthesizedDelegateTypeSymbol : SourceNamedTypeSymbol
 
     public SourceMethodSymbol InvokeMethod { get; }
 
-    public ITypeSymbol ReturnType { get; }
+    public TypeSymbol ReturnType { get; }
 
-    public ImmutableArray<ITypeSymbol> ParameterTypes { get; }
+    public ImmutableArray<TypeSymbol> ParameterTypes { get; }
 
     public ImmutableArray<RefKind> ParameterRefKinds { get; }
 
@@ -49,11 +49,11 @@ internal sealed class SynthesizedDelegateTypeSymbol : SourceNamedTypeSymbol
 
     public override bool IsImplicitlyDeclared => true;
 
-    private SourceMethodSymbol CreateConstructor(Compilation compilation, SourceNamespaceSymbol containingNamespace)
+    private SourceMethodSymbol CreateConstructor(IntrinsicTypeServices services, SourceNamespaceSymbol containingNamespace)
     {
         var constructor = new SourceMethodSymbol(
             ".ctor",
-            compilation.GetSpecialType(SpecialType.System_Void),
+            services.GetSpecialType(SpecialType.System_Void),
             ImmutableArray<SourceParameterSymbol>.Empty,
             this,
             this,
@@ -68,7 +68,7 @@ internal sealed class SynthesizedDelegateTypeSymbol : SourceNamedTypeSymbol
         {
             new SourceParameterSymbol(
                 "target",
-                compilation.GetSpecialType(SpecialType.System_Object),
+                services.GetSpecialType(SpecialType.System_Object),
                 constructor,
                 this,
                 containingNamespace,
@@ -76,7 +76,7 @@ internal sealed class SynthesizedDelegateTypeSymbol : SourceNamedTypeSymbol
                 s_emptySyntax),
             new SourceParameterSymbol(
                 "method",
-                compilation.GetSpecialType(SpecialType.System_IntPtr),
+                services.GetSpecialType(SpecialType.System_IntPtr),
                 constructor,
                 this,
                 containingNamespace,
@@ -89,9 +89,9 @@ internal sealed class SynthesizedDelegateTypeSymbol : SourceNamedTypeSymbol
     }
 
     private SourceMethodSymbol CreateInvokeMethod(
-        ITypeSymbol returnType,
+        TypeSymbol returnType,
         SourceNamespaceSymbol containingNamespace,
-        ImmutableArray<ITypeSymbol> parameterTypes,
+        ImmutableArray<TypeSymbol> parameterTypes,
         ImmutableArray<RefKind> refKinds)
     {
         var invoke = new SourceMethodSymbol(

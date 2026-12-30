@@ -1,164 +1,20 @@
-using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
-using System.Text;
-
-using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis.Symbols;
 
-internal static class UnionSymbolExtensions
+internal static partial class UnionSymbolExtensions
 {
-    /// <summary>
-    /// Formats a discriminated union case type for use in diagnostic messages as
-    /// <c>[Namespace.]UnionName&lt;TypeArgs&gt;.CaseName</c>.
-    /// </summary>
-    /// <param name="caseType">The case type to format.</param>
-    /// <param name="includeNamespace">
-    /// When <see langword="true"/> the containing namespace of the union carrier is prepended,
-    /// e.g. <c>System.Result&lt;T, E&gt;.Error</c> vs <c>Result&lt;T, E&gt;.Error</c>.
-    /// Pass <see langword="true"/> when two ambiguous candidates have the same union name but
-    /// live in different namespaces.
-    /// </param>
-    public static string FormatUnionCaseForDiagnostic(
-        this INamedTypeSymbol caseType,
-        bool includeNamespace = false)
-    {
-        var unionCase = caseType.TryGetUnionCase();
-        if (unionCase is null)
-            return caseType.ToDisplayString(SymbolDisplayFormat.RavenErrorMessageFormat);
-
-        if (unionCase.Union is not INamedTypeSymbol union)
-            return caseType.ToDisplayString(SymbolDisplayFormat.RavenErrorMessageFormat);
-
-        var sb = new StringBuilder();
-
-        // Optionally prepend the namespace of the union carrier.
-        if (includeNamespace && union.ContainingNamespace is { IsGlobalNamespace: false } ns)
-        {
-            sb.Append(FormatNamespace(ns));
-            sb.Append('.');
-        }
-
-        sb.Append(union.Name);
-
-        // Append type arguments — concrete if available, otherwise parameter names.
-        var typeArgs = GetUnionTypeArgsForDisplay(caseType, union);
-        if (typeArgs.Count > 0)
-        {
-            sb.Append('<');
-            sb.Append(string.Join(", ", typeArgs));
-            sb.Append('>');
-        }
-
-        sb.Append('.');
-        sb.Append(caseType.Name);
-
-        return sb.ToString();
-    }
-
-    /// <summary>
-    /// Chooses display names for two ambiguous case candidates, automatically including
-    /// namespaces when both candidates' union carriers share the same short name.
-    /// </summary>
-    public static (string First, string Second) FormatAmbiguousCasePair(
-        INamedTypeSymbol first, INamedTypeSymbol second)
-    {
-        var firstUnion = first.TryGetUnionCase()?.Union as INamedTypeSymbol;
-        var secondUnion = second.TryGetUnionCase()?.Union as INamedTypeSymbol;
-
-        // If both carriers share the same short name we need the namespace to distinguish them.
-        bool includeNs = string.Equals(firstUnion?.Name, secondUnion?.Name, System.StringComparison.Ordinal);
-
-        return (
-            first.FormatUnionCaseForDiagnostic(includeNs),
-            second.FormatUnionCaseForDiagnostic(includeNs)
-        );
-    }
-
-    // ── helpers ──────────────────────────────────────────────────────────────
-
-    private static List<string> GetUnionTypeArgsForDisplay(INamedTypeSymbol caseType, INamedTypeSymbol union)
-    {
-        if (union.TypeParameters.IsDefaultOrEmpty || union.TypeParameters.Length == 0)
-            return [];
-
-        // If the case type carries concrete (non-type-parameter) type arguments, use them.
-        if (!caseType.TypeArguments.IsDefaultOrEmpty &&
-            caseType.TypeArguments.Length > 0 &&
-            caseType.TypeArguments.Any(static t => t.TypeKind != TypeKind.TypeParameter))
-        {
-            return caseType.TypeArguments
-                .Select(static a => a.ToDisplayString(SymbolDisplayFormat.RavenErrorMessageFormat))
-                .ToList();
-        }
-
-        // Fall back to the union's type parameter names.
-        return union.TypeParameters
-            .Select(static p => p.Name)
-            .ToList();
-    }
-
-    private static string FormatNamespace(INamespaceSymbol ns)
-    {
-        var parts = new List<string>();
-        var current = ns;
-        while (current is { IsGlobalNamespace: false })
-        {
-            parts.Add(current.Name);
-            current = current.ContainingNamespace;
-        }
-        parts.Reverse();
-        return string.Join(".", parts);
-    }
-
-    public static IUnionCaseTypeSymbol? TryGetUnionCase(this ITypeSymbol? type)
-    {
-        if (type is null)
-            return null;
-
-        if (type is IUnionCaseTypeSymbol caseSymbol && type.IsUnionCase)
-            return caseSymbol;
-
-        if (type is INamedTypeSymbol named && named.IsUnionCase)
-            return named switch
-            {
-                IUnionCaseTypeSymbol constructedCase => constructedCase,
-                _ when named.ConstructedFrom is IUnionCaseTypeSymbol constructedDefinition => constructedDefinition,
-                _ => null,
-            };
-
-        return null;
-    }
-
-    public static IUnionSymbol? TryGetUnion(this ITypeSymbol? type)
-    {
-        if (type is null)
-            return null;
-
-        if (type is IUnionSymbol unionSymbol && type.IsUnion)
-            return unionSymbol;
-
-        if (type is INamedTypeSymbol named && named.IsUnion)
-            return named switch
-            {
-                IUnionSymbol constructedUnion => constructedUnion,
-                _ when named.ConstructedFrom is IUnionSymbol constructedDefinition => constructedDefinition,
-                _ => null,
-            };
-
-        return null;
-    }
-
     internal static bool TryFindUnionCaseType(
-        this INamedTypeSymbol targetType,
+        this NamedTypeSymbol targetType,
         string caseName,
-        out INamedTypeSymbol caseType)
+        [NotNullWhen(true)] out NamedTypeSymbol? caseType)
     {
-        caseType = null!;
+        caseType = null;
 
         var normalizedType = targetType.UnwrapLiteralType() ?? targetType;
         normalizedType = normalizedType.GetNonNullableType();
-        if (normalizedType is not INamedTypeSymbol namedType)
+        if (normalizedType is not NamedTypeSymbol namedType)
             return false;
 
         var unionSymbol = namedType.TryGetUnion()
@@ -168,12 +24,12 @@ internal static class UnionSymbolExtensions
 
         var unionCarrier = namedType.TryGetUnion() is not null
             ? namedType
-            : unionSymbol as INamedTypeSymbol;
+            : unionSymbol as NamedTypeSymbol;
         if (unionCarrier is null)
             return false;
 
         if (!TryFindUnionCaseDefinition(unionSymbol, caseName, out var caseDefinition) ||
-            caseDefinition is not INamedTypeSymbol namedCaseDefinition)
+            caseDefinition is not NamedTypeSymbol namedCaseDefinition)
         {
             return false;
         }
@@ -183,32 +39,33 @@ internal static class UnionSymbolExtensions
     }
 
     private static bool TryFindUnionCaseDefinition(
-        IUnionSymbol unionSymbol,
+        UnionSymbol unionSymbol,
         string caseName,
-        out IUnionCaseTypeSymbol caseType)
+        [NotNullWhen(true)] out UnionCaseTypeSymbol? caseType)
     {
-        if (unionSymbol is PEUnionSymbol peUnion &&
-            peUnion.TryGetDeclaredCaseType(caseName, out caseType))
-        {
+        caseType = unionSymbol.DeclaredCaseTypes.FirstOrDefault(@case =>
+            string.Equals(@case.Name, caseName, System.StringComparison.Ordinal));
+        if (caseType is not null)
             return true;
-        }
 
-        if (unionSymbol is INamedTypeSymbol unionNamed &&
-            TypeSubstitution.GetDefinitionForSubstitution(unionNamed) is PEUnionSymbol peUnionDefinition &&
-            peUnionDefinition.TryGetDeclaredCaseType(caseName, out caseType))
+        if (TypeSubstitution.GetDefinitionForSubstitution(unionSymbol) is UnionSymbol definition &&
+            !ReferenceEquals(definition, unionSymbol))
         {
-            return true;
+            caseType = definition.DeclaredCaseTypes.FirstOrDefault(@case =>
+                string.Equals(@case.Name, caseName, System.StringComparison.Ordinal));
+            if (caseType is not null)
+                return true;
         }
 
         caseType = unionSymbol.Variants
-            .OfType<IUnionCaseTypeSymbol>()
-            .FirstOrDefault(@case => string.Equals(@case.Name, caseName, System.StringComparison.Ordinal))!;
+            .OfType<UnionCaseTypeSymbol>()
+            .FirstOrDefault(@case => string.Equals(@case.Name, caseName, System.StringComparison.Ordinal));
         return caseType is not null;
     }
 
-    private static INamedTypeSymbol ProjectCaseTypeToUnionArguments(
-        INamedTypeSymbol caseType,
-        INamedTypeSymbol unionType)
+    private static NamedTypeSymbol ProjectCaseTypeToUnionArguments(
+        NamedTypeSymbol caseType,
+        NamedTypeSymbol unionType)
     {
         if (!caseType.IsGenericType || caseType.TypeParameters.IsDefaultOrEmpty)
             return caseType;
@@ -224,7 +81,7 @@ internal static class UnionSymbolExtensions
         if (caseSymbol is null)
             return caseType;
 
-        var projectedArguments = new ITypeSymbol[caseType.TypeParameters.Length];
+        var projectedArguments = new TypeSymbol[caseType.TypeParameters.Length];
         var changed = false;
         for (var i = 0; i < caseType.TypeParameters.Length; i++)
         {
@@ -246,18 +103,18 @@ internal static class UnionSymbolExtensions
             }
         }
 
-        return changed && caseType.Construct(projectedArguments) is INamedTypeSymbol projectedCase
+        return changed && caseType.Construct(projectedArguments) is NamedTypeSymbol projectedCase
             ? projectedCase
             : caseType;
     }
 
-    private static bool AreEquivalentGenericInstantiationArgument(ITypeSymbol candidate, ITypeSymbol parameter)
+    private static bool AreEquivalentGenericInstantiationArgument(TypeSymbol candidate, TypeSymbol parameter)
     {
         if (SymbolEqualityComparer.Default.Equals(candidate, parameter))
             return true;
 
-        if (candidate is ITypeParameterSymbol candidateParameter &&
-            parameter is ITypeParameterSymbol expectedParameter)
+        if (candidate is TypeParameterSymbol candidateParameter &&
+            parameter is TypeParameterSymbol expectedParameter)
         {
             return string.Equals(candidateParameter.Name, expectedParameter.Name, System.StringComparison.Ordinal);
         }
@@ -265,42 +122,73 @@ internal static class UnionSymbolExtensions
         return false;
     }
 
-    public static bool TryGetUnionCarrierConstructor(
-        this INamedTypeSymbol unionType,
-        ITypeSymbol caseType,
-        out IMethodSymbol constructor)
+    // An unprojected signature may stand for a constructed member. Two closed
+    // alternatives such as List<int> and List<string> must remain distinct.
+    internal static bool MatchesOpenUnionMember(TypeSymbol left, TypeSymbol right)
     {
-        var caseDefinition = caseType.OriginalDefinition ?? caseType;
+        if (left is not NamedTypeSymbol a || right is not NamedTypeSymbol b ||
+            a.OriginalDefinition is not { } aDefinition || b.OriginalDefinition is not { } bDefinition)
+            return false;
 
-        foreach (var candidate in unionType.Constructors)
+        return (ReferenceEquals(a, aDefinition) || ReferenceEquals(b, bDefinition) ||
+            HasTypeParameter(a) || HasTypeParameter(b)) && aDefinition.MetadataIdentityEquals(bDefinition);
+    }
+
+    private static bool HasTypeParameter(NamedTypeSymbol type)
+    {
+        foreach (var argument in type.TypeArguments)
         {
-            if (candidate.IsStatic || candidate.Parameters.Length != 1)
-                continue;
-
-            var parameterDefinition = candidate.Parameters[0].Type.OriginalDefinition ?? candidate.Parameters[0].Type;
-            if (parameterDefinition.MetadataIdentityEquals(caseDefinition))
-            {
-                if (unionType is ConstructedNamedTypeSymbol constructedUnion)
-                {
-                    var definition = candidate switch
-                    {
-                        SubstitutedMethodSymbol substituted => substituted.OriginalDefinition ?? candidate,
-                        ConstructedMethodSymbol constructed => constructed.Definition,
-                        _ => candidate,
-                    };
-
-                    constructor = new SubstitutedMethodSymbol(definition, constructedUnion);
-                }
-                else
-                {
-                    constructor = candidate;
-                }
-
+            if (argument is TypeParameterSymbol)
                 return true;
-            }
         }
 
-        constructor = null!;
         return false;
+    }
+
+    public static bool TryGetUnionCarrierConstructor(
+        this NamedTypeSymbol unionType,
+        TypeSymbol caseType,
+        [NotNullWhen(true)] out MethodSymbol? constructor)
+    {
+        MethodSymbol? selected = null;
+        foreach (var candidate in unionType.Constructors)
+        {
+            if (candidate.IsStatic)
+                continue;
+            var parameters = candidate.Parameters;
+            if (parameters.Length != 1)
+                continue;
+
+            var input = parameters[0].Type;
+            if (input.MetadataIdentityEquals(caseType))
+            {
+                selected = candidate;
+                break;
+            }
+            if (selected is null && MatchesOpenUnionMember(input, caseType))
+                selected = candidate;
+        }
+
+        if (selected is null)
+        {
+            constructor = null;
+            return false;
+        }
+
+        if (unionType is ConstructedNamedTypeSymbol constructedUnion)
+        {
+            var definition = selected switch
+            {
+                SubstitutedMethodSymbol substituted => substituted.OriginalDefinition ?? selected,
+                ConstructedMethodSymbol constructed => constructed.Definition,
+                _ => selected,
+            };
+            constructor = new SubstitutedMethodSymbol(definition, constructedUnion);
+        }
+        else
+        {
+            constructor = selected;
+        }
+        return true;
     }
 }

@@ -1,0 +1,107 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal static class ImportCompletion {
+    static func TryGet(compilation: Compilation, syntaxTree: SyntaxTree, position: int,
+        out completions: ImmutableArray<CompletionItem>) -> bool {
+        completions = default(ImmutableArray<CompletionItem>)
+        let content = syntaxTree.GetText().ToString()
+        if !IsImportLineCompletionContext(content, position) {
+            return false
+        }
+
+        var searchPosition = Math.Max(0, position - 1)
+        while searchPosition > 0 && searchPosition < content.Length && char.IsWhiteSpace(content[searchPosition]) {
+            searchPosition--
+        }
+
+        let token = syntaxTree.GetRoot().FindToken(searchPosition)
+        if !TryGetImportCompletionTarget(token, position, out let target, out let prefix, out let replacementSpan) {
+            return false
+        }
+        let receiverName: NameSyntax = target else {
+            return false
+        }
+
+        let receiver: NamespaceOrTypeSymbol = CompletionNameLookup.Root(compilation, receiverName) else {
+            completions = ImmutableArray<CompletionItem>.Empty
+            return true
+        }
+
+        completions = BuildImportDirectiveMemberCompletions(compilation, receiver, prefix, replacementSpan,
+            syntaxTree.Options.EnableCharKeyword)
+        return true
+    }
+
+    static func IsImportLineCompletionContext(content: string, position: int) -> bool {
+        if position < 0 || position > content.Length {
+            return false
+        }
+
+        var lineStart = position
+        while lineStart > 0 && content[lineStart - 1] != '\r' && content[lineStart - 1] != '\n' {
+            lineStart--
+        }
+
+        let line = content.AsSpan(lineStart, position - lineStart).TrimStart()
+        return line.Length > 6 && line.StartsWith("import".AsSpan(), StringComparison.Ordinal) && char.IsWhiteSpace(line[6])
+    }
+
+    private static func TryGetImportCompletionTarget(token: SyntaxToken, position: int,
+        [NotNullWhen(true)] out receiverName: NameSyntax?, out prefix: string, out replacementSpan: TextSpan) -> bool {
+        if token.GetAncestor<QualifiedNameSyntax>() is QualifiedNameSyntax { Right: SimpleNameSyntax simple } qualified &&
+            IsAtImportCompletionName(qualified, simple.Identifier, position) {
+            receiverName = qualified.Left
+            prefix = CompletionText.GetPrefix(simple.Identifier, position)
+            replacementSpan = GetImportCompletionReplacementSpan(simple.Identifier, position)
+            return true
+        }
+
+        if token.GetAncestor<MemberAccessExpressionSyntax>() is MemberAccessExpressionSyntax { Expression: NameSyntax memberReceiver } memberAccess &&
+            position >= memberAccess.OperatorToken.Span.End {
+            let identifier = memberAccess.Name.Identifier
+            receiverName = memberReceiver
+            prefix = CompletionText.GetPrefix(identifier, position)
+            replacementSpan = GetImportCompletionReplacementSpan(identifier, position)
+            return true
+        }
+
+        receiverName = null
+        prefix = string.Empty
+        replacementSpan = default(TextSpan)
+        return false
+    }
+
+    static func GetImportCompletionReplacementSpan(token: SyntaxToken, position: int) -> TextSpan =>
+        if token.IsMissing then TextSpan(position, 0) else token.Span
+
+    static func IsAtImportCompletionName(qualified: QualifiedNameSyntax, token: SyntaxToken, position: int) -> bool =>
+        position >= token.Position || (token.IsMissing && position >= qualified.DotToken.Span.End)
+
+    private static func BuildImportDirectiveMemberCompletions(compilation: Compilation, nsOrType: NamespaceOrTypeSymbol,
+        prefix: string, replacementSpan: TextSpan, enableCharKeyword: bool) -> ImmutableArray<CompletionItem> {
+        let completions = ImmutableArray.CreateBuilder<CompletionItem>()
+        let seen = HashSet<string>(StringComparer.Ordinal)
+        let site = ValueCompletion(prefix, replacementSpan, enableCharKeyword, false)
+        DirectiveCompletion.AddMembers(nsOrType, null, compilation, site, true, seen, completions)
+        return completions.ToImmutable()
+    }
+
+    static func GetNamespaceCompletionMembers(compilation: Compilation, namespaceSymbol: NamespaceSymbol) -> IEnumerable<Symbol> {
+        let includeNamespaceMembers = compilation.Options.AllowNamespaceMembers && compilation.Options.AllowNamespaceMemberImports
+        return namespaceSymbol.GetMembers()
+            .Concat(compilation.GetNamespaceMembers(namespaceSymbol, includeNamespaceMembers))
+            .Where(IsAccessibleForImportCompletion)
+    }
+
+    static func IsAccessibleForImportCompletion(symbol: Symbol) -> bool =>
+        symbol.DeclaredAccessibility is Accessibility.NotApplicable or Accessibility.Public or Accessibility.Internal or Accessibility.ProtectedOrInternal
+}

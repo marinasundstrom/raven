@@ -1,0 +1,52 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class RefSafetyContractAnalyzer {
+    static func ReportWeakenedParameterContracts(contractMethod: MethodSymbol, implementationMethod: MethodSymbol,
+        parameterSyntaxes: SeparatedSyntaxList<ParameterSyntax>, diagnostics: DiagnosticBag) {
+        let contract = contractMethod.Parameters
+        let implementation = implementationMethod.Parameters
+        let count = Math.Min(contract.Length, implementation.Length)
+        var display: string? = null
+        for i in 0..count {
+            let contractParameter = contract[i]
+            let implementationParameter = implementation[i]
+            if contractParameter.ScopedKind == ScopedKind.None || implementationParameter.ScopedKind != ScopedKind.None {
+                continue
+            }
+
+            let location = if i < parameterSyntaxes.Count {
+                parameterSyntaxes[i].Identifier.GetLocation()
+            } else {
+                implementationParameter.Locations.FirstOrDefault() ?? Location.None
+            }
+            display ??= contractMethod.ToDisplayString()
+            DiagnosticBagExtensions.ReportScopedParameterContractCannotBeWeakened(
+                diagnostics, implementationParameter.Name, display, location)
+        }
+    }
+
+    static func ReportMismatchedPartialParameters(existingScopedKinds: ImmutableArray<ScopedKind>, incomingPart: MethodSymbol,
+        parameterSyntaxes: SeparatedSyntaxList<ParameterSyntax>, diagnostics: DiagnosticBag) {
+        let incoming = incomingPart.Parameters
+        let count = Math.Min(existingScopedKinds.Length, incoming.Length)
+        for i in 0..count {
+            let incomingParameter = incoming[i]
+            if existingScopedKinds[i] == incomingParameter.ScopedKind {
+                continue
+            }
+
+            let location = if i < parameterSyntaxes.Count {
+                parameterSyntaxes[i].Identifier.GetLocation()
+            } else {
+                incomingParameter.Locations.FirstOrDefault() ?? Location.None
+            }
+            DiagnosticBagExtensions.ReportScopedParameterDoesNotMatchPartialDefinition(
+                diagnostics, incomingParameter.Name, location)
+        }
+    }
+}

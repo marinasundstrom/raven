@@ -1,0 +1,134 @@
+namespace Raven.CodeAnalysis.Scripting
+
+import System.*
+import System.Collections.Immutable.*
+import System.IO.*
+import System.Linq.*
+import System.Reflection.*
+import System.Runtime.ExceptionServices.*
+import System.Runtime.Loader.*
+import System.Threading.*
+import System.Threading.Tasks.*
+
+internal class ScriptExecutionSession : IDisposable {
+    private readonly field _executionGate: SemaphoreSlim = SemaphoreSlim(1, 1)
+
+    private readonly field _loadContext: SubmissionLoadContext = SubmissionLoadContext()
+
+    private readonly field _temporaryDirectory: string = Path.Combine(
+        Path.GetTempPath(), "raven-script-${Guid.NewGuid():N}")
+
+    private field _assemblies: ImmutableDictionary<string, Assembly> =
+        ImmutableDictionary<string, Assembly>.Empty.WithComparers(StringComparer.OrdinalIgnoreCase)
+
+    private field _variables: object?[] = []
+
+    private field _latestState: ScriptState?
+
+    private field _disposed: bool = false
+
+    internal init(options: ScriptOptions) {
+        Options = options
+        Directory.CreateDirectory(_temporaryDirectory)
+    }
+
+    internal val Options: ScriptOptions { get; }
+
+    internal async func ExecuteAsync(script: Script, previousState: ScriptState?,
+        cancellationToken: CancellationToken) -> Task<ScriptState> {
+        ObjectDisposedException.ThrowIf(_disposed, self)
+        await _executionGate.WaitAsync(cancellationToken).ConfigureAwait(false)
+        try {
+            ObjectDisposedException.ThrowIf(_disposed, self)
+            if !object.ReferenceEquals(previousState, _latestState) {
+                throw InvalidOperationException("A Raven script session can only continue from its latest state.")
+            }
+
+            let compilation = script.CreateCompilation(previousState?.Compilation, previousState?.EmittedReference)
+            if previousState is not null {
+                compilation.RegisterSubmissionAssemblies(_assemblies)
+            }
+
+            use peStream = MemoryStream()
+            cancellationToken.ThrowIfCancellationRequested()
+            let emitResult = compilation.Emit(peStream)
+            if !emitResult.Success {
+                throw RavenCompilationException(emitResult.Diagnostics)
+            }
+
+            let imagePath = Path.Combine(_temporaryDirectory, "${compilation.AssemblyName}.dll")
+            let emittedReference = MetadataReference.CreateFromImage(peStream.ToArray(), imagePath)
+            peStream.Position = 0
+            let assembly = _loadContext.LoadFromStream(peStream)
+
+            if _variables.Length < compilation.SubmissionVariableCount {
+                Array.Resize(ref _variables, compilation.SubmissionVariableCount)
+            }
+
+            use scope = SubmissionRuntime.Enter(_variables)
+            await InvokeEntryPointAsync(assembly).ConfigureAwait(false)
+            var returnValue: object? = null
+            let hasReturnValue = SubmissionRuntime.TryGetResult(out returnValue)
+            let state = ScriptState(self, script, compilation, emittedReference, hasReturnValue, returnValue)
+            _assemblies = _assemblies.Add(compilation.AssemblyName, assembly)
+            _latestState = state
+            return state
+        } finally {
+            _executionGate.Release()
+        }
+    }
+
+    func Dispose() {
+        if _disposed {
+            return
+        }
+
+        _disposed = true
+        _loadContext.Unload()
+        try {
+            Directory.Delete(_temporaryDirectory, recursive: true)
+        } catch (IOException) {
+        } catch (UnauthorizedAccessException) {
+        }
+    }
+
+    private static async func InvokeEntryPointAsync(assembly: Assembly) -> Task {
+        let entryPoint: MethodInfo = assembly.EntryPoint else {
+            return
+        }
+
+        var result: object? = null
+        try {
+            let arguments: object?[]? = if entryPoint.GetParameters().Length == 0 {
+                null
+            } else {
+                [Array.Empty<string>()]
+            }
+            result = entryPoint.Invoke(null, arguments)
+        } catch (TargetInvocationException exception) when exception.InnerException is Exception inner {
+            ExceptionDispatchInfo.Capture(inner).Throw()
+            throw
+        }
+
+        if let task: Task = result {
+            await task.ConfigureAwait(false)
+        }
+    }
+
+    private class SubmissionLoadContext : AssemblyLoadContext {
+        internal init() : base("RavenScript-${Guid.NewGuid():N}", isCollectible: true) {
+        }
+
+        protected override func Load(assemblyName: AssemblyName) -> Assembly? {
+            let runtime = typeof(SubmissionRuntime).Assembly
+            if assemblyName.Name == runtime.GetName().Name {
+                return runtime
+            }
+
+            let submissionAssembly = Assemblies.FirstOrDefault(assembly =>
+                AssemblyName.ReferenceMatchesDefinition(assembly.GetName(), assemblyName))
+            return submissionAssembly ?? AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(assembly =>
+                !assembly.IsDynamic && AssemblyName.ReferenceMatchesDefinition(assembly.GetName(), assemblyName))
+        }
+    }
+}

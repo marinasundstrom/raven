@@ -11,22 +11,122 @@ namespace Raven.CodeAnalysis.Tests;
 public class ByRefCodeGenTests
 {
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void ByRefLocal_AssignmentWritesThrough(bool explicitType)
+    [Trait("Target", "DotNet")]
+    [InlineData(true, OptimizationLevel.Debug)]
+    [InlineData(false, OptimizationLevel.Debug)]
+    [InlineData(true, OptimizationLevel.Release)]
+    [InlineData(false, OptimizationLevel.Release)]
+    public void DotNet_ReferenceAssignmentEvaluatesAddressBeforeConditionalReturn(bool stop, OptimizationLevel optimization)
+    {
+        var tree = SyntaxTree.ParseText("""
+            class Probe {
+                static field Calls: int
+                static field Values: int[] = [5, 6]
+
+                static func Slot() -> &int {
+                    Calls += 1
+                    return &Values[Calls - 1]
+                }
+
+                static func Run(stop: bool) -> int {
+                    *Slot() = {
+                        if stop {
+                            return 7
+                        }
+                        42
+                    }
+                    return Values[0]
+                }
+            }
+            """);
+        var compilation = Compilation.Create("IndirectAssignment", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithOptimizationLevel(optimization));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var probe = loaded.Assembly.GetType("Probe")!;
+        Assert.Equal(stop ? 7 : 42, probe.GetMethod("Run")!.Invoke(null, [stop]));
+        Assert.Equal(1, probe.GetField("Calls")!.GetValue(null));
+        Assert.Equal(new[] { stop ? 5 : 42, 6 }, (int[])probe.GetField("Values")!.GetValue(null)!);
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("return values[Replace(ref values)]", 42)]
+    [InlineData("values[Replace(ref values)] = 99; return original[1]", 99)]
+    [InlineData("let slot = &values[Replace(ref values)]; slot = 77; return original[1]", 77)]
+    public void DotNet_ArrayIndexUsesOriginalReceiver(string statement, int expected)
+    {
+        AssertWriteThrough($$"""
+import System.*
+
+class C {
+    private static func Replace(ref values: int[]) -> Index {
+        values = [10]
+        return ^1
+    }
+
+    static func WriteThrough() -> int {
+        var values: int[] = [1, 42]
+        let original = values
+        {{statement}}
+    }
+}
+""", expected);
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(true, "handle = *handle + 2")]
+    [InlineData(false, "handle = *handle + 2")]
+    [InlineData(true, "handle += 2")]
+    [InlineData(false, "handle += 2")]
+    [InlineData(true, "*handle += 2")]
+    [InlineData(false, "*handle += 2")]
+    public void ByRefLocal_AssignmentWritesThrough(bool explicitType, string statement)
     {
         var code = $$"""
 class C {
     static func WriteThrough() -> int {
         var value = 1
         let handle{{(explicitType ? ": &int" : "")}} = &value
-        value = 3
-        handle = *handle + 2
+        value = 3;
+        {{statement}}
         value
     }
 }
 """;
 
+        AssertWriteThrough(code, 5);
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void CompoundWriteEvaluatesReferenceOnce()
+    {
+        const string code = """
+class C {
+    static var Items: int[] = [3, 10]
+    static var Calls: int = 0
+
+    static func Slot() -> &int {
+        Calls += 1
+        return &Items[Calls - 1]
+    }
+
+    static func WriteThrough() -> int {
+        *Slot() += 2
+        return Calls * 100 + Items[0]
+    }
+}
+""";
+        AssertWriteThrough(code, 105);
+    }
+
+    private static void AssertWriteThrough(string code, int expected)
+    {
         var syntaxTree = SyntaxTree.ParseText(code);
         var references = TestMetadataReferences.Default;
 
@@ -46,7 +146,7 @@ class C {
         Assert.NotNull(method);
 
         var value = (int)method!.Invoke(null, Array.Empty<object>())!;
-        Assert.Equal(5, value);
+        Assert.Equal(expected, value);
     }
 
     [Theory]

@@ -1,0 +1,155 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class DataFlowAnalysisHelpers {
+    static func GetPatternLocals(pattern: BoundPattern) -> IEnumerable<LocalSymbol> {
+        pattern match {
+            BoundDeclarationPattern declaration when declaration.Designator is BoundSingleVariableDesignator single => {
+                yield single.Local
+            }
+            BoundPositionalPattern tuple => {
+                for element in tuple.Elements {
+                    for local in GetPatternLocals(element) {
+                        yield local
+                    }
+                }
+            }
+            BoundDictionaryPattern dictionary => {
+                for entry in dictionary.Entries {
+                    for local in GetPatternLocals(entry.Pattern) {
+                        yield local
+                    }
+                }
+            }
+            BoundBinaryPattern binary => {
+                for local in GetPatternLocals(binary.Left) {
+                    yield local
+                }
+
+                for local in GetPatternLocals(binary.Right) {
+                    yield local
+                }
+            }
+            BoundUnaryPattern unary => {
+                for local in GetPatternLocals(unary.Pattern) {
+                    yield local
+                }
+            }
+            _ => {
+                for designator in pattern.GetDesignators() {
+                    if let nested: BoundSingleVariableDesignator = designator {
+                        yield nested.Local
+                    }
+                }
+            }
+        }
+    }
+
+    static func GetAssignedLocals(semanticModel: SemanticModel, left: ExpressionOrPatternSyntax) -> IEnumerable<LocalSymbol> {
+        // Deconstruction stages values before storing them. Ignore synthesized captures.
+        if left.Parent is SyntaxNode parent && parent is AssignmentStatementSyntax or AssignmentExpressionSyntax {
+            let bound = semanticModel.GetBoundNode(parent)
+            if let block: BoundBlockExpression = bound {
+                return GetStoredLocals(block)
+            }
+
+            if bound is BoundExpressionStatement statement && statement.Expression is BoundBlockExpression expression {
+                return GetStoredLocals(expression)
+            }
+        }
+
+        return left match {
+            PatternSyntax pattern => GetAssignedLocals(semanticModel, pattern)
+            ExpressionSyntax expression => GetAssignedLocals(semanticModel, expression)
+        }
+    }
+
+    private static func GetStoredLocals(block: BoundBlockExpression) -> IEnumerable<LocalSymbol> {
+        for statement in block.Statements {
+            if statement is BoundAssignmentStatement store &&
+                store.Expression is BoundLocalAssignmentExpression assignment && !assignment.Local.IsImplicitlyDeclared {
+                yield assignment.Local
+            }
+        }
+    }
+
+    private static func GetAssignedLocals(semanticModel: SemanticModel, pattern: PatternSyntax) -> IEnumerable<LocalSymbol> {
+        let seen = HashSet<LocalSymbol>(SymbolEqualityComparer.Default)
+        for identifier in pattern.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>() {
+            if semanticModel.GetSymbolInfo(identifier).Symbol is LocalSymbol local &&
+                !string.IsNullOrEmpty(local.Name) && seen.Add(local) {
+                yield local
+            }
+        }
+
+        for designation in pattern.DescendantNodesAndSelf().OfType<SingleVariableDesignationSyntax>() {
+            if semanticModel.TryGetCachedBoundNode(designation) is BoundSingleVariableDesignator boundDesignator &&
+                !string.IsNullOrEmpty(boundDesignator.Local.Name) && seen.Add(boundDesignator.Local) {
+                yield boundDesignator.Local
+                continue
+            }
+
+            if semanticModel.GetDeclaredSymbol(designation) is LocalSymbol declaredLocal &&
+                !string.IsNullOrEmpty(declaredLocal.Name) && seen.Add(declaredLocal) {
+                yield declaredLocal
+                continue
+            }
+
+            if designation.Parent is VariablePatternSyntax variablePattern &&
+                semanticModel.GetSymbolInfo(variablePattern).Symbol is LocalSymbol referencedLocal &&
+                !string.IsNullOrEmpty(referencedLocal.Name) && seen.Add(referencedLocal) {
+                yield referencedLocal
+                continue
+            }
+
+            if !designation.Identifier.IsMissing &&
+                semanticModel.GetBinder(designation).LookupSymbol(designation.Identifier.ValueText) is LocalSymbol lookedUpLocal &&
+                !string.IsNullOrEmpty(lookedUpLocal.Name) && seen.Add(lookedUpLocal) {
+                yield lookedUpLocal
+                continue
+            }
+
+            if semanticModel.GetSymbolInfo(designation).Symbol is LocalSymbol designationLocal &&
+                !string.IsNullOrEmpty(designationLocal.Name) && seen.Add(designationLocal) {
+                yield designationLocal
+            }
+        }
+    }
+
+    private static func GetAssignedLocals(semanticModel: SemanticModel, expression: ExpressionSyntax) -> IEnumerable<LocalSymbol> {
+        let seen = HashSet<LocalSymbol>(SymbolEqualityComparer.Default)
+        for local in GetAssignedLocalsCore(semanticModel, expression) {
+            if seen.Add(local) {
+                yield local
+            }
+        }
+    }
+
+    private static func GetAssignedLocalsCore(semanticModel: SemanticModel, expression: ExpressionSyntax) -> IEnumerable<LocalSymbol> {
+        expression match {
+            IdentifierNameSyntax identifier => {
+                if semanticModel.GetSymbolInfo(identifier).Symbol is LocalSymbol local && !string.IsNullOrEmpty(local.Name) {
+                    yield local
+                }
+            }
+            TupleExpressionSyntax tuple => {
+                for argument in tuple.Arguments {
+                    for local in GetAssignedLocals(semanticModel, argument.Expression) {
+                        yield local
+                    }
+                }
+            }
+            ParenthesizedExpressionSyntax parenthesized => {
+                for local in GetAssignedLocals(semanticModel, parenthesized.Expression) {
+                    yield local
+                }
+            }
+            _ => {}
+        }
+    }
+}

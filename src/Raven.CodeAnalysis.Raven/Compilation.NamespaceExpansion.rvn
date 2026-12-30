@@ -1,0 +1,50 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Threading.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface NamespaceExpansionSource {
+    func GetNamespaceMacroModel(tree: SyntaxTree) -> NamespaceMacroModel
+}
+
+internal interface NamespaceMacroModel {
+    func GetMacroExpansion(member: FreestandingMacroMemberDeclarationSyntax, cancellationToken: CancellationToken) -> FreestandingMacroExpansionResult?
+
+    func GetMacroExpansion(declaration: FreestandingMacroDeclarationSyntax, cancellationToken: CancellationToken) -> FreestandingMacroExpansionResult?
+
+    func GetMacroExpansion(expression: FreestandingMacroExpressionSyntax, cancellationToken: CancellationToken) -> FreestandingMacroExpansionResult?
+}
+
+internal static class NamespaceExpansion {
+    internal static func Enumerate(
+        source: NamespaceExpansionSource, containerNode: SyntaxNode, cancellationToken: CancellationToken) -> IEnumerable<SyntaxNode> {
+        ArgumentNullException.ThrowIfNull(containerNode)
+        cancellationToken.ThrowIfCancellationRequested()
+
+        let model = source.GetNamespaceMacroModel(containerNode.SyntaxTree!)
+        for member in containerNode.ChildNodes() {
+            cancellationToken.ThrowIfCancellationRequested()
+            let expansion: FreestandingMacroExpansionResult? = member match {
+                FreestandingMacroMemberDeclarationSyntax direct => model.GetMacroExpansion(direct, cancellationToken)
+                FreestandingMacroDeclarationSyntax declaration => model.GetMacroExpansion(declaration, cancellationToken)
+                GlobalStatementSyntax { Statement: ExpressionStatementSyntax { Expression: FreestandingMacroExpressionSyntax invocation } }
+                    => model.GetMacroExpansion(invocation, cancellationToken)
+                _ => null
+            }
+
+            if expansion is FreestandingMacroExpansionResult { HasMemberExpansion: true } result {
+                for generated in result.Members {
+                    cancellationToken.ThrowIfCancellationRequested()
+                    yield generated
+                }
+            } else if let replacement: MemberDeclarationSyntax = expansion?.Node {
+                yield replacement
+            } else {
+                yield member
+            }
+        }
+    }
+}

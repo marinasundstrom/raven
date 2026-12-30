@@ -1,0 +1,23 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.Linq.*
+import Raven.CodeAnalysis.Documentation.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal class SynthesizedDefaultConstructorSymbol(type: NamedTypeSymbol, unitType: TypeSymbol,
+    isStatic: bool = false, declaration: SyntaxNode? = null)
+    : SourceMethodSymbol(if isStatic then ".cctor" else ".ctor", unitType, [], type, type, NamespaceSymbolExtensions.AsSourceNamespace(type.ContainingNamespace),
+        [declaration?.GetLocation() ?? type.Locations.FirstOrDefault() ?? Location.None],
+        if let reference: SyntaxReference = declaration?.GetReference() ?? type.DeclaringSyntaxReferences.FirstOrDefault() {
+            [reference]
+        } else {
+            []
+        },
+        isStatic: isStatic, methodKind: if isStatic then MethodKind.StaticConstructor else MethodKind.Constructor,
+        declaredAccessibility: if isStatic then Accessibility.Private
+            else if type.IsAbstract then Accessibility.ProtectedAndProtected else Accessibility.Public) {
+    override val IsImplicitlyDeclared: bool => true
+
+    // The syntax reference provides a source location, but its comment belongs to the type.
+    override func GetDocumentationComment() -> DocumentationComment? => null
+}

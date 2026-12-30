@@ -1,4 +1,6 @@
+using System;
 using System.Linq;
+using System.Threading;
 
 using Raven.CodeAnalysis.Diagnostics;
 using Raven.CodeAnalysis.Syntax;
@@ -7,6 +9,58 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class SemanticModelDiagnosticCachingTests : CompilationTestBase
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void CachedDiagnosticsObserveCancellationInsideSemanticAccess(bool document)
+    {
+        var tree = SyntaxTree.ParseText("let x = Missing()");
+        var model = CreateCompilation(tree).GetSemanticModel(tree);
+        var cached = document ? model.GetDocumentDiagnostics() : model.GetDiagnostics();
+        Assert.NotEmpty(cached);
+
+        using var access = model.EnterSemanticAccess(CancellationToken.None);
+        var token = new CancellationToken(canceled: true);
+        var exception = Assert.Throws<OperationCanceledException>(() =>
+        {
+            _ = document ? model.GetDocumentDiagnostics(token) : model.GetDiagnostics(token);
+        });
+        Assert.Equal(token, exception.CancellationToken);
+        Assert.Same(cached, document ? model.GetDocumentDiagnostics() : model.GetDiagnostics());
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void RunnableFileRetainsDiagnosticsWhenReusingTheCompilationUnit()
+    {
+        var tree = SyntaxTree.ParseText("let x = Missing()");
+        var compilation = CreateCompilation(tree);
+        var model = compilation.GetSemanticModel(tree);
+        var diagnostics = model.GetDocumentDiagnostics();
+        var missing = Assert.Single(diagnostics.Where(diagnostic => diagnostic.Id == "RAV0103"));
+        var root = tree.GetRoot();
+        Assert.True(compilation.TryGetSemanticDiagnosticDescriptors(root, out var stored));
+        var descriptor = Assert.Single(stored.Where(item => item.Descriptor.Id == missing.Id));
+        Assert.Equal(missing.Location.SourceSpan.Start, root.Span.Start + descriptor.RelativeStart);
+        Assert.Equal(missing.Location.SourceSpan.Length, descriptor.Length);
+
+        var reused = new SemanticModel(compilation, tree).GetDocumentDiagnostics();
+        var restored = Assert.Single(reused.Where(diagnostic => diagnostic.Id == missing.Id));
+        Assert.Equal(missing.Location.SourceSpan, restored.Location.SourceSpan);
+        Assert.Equal(missing.GetMessage(), restored.GetMessage());
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void MacroOwnersHaveIndependentDiagnosticEntries()
+    {
+        var tree = SyntaxTree.ParseText("macro First() -> int => 1\nmacro Second() -> int => 2");
+        var compilation = CreateCompilation(tree);
+        var macros = tree.GetRoot().DescendantNodes().OfType<MacroDeclarationSyntax>().ToArray();
+        Assert.Equal(2, macros.Length);
+        compilation.StoreSemanticDiagnosticDescriptors(macros[0], []);
+        Assert.True(compilation.TryGetSemanticDiagnosticDescriptors(macros[0], out _));
+        Assert.False(compilation.TryGetSemanticDiagnosticDescriptors(macros[1], out _));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -39,6 +93,45 @@ func Accept(handler: RequestContext -> Task<string>) -> unit { }
             Assert.Contains(tree.GetDiagnostics(), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
         else
             Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DocumentDiagnostics_CacheEmptyAndFailingSiblingBodiesSeparately(bool queryFirst)
+    {
+        var tree = SyntaxTree.ParseText("""
+            class Example {
+                func First() -> int => MissingFirst()
+                func Clean() -> int => 42
+                func Last() -> int => MissingLast()
+            }
+            """);
+        var compilation = CreateCompilation(tree);
+        var model = compilation.GetSemanticModel(tree);
+        var methods = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().ToArray();
+        if (queryFirst)
+            _ = model.GetTypeInfo(methods[1].ExpressionBody!.Expression);
+
+        var diagnostics = model.GetDocumentDiagnostics();
+        Assert.Equal(2, diagnostics.Count(d => d.Id == "RAV0103"));
+        foreach (var method in methods)
+        {
+            Assert.True(model.TryGetCachedBoundDiagnostics(method, out var cached));
+            if (method.Identifier.ValueText == "Clean")
+            {
+                Assert.Empty(cached);
+                continue;
+            }
+
+            var missing = Assert.Single(cached.Where(d => d.Id == "RAV0103"));
+            Assert.Same(tree, missing.Location.SourceTree);
+            Assert.True(method.Span.IntersectsWith(missing.Location.SourceSpan));
+        }
+
+        var restored = new SemanticModel(compilation, tree).GetDocumentDiagnostics();
+        Assert.Equal(diagnostics.Select(d => d.Location.SourceSpan).OrderBy(span => span.Start),
+            restored.Select(d => d.Location.SourceSpan).OrderBy(span => span.Start));
     }
 
     [Fact]
@@ -249,7 +342,7 @@ label:
         var delta = DiagnosticBindingInstrumentation.Subtract(
             instrumentation.DiagnosticBinding.CaptureSnapshot(),
             before);
-        var symbol = Assert.IsAssignableFrom<ILabelSymbol>(info.Symbol);
+        var symbol = Assert.IsAssignableFrom<LabelSymbol>(info.Symbol);
         Assert.Equal("label", symbol.Name);
         Assert.Equal(0, delta.Calls);
     }
@@ -371,7 +464,7 @@ class Widget {}
         var delta = DiagnosticBindingInstrumentation.Subtract(
             instrumentation.DiagnosticBinding.CaptureSnapshot(),
             before);
-        Assert.IsAssignableFrom<IMethodSymbol>(info.Symbol);
+        Assert.IsAssignableFrom<MethodSymbol>(info.Symbol);
         Assert.Equal(0, delta.Calls);
     }
 
@@ -501,7 +594,7 @@ class C {
         var delta = DiagnosticBindingInstrumentation.Subtract(
             instrumentation.DiagnosticBinding.CaptureSnapshot(),
             before);
-        Assert.Contains(captures, static symbol => symbol is ILocalSymbol { Name: "offset" });
+        Assert.Contains(captures, static symbol => symbol is LocalSymbol { Name: "offset" });
         Assert.Equal(0, delta.Calls);
     }
 
@@ -530,7 +623,7 @@ class C {
             .DescendantNodes()
             .OfType<VariableDeclaratorSyntax>()
             .Single(declarator => declarator.Identifier.ValueText == "offset");
-        var local = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(declarator));
+        var local = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(declarator));
 
         var before = instrumentation.DiagnosticBinding.CaptureSnapshot();
 

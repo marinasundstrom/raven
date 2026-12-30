@@ -29,9 +29,9 @@ consumer evidence and [Runtime Contracts](runtime-contracts.md) for target setup
 
 | Raven type | Compiler representation | Native metadata |
 | --- | --- | --- |
-| `A \| B` | `IStructuralUnionTypeSymbol`, constituent types | Union signature containing the constituent signatures |
-| `A & B` | `IIntersectionTypeSymbol`, constituent types | Intersection signature containing the bound signatures |
-| Named tuple elements | `ITupleTypeSymbol`, ordered `TupleElements` | Tuple signature with ordered element types and names |
+| `A \| B` | `StructuralUnionTypeSymbol`, constituent types | Union signature containing the constituent signatures |
+| `A & B` | `IntersectionTypeSymbol`, constituent types | Intersection signature containing the bound signatures |
+| Named tuple elements | `TupleTypeSymbol`, ordered `TupleElements` | Tuple signature with ordered element types and names |
 | Nominal generic containing a composition | Nominal constructed type with a structural argument | Generic instantiation whose argument is the structural signature |
 
 A structural union or tuple has value semantics without a nominal base class.
@@ -214,6 +214,14 @@ Native tuples use ordered inline storage, including nested copies and element
 addresses. Their element names are metadata, not TupleElementNames attributes.
 Arrays and function types have their own mappings and admission limits; neither
 is implemented by inventing a structural union carrier.
+
+The portable planner resolves both field and member accesses against the
+ordered tuple elements by metadata name. If the receiver has no matching
+position, planning fails at the access site. A nested write requires a
+mutable local root. The planner evaluates the right-hand side once, reloads
+the current root, then rebuilds the nested tuples from the updated leaf
+outward. This preserves sibling changes made during evaluation. These checks
+precede backend emission and do not change the native metadata format.
 
 See also neoCLR’s [structural runtime operations](https://github.com/marinasundstrom/neoCLR/blob/codex/structural-union-intersection/docs/structural-runtime-operations.md) for callable binding/invocation and the runtime instruction contracts.
 
@@ -422,7 +430,19 @@ execution passes. The corrected backend also preserves generic-union type metada
 the unchanged client/server workflow passes JIT and AOT. Full editor
 and release-package qualification remain separate from these semantic API checks.
 
-Positional record structs on neoCLR can declare expression-bodied getters and binary operators alongside synthesized equality. Computed readings do not add record components.
+Positional record structs on neoCLR can declare expression-bodied getters
+and unary and binary operators alongside synthesized equality. A computed
+getter adds no record component. The [record operator fixture](../../test/fixtures/neoclr/record-operators/README.md)
+checks unary negation, addition, a getter and interpolated output on the
+interpreter and JIT.
+
+The native emitter accepts implemented static operators in extensions
+when an operand matches the declared receiver. The
+[receiver marker](neoclr-cli-bridge.md#native-extension-operator-receivers-2026-12-29)
+preserves lookup across assembly boundaries. The native emitter still
+rejects ordinary class primary constructors with NEOMETA001. This is
+an emitter limitation. A class with an explicit constructor passes
+the arithmetic check with either declared or extension operators.
 
 For a generic call with a unique associated type binding, diagnostic RAV0481
 names the type required by the receiver and the type supplied by the caller.

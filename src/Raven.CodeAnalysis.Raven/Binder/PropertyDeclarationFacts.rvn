@@ -1,0 +1,37 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class PropertyDeclarationFacts {
+    internal static func HasExplicitType(declaration: BasePropertyDeclarationSyntax) -> bool =>
+        !declaration.Type.ColonToken.IsMissing &&
+            declaration.Type.Type is not IdentifierNameSyntax { Identifier: { IsMissing: true } }
+
+    internal static func UsesField(declaration: PropertyDeclarationSyntax) -> bool {
+        let list: AccessorListSyntax = declaration.AccessorList else {
+            return false
+        }
+
+        for accessor in list.Accessors {
+            if ContainsField(accessor.Body) || ContainsField(accessor.ExpressionBody?.Expression) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private static func ContainsField(body: SyntaxNode?) -> bool {
+        let syntax: SyntaxNode = body else {
+            return false
+        }
+
+        for node in syntax.DescendantNodesAndSelf() {
+            if node is IdentifierNameSyntax { Identifier: { Text: "field" } } {
+                return true
+            }
+        }
+
+        return false
+    }
+}

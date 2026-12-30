@@ -11,6 +11,24 @@ namespace Raven.CodeAnalysis.Tests;
 
 public class CompoundOperatorTests
 {
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData("index++", 0, 0, 1)]
+    [InlineData("++index", 0, 1, 1)]
+    [InlineData("index--", 1, 1, 0)]
+    public void DotNetArrayStoreUsesMutatingIndexExactlyOnce(string expression, int initialIndex, int slot, int finalIndex)
+    {
+        Run($$"""
+            class Runner {
+                static func Run() -> int {
+                    let values = int[](2)
+                    var index = {{initialIndex}}
+                    values[{{expression}}] = 42
+                    return values[{{slot}}] + 100 * index
+                }
+            }
+            """, 42 + 100 * finalIndex);
+    }
+
     [Theory]
     [InlineData("%=", "op_ModulusAssignment")]
     [InlineData("<<=", "op_LeftShiftAssignment")]
@@ -76,6 +94,123 @@ public class CompoundOperatorTests
                 }
             }
             """, 42);
+    }
+
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData("counter = counter + 2")]
+    [InlineData("counter += 2")]
+    public void DotNetBinaryFallbackUsesOperatorParameterType(string assignment)
+    {
+        Run($$"""
+            class Counter {
+                var Value: int = 40
+                static func +(left: Counter, right: int) -> Counter {
+                    let result = Counter()
+                    result.Value = left.Value + right
+                    return result
+                }
+            }
+            class Runner {
+                static func Run() -> int {
+                    var counter = Counter()
+                    {{assignment}}
+                    return counter.Value
+                }
+            }
+            """, 42);
+    }
+
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData("text = text + 2")]
+    [InlineData("text += 2")]
+    public void DotNetBinaryFallbackAllowsStringConcatenation(string assignment)
+    {
+        Run($$"""
+            class Runner {
+                static func Run() -> int {
+                    var text = "4"
+                    {{assignment}}
+                    return if text == "42" then 42 else 0
+                }
+            }
+            """, 42);
+    }
+
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData("var")]
+    [InlineData("field")]
+    public void DotNetBinaryFallbackInInitializerUsesSelectedOperator(string storage)
+    {
+        Run($$"""
+            class Counter {
+                var Value: int = 40
+                static func +(left: Counter, right: int) -> Counter {
+                    let result = Counter()
+                    result.Value = left.Value + right
+                    return result
+                }
+            }
+            class Holder {
+                public {{storage}} Item: Counter = Counter()
+            }
+            class Runner {
+                static func Run() -> int {
+                    let holder = Holder { Item += 2 }
+                    return holder.Item.Value
+                }
+            }
+            """, 42);
+    }
+
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNetBinaryFallbackInInitializerUsesStringConcatenation()
+    {
+        Run("""
+            class Holder {
+                var Text: string = "4"
+            }
+            class Runner {
+                static func Run() -> int {
+                    let holder = Holder { Text += 2 }
+                    return if holder.Text == "42" then 42 else 0
+                }
+            }
+            """, 42);
+    }
+
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData("date = date + offset")]
+    [InlineData("date += offset")]
+    public void DotNetBinaryFallbackUsesImportedOperator(string assignment)
+    {
+        Run($$"""
+            class Runner {
+                static func Run() -> int {
+                    var date = System.DateTime(2026, 1, 1)
+                    let offset = System.TimeSpan(1, 0, 0, 0)
+                    {{assignment}}
+                    return date.Day
+                }
+            }
+            """, 2);
+    }
+
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData("cursor = cursor + 2")]
+    [InlineData("cursor += 2")]
+    public void DotNetBinaryFallbackAllowsIntegralPointerOffset(string assignment)
+    {
+        Run($$"""
+            class Runner {
+                unsafe static func Run() -> int {
+                    var value = 0
+                    let start: *int = &value
+                    var cursor: *int = start
+                    {{assignment}}
+                    return (int)(cursor - start)
+                }
+            }
+            """, 2);
     }
 
     [Fact]
@@ -309,7 +444,7 @@ public class CompoundOperatorTests
         var compilation = CreateCompilation("class Runner { static func Run() -> int => -1 >>> 1 }");
         var tree = compilation.SyntaxTrees.Single();
         var syntax = tree.GetRoot().DescendantNodes().OfType<InfixOperatorExpressionSyntax>().Single();
-        var operation = Assert.IsAssignableFrom<IBinaryOperation>(compilation.GetSemanticModel(tree).GetOperation(syntax));
+        var operation = Assert.IsAssignableFrom<BinaryOperation>(compilation.GetSemanticModel(tree).GetOperation(syntax));
         Assert.Equal(Raven.CodeAnalysis.Operations.BinaryOperatorKind.UnsignedRightShift, operation.OperatorKind);
     }
 
@@ -372,6 +507,40 @@ public class CompoundOperatorTests
                     let result = ++items[Index()]
                     if items[0].Value != 41 { return 1 }
                     return result.Value + Calls
+                }
+            }
+            """, 42);
+    }
+
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData("counter++", 41)]
+    [InlineData("(counter++)", 41)]
+    [InlineData("counter--", 39)]
+    public void InstanceIncrement_InValueBlockOnlyFinalPostfixIsConsumed(string statement, int expected)
+    {
+        Run($$"""
+            class Counter {
+                public var Value: int = 40
+                func ++() { Value += 1 }
+                func --() { Value -= 1 }
+                static func ++(value: Counter) -> Counter {
+                    let result = Counter()
+                    result.Value = value.Value + 10
+                    return result
+                }
+            }
+            class Runner {
+                static func Run() -> int {
+                    var counter = Counter()
+                    let previous = if counter.Value == 40 {
+                        {{statement}}
+                        counter++
+                    } else {
+                        counter
+                    }
+                    if previous.Value != {{expected}} { return 1 }
+                    if counter.Value != {{expected + 10}} { return 2 }
+                    return 42
                 }
             }
             """, 42);

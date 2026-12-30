@@ -1,0 +1,42 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+// Replays must use the parameter syntax and symbols from the initial bind.
+internal class BoundUnboundFunctionExpression(
+    val LambdaSymbol: SourceLambdaSymbol,
+    val Syntax: FunctionExpressionSyntax,
+    val ParameterSyntaxes: ImmutableArray<ParameterSyntax>,
+    candidateDelegates: ImmutableArray<NamedTypeSymbol>,
+    suppressedDiagnostics: ImmutableArray<SuppressedLambdaDiagnostic>) {
+    val Parameters: ImmutableArray<ParameterSymbol> { get; } = LambdaSymbol.Parameters
+
+    val CandidateDelegates: ImmutableArray<NamedTypeSymbol> { get; } = if candidateDelegates.IsDefault {
+        ImmutableArray<NamedTypeSymbol>.Empty
+    } else {
+        candidateDelegates
+    }
+
+    val SuppressedDiagnostics: ImmutableArray<SuppressedLambdaDiagnostic> { get; } = if suppressedDiagnostics.IsDefault {
+        ImmutableArray<SuppressedLambdaDiagnostic>.Empty
+    } else {
+        suppressedDiagnostics
+    }
+
+    internal static func GetParameterSyntaxes(syntax: FunctionExpressionSyntax) -> ImmutableArray<ParameterSyntax> => match syntax {
+        SimpleFunctionExpressionSyntax simple => ImmutableArray.Create<ParameterSyntax>(simple.Parameter)
+        ParenthesizedFunctionExpressionSyntax group => group.ParameterList.Parameters.ToImmutableArray()
+        _ => throw NotSupportedException("Unknown lambda syntax")
+    }
+
+    internal func ReportSuppressedDiagnostics(diagnostics: DiagnosticBag) {
+        for suppression in SuppressedDiagnostics {
+            diagnostics.ReportLambdaParameterTypeCannotBeInferred(suppression.ParameterName, suppression.Location)
+        }
+    }
+}
+
+internal readonly record struct SuppressedLambdaDiagnostic(val ParameterName: string, val Location: Location)

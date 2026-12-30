@@ -89,7 +89,17 @@ Parameter types and `ref`/`out` modifiers participate in overload resolution.
 An `out` parameter must be assigned on every normal method exit. Evaluating a
 return expression happens before this check: a direct call that forwards the
 parameter as `out` assigns it when that call returns normally. A call only on the
-right side of `&&` or `||` does not guarantee assignment because it may be skipped.
+right side of `&&` or `||` guarantees assignment only if it must execute, as in
+`true && TryRead(out value)` or `false || TryRead(out value)`.
+A forwarding call on the left side does guarantee assignment on normal completion,
+including when the complete boolean expression is returned.
+Inside a conditional or loop, assignment follows the executed path. For
+`flag && TryRead(out value)`, the true branch can rely on `value` being
+assigned. For `flag || TryRead(out value)`, the false branch has that guarantee.
+A selected match arm inherits assignments guaranteed by its successful guard.
+Other arms cannot assume the guard ran. A `for` loop evaluates its collection
+even when the body never runs. Assignments from that evaluation carry past the
+loop. A loop exit via `break` contributes its own assignment state.
 
 `val` and `var` binding keywords are not used on ordinary function parameters.
 Primary-constructor parameter promotion is the exception, where `val` and `var`
@@ -198,12 +208,25 @@ greet("Raven", "!!!")
 ```
 
 A parameter with a default value is optional at the call site. Optional
-parameters must appear after required parameters.
+parameters must appear after required parameters. A final variadic parameter
+(`params values: int[]` or `values: int[] ...`) may follow optional parameters;
+omitting it supplies an empty parameter collection.
+
+Lambda parameters follow the same rules for default expressions as named
+functions. For example, `(age: int = 20 + 1) => age` declares a default of
+`21`. A nonconstant default reports RAV0318 and an incompatible constant
+reports RAV0319. The callable type at an invocation determines which
+arguments may be omitted.
 
 Default expressions must be compile-time constants and must be implicitly
 convertible to the parameter type. This includes literals such as numbers,
 strings, and `null`, parenthesized literals, and unary `+` or `-` applied to
-numeric literals. As a deliberately narrow union exception, an `Optional<T>`
+numeric literals. An explicit cast of an integral constant to an enum is
+also valid, for example `mode: Mode = (Mode)0`. The conversion uses the
+range of the enum’s underlying integer type. For a byte-backed enum,
+`(Mode)256` reports RAV0374 and `unchecked((Mode)256)` wraps to zero.
+
+As a deliberately narrow union exception, an `Optional<T>`
 parameter may default to `.None`:
 
 ```raven
@@ -227,6 +250,25 @@ stored literal default, Raven uses the parameter type's CLR default value. A nul
 metadata constant for a value-type parameter also represents `default(T)`; omission
 zero-initializes the value instead of passing a null reference or running a constructor.
 This includes `CancellationToken = default`. Reference-type null defaults remain null.
+
+#### Caller information
+
+An optional parameter can request information about its call site with an
+attribute from `System.Runtime.CompilerServices`. This applies to both source
+declarations and imported methods. An explicit argument always supplies the value.
+
+| Attribute | Value supplied when the argument is omitted |
+| --- | --- |
+| `CallerMemberName` | Name of the enclosing member, including a field or property whose initializer contains the call |
+| `CallerFilePath` | Path of the source file containing the call |
+| `CallerLineNumber` | One-based source line of the call |
+| `CallerArgumentExpression("value")` | Source text of the supplied argument for the parameter named `value` |
+
+The parameter must have a default value and accept a standard implicit conversion
+from the supplied type (`int` for a line number and `string` otherwise). If the
+referenced argument is omitted, the expression parameter keeps its declared
+default. When multiple caller attributes decorate the same parameter, precedence
+is line number, file path, member name, then argument expression.
 
 ## Generic functions
 
@@ -285,6 +327,11 @@ Supported constraints include:
 Multiple constraints are conjunctive: the type argument must satisfy all of
 them.
 
+When a constraint refers to another type parameter, substitution applies
+through the entire constraint type. For example, in
+`class Box<T, U: Bound<T[]>> {}`, choosing `int` for `T` requires `U` to
+satisfy `Bound<int[]>`. This rule also applies during extension lookup.
+
 At most one `class` or `struct` constraint and one base-class constraint may be
 specified. Any number of interface constraints may be used, and `new()` may
 appear at most once. Duplicate constraints are not permitted.
@@ -299,6 +346,23 @@ When several constraints are written, their order is:
 Where supported by the enclosing declaration, generic type parameters may also
 use `out` for covariance or `in` for contravariance.
 
+### Constructing a type parameter
+
+A `new()` constraint guarantees that the type argument can be constructed
+without arguments. A `struct` constraint also provides that guarantee.
+A `class` constraint alone does not.
+
+```raven
+func make<T>() -> T where T: new() => T()
+```
+
+On .NET, `T()` runs an explicit parameterless struct constructor when one
+exists. Use `default(T)` for the zero-initialized value instead.
+Passing arguments to `T` or calling it without a constructor guarantee
+reports RAV1501. The compiler currently rejects object initializers on
+`T()` (RAVT010). The experimental neoCLR target checks the constraint
+but cannot yet emit this call (RAVT009).
+
 ## Local functions
 
 Functions can be declared inside other functions, methods, and block bodies:
@@ -310,6 +374,11 @@ func calculate(value: int) -> int {
     double(value) + 1
 }
 ```
+
+A local function declaration does not execute as a statement in its enclosing
+body. It may appear after a `return` or a non-completing loop without being
+unreachable code. Its body is analyzed independently, including ordinary
+unreachable-code diagnostics within that body.
 
 A local function is visible within its containing body and can capture values
 from the enclosing scope:
@@ -395,12 +464,31 @@ while inferring the body result. Explicit value returns can therefore select a
 value-returning callback such as `Func<int>` alongside `Action`. A uniquely known
 `Action` target or an explicit return annotation remains authoritative.
 
+When a completion-only target accepts a value-producing expression body,
+the callback evaluates the expression once, discards its value and completes
+with `unit`. For example, `let remove: () -> unit = () => items.Remove(7)`
+discards the Boolean result of `List<int>.Remove` on .NET. An explicit
+`return value` still requires a value-returning target.
+
+When two applicable callbacks have matching parameter types and both return
+`unit` after inference, their result conventions can still differ. On .NET,
+a completion-only lambda selects `Action` over `Func<unit>` in this case.
+For example, `Task.Run(() => { state.Value = 42 })` selects the overload that
+returns `Task`. A CLI contract that represents completion with a stored unit
+value prefers the callback with the generic result slot.
+
 When a generic call still needs to infer a bare result type parameter such as
 `TResult`, that parameter does not constrain an unannotated synchronous lambda's
 body yet. Raven infers the result from the body, including `match` expressions
 and explicit returns in blocks. A type parameter belonging to the enclosing
 lexical scope remains a real target type; an incompatible arm still reports a
 conversion error.
+
+Invocation parameter hints respect a lambda's explicit parameter count. This
+also applies to conditional-access calls: `values?.Select(value => value)` and
+`values?.Select((value, index) => value)` use compatible one- and two-parameter
+callback candidates, without inheriting errors from the other overload's hint.
+Final overload selection still checks the complete signature and conversions.
 
 Compatibility is based on the delegate's parameter types, `ref`/`out`
 modifiers, and return type. Delegate types themselves are not implicitly
@@ -478,12 +566,25 @@ If a method has a unique signature, Raven can often infer the function type:
 let increment = Counter.Increment
 ```
 
+An explicit cast to a function type also selects an overload. For example,
+`(int -> int)F` selects a compatible overload of `F` that accepts and returns
+an integer. Parentheses around the method reference preserve that context.
+A cast to a non-callable type or a direct `as` test on a method group
+reports `RAV2201`. To test a function value at runtime, bind it to a
+variable first.
+
 For overloaded methods, an explicit function type or another target-typed
 context is needed to select the intended overload:
 
 ```raven
 let writeLine: (string) -> () = Console.WriteLine
 ```
+
+When a generic call has already established the delegate input types, method
+group inference prefers an overload matching those inputs by identity over one
+requiring a conversion. For example, with a `string[]` source,
+`paths.Select(Path.GetFileName)` infers the result from the string overload.
+The final delegate conversion still checks the complete signature.
 
 Function types also work as explicit generic arguments in expressions, including
 constructor calls such as `List<() -> ()>()`. Binding these expressions preserves
@@ -529,7 +630,17 @@ boxing and unsafe nullable narrowing do not make a variant conversion valid.
 
 Local functions and function expressions can capture locals, parameters, and
 `self` from their enclosing scope. Captured mutable variables remain shared, so
-changes are visible to every function that captures the same variable.
+changes are visible to every function that captures the same variable. Passing
+that variable by `ref` or `out` updates the same storage. This includes a local
+declared by `out var` and captured by a later lambda.
+A lambda that calls a local function or converts it to a delegate also
+retains access to the outer variables that function needs, even when the
+function is declared later or reaches those variables through another call.
+In an instance member, local functions capture the enclosing instance for both
+explicit `self` access and unqualified instance fields, properties and method
+calls. Declaring a local function after its call does not change that capture.
+For a struct, capturing `self` copies the receiver into the closure. Later
+changes to the caller's struct do not change that copy.
 References inside object-constructor arguments, initializer entries and union-case
 payload expressions participate in capture analysis just like ordinary invocation
 arguments, including nested calls and conversions.
@@ -544,7 +655,10 @@ let next = () => {
 ```
 
 `static func` declarations and static function expressions do not capture
-enclosing state. `self` is likewise unavailable in static contexts.
+enclosing state. An ordinary function nested inside a static function can
+capture the static function’s own parameters and locals. It cannot capture
+state from outside that static function. `self` is likewise unavailable in
+static contexts.
 
 `base` is available in instance members of classes that have a base class.
 Calling a member through `base` dispatches directly to the selected base member
@@ -613,7 +727,11 @@ selects the `Console.WriteLine(string)` overload.
 
 When a referenced method requires implicit conversions to match the target
 delegate signature, Raven may synthesize an internal bridge that performs those
-conversions before invoking the method.
+conversions before invoking the method. By-reference parameters are storage
+contracts: their `ref`/`out`/`in` kinds and underlying storage types must match.
+Value-parameter variance does not permit a reference to one storage type to be
+passed as another. Reference nullability annotations do not change storage
+identity, while nullable value types remain distinct storage types.
 
 If a function signature cannot be represented by an existing framework
 delegate—for example because it contains `ref` or `out` parameters—Raven can
@@ -644,6 +762,11 @@ Imported methods may also use
 `System.Runtime.CompilerServices.OverloadResolutionPriorityAttribute`. When
 multiple applicable candidates belong to the same overload set, Raven keeps the
 highest-priority candidates before applying normal overload comparison.
+Selection must not depend on declaration order. After priority filtering, a
+candidate defeated by another applicable candidate is removed. If multiple
+distinct candidates remain, the call is ambiguous. A later candidate that improves
+one of two tied candidates does not resolve the tie unless it also defeats the
+other candidate. Crossing parameter preferences remain ambiguous.
 
 
 Delegate bridges use the emitted return signature when adapting Unit and explicit
@@ -693,3 +816,24 @@ method parameter carrying the same requirement; arbitrary class-parameter forwar
 into a constrained generic method is not yet qualified. This is a native target
 feature of the shared compiler; it is not part of the .NET language profile.
 Existing .NET function mappings are unchanged.
+
+Static local functions can call other explicitly static local functions in the
+enclosing lexical scope, including siblings declared later in the same block.
+This does not permit capturing enclosing locals/parameters or calling nonstatic
+local functions across that static boundary.
+
+## Expression-tree conversions (.NET only)
+
+A lambda can target `System.Linq.Expressions.Expression<TDelegate>` when
+`TDelegate` is a delegate type and the lambda body supports expression-tree
+lowering. Recognition uses the generic definition's namespace and metadata name,
+not merely the source name `Expression`. A user type named `Expression<T>` in
+another namespace does not receive this conversion. Aliases to the framework
+expression type and its delegate argument preserve their meaning.
+
+A lambda with an inferred delegate type retains that callable value when
+converted to `object`. To pass a tree through an `object` parameter, first
+assign the lambda to an `Expression<TDelegate>` variable.
+
+See [feature meaning](../feature-meaning.md#expression-trees-represent-typed-operations-as-data)
+for the distinction between callable values and inspectable operation graphs.

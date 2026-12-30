@@ -1,0 +1,102 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal readonly record struct CompletionSite(Token: SyntaxToken, Position: int, ForceInsertionAtCaret: bool, IsNonCode: bool) {
+    static readonly field BasicKeywords: ImmutableArray<string> = [
+        "if", "else", "while", "for", "return", "let", "var", "const", "new", "true", "false", "null"
+    ]
+
+    static func Create(tree: SyntaxTree, position: int) -> CompletionSite {
+        // Trivia belongs to the caret token. Semantic lookup needs the last non-whitespace token.
+        let text = tree.GetText()
+        let root = tree.GetRoot()
+        let left = if position > 0 then position - 1 else 0
+        let caret = root.FindToken(left)
+        var search = left
+        var insert = position == 0
+        while search >= 0 && search < text.Length && char.IsWhiteSpace(text[search]) {
+            if search == 0 || text[search] is '\r' or '\n' {
+                insert = true
+            }
+            search--
+        }
+
+        let token = if search < 0 || search == left then caret else root.FindToken(search)
+        return CompletionSite(token, position, insert, IsNonCodePosition(caret, position))
+    }
+
+    func GetFallback() -> ImmutableArray<CompletionItem> {
+        if IsNonCode {
+            return ImmutableArray<CompletionItem>.Empty
+        }
+
+        var prefix = string.Empty
+        var replacement = TextSpan(Position, 0)
+        if !ForceInsertionAtCaret && Token.Kind == SyntaxKind.IdentifierToken &&
+            Position >= Token.SpanStart && Position <= Token.Span.End {
+            prefix = CompletionText.GetPrefix(Token, Position)
+            replacement = Token.Span
+        }
+
+        let items = ImmutableArray.CreateBuilder<CompletionItem>()
+        for keyword in BasicKeywords {
+            if keyword.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) {
+                items.Add(CompletionItem(keyword, keyword, replacement))
+            }
+        }
+        return items.ToImmutable()
+    }
+
+    static func IsNonCodePosition(token: SyntaxToken, position: int) -> bool {
+        if position <= 0 {
+            return false
+        }
+
+        if InsideComment(token.LeadingTrivia, position) || InsideComment(token.TrailingTrivia, position) {
+            return true
+        }
+
+        if position <= token.Span.Start || position > token.Span.End {
+            return false
+        }
+
+        if token.Parent is InterpolatedStringTextSyntax || token.Kind == SyntaxKind.StringStartToken {
+            return true
+        }
+
+        if token.Kind == SyntaxKind.MultiLineStringLiteralToken {
+            return position < token.Span.End || token.Text.Length < 6 ||
+                !token.Text.EndsWith("\"\"\"", StringComparison.Ordinal)
+        }
+
+        if token.Kind is SyntaxKind.StringLiteralToken or SyntaxKind.CharacterLiteralToken {
+            let delimiter = if token.Kind == SyntaxKind.CharacterLiteralToken then '\'' else '"'
+            return position < token.Span.End || token.Text.Length < 2 || token.Text[token.Text.Length - 1] != delimiter
+        }
+
+        return false
+    }
+
+    private static func InsideComment(triviaList: SyntaxTriviaList, position: int) -> bool {
+        for trivia in triviaList {
+            if position <= trivia.Span.Start || position > trivia.Span.End {
+                continue
+            }
+
+            if trivia.Kind is SyntaxKind.SingleLineCommentTrivia or SyntaxKind.DocumentationCommentTrivia {
+                return true
+            }
+
+            if trivia.Kind == SyntaxKind.MultiLineCommentTrivia &&
+                (position < trivia.Span.End || !trivia.Text.EndsWith("*/", StringComparison.Ordinal)) {
+                return true
+            }
+        }
+
+        return false
+    }
+}

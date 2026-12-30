@@ -20,13 +20,32 @@ internal class BoundTreeWalker : BoundTreeVisitor
             case BoundMatchArm arm:
                 VisitMatchArm(arm);
                 break;
-            default:
+            case null:
                 DefaultVisit(node);
+                break;
+            default:
+                node.Accept(this);
                 break;
         }
     }
 
-    public override void VisitExpression(BoundExpression node) => base.VisitExpression(node);
+    public override void VisitExpression(BoundExpression node)
+    {
+        switch (node)
+        {
+            case BoundPattern pattern:
+                VisitPattern(pattern);
+                break;
+            case BoundDesignator designator:
+                VisitDesignator(designator);
+                break;
+            default:
+                base.VisitExpression(node);
+                break;
+        }
+    }
+
+    public override void VisitRequiredResultExpression(BoundRequiredResultExpression node) => VisitExpression(node.Operand);
 
     // Override these in your tree walker
 
@@ -41,13 +60,20 @@ internal class BoundTreeWalker : BoundTreeVisitor
 
     public override void VisitReturnStatement(BoundReturnStatement node)
     {
-        if (node.Expression is not null)
-            VisitExpression(node.Expression);
+        if (node.Expression is { } expression)
+            VisitExpression(expression);
+    }
+
+    public override void VisitTupleExpression(BoundTupleExpression node)
+    {
+        foreach (var element in node.Elements)
+            VisitExpression(element);
     }
 
     public override void VisitThrowStatement(BoundThrowStatement node)
     {
-        VisitExpression(node.Expression);
+        if (node.Expression is { } expression)
+            VisitExpression(expression);
     }
 
     public override void VisitThrowExpression(BoundThrowExpression node)
@@ -57,8 +83,19 @@ internal class BoundTreeWalker : BoundTreeVisitor
 
     public override void VisitReturnExpression(BoundReturnExpression node)
     {
-        if (node.Expression is not null)
-            VisitExpression(node.Expression);
+        if (node.Expression is { } expression)
+            VisitExpression(expression);
+    }
+
+    public override void VisitNullableValueExpression(BoundNullableValueExpression node)
+    {
+        VisitExpression(node.Operand);
+    }
+
+    public override void VisitBaseExpression(BoundBaseExpression node)
+    {
+        if (node.Receiver is { } receiver)
+            VisitExpression(receiver);
     }
 
     public override void VisitBreakExpression(BoundBreakExpression node)
@@ -87,7 +124,8 @@ internal class BoundTreeWalker : BoundTreeVisitor
 
     public override void VisitLocalAssignmentExpression(BoundLocalAssignmentExpression node)
     {
-        VisitExpression(node.Left);
+        if (node.Left is { } left)
+            VisitExpression(left);
         VisitExpression(node.Right);
     }
 
@@ -113,7 +151,8 @@ internal class BoundTreeWalker : BoundTreeVisitor
 
     public override void VisitParameterAssignmentExpression(BoundParameterAssignmentExpression node)
     {
-        VisitExpression(node.Left);
+        if (node.Left is { } left)
+            VisitExpression(left);
         VisitExpression(node.Right);
     }
 
@@ -158,16 +197,18 @@ internal class BoundTreeWalker : BoundTreeVisitor
     {
         VisitPattern(node.Pattern);
 
-        if (node.Guard is not null)
-            VisitExpression(node.Guard);
+        if (node.Guard is { } guard)
+            VisitExpression(guard);
 
         VisitExpression(node.Expression);
     }
 
     public override void VisitVariableDeclarator(BoundVariableDeclarator node)
     {
-        if (node.Initializer is not null)
-            VisitExpression(node.Initializer);
+        if (node.Initializer is { } initializer)
+            VisitExpression(initializer);
+        if (node.FixedAddressInitializer is { } fixedAddress)
+            VisitExpression(fixedAddress);
     }
 
     public override void VisitExpressionStatement(BoundExpressionStatement node)
@@ -228,10 +269,15 @@ internal class BoundTreeWalker : BoundTreeVisitor
     {
         foreach (var entry in node.Entries)
         {
-            if (entry is BoundObjectInitializerAssignmentEntry assignment)
-                VisitObjectInitializerAssignmentEntry(assignment);
-            else if (entry is BoundObjectInitializerExpressionEntry expression)
-                VisitObjectInitializerExpressionEntry(expression);
+            switch (entry)
+            {
+                case BoundObjectInitializerAssignmentEntry assignment:
+                    VisitObjectInitializerAssignmentEntry(assignment);
+                    break;
+                case BoundObjectInitializerExpressionEntry expression:
+                    VisitObjectInitializerExpressionEntry(expression);
+                    break;
+            }
         }
     }
 
@@ -264,6 +310,16 @@ internal class BoundTreeWalker : BoundTreeVisitor
             VisitStatement(s);
         }
     }
+
+    public override void VisitWithExpression(BoundWithExpression node)
+    {
+        VisitExpression(node.Receiver);
+        foreach (var assignment in node.Assignments)
+            VisitWithAssignment(assignment);
+    }
+
+    public override void VisitWithAssignment(BoundWithAssignment node)
+        => VisitExpression(node.Value);
 
     public override void VisitTryExpression(BoundTryExpression node)
     {
@@ -328,9 +384,37 @@ internal class BoundTreeWalker : BoundTreeVisitor
 
     public override void VisitIndexerAccessExpression(BoundIndexerAccessExpression node)
     {
+        foreach (var capture in node.Captures)
+            VisitStatement(capture);
         VisitExpression(node.Receiver);
         foreach (var argument in node.Arguments)
             VisitExpression(argument);
+    }
+
+    public override void VisitStackAllocExpression(BoundStackAllocExpression node)
+        => VisitExpression(node.Count);
+
+    public override void VisitArrayCreationExpression(BoundArrayCreationExpression node)
+    {
+        VisitExpression(node.Length);
+    }
+
+    public override void VisitIndexExpression(BoundIndexExpression node)
+    {
+        VisitExpression(node.Value);
+    }
+
+    public override void VisitRangeExpression(BoundRangeExpression node)
+    {
+        if (node.Left is { } left)
+            VisitExpression(left);
+        if (node.Right is { } right)
+            VisitExpression(right);
+    }
+
+    public override void VisitDereferenceExpression(BoundDereferenceExpression node)
+    {
+        VisitExpression(node.Reference);
     }
 
     public override void VisitArrayAccessExpression(BoundArrayAccessExpression node)
@@ -361,8 +445,8 @@ internal class BoundTreeWalker : BoundTreeVisitor
                     break;
                 case DictionaryComprehensionBinding comprehension:
                     VisitExpression(comprehension.Source);
-                    if (comprehension.Condition is not null)
-                        VisitExpression(comprehension.Condition);
+                    if (comprehension.Condition is { } condition)
+                        VisitExpression(condition);
                     VisitExpression(comprehension.KeySelector);
                     VisitExpression(comprehension.ValueSelector);
                     break;
@@ -373,8 +457,8 @@ internal class BoundTreeWalker : BoundTreeVisitor
     public override void VisitCollectionComprehensionExpression(BoundCollectionComprehensionExpression node)
     {
         VisitExpression(node.Source);
-        if (node.Condition is not null)
-            VisitExpression(node.Condition);
+        if (node.Condition is { } condition)
+            VisitExpression(condition);
         VisitExpression(node.Selector);
     }
 
@@ -396,50 +480,24 @@ internal class BoundTreeWalker : BoundTreeVisitor
             VisitMatchArm(arm);
     }
 
-    public override void VisitPattern(BoundPattern node)
+    public override void VisitGuardedPattern(BoundGuardedPattern node)
     {
-        switch (node)
-        {
-            case BoundAndPattern andPattern:
-                VisitAndPattern(andPattern);
-                break;
-            case BoundCasePattern casePattern:
-                VisitCasePattern(casePattern);
-                break;
-            case BoundConstantPattern constantPattern:
-                VisitConstantPattern(constantPattern);
-                break;
-            case BoundDeclarationPattern declarationPattern:
-                VisitDeclarationPattern(declarationPattern);
-                break;
-            case BoundDeconstructPattern deconstructPattern:
-                VisitDeconstructPattern(deconstructPattern);
-                break;
-            case BoundDiscardPattern discardPattern:
-                VisitDiscardPattern(discardPattern);
-                break;
-            case BoundNotPattern notPattern:
-                VisitNotPattern(notPattern);
-                break;
-            case BoundOrPattern orPattern:
-                VisitOrPattern(orPattern);
-                break;
-            case BoundPositionalPattern positionalPattern:
-                VisitPositionalPattern(positionalPattern);
-                break;
-            case BoundDictionaryPattern dictionaryPattern:
-                VisitDictionaryPattern(dictionaryPattern);
-                break;
-            case BoundPropertyPattern propertyPattern:
-                VisitPropertyPattern(propertyPattern);
-                break;
-            case BoundComparisonPattern relationalPattern:
-                VisitComparisonPattern(relationalPattern);
-                break;
-            default:
-                break;
-        }
+        VisitPattern(node.Pattern);
+        if (node.GuardPattern is { } pattern)
+            VisitPattern(pattern);
+        if (node.GuardExpression is { } expression)
+            VisitExpression(expression);
     }
+
+    public override void VisitRangePattern(BoundRangePattern node)
+    {
+        if (node.LowerBound is { } lower)
+            VisitExpression(lower);
+        if (node.UpperBound is { } upper)
+            VisitExpression(upper);
+    }
+
+    public override void VisitUnionMemberPattern(BoundUnionMemberPattern node) => VisitPattern(node.Pattern);
 
     public override void VisitAndPattern(BoundAndPattern node)
     {
@@ -468,19 +526,6 @@ internal class BoundTreeWalker : BoundTreeVisitor
     {
         foreach (var argument in node.Arguments)
             VisitPattern(argument);
-    }
-
-    public override void VisitDesignator(BoundDesignator node)
-    {
-        switch (node)
-        {
-            case BoundDiscardDesignator discardDesignator:
-                VisitDiscardDesignator(discardDesignator);
-                break;
-            case BoundSingleVariableDesignator singleVariableDesignator:
-                VisitSingleVariableDesignator(singleVariableDesignator);
-                break;
-        }
     }
 
     public override void VisitNotPattern(BoundNotPattern node)
@@ -528,8 +573,10 @@ internal class BoundTreeWalker : BoundTreeVisitor
 
     public override void VisitAddressOfExpression(BoundAddressOfExpression node)
     {
-        if (node.Receiver is not null)
-            VisitExpression(node.Receiver);
+        if (node.Storage is { } storage)
+            VisitExpression(storage);
+        else if (node.Receiver is { } receiver)
+            VisitExpression(receiver);
     }
 
     public override void VisitMethodGroupExpression(BoundMethodGroupExpression node)
@@ -540,14 +587,14 @@ internal class BoundTreeWalker : BoundTreeVisitor
 
     public override void VisitFieldAccess(BoundFieldAccess node)
     {
-        if (node.Receiver is not null)
-            VisitExpression(node.Receiver);
+        if (node.Receiver is { } receiver)
+            VisitExpression(receiver);
     }
 
     public override void VisitMemberAccessExpression(BoundMemberAccessExpression node)
     {
-        if (node.Receiver is not null)
-            VisitExpression(node.Receiver);
+        if (node.Receiver is { } receiver)
+            VisitExpression(receiver);
     }
 
     public override void VisitPointerMemberAccessExpression(BoundPointerMemberAccessExpression node)
@@ -559,8 +606,8 @@ internal class BoundTreeWalker : BoundTreeVisitor
     {
         VisitExpression(node.Condition);
         VisitStatement(node.ThenNode);
-        if (node.ElseNode is not null)
-            VisitStatement(node.ElseNode);
+        if (node.ElseNode is { } otherwise)
+            VisitStatement(otherwise);
     }
 
     public override void VisitWhileStatement(BoundWhileStatement node)
@@ -580,6 +627,12 @@ internal class BoundTreeWalker : BoundTreeVisitor
         VisitStatement(node.Body);
     }
 
+    public override void VisitLockStatement(BoundLockStatement node)
+    {
+        VisitExpression(node.Expression);
+        VisitStatement(node.Body);
+    }
+
     public override void VisitTryStatement(BoundTryStatement node)
     {
         VisitBlockStatement(node.TryBlock);
@@ -593,6 +646,10 @@ internal class BoundTreeWalker : BoundTreeVisitor
 
     public override void VisitCatchClause(BoundCatchClause node)
     {
+        if (node.Pattern is { } pattern)
+            VisitPattern(pattern);
+        if (node.Guard is { } guard)
+            VisitExpression(guard);
         VisitBlockStatement(node.Block);
     }
 

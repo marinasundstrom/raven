@@ -1,0 +1,130 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Linq.*
+
+internal interface IndexerAccessibility {
+    func Accessible(symbol: Symbol) -> bool
+}
+
+internal static class IndexerCandidateLookup {
+    internal static func Instance(services: IndexerAccessibility, type: TypeSymbol, setter: bool, getter: bool) -> List<PropertySymbol> {
+        let visible = List<PropertySymbol>()
+        if let parameter: TypeParameterSymbol = type {
+            for constraint in parameter.ConstraintTypes {
+                if constraint.TypeKind == TypeKind.Class {
+                    Collect(visible, constraint)
+                }
+            }
+            Inherited(visible, type)
+        } else {
+            Collect(visible, type)
+            if type.TypeKind == TypeKind.Interface {
+                Inherited(visible, type)
+            }
+        }
+
+        // Hide inherited signatures before checking access. A read-only redeclaration
+        // must never expose the setter that it hides.
+        var retained = 0
+        var fallback: List<PropertySymbol>? = null
+        for i in 0..visible.Count {
+            let property = visible[i]
+            if !services.Accessible(property) {
+                continue
+            }
+            let writable = setter && Writable(services, property)
+            if (!writable || getter) && !Readable(services, property) {
+                continue
+            }
+            if setter && !writable {
+                // A readable instance member can still block an extension setter.
+                if let pending: List<PropertySymbol> = fallback {
+                    pending.Add(property)
+                } else {
+                    fallback = [property]
+                }
+            } else {
+                if retained != i {
+                    visible[retained] = property
+                }
+                retained++
+            }
+        }
+        if retained < visible.Count {
+            visible.RemoveRange(retained, visible.Count - retained)
+        }
+        if let pending: List<PropertySymbol> = fallback {
+            visible.AddRange(pending)
+        }
+        return visible
+    }
+
+    internal static func Extension(services: IndexerAccessibility, property: PropertySymbol, setter: bool, getter: bool) -> bool =>
+        property.IsIndexer && (!setter || Writable(services, property)) &&
+            ((setter && !getter) || Readable(services, property))
+
+    private static func Readable(services: IndexerAccessibility, property: PropertySymbol) -> bool =>
+        property.GetMethod is MethodSymbol accessor && services.Accessible(accessor)
+
+    internal static func Writable(services: IndexerAccessibility, property: PropertySymbol) -> bool =>
+        property.SetMethod is MethodSymbol { MethodKind: MethodKind.PropertySet } accessor && services.Accessible(accessor)
+
+    private static func Inherited(visible: List<PropertySymbol>, type: TypeSymbol) {
+        let interfaces = type.AllInterfaces
+        if interfaces.Length == 1 {
+            Collect(visible, interfaces[0])
+        } else if interfaces.Length > 1 {
+            for contract in interfaces.OrderByDescending(static func(item) => item.AllInterfaces.Length) {
+                Collect(visible, contract)
+            }
+        }
+    }
+
+    private static func Collect(visible: List<PropertySymbol>, type: TypeSymbol) {
+        for member in type.GetMembers() {
+            let property: PropertySymbol = member else {
+                continue
+            }
+            if property.IsIndexer && !Hidden(visible, property) {
+                visible.Add(property)
+            }
+        }
+    }
+
+    private static func Hidden(visible: List<PropertySymbol>, property: PropertySymbol) -> bool {
+        for previous in visible {
+            if previous.Name != property.Name || !SameParameters(previous, property) {
+                continue
+            }
+            let owner = previous.ContainingType
+            let inherited = property.ContainingType
+            let comparer = SymbolEqualityComparer.Default
+            if comparer.Equals(owner, inherited) {
+                return true
+            }
+            if let declaring: NamedTypeSymbol = owner {
+                for parent in declaring.AllInterfaces {
+                    if comparer.Equals(parent, inherited) {
+                        return true
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    private static func SameParameters(left: PropertySymbol, right: PropertySymbol) -> bool {
+        let first = left.Parameters
+        let second = right.Parameters
+        if first.Length != second.Length {
+            return false
+        }
+        for i in 0..first.Length {
+            if !SymbolEqualityComparer.Default.Equals(first[i].Type, second[i].Type) {
+                return false
+            }
+        }
+        return true
+    }
+}

@@ -1,0 +1,59 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.Runtime.CompilerServices.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+
+public class EventDelegateMustBeNullableAnalyzer : DiagnosticAnalyzer {
+    const DiagnosticId: string = "RAV9003"
+
+    private static readonly field Descriptor: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        id: DiagnosticId,
+        title: "Event delegate type must be nullable",
+        description: null,
+        helpLinkUri: string.Empty,
+        messageFormat: "Event '{0}' uses '{1}', which can't be null. Use '{2}' if the event can be empty.",
+        category: "Typing",
+        defaultSeverity: DiagnosticSeverity.Warning)
+
+    override func Initialize(context: AnalysisContext) =>
+        context.RegisterSyntaxNodeAction(AnalyzeEventDeclaration, SyntaxKind.EventDeclaration)
+
+    private static func AnalyzeEventDeclaration(context: SyntaxNodeAnalysisContext) {
+        let declaration: EventDeclarationSyntax = context.Node else {
+            return
+        }
+        let annotation: TypeAnnotationClauseSyntax = declaration.Type else {
+            return
+        }
+        let symbol: EventSymbol = context.SemanticModel.GetDeclaredSymbol(declaration) else {
+            return
+        }
+
+        let type = symbol.Type
+        if !type.ContainsDelegateType() || type.IsEffectivelyNullable() {
+            return
+        }
+
+        let display = type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+        context.ReportDiagnostic(Diagnostic.Create(
+            Descriptor,
+            annotation.Type.GetLocation(),
+            symbol.Name,
+            display,
+            display + "?"))
+    }
+}
+
+public static class Ex {
+    [Extension]
+    static func ContainsDelegateType(type: TypeSymbol) -> bool => IsDelegateType(type)
+
+    [Extension]
+    static func IsEffectivelyNullable(type: TypeSymbol) -> bool => IsNullable(type)
+
+    static func IsDelegateType(type: TypeSymbol) -> bool =>
+        type is NamedTypeSymbol && type.TypeKind == TypeKind.Delegate
+
+    static func IsNullable(type: TypeSymbol) -> bool => type.IsNullable
+}

@@ -1,0 +1,114 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class LambdaParameterBinding {
+    internal static func Bind(host: LambdaBodyServices, diagnostics: DiagnosticBag,
+        binder: FunctionExpressionBinder, symbol: SourceLambdaSymbol, syntax: FunctionExpressionSyntax,
+        inputs: ImmutableArray<ParameterSyntax>, signature: MethodSymbol?, candidates: ImmutableArray<NamedTypeSymbol>) -> ImmutableArray<SuppressedLambdaDiagnostic> {
+        if let function: ParenthesizedFunctionExpressionSyntax = syntax {
+            if let list: TypeParameterListSyntax = function.TypeParameterList {
+                if list.Parameters.Count > 0 {
+                    let container = (symbol.ContainingType as NamedTypeSymbol) ?? host.Returns.GetSpecialType(SpecialType.System_Object)
+                    TypeParameterInitializer.InitializeLambdaTypeParameters(symbol, container, list, function.ConstraintClauses,
+                        syntax.SyntaxTree, diagnostics)
+                    binder.EnsureTypeParameterConstraintTypesResolved(symbol.TypeParameters)
+                }
+            }
+        }
+
+        let symbols = ImmutableArray.CreateBuilder<ParameterSymbol>(inputs.Length)
+        var suppressed: ImmutableArray<SuppressedLambdaDiagnostic>.Builder? = null
+        var optional = false
+        for i in 0..inputs.Length {
+            let input = inputs[i]
+            var kind = ParameterSyntaxUtilities.GetRefKind(input)
+            let location = LambdaBodyReplay.ParameterLocation(input)
+            let type: TypeSymbol = if let annotation: TypeSyntax = input.TypeAnnotation?.Type {
+                let element = if let byRef: ByRefTypeSyntax = annotation {
+                    if input.RefKindKeyword.Kind is SyntaxKind.RefKeyword or SyntaxKind.OutKeyword or SyntaxKind.InKeyword {
+                        DiagnosticBagExtensions.ReportParameterModifierCannotBeCombinedWithByRefType(
+                            diagnostics, DiagnosticName(input, i), input.RefKindKeyword.Text, annotation.GetLocation())
+                    }
+                    byRef.ElementType
+                } else {
+                    annotation
+                }
+                binder.BindTypeSyntaxAndReport(element, refKindHint: RefKind.None)
+            } else {
+                let target: ParameterSymbol? = if signature is MethodSymbol invoke && i < invoke.Parameters.Length then invoke.Parameters[i] else null
+                let parameter = target ?? Infer(candidates, i)
+                let inferred = parameter?.Type ?? host.Returns.ErrorTypeSymbol
+                if kind == RefKind.None && parameter is ParameterSymbol selected {
+                    kind = selected.RefKind
+                }
+                if target is not null && inferred is TypeParameterSymbol generic {
+                    binder.EnsureTypeParameterConstraintTypesResolved(ImmutableArray.Create<TypeParameterSymbol>(generic))
+                }
+                if target is null && inferred.TypeKind == TypeKind.Error {
+                    let name = DiagnosticName(input, i)
+                    if candidates.IsDefaultOrEmpty {
+                        DiagnosticBagExtensions.ReportLambdaParameterTypeCannotBeInferred(diagnostics, name, location)
+                    } else {
+                        let pending = suppressed ?? ImmutableArray.CreateBuilder<SuppressedLambdaDiagnostic>()
+                        pending.Add(SuppressedLambdaDiagnostic(name, location))
+                        suppressed = pending
+                    }
+                }
+                inferred
+            }
+
+            let defaults: ParameterDefaults.Evaluation = if optional || input.DefaultValue is not null {
+                ParameterDefaults.Process(input.DefaultValue, type, DiagnosticName(input, i), location,
+                    diagnostics, ref optional, context: binder)
+            } else {
+                default
+            }
+            symbols.Add(SourceParameterSymbol(LambdaBodyReplay.ParameterName(input, i), type, symbol, symbol.ContainingType,
+                symbol.ContainingNamespace, [location], host.References(input), kind,
+                defaults.HasExplicitDefaultValue, defaults.ExplicitDefaultValue,
+                isMutable: kind is RefKind.Ref or RefKind.Out, scopedKind: ParameterSyntaxUtilities.GetScopedKind(input, type, diagnostics)))
+        }
+        symbol.SetParameters(symbols.MoveToImmutable())
+        return suppressed?.ToImmutable() ?? ImmutableArray<SuppressedLambdaDiagnostic>.Empty
+    }
+
+    private static func DiagnosticName(input: ParameterSyntax, index: int) -> string =>
+        if string.IsNullOrEmpty(input.Identifier.ValueText) then "parameter${index + 1}" else input.Identifier.ValueText
+
+    private static func Infer(candidates: ImmutableArray<NamedTypeSymbol>, index: int) -> ParameterSymbol? {
+        var inferred: ParameterSymbol? = null
+        for candidate in candidates {
+            let invoke: MethodSymbol = candidate.GetDelegateInvokeMethod() else {
+                continue
+            }
+            if index >= invoke.Parameters.Length {
+                continue
+            }
+            let parameter = invoke.Parameters[index]
+            if inferred is ParameterSymbol previous && !SameParameter(previous, parameter) {
+                return null
+            }
+            inferred ??= parameter
+        }
+        return inferred
+    }
+
+    internal static func Matches(inputs: ImmutableArray<ParameterSymbol>, targets: ImmutableArray<ParameterSymbol>) -> bool {
+        if inputs.Length != targets.Length {
+            return false
+        }
+        for i in 0..inputs.Length {
+            if !SameParameter(inputs[i], targets[i]) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private static func SameParameter(left: ParameterSymbol, right: ParameterSymbol) -> bool =>
+        left.RefKind == right.RefKind && SymbolEqualityComparer.Default.Equals(left.Type, right.Type)
+}

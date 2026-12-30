@@ -1,0 +1,94 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class AnalyzerContractFacts {
+    static func GetDeclaration(symbol: Symbol) -> Symbol =>
+        match symbol.UnderlyingSymbol {
+            MethodSymbol method => method.OriginalDefinition?.UnderlyingSymbol ?? method
+            PropertySymbol property => property.OriginalDefinition?.UnderlyingSymbol ?? property
+            Symbol other => other
+        }
+
+    static func IsContractMethod(method: MethodSymbol) -> bool {
+        let candidate = UnwrapMethod(method)
+        return candidate.MethodKind == MethodKind.ExplicitInterfaceImplementation ||
+            candidate.IsVirtual ||
+            candidate.IsOverride ||
+            HasOverriddenMethod(candidate) ||
+            !candidate.ExplicitInterfaceImplementations.IsDefaultOrEmpty ||
+            ImplementsInterfaceMethod(candidate)
+    }
+
+    static func IsContractProperty(property: PropertySymbol) -> bool {
+        let candidate = (property.UnderlyingSymbol as PropertySymbol) ?? property
+        return !candidate.ExplicitInterfaceImplementations.IsDefaultOrEmpty ||
+            IsContractAccessor(candidate.GetMethod) ||
+            IsContractAccessor(candidate.SetMethod) ||
+            ImplementsInterfaceProperty(candidate)
+    }
+
+    private static func UnwrapMethod(method: MethodSymbol) -> MethodSymbol =>
+        (method.UnderlyingSymbol as MethodSymbol) ?? method
+
+    private static func IsContractAccessor(accessor: MethodSymbol?) -> bool {
+        let method: MethodSymbol = accessor else {
+            return false
+        }
+        let candidate = UnwrapMethod(method)
+        return candidate.IsVirtual || candidate.IsOverride || HasOverriddenMethod(candidate)
+    }
+
+    private static func HasOverriddenMethod(method: MethodSymbol) -> bool =>
+        method is SourceMethodSymbol { OverriddenMethod: not null }
+
+    private static func ImplementsInterfaceMethod(method: MethodSymbol) -> bool {
+        let owner: NamedTypeSymbol = method.ContainingType else {
+            return false
+        }
+
+        for contract in owner.AllInterfaces {
+            for member in contract.GetMembers(method.Name) {
+                if member is MethodSymbol { MethodKind: MethodKind.Ordinary } candidate &&
+                    method.Arity == candidate.Arity &&
+                    SymbolEqualityComparer.Default.Equals(method.ReturnType, candidate.ReturnType) &&
+                    HasSameParameters(method.Parameters, candidate.Parameters) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private static func ImplementsInterfaceProperty(property: PropertySymbol) -> bool {
+        let owner: NamedTypeSymbol = property.ContainingType else {
+            return false
+        }
+
+        for contract in owner.AllInterfaces {
+            for member in contract.GetMembers(property.Name) {
+                if member is PropertySymbol candidate && candidate.IsIndexer == property.IsIndexer &&
+                    SymbolEqualityComparer.Default.Equals(property.Type, candidate.Type) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private static func HasSameParameters(left: ImmutableArray<ParameterSymbol>, right: ImmutableArray<ParameterSymbol>) -> bool {
+        if left.Length != right.Length {
+            return false
+        }
+        var i = 0
+        while i < left.Length {
+            if left[i].RefKind != right[i].RefKind || !SymbolEqualityComparer.Default.Equals(left[i].Type, right[i].Type) {
+                return false
+            }
+            i += 1
+        }
+        return true
+    }
+}

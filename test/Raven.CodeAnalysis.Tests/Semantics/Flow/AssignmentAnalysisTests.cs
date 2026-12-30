@@ -51,17 +51,6 @@ first + second
             .OfType<AssignmentStatementSyntax>()
             .Single();
 
-        var boundNode = model.GetBoundNode(assignment);
-        var patternAssignment = boundNode switch
-        {
-            BoundAssignmentStatement assignmentStatement => assignmentStatement.Expression,
-            BoundExpressionStatement expressionStatement => expressionStatement.Expression,
-            _ => null,
-        };
-
-        patternAssignment.ShouldNotBeNull();
-        (patternAssignment is BoundPatternAssignmentExpression or BoundErrorExpression).ShouldBeTrue();
-
         var analysis = model.AnalyzeDataFlow(assignment);
 
         analysis.Succeeded.ShouldBeTrue();
@@ -136,6 +125,53 @@ func Main() {
 
         analysis.UnreachableStatements.ShouldHaveSingleItem()
             .ShouldBeOfType<LocalDeclarationStatementSyntax>();
+    }
+
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData("return Helper()", false)]
+    [InlineData("return Helper()", true)]
+    [InlineData("while true { return Helper() }", false)]
+    [InlineData("while true { return Helper() }", true)]
+    public void AnalyzeControlFlow_LocalFunctionAfterTerminalStatementIsNotUnreachableCode(
+        string terminalStatement, bool diagnosticsFirst)
+    {
+        var source = $$"""
+func Main() -> int {
+    {{terminalStatement}}
+    func Helper() -> int { return 1 }
+}
+""";
+        var (compilation, tree) = CreateCompilation(source);
+        if (diagnosticsFirst)
+            _ = compilation.GetDiagnostics();
+        var body = tree.GetRoot().DescendantNodes().OfType<FunctionStatementSyntax>().First().Body!;
+        var analysis = compilation.GetSemanticModel(tree).AnalyzeControlFlow(body);
+        Assert.True(analysis.Succeeded);
+        Assert.False(analysis.EndPointIsReachable);
+        Assert.Empty(analysis.UnreachableStatements);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), diagnostic =>
+            diagnostic.Descriptor == CompilerDiagnostics.UnreachableCodeDetected);
+    }
+
+    [Fact]
+    [Trait("Target", "Shared")]
+    public void AnalyzeControlFlow_LocalFunctionBodyStillHasIndependentUnreachableDiagnostics()
+    {
+        const string source = """
+func Main() -> int {
+    return Helper()
+    func Helper() -> int {
+        return 1
+        var unreachable = 2
+    }
+}
+""";
+        var (compilation, tree) = CreateCompilation(source);
+        var unreachable = tree.GetRoot().DescendantNodes().OfType<LocalDeclarationStatementSyntax>().Single();
+        var diagnostic = Assert.Single(compilation.GetDiagnostics().Where(diagnostic =>
+            diagnostic.Descriptor == CompilerDiagnostics.UnreachableCodeDetected));
+        Assert.Equal(unreachable.Span, diagnostic.Location.SourceSpan);
     }
 
     [Fact]

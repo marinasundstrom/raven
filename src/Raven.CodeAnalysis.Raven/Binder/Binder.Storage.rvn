@@ -1,0 +1,98 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+
+internal abstract partial class Binder {
+    internal func EnsureTypeValidForStorageLocation(type: TypeSymbol, location: Location) -> TypeSymbol {
+        if type.TypeKind == TypeKind.Error {
+            return type
+        }
+
+        if ValidateStorageComponents(type, location) {
+            return ((TypeSyntaxLookupServices)BindingRuntime).ErrorTypeSymbol
+        }
+
+        let staticType: NamedTypeSymbol = FindStaticStorageType(type) else {
+            return type
+        }
+
+        let display = staticType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+        DiagnosticBagExtensions.ReportStaticTypeCannotBeUsedAsStorageType(_diagnostics, display, location)
+        return ((TypeSyntaxLookupServices)BindingRuntime).ErrorTypeSymbol
+    }
+
+    // Only illegal array elements invalidate storage here. Report constraint
+    // failures without discarding a signature before source bases are bound.
+    private func ValidateStorageComponents(type: TypeSymbol, location: Location) -> bool {
+        return type match {
+            ArrayTypeSymbol array => {
+                let element = array.ElementType
+                let invalid = ValidateStorageComponents(element, location)
+                if !SemanticFacts.MayBeRefLike(element) {
+                    return invalid
+                }
+
+                let display = element.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+                DiagnosticBagExtensions.ReportRefLikeTypeCannotBeUsedAsArrayElement(_diagnostics, display, location)
+                true
+            }
+            NullableTypeSymbol nullable => ValidateStorageComponents(nullable.UnderlyingType, location)
+            RefTypeSymbol reference => ValidateStorageComponents(reference.ElementType, location)
+            AddressTypeSymbol address => ValidateStorageComponents(address.ReferencedType, location)
+            NamedTypeSymbol named when !named.IsUnboundGenericType => {
+                var invalidArray = named.ContainingType is {} owner && ValidateStorageComponents(owner, location)
+                let arguments = named.TypeArguments
+                if !arguments.IsDefaultOrEmpty {
+                    for argument in arguments {
+                        invalidArray |= ValidateStorageComponents(argument, location)
+                    }
+
+                    ValidateTypeArgumentConstraints(named, arguments, _ => location)
+                }
+
+                invalidArray
+            }
+            _ => false
+        }
+    }
+
+    internal func EnsureTypeValidForField(type: TypeSymbol, location: Location) -> TypeSymbol {
+        let checkedType = EnsureTypeValidForStorageLocation(type, location)
+        if checkedType.TypeKind == TypeKind.Error {
+            return checkedType
+        }
+
+        let owner = ContainingSymbol
+        let containingType = owner as NamedTypeSymbol ?? owner?.ContainingType
+        if SemanticFacts.MayBeRefLike(checkedType) && containingType is not { IsRefLikeType: true } {
+            let display = checkedType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+            let containingDisplay = containingType?.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat) ?? "<global>"
+            DiagnosticBagExtensions.ReportRefLikeTypeCannotBeUsedAsField(_diagnostics, display, containingDisplay, location)
+            return ((TypeSyntaxLookupServices)BindingRuntime).ErrorTypeSymbol
+        }
+
+        return checkedType
+    }
+
+    private static func FindStaticStorageType(type: TypeSymbol) -> NamedTypeSymbol? {
+        return type match {
+            NamedTypeSymbol named => {
+                if named.IsStatic {
+                    return named
+                }
+
+                for argument in named.TypeArguments {
+                    if let result: NamedTypeSymbol = FindStaticStorageType(argument) {
+                        return result
+                    }
+                }
+                null
+            }
+            ArrayTypeSymbol array => FindStaticStorageType(array.ElementType)
+            NullableTypeSymbol nullable => FindStaticStorageType(nullable.UnderlyingType)
+            RefTypeSymbol reference => FindStaticStorageType(reference.ElementType)
+            AddressTypeSymbol address => FindStaticStorageType(address.ReferencedType)
+            _ => null
+        }
+    }
+}

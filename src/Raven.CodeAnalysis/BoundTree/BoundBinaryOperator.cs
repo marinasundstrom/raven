@@ -10,17 +10,17 @@ namespace Raven.CodeAnalysis;
 internal partial class BoundBinaryOperator
 {
     public BinaryOperatorKind OperatorKind { get; }
-    public ITypeSymbol LeftType { get; }
-    public ITypeSymbol RightType { get; }
-    public ITypeSymbol ResultType { get; }
-    public IMethodSymbol? MethodSymbol { get; }
+    public TypeSymbol LeftType { get; }
+    public TypeSymbol RightType { get; }
+    public TypeSymbol ResultType { get; }
+    public MethodSymbol? MethodSymbol { get; }
 
     private BoundBinaryOperator(
         BinaryOperatorKind operatorKind,
-        ITypeSymbol left,
-        ITypeSymbol right,
-        ITypeSymbol result,
-        IMethodSymbol? methodSymbol = null)
+        TypeSymbol left,
+        TypeSymbol right,
+        TypeSymbol result,
+        MethodSymbol? methodSymbol = null)
     {
         OperatorKind = operatorKind;
         LeftType = left;
@@ -32,22 +32,22 @@ internal partial class BoundBinaryOperator
     internal BoundBinaryOperator WithChecked()
         => new(OperatorKind | BinaryOperatorKind.Checked, LeftType, RightType, ResultType, MethodSymbol);
 
-    public static bool TryLookup(Compilation compilation, SyntaxKind kind, ITypeSymbol left, ITypeSymbol right, out BoundBinaryOperator op)
+    public static bool TryLookup(BinaryOperatorServices compilation, SyntaxKind kind, TypeSymbol left, TypeSymbol right, out BoundBinaryOperator op)
     {
-        if (left is LiteralTypeSymbol litLeft)
+        if (left is ILiteralTypeInfo litLeft)
             left = litLeft.UnderlyingType;
-        if (right is LiteralTypeSymbol litRight)
+        if (right is ILiteralTypeInfo litRight)
             right = litRight.UnderlyingType;
 
         // Nullable reference types are represented with a wrapper symbol in Raven.
         // For built-in operator lookup they should behave like their underlying reference type.
-        if (left is NullableTypeSymbol { UnderlyingType: { IsValueType: false } leftUnderlying })
+        if (left is INullableTypeIdentity { UnderlyingType: { IsValueType: false } leftUnderlying })
             left = leftUnderlying;
 
-        if (right is NullableTypeSymbol { UnderlyingType: { IsValueType: false } rightUnderlying })
+        if (right is INullableTypeIdentity { UnderlyingType: { IsValueType: false } rightUnderlying })
             right = rightUnderlying;
 
-        if (left is ErrorTypeSymbol || right is ErrorTypeSymbol)
+        if (left.TypeKind == TypeKind.Error || right.TypeKind == TypeKind.Error)
         {
             op = new BoundBinaryOperator(BinaryOperatorKind.None, compilation.ErrorTypeSymbol, compilation.ErrorTypeSymbol, compilation.ErrorTypeSymbol);
             return false;
@@ -59,52 +59,35 @@ internal partial class BoundBinaryOperator
         var nintType = compilation.GetSpecialType(SpecialType.System_IntPtr);
         var boolType = compilation.GetSpecialType(SpecialType.System_Boolean);
 
+        if (left is PointerTypeSymbol && right is PointerTypeSymbol)
+        {
+            var comparison = kind switch
+            {
+                SyntaxKind.EqualsEqualsToken => BinaryOperatorKind.Equality,
+                SyntaxKind.NotEqualsToken => BinaryOperatorKind.Inequality,
+                SyntaxKind.LessThanToken => BinaryOperatorKind.LessThan,
+                SyntaxKind.GreaterThanToken => BinaryOperatorKind.GreaterThan,
+                SyntaxKind.LessThanOrEqualsToken => BinaryOperatorKind.LessThanOrEqual,
+                SyntaxKind.GreaterThanOrEqualsToken => BinaryOperatorKind.GreaterThanOrEqual,
+                _ => BinaryOperatorKind.None
+            };
+            if (comparison != BinaryOperatorKind.None)
+            {
+                op = new BoundBinaryOperator(comparison, left, right, boolType);
+                return true;
+            }
+        }
+
         if (TryCreatePointerArithmetic(kind, left, right, nintType, out op))
             return true;
 
-        var leftEnumLike = left is INamedTypeSymbol leftNamed && (leftNamed.TypeKind == TypeKind.Enum || leftNamed.EnumUnderlyingType is not null);
-        var rightEnumLike = right is INamedTypeSymbol rightNamed && (rightNamed.TypeKind == TypeKind.Enum || rightNamed.EnumUnderlyingType is not null);
-
-        if (leftEnumLike && rightEnumLike)
-        {
-            if (AreEquivalentEnumTypes(left, right))
-            {
-                if (kind == SyntaxKind.EqualsEqualsToken)
-                {
-                    op = new BoundBinaryOperator(BinaryOperatorKind.Equality, left, right, boolType);
-                    return true;
-                }
-
-                if (kind == SyntaxKind.NotEqualsToken)
-                {
-                    op = new BoundBinaryOperator(BinaryOperatorKind.Inequality, left, right, boolType);
-                    return true;
-                }
-
-                if (kind == SyntaxKind.AmpersandToken)
-                {
-                    op = new BoundBinaryOperator(BinaryOperatorKind.BitwiseAnd, left, right, left);
-                    return true;
-                }
-
-                if (kind == SyntaxKind.BarToken)
-                {
-                    op = new BoundBinaryOperator(BinaryOperatorKind.BitwiseOr, left, right, left);
-                    return true;
-                }
-
-                if (kind == SyntaxKind.CaretToken)
-                {
-                    op = new BoundBinaryOperator(BinaryOperatorKind.BitwiseXor, left, right, left);
-                    return true;
-                }
-            }
-        }
+        if (TryCreateEnumLikeOperator(compilation, kind, left, right, out op))
+            return true;
 
         if (TryLookupPredefinedOperator(compilation, kind, left, right, boolType, out op))
             return true;
 
-        if (left is ITypeParameterSymbol && RuntimeSelfTypesEnabled(compilation, kind, left, right, out op))
+        if (left is TypeParameterSymbol && RuntimeSelfTypesEnabled(compilation, kind, left, right, out op))
             return true;
 
         if (TryLookupConstrainedInterfaceOperator(kind, left, right, out op))
@@ -116,10 +99,12 @@ internal partial class BoundBinaryOperator
         if (TryLookupUserDefinedOperator(compilation, kind, left, right, out op))
             return true;
 
-        // Reference equality/inequality (C#-style: same reference type)
-        if (left.IsReferenceType &&
-            right.IsReferenceType &&
-            SymbolEqualityComparer.Default.Equals(left, right))
+        // Reference identity is available when either standard reference conversion exists.
+        if (kind is SyntaxKind.EqualsEqualsToken or SyntaxKind.NotEqualsToken &&
+            left.IsReferenceType && right.IsReferenceType &&
+            (SymbolEqualityComparer.Default.Equals(left, right) ||
+             compilation.ClassifyConversion(left, right, includeUserDefined: false).IsReference ||
+             compilation.ClassifyConversion(right, left, includeUserDefined: false).IsReference))
         {
             if (kind == SyntaxKind.EqualsEqualsToken)
             {
@@ -158,7 +143,7 @@ internal partial class BoundBinaryOperator
             }
         }
 
-        // Try lifting for nullable/nullable.
+        // Nullable comparisons produce bool; arithmetic keeps nullable results.
         if (left.IsNullable && right.IsNullable)
         {
             var underlyingLeft = left.GetNullableUnderlyingType() ?? left;
@@ -167,9 +152,11 @@ internal partial class BoundBinaryOperator
             if (TryLookup(compilation, kind, underlyingLeft, underlyingRight, out var lifted))
             {
                 var liftedKind = lifted.OperatorKind & ~(BinaryOperatorKind.Lifted | BinaryOperatorKind.Checked);
-                var resultType = liftedKind is BinaryOperatorKind.Equality or BinaryOperatorKind.Inequality
+                var resultType = liftedKind is BinaryOperatorKind.Equality or BinaryOperatorKind.Inequality or
+                    BinaryOperatorKind.LessThan or BinaryOperatorKind.GreaterThan or
+                    BinaryOperatorKind.LessThanOrEqual or BinaryOperatorKind.GreaterThanOrEqual
                     ? boolType
-                    : lifted.ResultType.GetNullableType();
+                    : compilation.CreateNullableType(lifted.ResultType);
 
                 op = new BoundBinaryOperator(
                     lifted.OperatorKind | BinaryOperatorKind.Lifted,
@@ -182,14 +169,18 @@ internal partial class BoundBinaryOperator
 
         // Try lifting for nullable-value/non-nullable and non-nullable/nullable-value.
         // Example: int? == int, int == int?, FooStruct? != FooStruct.
-        if (kind is SyntaxKind.EqualsEqualsToken or SyntaxKind.NotEqualsToken)
+        if (kind is SyntaxKind.EqualsEqualsToken or SyntaxKind.NotEqualsToken or
+            SyntaxKind.LessThanToken or SyntaxKind.GreaterThanToken or
+            SyntaxKind.LessThanOrEqualsToken or SyntaxKind.GreaterThanOrEqualsToken)
         {
-            if (left is NullableTypeSymbol { UnderlyingType: { IsValueType: true } leftValueUnderlying } &&
-                right is not NullableTypeSymbol &&
+            if (left is INullableTypeIdentity { UnderlyingType: { IsValueType: true } leftValueUnderlying } &&
+                right is not INullableTypeIdentity &&
                 TryLookup(compilation, kind, leftValueUnderlying, right, out var leftLiftedBase))
             {
                 var liftedBaseKind = leftLiftedBase.OperatorKind & ~(BinaryOperatorKind.Lifted | BinaryOperatorKind.Checked);
-                if (liftedBaseKind is BinaryOperatorKind.Equality or BinaryOperatorKind.Inequality)
+                if (liftedBaseKind is BinaryOperatorKind.Equality or BinaryOperatorKind.Inequality or
+                    BinaryOperatorKind.LessThan or BinaryOperatorKind.GreaterThan or
+                    BinaryOperatorKind.LessThanOrEqual or BinaryOperatorKind.GreaterThanOrEqual)
                 {
                     op = new BoundBinaryOperator(
                         liftedBaseKind | BinaryOperatorKind.Lifted,
@@ -200,12 +191,14 @@ internal partial class BoundBinaryOperator
                 }
             }
 
-            if (right is NullableTypeSymbol { UnderlyingType: { IsValueType: true } rightValueUnderlying } &&
-                left is not NullableTypeSymbol &&
+            if (right is INullableTypeIdentity { UnderlyingType: { IsValueType: true } rightValueUnderlying } &&
+                left is not INullableTypeIdentity &&
                 TryLookup(compilation, kind, left, rightValueUnderlying, out var rightLiftedBase))
             {
                 var liftedBaseKind = rightLiftedBase.OperatorKind & ~(BinaryOperatorKind.Lifted | BinaryOperatorKind.Checked);
-                if (liftedBaseKind is BinaryOperatorKind.Equality or BinaryOperatorKind.Inequality)
+                if (liftedBaseKind is BinaryOperatorKind.Equality or BinaryOperatorKind.Inequality or
+                    BinaryOperatorKind.LessThan or BinaryOperatorKind.GreaterThan or
+                    BinaryOperatorKind.LessThanOrEqual or BinaryOperatorKind.GreaterThanOrEqual)
                 {
                     op = new BoundBinaryOperator(
                         liftedBaseKind | BinaryOperatorKind.Lifted,
@@ -223,8 +216,8 @@ internal partial class BoundBinaryOperator
 
     private static bool TryLookupArithmeticPredefinedOperatorFast(
         SyntaxKind kind,
-        ITypeSymbol left,
-        ITypeSymbol right,
+        TypeSymbol left,
+        TypeSymbol right,
         out BoundBinaryOperator op)
     {
         op = default!;
@@ -257,11 +250,11 @@ internal partial class BoundBinaryOperator
     }
 
     private static bool TryLookupPredefinedOperator(
-        Compilation compilation,
+        BinaryOperatorServices compilation,
         SyntaxKind kind,
-        ITypeSymbol left,
-        ITypeSymbol right,
-        ITypeSymbol boolType,
+        TypeSymbol left,
+        TypeSymbol right,
+        TypeSymbol boolType,
         out BoundBinaryOperator op)
     {
         if (TryLookupBooleanOperator(kind, left, right, boolType, out op))
@@ -405,9 +398,9 @@ internal partial class BoundBinaryOperator
 
     private static bool TryLookupBooleanOperator(
         SyntaxKind kind,
-        ITypeSymbol left,
-        ITypeSymbol right,
-        ITypeSymbol boolType,
+        TypeSymbol left,
+        TypeSymbol right,
+        TypeSymbol boolType,
         out BoundBinaryOperator op)
     {
         if (left.SpecialType != SpecialType.System_Boolean || right.SpecialType != SpecialType.System_Boolean)
@@ -451,17 +444,19 @@ internal partial class BoundBinaryOperator
         return false;
     }
 
-    private static bool RuntimeSelfTypesEnabled(Compilation compilation, SyntaxKind kind, ITypeSymbol left, ITypeSymbol right, out BoundBinaryOperator op)
+    private static bool RuntimeSelfTypesEnabled(BinaryOperatorServices compilation, SyntaxKind kind, TypeSymbol left, TypeSymbol right, out BoundBinaryOperator op)
     {
         op = default!;
-        if (!compilation.HasNativeSelfContract || !OperatorFacts.TryGetUserDefinedOperatorInfo(kind, 2, out var info))
+        if (!compilation.HasRuntimeSelfContract || !OperatorFacts.TryGetUserDefinedOperatorInfo(kind, 2, out var info))
             return false;
         foreach (var contract in EnumerateOperatorInterfaceCandidates(left))
-            foreach (var method in contract.GetMembers(info.MetadataName).OfType<IMethodSymbol>())
+            foreach (var method in contract.GetMembers(info.MetadataName).OfType<MethodSymbol>())
             {
-                if (!method.IsStatic || !method.IsAbstract || method.Parameters.Length != 2 || !RuntimeSelfTypes.Contains(compilation, method))
+                if (!method.IsStatic || !method.IsAbstract || method.Parameters.Length != 2)
                     continue;
-                var projected = new NativeSelfMethodSymbol(compilation, left, method);
+                var projected = compilation.ProjectRuntimeSelfOperator(left, method);
+                if (projected is null)
+                    continue;
                 if (!SymbolEqualityComparer.Default.Equals(projected.Parameters[0].Type, left) || !SymbolEqualityComparer.Default.Equals(projected.Parameters[1].Type, right))
                     continue;
                 op = new BoundBinaryOperator(GetBinaryOperatorKind(kind), left, right, projected.ReturnType, projected);
@@ -472,8 +467,8 @@ internal partial class BoundBinaryOperator
 
     private static bool TryLookupConstrainedInterfaceOperator(
         SyntaxKind kind,
-        ITypeSymbol left,
-        ITypeSymbol right,
+        TypeSymbol left,
+        TypeSymbol right,
         out BoundBinaryOperator op)
     {
         foreach (var candidate in EnumerateOperatorInterfaceCandidates(left))
@@ -495,7 +490,7 @@ internal partial class BoundBinaryOperator
 
             var operatorMethod = candidate
                 .GetMembers()
-                .OfType<IMethodSymbol>()
+                .OfType<MethodSymbol>()
                 .FirstOrDefault(method => IsMatchingOperatorMethod(method, operatorInfo.MetadataName));
 
             if (operatorMethod is null)
@@ -515,10 +510,10 @@ internal partial class BoundBinaryOperator
     }
 
     private static bool TryLookupUserDefinedOperator(
-        Compilation compilation,
+        BinaryOperatorServices compilation,
         SyntaxKind kind,
-        ITypeSymbol left,
-        ITypeSymbol right,
+        TypeSymbol left,
+        TypeSymbol right,
         out BoundBinaryOperator op)
     {
         op = default!;
@@ -526,7 +521,7 @@ internal partial class BoundBinaryOperator
         if (!OperatorFacts.TryGetUserDefinedOperatorInfo(kind, parameterCount: 2, out var operatorInfo))
             return false;
 
-        var seen = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
+        var seen = new HashSet<MethodSymbol>(SymbolEqualityComparer.Default);
 
         foreach (var candidate in EnumerateOperatorCandidates(left).Concat(EnumerateOperatorCandidates(right)))
         {
@@ -558,19 +553,19 @@ internal partial class BoundBinaryOperator
         return false;
     }
 
-    private static IEnumerable<IMethodSymbol> EnumerateOperatorCandidates(ITypeSymbol type)
+    private static IEnumerable<MethodSymbol> EnumerateOperatorCandidates(TypeSymbol type)
     {
-        if (type is not INamedTypeSymbol named)
+        if (type is not NamedTypeSymbol named)
             yield break;
 
-        for (INamedTypeSymbol? current = named; current is not null; current = current.BaseType)
+        for (NamedTypeSymbol? current = named; current is not null; current = current.BaseType)
         {
-            foreach (var method in current.GetMembers().OfType<IMethodSymbol>())
+            foreach (var method in current.GetMembers().OfType<MethodSymbol>())
                 yield return method;
         }
     }
 
-    private static bool IsMatchingOperatorMethod(IMethodSymbol method, string metadataName)
+    private static bool IsMatchingOperatorMethod(MethodSymbol method, string metadataName)
     {
         if (!method.IsStatic || method.Parameters.Length != 2)
             return false;
@@ -606,13 +601,13 @@ internal partial class BoundBinaryOperator
 
     private static bool TryLookupTypeParameterConstraintOperator(
         SyntaxKind kind,
-        ITypeSymbol left,
-        ITypeSymbol right,
-        ITypeSymbol boolType,
+        TypeSymbol left,
+        TypeSymbol right,
+        TypeSymbol boolType,
         out BoundBinaryOperator op)
     {
-        if (left is not ITypeParameterSymbol leftTypeParameter ||
-            right is not ITypeParameterSymbol rightTypeParameter ||
+        if (left is not TypeParameterSymbol leftTypeParameter ||
+            right is not TypeParameterSymbol rightTypeParameter ||
             !AreEquivalentTypeParameterOperands(leftTypeParameter, rightTypeParameter))
         {
             op = default!;
@@ -640,7 +635,7 @@ internal partial class BoundBinaryOperator
 
     private static bool TryMatchTypeParameterConstraintOperator(
         SyntaxKind kind,
-        ITypeParameterSymbol typeParameter,
+        TypeParameterSymbol typeParameter,
         out BinaryOperatorKind operatorKind)
     {
         operatorKind = BinaryOperatorKind.None;
@@ -675,12 +670,12 @@ internal partial class BoundBinaryOperator
     }
 
     private static bool HasTypeParameterOperatorConstraint(
-        ITypeParameterSymbol typeParameter,
+        TypeParameterSymbol typeParameter,
         params string[] interfaceNames)
     {
         foreach (var constraintType in typeParameter.ConstraintTypes)
         {
-            if (constraintType is not INamedTypeSymbol namedConstraint)
+            if (constraintType is not NamedTypeSymbol namedConstraint)
                 continue;
 
             if (IsMatchingSystemNumericsConstraint(namedConstraint, interfaceNames))
@@ -697,8 +692,8 @@ internal partial class BoundBinaryOperator
     }
 
     private static bool AreEquivalentTypeParameterOperands(
-        ITypeParameterSymbol left,
-        ITypeParameterSymbol right)
+        TypeParameterSymbol left,
+        TypeParameterSymbol right)
     {
         if (SymbolEqualityComparer.Default.Equals(left, right))
             return true;
@@ -710,9 +705,9 @@ internal partial class BoundBinaryOperator
                left.OwnerKind == right.OwnerKind;
     }
 
-    private static bool IsMatchingSystemNumericsConstraint(INamedTypeSymbol type, string[] interfaceNames)
+    private static bool IsMatchingSystemNumericsConstraint(NamedTypeSymbol type, string[] interfaceNames)
     {
-        var definition = (type.OriginalDefinition as INamedTypeSymbol) ?? type;
+        var definition = (type.OriginalDefinition as NamedTypeSymbol) ?? type;
         if (!IsNamespace(definition.ContainingNamespace, "System", "Numerics"))
             return false;
 
@@ -727,7 +722,7 @@ internal partial class BoundBinaryOperator
 
     private static bool TryMatchConstrainedOperator(
         SyntaxKind kind,
-        INamedTypeSymbol candidate,
+        NamedTypeSymbol candidate,
         out BinaryOperatorKind operatorKind)
     {
         operatorKind = BinaryOperatorKind.None;
@@ -807,16 +802,16 @@ internal partial class BoundBinaryOperator
         }
     }
 
-    private static bool IsSystemNumericsOperatorInterface(INamedTypeSymbol type, string name, int arity)
+    private static bool IsSystemNumericsOperatorInterface(NamedTypeSymbol type, string name, int arity)
     {
-        var definition = (type.OriginalDefinition as INamedTypeSymbol) ?? type;
+        var definition = (type.OriginalDefinition as NamedTypeSymbol) ?? type;
         if (!string.Equals(definition.Name, name, StringComparison.Ordinal) || definition.Arity != arity)
             return false;
 
         return IsNamespace(definition.ContainingNamespace, "System", "Numerics");
     }
 
-    private static bool IsNamespace(INamespaceSymbol? ns, params string[] segments)
+    private static bool IsNamespace(NamespaceSymbol? ns, params string[] segments)
     {
         if (ns is null)
             return false;
@@ -832,7 +827,7 @@ internal partial class BoundBinaryOperator
         return ns is { IsGlobalNamespace: true };
     }
 
-    private static bool MatchesConstrainedOperatorOperand(ITypeSymbol candidateOperand, ITypeSymbol actualOperand)
+    private static bool MatchesConstrainedOperatorOperand(TypeSymbol candidateOperand, TypeSymbol actualOperand)
     {
         if (SymbolEqualityComparer.Default.Equals(candidateOperand, actualOperand))
             return true;
@@ -840,14 +835,14 @@ internal partial class BoundBinaryOperator
         if (candidateOperand.MetadataIdentityEquals(actualOperand))
             return true;
 
-        return candidateOperand is ITypeParameterSymbol && actualOperand is ITypeParameterSymbol;
+        return candidateOperand is TypeParameterSymbol && actualOperand is TypeParameterSymbol;
     }
 
-    private static ITypeSymbol GetConstrainedOperatorResultType(
+    private static TypeSymbol GetConstrainedOperatorResultType(
         BinaryOperatorKind operatorKind,
-        ITypeSymbol candidateResult,
-        ITypeSymbol left,
-        ITypeSymbol right)
+        TypeSymbol candidateResult,
+        TypeSymbol left,
+        TypeSymbol right)
     {
         if (operatorKind is BinaryOperatorKind.Equality or
             BinaryOperatorKind.Inequality or
@@ -868,9 +863,9 @@ internal partial class BoundBinaryOperator
         return candidateResult;
     }
 
-    private static System.Collections.Generic.IEnumerable<INamedTypeSymbol> EnumerateOperatorInterfaceCandidates(ITypeSymbol type)
+    private static System.Collections.Generic.IEnumerable<NamedTypeSymbol> EnumerateOperatorInterfaceCandidates(TypeSymbol type)
     {
-        if (type is INamedTypeSymbol namedType)
+        if (type is NamedTypeSymbol namedType)
         {
             yield return namedType;
 
@@ -880,7 +875,7 @@ internal partial class BoundBinaryOperator
             yield break;
         }
 
-        if (type is ITypeParameterSymbol typeParameter)
+        if (type is TypeParameterSymbol typeParameter)
         {
             foreach (var interfaceType in typeParameter.AllInterfaces)
                 yield return interfaceType;
@@ -888,10 +883,10 @@ internal partial class BoundBinaryOperator
     }
 
     private static bool TryLookupShiftOperator(
-        Compilation compilation,
+        BinaryOperatorServices compilation,
         SyntaxKind kind,
-        ITypeSymbol left,
-        ITypeSymbol right,
+        TypeSymbol left,
+        TypeSymbol right,
         out BoundBinaryOperator op)
     {
         if (kind is not (SyntaxKind.LessThanLessThanToken or SyntaxKind.GreaterThanGreaterThanToken or SyntaxKind.GreaterThanGreaterThanGreaterThanToken))
@@ -918,13 +913,13 @@ internal partial class BoundBinaryOperator
 
     private static bool TryCreatePointerArithmetic(
         SyntaxKind kind,
-        ITypeSymbol left,
-        ITypeSymbol right,
-        ITypeSymbol nativeIntType,
+        TypeSymbol left,
+        TypeSymbol right,
+        TypeSymbol nativeIntType,
         out BoundBinaryOperator op)
     {
-        var leftPointer = left as IPointerTypeSymbol;
-        var rightPointer = right as IPointerTypeSymbol;
+        var leftPointer = left as PointerTypeSymbol;
+        var rightPointer = right as PointerTypeSymbol;
 
         if (kind == SyntaxKind.PlusToken)
         {
@@ -962,9 +957,12 @@ internal partial class BoundBinaryOperator
         return false;
     }
 
-    private static bool IsIntegralType(ITypeSymbol type)
+    private static TypeSymbol UnwrapLiteralType(TypeSymbol type)
+        => type is ILiteralTypeInfo literal ? literal.UnderlyingType ?? type : type;
+
+    private static bool IsIntegralType(TypeSymbol type)
     {
-        if (type is LiteralTypeSymbol literal)
+        if (type is ILiteralTypeInfo literal)
             type = literal.UnderlyingType;
 
         return type.SpecialType switch
@@ -985,12 +983,12 @@ internal partial class BoundBinaryOperator
     }
 
     private static bool TryApplyBinaryNumericPromotion(
-        Compilation compilation,
+        BinaryOperatorServices compilation,
         SyntaxKind kind,
-        ITypeSymbol left,
-        ITypeSymbol right,
-        out ITypeSymbol promotedLeft,
-        out ITypeSymbol promotedRight)
+        TypeSymbol left,
+        TypeSymbol right,
+        out TypeSymbol promotedLeft,
+        out TypeSymbol promotedRight)
     {
         promotedLeft = left;
         promotedRight = right;
@@ -998,8 +996,16 @@ internal partial class BoundBinaryOperator
         if (!IsNumericPromotionOperator(kind))
             return false;
 
-        left = left.UnwrapLiteralType() ?? left;
-        right = right.UnwrapLiteralType() ?? right;
+        left = UnwrapLiteralType(left);
+        right = UnwrapLiteralType(right);
+
+        if (left.SpecialType == right.SpecialType &&
+            left.SpecialType is SpecialType.System_IntPtr or SpecialType.System_UIntPtr)
+        {
+            promotedLeft = left;
+            promotedRight = right;
+            return true;
+        }
 
         if (!IsSupportedPredefinedNumericType(left.SpecialType) || !IsSupportedPredefinedNumericType(right.SpecialType))
             return false;
@@ -1104,9 +1110,9 @@ internal partial class BoundBinaryOperator
         };
     }
 
-    private static bool TryPromoteShiftLeftOperand(Compilation compilation, ITypeSymbol type, out ITypeSymbol promotedType)
+    private static bool TryPromoteShiftLeftOperand(BinaryOperatorServices compilation, TypeSymbol type, out TypeSymbol promotedType)
     {
-        type = type.UnwrapLiteralType() ?? type;
+        type = UnwrapLiteralType(type);
         switch (type.SpecialType)
         {
             case SpecialType.System_SByte:
@@ -1130,9 +1136,9 @@ internal partial class BoundBinaryOperator
         }
     }
 
-    private static bool TryPromoteShiftRightOperand(Compilation compilation, ITypeSymbol type, out ITypeSymbol promotedType)
+    private static bool TryPromoteShiftRightOperand(BinaryOperatorServices compilation, TypeSymbol type, out TypeSymbol promotedType)
     {
-        type = type.UnwrapLiteralType() ?? type;
+        type = UnwrapLiteralType(type);
         switch (type.SpecialType)
         {
             case SpecialType.System_SByte:
@@ -1207,6 +1213,8 @@ internal partial class BoundBinaryOperator
             SpecialType.System_UInt32 => true,
             SpecialType.System_Int64 => true,
             SpecialType.System_UInt64 => true,
+            SpecialType.System_IntPtr => true,
+            SpecialType.System_UIntPtr => true,
             _ => false,
         };
     }
@@ -1238,7 +1246,7 @@ internal partial class BoundBinaryOperator
         };
     }
 
-    private static bool TypesMatchForBuiltInOperator(ITypeSymbol expected, ITypeSymbol actual)
+    private static bool TypesMatchForBuiltInOperator(TypeSymbol expected, TypeSymbol actual)
     {
         if (SymbolEqualityComparer.Default.Equals(expected, actual))
             return true;
@@ -1247,29 +1255,26 @@ internal partial class BoundBinaryOperator
             actual.SpecialType == expected.SpecialType;
     }
 
-    private static bool AreEquivalentEnumTypes(ITypeSymbol left, ITypeSymbol right)
+    private static bool AreEquivalentEnumTypes(TypeSymbol left, TypeSymbol right)
     {
+        if (left is not NamedTypeSymbol leftNamed || right is not NamedTypeSymbol rightNamed ||
+            !(leftNamed.TypeKind == TypeKind.Enum || leftNamed.EnumUnderlyingType is not null) ||
+            !(rightNamed.TypeKind == TypeKind.Enum || rightNamed.EnumUnderlyingType is not null))
+            return false;
+
         if (SymbolEqualityComparer.Default.Equals(left, right) || left.MetadataIdentityEquals(right))
             return true;
 
-        if (left is not INamedTypeSymbol leftNamed || right is not INamedTypeSymbol rightNamed)
-            return false;
-
-        var leftEnumLike = leftNamed.TypeKind == TypeKind.Enum || leftNamed.EnumUnderlyingType is not null;
-        var rightEnumLike = rightNamed.TypeKind == TypeKind.Enum || rightNamed.EnumUnderlyingType is not null;
-
-        return leftEnumLike &&
-            rightEnumLike &&
-            string.Equals(leftNamed.MetadataName, rightNamed.MetadataName, StringComparison.Ordinal) &&
+        return string.Equals(leftNamed.MetadataName, rightNamed.MetadataName, StringComparison.Ordinal) &&
             string.Equals(leftNamed.ContainingNamespace?.ToDisplayString(), rightNamed.ContainingNamespace?.ToDisplayString(), StringComparison.Ordinal) &&
             leftNamed.EnumUnderlyingType?.SpecialType == rightNamed.EnumUnderlyingType?.SpecialType;
     }
 
     internal static bool TryCreateEnumLikeOperator(
-        Compilation compilation,
+        BinaryOperatorServices compilation,
         SyntaxKind kind,
-        ITypeSymbol left,
-        ITypeSymbol right,
+        TypeSymbol left,
+        TypeSymbol right,
         out BoundBinaryOperator op)
     {
         op = null!;
@@ -1285,6 +1290,18 @@ internal partial class BoundBinaryOperator
                 return true;
             case SyntaxKind.NotEqualsToken:
                 op = new BoundBinaryOperator(BinaryOperatorKind.Inequality, left, right, boolType);
+                return true;
+            case SyntaxKind.LessThanToken:
+                op = new BoundBinaryOperator(BinaryOperatorKind.LessThan, left, right, boolType);
+                return true;
+            case SyntaxKind.LessThanOrEqualsToken:
+                op = new BoundBinaryOperator(BinaryOperatorKind.LessThanOrEqual, left, right, boolType);
+                return true;
+            case SyntaxKind.GreaterThanToken:
+                op = new BoundBinaryOperator(BinaryOperatorKind.GreaterThan, left, right, boolType);
+                return true;
+            case SyntaxKind.GreaterThanOrEqualsToken:
+                op = new BoundBinaryOperator(BinaryOperatorKind.GreaterThanOrEqual, left, right, boolType);
                 return true;
             case SyntaxKind.AmpersandToken:
                 op = new BoundBinaryOperator(BinaryOperatorKind.BitwiseAnd, left, right, left);

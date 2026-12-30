@@ -135,6 +135,7 @@ editors can discover the same SDK root.
   `.editorconfig` controls severity
 - `--force-returned-value-handling` &ndash; shorthand for treating returned values that are not
   handled as errors
+- `--no-docs` &ndash; suppress automatic project XML/Markdown documentation, even when enabled in the project; cannot be combined with explicit documentation output
 - `--no-emit` &ndash; analyze only; skip assembly emission
 - `-h`, `--help` &ndash; show help
 
@@ -257,6 +258,93 @@ Raven SDK package in the generated project so it builds directly through the
 normal .NET CLI. The Web scaffold selects `Raven.Sdk.Web`; other desktop
 scaffolds select `Raven.Sdk`.
 
+## Lambda overload resolution
+
+When overload resolution tries another delegate type, the binder reuses the
+parameter syntax and symbol arrays from the initial lambda binding. The
+`BoundUnboundFunctionExpression` also retains candidate delegates and deferred
+parameter inference diagnostics. Replaying a candidate can use the original
+parameter defaults without repeating validation. If inference fails, RAV2200
+still identifies the original parameter and source location.
+
+## Lowering visitor
+
+`LowerBlock` handles a method or lambda body. `LowerStatement` also accepts
+a block, but leaves its trailing expression as a statement. Only the body
+entry point promotes eligible trailing values to returns. Both paths handle
+iterator bodies before structural rewriting. `LowerExpression` runs the same
+visitor for standalone expressions. Nested functions enter lowering with
+their own symbol and return type.
+
+All three entry points remove omitted conditional calls before rewriting
+their arguments. After visiting the body, the shared final step performs
+scope-exit cleanup when required and then runs the optimizer. The return
+visitor completes an async builder only for its own state machine’s
+`MoveNext`, including a constructed generic machine.
+
+Each lowering visitor owns its label and temporary counters. The source
+compilation supplies `LoweringContext`, which extends `UseLoweringServices`
+and provides canonical unit, null and error types through `BoundNodeTypeProvider`.
+Calls and patterns use those types directly.
+The ordinary visitor receives the configured trace sink. Late portable loop
+planning uses the same types with tracing disabled and skips owners without
+a source assembly.
+
+The visitor delegates expression rewrites to the individual lowering
+components. They visit nested expressions through the same visitor, so a
+dictionary entry, for example, applies the same conditional-call rules as
+a standalone expression. The visitor obtains its lowering context
+from the source assembly’s services. The compiler host supplies target types,
+operator classification and runtime contracts through this interface.
+
+### Blocks and resource cleanup
+
+The visitor uses the context’s operator services for initializer conversions
+and propagation. Captured indexer inputs execute once in source order before
+the assignment. A propagating local assignment keeps the failure return
+outside the write. Lock lowering uses the target’s monitor methods and
+preserves the original node when binding has already reported missing methods.
+
+Block lowering consults the runtime disposal contract. With exception
+handling enabled, a `use` declaration can require cleanup even if its
+initializer is unchanged. With exception handling disabled, scope-exit
+cleanup runs after control-flow lowering and before optimization. Both
+paths preserve the block’s scope flag.
+
+### Match failure handling
+
+A guarded final arm can fail its guard. Both statement and expression
+lowering keep a failure path unless the final arm unconditionally matches.
+The lowering context supplies the failure type. When a parameterless
+instance constructor is available, the .NET path constructs
+`InvalidOperationException`. Otherwise it retains a default exception
+operand. Both forms carry the same compiler-failure marker, which the
+neoCLR backend maps to terminal `Fail`. Ordinary user throws do not
+receive this marker.
+
+### Loop control and portable planning
+
+The loop visitor tracks the innermost transfer targets and restores them
+after visiting each body. A retained `for` handles its own unlabelled
+`break` and `continue` while named transfers can still reach an outer loop.
+Expression transfers in a retained loop become statement transfers inside
+a block expression so the emitter can resolve the loop labels.
+
+`LoweringContext` supplies the operator, disposal, iteration and trace
+services for loop expansion. Ordinary .NET lowering retains array and range
+loops. The portable planner expands supported forms only when enabled and
+leaves nested functions for their own pass. Disposable enumerators need
+scope-exit planning before cleanup runs. The late enumeration fallback
+expands without introducing another disposal scope.
+
+## Function expression lowering
+
+Lower a lambda body under its own symbol when available. For block bodies,
+pass the scope flag and locals requiring disposal to statement lowering and
+use the returned block’s scope and disposal state when rebuilding the expression.
+Keep the original lambda if its body is unchanged. When replacing the body,
+retain the captures, candidate delegates and original binding inputs for replay.
+
 ## .NET 11 runtime-async
 
 When the project target framework is `net11.0` (or newer), Raven auto-enables runtime-async emission. The target framework's reference assemblies are the authority: Raven only uses runtime async when the target corlib exposes the complete `System.Runtime.CompilerServices.AsyncHelpers` contract, including the runtime entry-point handlers. Earlier frameworks may contain an experimental form of the type without that complete contract.
@@ -282,12 +370,93 @@ Sample project:
 
 ### Classic lowering vs runtime-async
 
+Methods and lambdas share the `AsyncLowerer` pipeline. The compilation
+provides `AsyncLoweringServices` for policy, type lookup, state-machine
+creation and general lowering. The pipeline expands `await for` before
+checking for suspension and reuses blocks whose statements are unchanged.
+Method kickoff uses the current parameter symbols after rebinding. Lambda
+kickoff uses the selected machine’s method and respects an explicit receiver.
+Repeated rewrites reuse the prepared machine bodies.
+
+Both paths use `AsyncBodyPreparation` to remove omitted calls, prepare loops
+and expose control flow from matches and propagation before planning suspension.
+Each lowered expression gets distinct branch labels. A label without a
+declaring symbol inherits the enclosing method or lambda. For eager binary
+operators, the left operand is saved before the right operand can suspend. Logical `&&`
+and `||` retain short-circuit evaluation. Runtime async can expand `use` scopes
+during preparation. Classic lowering keeps them until await rewriting.
+
 Classic async lowering (runtime-async off):
 
 - Raven synthesizes async state-machine types and rewrites `await` into explicit awaiter calls.
 - Await-containing `catch` and `finally` handlers are normalized into resumable
   ordinary blocks before state-machine generation. Pending returns, branches,
   and exceptions are restored after every handler suspension completes.
+- In classic .NET state machines, resuming inside nested `try` blocks enters
+  each protected region from the outside before jumping to the resume label.
+  Inserting these branches preserves statement and expression block scopes
+  and their disposal locals.
+- `AsyncKickoffLowering` initializes the state machine and starts execution.
+  Heap state machines capture the receiver, when present, followed by the
+  parameters in declaration order in their constructor. Value-type machines
+  receive those fields directly. Both paths use the builder for the calling
+  method, which can differ from the builder inside a generic state machine.
+- `AsyncMoveNextBody` assembles classic .NET dispatch and completion. When
+  a `use` declaration survives await rewriting, general lowering expands it
+  before resume points are placed. A deferred completion runs outside the
+  source scopes. The state-machine service controls exception capture.
+- Classic .NET async lowering stores locals that survive suspension in
+  state-machine fields. It evaluates initializers in declaration order even
+  when only some locals move to fields. Rewriting an ordinary initializer
+  preserves its fixed-address and pinning information.
+- In classic .NET async methods, a return in statement or expression
+  position evaluates its value before publishing completion. When cleanup
+  must run first, both forms branch to the same completion label. A jump
+  disposes hoisted resources only for scopes it leaves. Turning a block
+  expression into a statement or return keeps its scope and disposal locals.
+- Classic .NET async lowering rewrites catch patterns and `when` guards
+  using the same state-machine storage as the handler body. For a `try`
+  expression, lowering records the suspension count before visiting the
+  operand. Only an operand that adds a suspension needs a new protected
+  region. Its resume points enter the enclosing regions in source order,
+  and its block retains its scope and disposal locals.
+- Each classic .NET suspension records a resume label and its enclosing
+  protected regions. The builder signature determines whether the awaiter
+  and state machine are passed by reference. A heap machine uses a local
+  when the builder needs its address. On resumption, the compiler copies
+  the awaiter into a local and clears the field before checking cancellation
+  or calling `GetResult`. A throwing awaiter therefore leaves no stale
+  reference in that field.
+- Classic .NET async lowering visits expression lists before building the
+  resume dispatch table. Rewriting an operand preserves checked conversions
+  and nullable suppression. Construction visits the receiver, arguments and
+  initializer entries in order. Expression blocks keep their original scope
+  and disposal locals.
+- Classic .NET async methods and iterators rewrite the match input, then
+  each arm’s pattern, guard and result in source order. Expressions inside
+  patterns, including dictionary keys and range bounds, read the same
+  state-machine fields as ordinary expressions. Unchanged arms are reused.
+- When a call after suspension takes the address of a value parameter or
+  hoisted local, classic .NET async lowering uses the same state-machine
+  field as a read. For example, passing `&input` to an `in` parameter
+  does not require the generated `MoveNext` method to have an `input`
+  parameter. A member address and its storage share one rewritten receiver.
+- Classic .NET async lowering maps state-machine type parameters back to
+  the original method through the generated bound-tree visitor. It preserves
+  the payload local, propagation reason and conditional-call flag. When an
+  extension receiver already occupies the first argument of a complete call,
+  lowering visits it once. A separate argument can still refer to the same
+  value as the receiver.
+- The classic .NET async closure rewriter preserves explicit field receivers
+  and static accesses. When a lambda captures `self`, the state machine holds
+  the closure frame. The emitter loads the original receiver from that frame
+  before reading its members. The rewriter recognizes the compiler's
+  `<name>__ordinal` capture names for locals and parameters. A backing field such as
+  `<Value>k__BackingField` does not allocate a new state-machine field.
+- For .NET async iterators, the generated async state machine captures the
+  iterator instance. An implicit instance field assignment uses that capture.
+  An explicit receiver still selects its original instance, and a static field
+  has no receiver. Rewriting preserves the receiver address requirement.
 - Generated IL uses `GetAwaiter` / `GetResult` patterns from compiler-generated machinery.
 - Async return types in this mode include `Task`, `Task<T>`, `ValueTask`, and `ValueTask<T>`.
 
@@ -302,7 +471,17 @@ What runtime-async fills:
 - Raven marks async methods with runtime async metadata and emits `AsyncHelpers.Await(...)` calls.
 - It shares the same exception-handler normalization as classic lowering, so
   single or repeated awaits in `catch` and `finally` preserve the same behavior
-  without synthesizing a Raven state-machine type.
+  without synthesizing a Raven state-machine type. Before suspension, both
+  paths record returns and jumps leaving the protected block. A conditional
+  jump records an exit only when taken. Jumps to labels inside the block stay
+  local. The pending transfer resumes after the awaited `finally` completes.
+  When the lowerer adds a completion path, it preserves the enclosing block’s
+  scope and disposal locals. For a bare rethrow in a suspending handler, it
+  captures the original exception before evaluating the catch guard.
+- Disposal follows the callable that declares the resource. When a synchronous
+  lambda declares `use` inside an async method, the lambda calls `Dispose`
+  even if both the resource and the enclosing method support asynchronous
+  disposal. The enclosing method can still await its own `DisposeAsync` calls.
 - `Task` and `Task<int>` entry points are bootstrapped with `AsyncHelpers.HandleAsyncEntryPoint(...)` when targeting a .NET 11 runtime surface that exposes it.
 - .NET 11 runtime provides the core async suspension/resume machinery, reducing compiler-generated state-machine complexity.
 - Await support for core BCL shapes is now direct (`Task`, `Task<T>`, `ValueTask`, `ValueTask<T>`, and configured awaitables).

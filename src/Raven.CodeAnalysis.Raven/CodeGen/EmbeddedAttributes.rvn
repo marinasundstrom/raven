@@ -1,0 +1,160 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+
+// Keep constructor builders. Looking up constructors on a completed type requires
+// parameter metadata that is unavailable on browser WebAssembly.
+internal readonly record struct EmbeddedAttribute(val RuntimeType: Type, val Constructor: ConstructorInfo,
+    val ArrayConstructor: ConstructorInfo? = null)
+
+internal static class EmbeddedAttributes {
+    private static readonly field UsageConstructor: ConstructorInfo = typeof(AttributeUsageAttribute).GetConstructor([typeof(AttributeTargets)])
+        ?? throw InvalidOperationException("Missing AttributeUsageAttribute(AttributeTargets) constructor.")
+
+    private static readonly field Inherited: PropertyInfo = typeof(AttributeUsageAttribute).GetProperty("Inherited") ?? throw InvalidOperationException("Missing AttributeUsageAttribute.Inherited property.")
+
+    private static readonly field AllowMultiple: PropertyInfo = typeof(AttributeUsageAttribute).GetProperty("AllowMultiple") ?? throw InvalidOperationException("Missing AttributeUsageAttribute.AllowMultiple property.")
+
+    internal static func Nullable(owner: ModuleBuilder) -> EmbeddedAttribute {
+        let builder = owner.DefineType("System.Runtime.CompilerServices.NullableAttribute", TypeAttributes.NotPublic | TypeAttributes.Sealed, typeof(Attribute))
+        let flags = builder.DefineField("NullableFlags", typeof(byte[]), FieldAttributes.Public | FieldAttributes.InitOnly)
+        let single = builder.DefineConstructor(MethodAttributes.Public, CallingConventions.Standard, [typeof(byte)])
+        let baseConstructor = BaseConstructor(typeof(Attribute))
+        let il = single.GetILGenerator()
+        il.Emit(OpCodes.Ldarg_0)
+        il.Emit(OpCodes.Call, baseConstructor)
+        il.Emit(OpCodes.Ldarg_0)
+        il.Emit(OpCodes.Ldc_I4_1)
+        il.Emit(OpCodes.Newarr, typeof(byte))
+        il.Emit(OpCodes.Dup)
+        il.Emit(OpCodes.Ldc_I4_0)
+        il.Emit(OpCodes.Ldarg_1)
+        il.Emit(OpCodes.Stelem_I1)
+        il.Emit(OpCodes.Stfld, flags)
+        il.Emit(OpCodes.Ret)
+
+        let array = DefineConstructor(builder, baseConstructor, [typeof(byte[])], [flags])
+        return EmbeddedAttribute(builder.CreateType() ?? throw InvalidOperationException("Cannot create attribute type."), single, array)
+    }
+
+    internal static func NullableContext(owner: ModuleBuilder) -> EmbeddedAttribute {
+        let builder = owner.DefineType("System.Runtime.CompilerServices.NullableContextAttribute", TypeAttributes.NotPublic | TypeAttributes.Sealed, typeof(Attribute))
+        SetUsage(builder, AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Method | AttributeTargets.Interface | AttributeTargets.Delegate, false, false)
+        let flag = builder.DefineField("Flag", typeof(byte), FieldAttributes.Public | FieldAttributes.InitOnly)
+        let constructor = DefineConstructor(builder, BaseConstructor(typeof(Attribute)), [typeof(byte)], [flag])
+        return EmbeddedAttribute(builder.CreateType() ?? throw InvalidOperationException("Cannot create attribute type."), constructor)
+    }
+
+    internal static func Union(generator: CodeGenerator) -> EmbeddedAttribute =>
+        Define(generator.ModuleBuilder, "System.Runtime.CompilerServices.UnionAttribute", AttributeBase(generator),
+            Type.EmptyTypes, [])
+
+    internal static func UnionCase(generator: CodeGenerator) -> EmbeddedAttribute {
+        let text = RuntimeType(generator, SpecialType.System_String)
+        return Define(generator.ModuleBuilder, "Raven.Runtime.CompilerServices.RavenUnionCaseAttribute", AttributeBase(generator),
+            [text, text, RuntimeType(generator, SpecialType.System_Int32)], ["CaseTypeMetadataName", "Name", "Ordinal"],
+            AttributeTargets.Class | AttributeTargets.Struct, false, true)
+    }
+
+    internal static func UnionCompanion(generator: CodeGenerator) -> EmbeddedAttribute =>
+        Define(generator.ModuleBuilder, "Raven.Runtime.CompilerServices.RavenUnionCompanionAttribute", AttributeBase(generator),
+            [RuntimeType(generator, SpecialType.System_String)], ["UnionTypeMetadataName"], AttributeTargets.Class, false)
+
+    internal static func OptionNone(generator: CodeGenerator, metadataName: string) -> EmbeddedAttribute =>
+        Define(generator.ModuleBuilder, metadataName, AttributeBase(generator), Type.EmptyTypes, [], AttributeTargets.Parameter, false)
+
+    internal static func Pattern(generator: CodeGenerator) -> EmbeddedAttribute =>
+        Define(generator.ModuleBuilder, ParameterPatternFacts.AttributeMetadataName, AttributeBase(generator),
+            [typeof(int), typeof(string)], ["Version", "Pattern"], AttributeTargets.Parameter)
+
+    internal static func ClosedHierarchy(generator: CodeGenerator) -> EmbeddedAttribute =>
+        Define(generator.ModuleBuilder, "System.Runtime.CompilerServices.ClosedHierarchyAttribute", AttributeBase(generator),
+            [RuntimeType(generator, SpecialType.System_Type).MakeArrayType()], ["PermittedTypes"])
+
+    internal static func ExtensionMarker(owner: ModuleBuilder) -> EmbeddedAttribute =>
+        Define(owner, "System.Runtime.CompilerServices.ExtensionMarkerAttribute", typeof(Attribute),
+            [typeof(string)], ["Name"], AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Enum |
+            AttributeTargets.Method | AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Event |
+            AttributeTargets.Interface | AttributeTargets.Delegate)
+
+    internal static func FixedLength(owner: ModuleBuilder) -> EmbeddedAttribute =>
+        Define(owner, "System.Runtime.CompilerServices.FixedLengthArrayAttribute", typeof(Attribute),
+            [typeof(int)], ["Length"], AttributeTargets.Field | AttributeTargets.Property | AttributeTargets.Parameter | AttributeTargets.ReturnValue)
+
+    private static func AttributeBase(generator: CodeGenerator) -> Type =>
+        TypeSymbolExtensionsForCodeGen.GetClrType(generator.Compilation.GetTypeByMetadataName("System.Attribute")
+            ?? throw InvalidOperationException("Missing System.Attribute."), generator)
+
+    private static func RuntimeType(generator: CodeGenerator, type: SpecialType) -> Type =>
+        TypeSymbolExtensionsForCodeGen.GetClrType(generator.Compilation.GetSpecialType(type), generator)
+
+    private static func BaseConstructor(parent: Type) -> ConstructorInfo =>
+        parent.GetConstructor(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, Type.EmptyTypes, null)
+            ?? throw InvalidOperationException("Missing Attribute base constructor.")
+
+    private static func Define(owner: ModuleBuilder, name: string, parent: Type, types: Type[], properties: string[],
+        targets: AttributeTargets = default, inherited: bool = true, multiple: bool = false) -> EmbeddedAttribute {
+        let builder = owner.DefineType(name, TypeAttributes.Public | TypeAttributes.Sealed, parent)
+        if targets != 0 {
+            SetUsage(builder, targets, inherited, multiple)
+        }
+
+        let fields = FieldBuilder[](types.Length)
+        var i = 0
+        while i < types.Length {
+            fields[i] = DefineProperty(builder, properties[i], types[i])
+            i += 1
+        }
+
+        let constructor = DefineConstructor(builder, BaseConstructor(parent), types, fields)
+        return EmbeddedAttribute(builder.CreateType() ?? throw InvalidOperationException("Cannot create attribute type."), constructor)
+    }
+
+    private static func SetUsage(builder: TypeBuilder, targets: AttributeTargets, inherited: bool, multiple: bool) {
+        let arguments: object[] = [targets]
+        let usage = if multiple {
+            let properties: PropertyInfo[] = [AllowMultiple, Inherited]
+            CustomAttributeBuilder(UsageConstructor, arguments, properties, [true, inherited])
+        } else if inherited {
+            CustomAttributeBuilder(UsageConstructor, arguments)
+        } else {
+            let properties: PropertyInfo[] = [Inherited]
+            CustomAttributeBuilder(UsageConstructor, arguments, properties, [false])
+        }
+        builder.SetCustomAttribute(usage)
+    }
+
+    private static func DefineProperty(builder: TypeBuilder, name: string, type: Type) -> FieldBuilder {
+        let fieldName = if name == "PermittedTypes" { "_permittedTypes" } else { "<${name}>k__BackingField" }
+        let backing = builder.DefineField(fieldName, type, FieldAttributes.Private | FieldAttributes.InitOnly)
+        let property = builder.DefineProperty(name, PropertyAttributes.None, type, null)
+        let getter = builder.DefineMethod("get_" + name, MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName,
+            type, Type.EmptyTypes)
+        let il = getter.GetILGenerator()
+        il.Emit(OpCodes.Ldarg_0)
+        il.Emit(OpCodes.Ldfld, backing)
+        il.Emit(OpCodes.Ret)
+        property.SetGetMethod(getter)
+        return backing
+    }
+
+    private static func DefineConstructor(builder: TypeBuilder, parent: ConstructorInfo, types: Type[], fields: FieldBuilder[]) -> ConstructorBuilder {
+        let constructor = builder.DefineConstructor(MethodAttributes.Public, CallingConventions.Standard, types)
+        let il = constructor.GetILGenerator()
+        il.Emit(OpCodes.Ldarg_0)
+        il.Emit(OpCodes.Call, parent)
+        var i = 0
+        while i < fields.Length {
+            il.Emit(OpCodes.Ldarg_0)
+            il.Emit(OpCodes.Ldarg, (short)(i + 1))
+            il.Emit(OpCodes.Stfld, fields[i])
+            i += 1
+        }
+
+        il.Emit(OpCodes.Ret)
+        return constructor
+    }
+}

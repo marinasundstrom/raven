@@ -1,0 +1,162 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface IImportedAssociatedType {
+    val AssociatedTypeNames: ImmutableArray<string> { get; }
+}
+
+internal static class AssociatedTypeBinding {
+    internal static func Project(receiver: TypeSymbol, view: NamedTypeSymbol, name: string) -> AssociatedTypeProjectionInfo =>
+        AssociatedTypeProjectionInfo(receiver, AssociatedTypeRequirement((NamedTypeSymbol)view.OriginalDefinition, name),
+            view, view.TypeArguments[Slot(view, name)])
+
+    internal static func PropagationSlots(protocol: NamedTypeSymbol, carrier: NamedTypeSymbol, configured: bool) -> (Output: int, Residual: int)? {
+        let arguments = protocol.TypeArguments
+        if configured && arguments.Length == 2 {
+            let names = DeclarationNames((NamedTypeSymbol)protocol.OriginalDefinition)
+            if names.Length != 2 {
+                return null
+            }
+
+            return match (names[0], names[1]) {
+                ("Output", "Residual") => (0, 1)
+                ("Residual", "Output") => (1, 0)
+                _ => null
+            }
+        }
+
+        // CLR and earlier bridge contracts explicitly include the carrier type.
+        return if arguments.Length == 3 && SymbolEqualityComparer.Default.Equals(arguments[0], carrier) {
+            (1, 2)
+        } else {
+            null
+        }
+    }
+
+    internal static func Slot(view: NamedTypeSymbol, name: string) -> int =>
+        DeclarationNames((NamedTypeSymbol)view.OriginalDefinition).IndexOf(name)
+
+    internal static func DeclarationNames(definition: NamedTypeSymbol) -> ImmutableArray<string> {
+        if let imported: IImportedAssociatedType = definition {
+            return imported.AssociatedTypeNames
+        }
+        let requirements = DirectRequirements(definition)
+        if !requirements.IsEmpty {
+            return requirements.Select(name => name.Identifier.ValueText).ToImmutableArray()
+        }
+        for attribute in definition.GetAttributes() {
+            if let name: string = SourceDeclarationName(attribute) {
+                return [name]
+            }
+        }
+        return ImmutableArray<string>.Empty
+    }
+
+    internal static func DirectRequirements(definition: NamedTypeSymbol) -> ImmutableArray<IdentifierNameSyntax> {
+        let result = ImmutableArray.CreateBuilder<IdentifierNameSyntax>()
+        for reference in definition.DeclaringSyntaxReferences {
+            let declaration: InterfaceDeclarationSyntax = reference.GetSyntax() else {
+                continue
+            }
+            for member in declaration.Members {
+                if member is AssociatedTypeMemberSyntax { Target: null, Name: IdentifierNameSyntax name } {
+                    result.Add(name)
+                }
+            }
+        }
+        return result.DrainToImmutable()
+    }
+
+    internal static func ValidateMembers(declarations: IEnumerable<AssociatedTypeMemberSyntax>, target: TargetPlatform, diagnostics: DiagnosticBag) {
+        for member in declarations {
+            let reason: string? = if target != TargetPlatform.NeoCLR {
+                "Associated type members require the neoCLR target."
+            } else if member.Modifiers.Count != 0 || member.AttributeLists.Count != 0 {
+                "Associated type members do not accept modifiers or attributes."
+            } else if let contract: InterfaceDeclarationSyntax = member.Parent {
+                let members = contract.Members.OfType<AssociatedTypeMemberSyntax>()
+                if contract.TypeParameterList is not null || members.Skip(2).Any() ||
+                    members.Count(other => other.Name.ToString() == member.Name.ToString()) > 1 ||
+                    member is not { Name: IdentifierNameSyntax, Target: null } {
+                    "Declare one or two distinctly named unbound associated members in a non-generic interface."
+                } else {
+                    null
+                }
+            } else if (member.Parent is ClassDeclarationSyntax or StructDeclarationSyntax or RecordDeclarationSyntax or UnionDeclarationSyntax) &&
+                member.Target is not null && member.Name is IdentifierNameSyntax or AssociatedTypeSyntax {
+                null
+            } else {
+                "An implementation must bind its associated member with 'type Name = Target'."
+            }
+            if let message: string = reason {
+                diagnostics.ReportInvalidAssociatedMember(message, member.GetLocation())
+            }
+        }
+    }
+
+    internal static func ValidateConformances(views: IEnumerable<NamedTypeSymbol>, declaration: BaseTypeDeclarationSyntax, diagnostics: DiagnosticBag) {
+        var seen: Dictionary<NamedTypeSymbol, NamedTypeSymbol>? = null
+        for view in views {
+            let owner: NamedTypeSymbol = view.OriginalDefinition else {
+                continue
+            }
+            let members = DeclarationNames(owner)
+            if members.IsEmpty {
+                continue
+            }
+            let bindings = seen ?? Dictionary<NamedTypeSymbol, NamedTypeSymbol>(SymbolEqualityComparer.Default)
+            seen = bindings
+            if bindings.TryGetValue(owner, out let prior) {
+                for i in 0..members.Length {
+                    if !SymbolEqualityComparer.Default.Equals(prior.TypeArguments[i], view.TypeArguments[i]) {
+                        diagnostics.ReportInvalidAssociatedMember("Conflicting bindings for ${owner.Name}::${members[i]}.", declaration.Identifier.GetLocation())
+                    }
+                }
+            } else {
+                bindings[owner] = view
+            }
+        }
+    }
+
+    internal static func SourceDeclarationName(attribute: AttributeData) -> string? {
+        if attribute.AttributeClass?.ToFullyQualifiedMetadataName() == "Raven.Experimental.AssociatedTypeAttribute" &&
+            attribute.ConstructorArguments.Length == 1 {
+            return attribute.ConstructorArguments[0].Value as string
+        }
+        return null
+    }
+
+    internal static func ReceiverName(syntax: AssociatedTypeSyntax) -> string? => syntax.Receiver match {
+        IdentifierNameSyntax id => id.Identifier.ValueText
+        QualifiedProjectionReceiverSyntax qualified => qualified.Receiver.Identifier.ValueText
+        _ => null
+    }
+
+    internal static func FindOwners(syntax: AssociatedTypeSyntax, symbol: TypeSymbol?) -> ImmutableArray<NamedTypeSymbol> {
+        let receiver: SourceTypeParameterSymbol = symbol else {
+            return ImmutableArray<NamedTypeSymbol>.Empty
+        }
+        let qualifier: string? = if let qualified: QualifiedProjectionReceiverSyntax = syntax.Receiver {
+            string.Concat(qualified.Owner.DescendantTokens().Select(t => t.ValueText))
+        } else {
+            null
+        }
+        let owners = ImmutableArray.CreateBuilder<NamedTypeSymbol>()
+        for reference in receiver.ConstraintTypeReferences {
+            if !receiver.AssociatedBounds.TryGetValue(reference, out let view) {
+                continue
+            }
+            if view.TypeKind == TypeKind.Interface && Slot(view, syntax.Member.ValueText) >= 0 &&
+                (qualifier is null || ((NamedTypeSymbol)view.OriginalDefinition).ToFullyQualifiedMetadataName().Split('`')[0] == qualifier) {
+                owners.Add(view)
+            }
+        }
+        return owners.DrainToImmutable()
+    }
+}

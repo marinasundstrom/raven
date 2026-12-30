@@ -1,0 +1,218 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Immutable.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class UnionConversionEmission {
+    internal static func TryEmit(host: Generator, source: TypeSymbol, target: TypeSymbol,
+        sourceClr: Type, targetClr: Type, conversion: Conversion) -> bool {
+        if conversion.IsImplicit && source is NamedTypeSymbol from && target is NamedTypeSymbol to &&
+            UnionFacts.IsStandardCarrierWidening(from, to) {
+            EmitWidening(host, from, to, sourceClr)
+            return true
+        }
+
+        if !conversion.IsImplicit && source is NamedTypeSymbol owner && owner.TryGetUnion() is not null &&
+            TryExtract(host, owner, sourceClr, targetClr, target) {
+            return true
+        }
+
+        let il = host.ILGenerator
+        if let factory: MethodSymbol = conversion.MethodSymbol {
+            let parameter = factory.Parameters[0]
+            let argumentType = parameter.GetByRefElementType()
+            PrepareArgument(host, source, argumentType)
+            if parameter.RefKind == RefKind.In {
+                let argument = il.DeclareLocal(host.ResolveClrType(argumentType))
+                il.Emit(OpCodes.Stloc, argument)
+                il.Emit(OpCodes.Ldloca, argument)
+            }
+            if factory.IsAbstract {
+                il.Emit(OpCodes.Constrained, targetClr)
+            }
+            il.Emit(OpCodes.Call, host.GetMethodInfo(factory))
+            return true
+        }
+
+        // Preserve the overload selected by binding, including closed generic arguments.
+        if let constructor: MethodSymbol = conversion.ConstructorSymbol {
+            PrepareArgument(host, source, constructor.Parameters[0].Type)
+            il.Emit(OpCodes.Newobj, host.GetConstructorInfo(constructor))
+            return true
+        }
+
+        // Some synthesized conversions carry only the runtime types.
+        let runtime: ConstructorInfo = FindConstructor(targetClr, sourceClr) else {
+            return false
+        }
+        il.Emit(OpCodes.Newobj, runtime)
+        return true
+    }
+
+    private static func FindConstructor(owner: Type, source: Type) -> ConstructorInfo? {
+        try {
+            let flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic
+            return owner.GetConstructor(flags, null, [source], null)
+        } catch (NotSupportedException) {
+            return null
+        }
+    }
+
+    private static func PrepareArgument(host: Generator, source: TypeSymbol, parameter: TypeSymbol) {
+        if source.TypeKind == TypeKind.Null && parameter is NullableTypeSymbol nullable &&
+            nullable.GetNullableAbiProjection() == NullableAbiProjection.NullableValueType {
+            host.ILGenerator.Emit(OpCodes.Pop)
+            host.EmitDefaultValue(parameter)
+            return
+        }
+
+        if SymbolEqualityComparer.Default.Equals(source, parameter) {
+            return
+        }
+
+        let conversion = host.Compilation.ClassifyConversion(source, parameter, includeUserDefined: false)
+        if conversion.Exists && !conversion.IsIdentity {
+            host.EmitConversion(source, parameter, conversion)
+        }
+    }
+
+    private static func EmitWidening(host: Generator, source: NamedTypeSymbol, target: NamedTypeSymbol, sourceClr: Type) {
+        let il = host.ILGenerator
+        let input = il.DeclareLocal(sourceClr)
+        let done = il.DefineLabel()
+        il.Emit(OpCodes.Stloc, input)
+        let provider = UnionFacts.GetMemberProvider(source)
+        let parts = source.TypeArguments
+        for i in 0..parts.Length {
+            // Standard carriers have at most five alternatives.
+            let part = parts[i]
+            if parts.IndexOf(part, 0, i, SymbolEqualityComparer.Default) >= 0 {
+                continue
+            }
+
+            let extractor = DiscriminatedUnionConversion.FindExtractor(provider ?? source, part)
+                ?? throw InvalidOperationException("Missing standard union extractor.")
+            let payload = il.DeclareLocal(host.ResolveClrType(part))
+            let next = il.DefineLabel()
+            EmitProbe(host, sourceClr, input, payload, extractor, provider is not null)
+            il.Emit(OpCodes.Brfalse, next)
+            il.Emit(OpCodes.Ldloc, payload)
+            host.EmitConversion(part, target, host.Compilation.ClassifyConversion(part, target))
+            il.Emit(OpCodes.Br, done)
+            il.MarkLabel(next)
+        }
+
+        // An inactive default stays inactive when widened.
+        host.EmitDefaultValue(target)
+        il.MarkLabel(done)
+    }
+
+    private static func TryExtract(host: Generator, owner: NamedTypeSymbol, sourceClr: Type, targetClr: Type, member: TypeSymbol) -> bool {
+        let provider = UnionFacts.GetMemberProvider(owner)
+        let extractor: MethodSymbol = DiscriminatedUnionConversion.FindExtractor(provider ?? owner, member) else {
+            return false
+        }
+
+        let il = host.ILGenerator
+        let input = il.DeclareLocal(sourceClr)
+        let payload = il.DeclareLocal(targetClr)
+        let success = il.DefineLabel()
+        il.Emit(OpCodes.Stloc, input)
+        EmitProbe(host, sourceClr, input, payload, extractor, provider is not null)
+        il.Emit(OpCodes.Brtrue, success)
+        EmitFailure(il)
+        il.MarkLabel(success)
+        il.Emit(OpCodes.Ldloc, payload)
+        return true
+    }
+
+    private static func EmitProbe(host: Generator, owner: Type, input: IILocal, payload: IILocal, extractor: MethodSymbol, viaProvider: bool) {
+        let il = host.ILGenerator
+        il.Emit(if owner.IsValueType then OpCodes.Ldloca else OpCodes.Ldloc, input)
+        il.Emit(OpCodes.Ldloca, payload)
+        if viaProvider && owner.IsValueType {
+            il.Emit(OpCodes.Constrained, owner)
+        }
+        il.Emit(if viaProvider then OpCodes.Callvirt else OpCodes.Call, host.GetMethodInfo(extractor))
+    }
+
+    internal static func TryEmitObject(host: Generator, target: NamedTypeSymbol, targetClr: Type, carrier: UnionSymbol) -> bool {
+        let variants = carrier.Variants
+        // Leave the stack untouched when ordinary unboxing must handle the conversion.
+        for i in 0..variants.Length {
+            let conversion = host.Compilation.ClassifyConversion(variants[i], target)
+            if !conversion.Exists || !conversion.IsImplicit {
+                continue
+            }
+
+            EmitObject(host, target, targetClr, variants, i, conversion)
+            return true
+        }
+
+        return false
+    }
+
+    private static func EmitObject(host: Generator, target: NamedTypeSymbol, targetClr: Type,
+        variants: ImmutableArray<TypeSymbol>, first: int, firstConversion: Conversion) {
+        let il = host.ILGenerator
+        let boxed = il.DeclareLocal(typeof(object))
+        let actual = il.DeclareLocal(typeof(Type))
+        let done = il.DefineLabel()
+        let failed = il.DefineLabel()
+        il.Emit(OpCodes.Stloc, boxed)
+        il.Emit(OpCodes.Ldloc, boxed)
+        il.Emit(OpCodes.Brfalse, failed)
+        il.Emit(OpCodes.Ldloc, boxed)
+        il.Emit(OpCodes.Callvirt, RuntimeMethods.ObjectType)
+        il.Emit(OpCodes.Stloc, actual)
+
+        let checkVariants = EmitExactLoad(il, boxed, actual, targetClr)
+        il.Emit(OpCodes.Br, done)
+        il.MarkLabel(checkVariants)
+
+        for i in first..variants.Length {
+            let variant = variants[i]
+            let conversion = if i == first then firstConversion else host.Compilation.ClassifyConversion(variant, target)
+            if !conversion.Exists || !conversion.IsImplicit {
+                continue
+            }
+
+            let next = EmitExactLoad(il, boxed, actual, host.ResolveClrType(variant))
+            host.EmitConversion(variant, target, conversion)
+            il.Emit(OpCodes.Br, done)
+            il.MarkLabel(next)
+        }
+
+        il.MarkLabel(failed)
+        EmitFailure(il)
+        il.MarkLabel(done)
+    }
+
+    private static func EmitExactLoad(il: IILBuilder, boxed: IILocal, actual: IILocal, expected: Type) -> ILLabel {
+        let next = il.DefineLabel()
+        il.Emit(OpCodes.Ldloc, actual)
+        TypeQueryEmission.EmitSystemType(il, expected)
+        il.Emit(OpCodes.Call, RuntimeMethods.Equality)
+        il.Emit(OpCodes.Brfalse, next)
+        il.Emit(OpCodes.Ldloc, boxed)
+        il.Emit(if expected.IsValueType then OpCodes.Unbox_Any else OpCodes.Castclass, expected)
+        return next
+    }
+
+    private static func EmitFailure(il: IILBuilder) {
+        il.Emit(OpCodes.Newobj, RuntimeMethods.InvalidCast)
+        il.Emit(OpCodes.Throw)
+    }
+
+    private static class RuntimeMethods {
+        internal static readonly field InvalidCast: ConstructorInfo = typeof(InvalidCastException).GetConstructor(Type.EmptyTypes)!
+
+        internal static readonly field ObjectType: MethodInfo = typeof(object).GetMethod(nameof(object.GetType), Type.EmptyTypes)!
+
+        internal static readonly field Equality: MethodInfo = typeof(Type).GetMethod("op_Equality", [typeof(Type), typeof(Type)])!
+    }
+}

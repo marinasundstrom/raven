@@ -1,11 +1,11 @@
 namespace Raven.CodeAnalysis;
 
-internal partial class BoundNullCoalesceExpression : BoundExpression
+internal sealed partial class BoundNullCoalesceExpression : BoundExpression
 {
     public BoundExpression Left { get; }
     public BoundExpression Right { get; }
 
-    public BoundNullCoalesceExpression(BoundExpression left, BoundExpression right, ITypeSymbol type)
+    public BoundNullCoalesceExpression(BoundExpression left, BoundExpression right, TypeSymbol type)
         : base(type, symbol: null, BoundExpressionReason.None)
     {
         Left = left;

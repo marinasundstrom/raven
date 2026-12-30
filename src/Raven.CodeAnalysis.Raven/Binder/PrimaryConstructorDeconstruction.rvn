@@ -1,0 +1,44 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface PrimaryConstructorTypeResolver {
+    func ResolveParameterType(syntax: TypeSyntax?) -> TypeSymbol
+}
+
+internal static class PrimaryConstructorDeconstruction {
+    internal static func GetElementTypes(resolver: PrimaryConstructorTypeResolver, input: TypeSymbol) -> ImmutableArray<TypeSymbol> {
+        for reference in input.GetNonNullableType().DeclaringSyntaxReferences {
+            let declaration: TypeDeclarationSyntax = reference.GetSyntax() else {
+                continue
+            }
+            let list: ParameterListSyntax = declaration.ParameterList else {
+                continue
+            }
+
+            let isRecord = declaration is RecordDeclarationSyntax ||
+                declaration.Modifiers.Any(modifier => modifier.Kind == SyntaxKind.RecordKeyword)
+            let parameters = list.Parameters
+            let types = ImmutableArray.CreateBuilder<TypeSymbol>(parameters.Count)
+            for parameter in parameters {
+                if ParameterSyntaxUtilities.GetRefKind(parameter) != RefKind.None {
+                    continue
+                }
+
+                if !isRecord && (parameter.BindingKeyword.Kind is not SyntaxKind.ValKeyword and not SyntaxKind.VarKeyword ||
+                    parameter.AccessibilityKeyword.Kind == SyntaxKind.PrivateKeyword) {
+                    continue
+                }
+
+                types.Add(resolver.ResolveParameterType(parameter.TypeAnnotation?.Type))
+            }
+
+            return types.DrainToImmutable()
+        }
+
+        return ImmutableArray<TypeSymbol>.Empty
+    }
+}

@@ -1,0 +1,57 @@
+namespace Raven.CodeAnalysis.Text
+
+import System.*
+import System.Diagnostics.*
+
+[DebuggerDisplay("{GetDebuggerDisplay(), nq}")]
+public struct TextSpan : IEquatable<TextSpan>, IComparable<TextSpan> {
+    static func FromBounds(start: int, end: int) -> TextSpan {
+        if start < 0 || end < start {
+            throw ArgumentOutOfRangeException()
+        }
+        return TextSpan(start, end - start)
+    }
+
+    val Start: int
+
+    val Length: int
+
+    val End: int => Start + Length
+
+    init(start: int, length: int) {
+        if start < 0 || length < 0 || length > int.MaxValue - start {
+            throw ArgumentOutOfRangeException()
+        }
+        Start = start
+        Length = length
+    }
+
+    private func GetDebuggerDisplay() -> string => "[${Start}..${End}]"
+
+    override func ToString() -> string => "[${Start}..${End}]"
+
+    func CompareTo(other: TextSpan) -> int {
+        let startComparison = Start.CompareTo(other.Start)
+        if startComparison != 0 {
+            return startComparison
+        }
+        return End.CompareTo(other.End)
+    }
+
+    func Equals(other: TextSpan) -> bool {
+        return Start == other.Start && Length == other.Length
+    }
+
+    override func Equals(obj: object?) -> bool {
+        if obj is TextSpan other {
+            return Equals(other)
+        }
+        return false
+    }
+
+    override func GetHashCode() -> int => HashCode.Combine(Start, Length)
+
+    static func ==(left: TextSpan, right: TextSpan) -> bool => left.Equals(right)
+
+    static func !=(left: TextSpan, right: TextSpan) -> bool => !(left == right)
+}

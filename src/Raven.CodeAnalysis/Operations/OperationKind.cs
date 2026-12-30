@@ -1,7 +1,7 @@
 namespace Raven.CodeAnalysis.Operations;
 
 /// <summary>
-/// Describes the semantic shape of an <see cref="IOperation"/>.
+/// Describes the semantic shape of an <see cref="Operation"/>.
 /// </summary>
 public enum OperationKind
 {
@@ -481,5 +481,11 @@ public enum OperationKind
     /// <summary>
     /// The unit literal value.
     /// </summary>
-    Unit
+    Unit,
+
+    /// <summary>Allocation of a default-initialized array with a runtime length.</summary>
+    ArrayCreation,
+
+    /// <summary>The implicit receiver within a conditional-access branch.</summary>
+    ConditionalAccessInstance,
 }

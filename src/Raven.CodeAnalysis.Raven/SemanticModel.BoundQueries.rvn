@@ -1,0 +1,156 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    internal func GetBoundNode(node: SyntaxNode) -> BoundNode =>
+        GetBoundNode(node, BoundTreeView.Original)
+
+    internal func GetBoundNode(expression: ExpressionSyntax) -> BoundExpression =>
+        (BoundExpression)GetBoundNode((SyntaxNode)expression)
+
+    internal func GetBoundNode(node: SyntaxNode, view: BoundTreeView) -> BoundNode {
+        use semanticAccess = EnterSemanticAccess(CancellationToken.None)
+        if view == BoundTreeView.Both {
+            throw ArgumentOutOfRangeException(nameof(view))
+        }
+
+        Compilation.PerformanceInstrumentation.SemanticQuery.RecordBoundNodeQuery()
+        EnsureBindingReady()
+        EnsureContainingFreestandingMacroReplacementSyntax(node)
+
+        if view == BoundTreeView.Original {
+            if TryGetMacroReplacementSyntax(node, out let replacement) &&
+                replacement is SyntaxNode target && !object.ReferenceEquals(target, node) {
+                let bound = GetBoundNode(target, view)
+                CacheBoundNode(node, bound, GetBinder(node))
+                return bound
+            }
+            if node is IdentifierNameSyntax identifier &&
+                identifier.Parent is MemberAccessExpressionSyntax access &&
+                object.ReferenceEquals(access.Name, identifier) {
+                let bound = GetBoundNode(access, view)
+                CacheBoundNode(node, bound, GetBinder(node))
+                return bound
+            }
+        } else if view == BoundTreeView.Lowered && node is ArrowExpressionClauseSyntax arrow {
+            return GetBoundNode(arrow.Expression, view)
+        }
+
+        if let unit: CompilationUnitSyntax = node {
+            EnsureTopLevelCompilationUnitBound(unit)
+        }
+
+        return if view == BoundTreeView.Original then GetOriginalBoundNode(node) else GetLoweredBoundNode(node)
+    }
+
+    private func GetOriginalBoundNode(node: SyntaxNode) -> BoundNode {
+        let queries = Compilation.PerformanceInstrumentation.SemanticQuery
+        if TryGetCachedBoundNode(node) is BoundNode cached && !IsLikelyStaleFunctionBodyNode(cached) {
+            queries.RecordBoundNodeCacheHit()
+            return cached
+        }
+
+        if TryGetContextualBindingRoot(node, out let root) && !object.ReferenceEquals(root, node) {
+            var contextual = TryGetCachedBoundNode(root)
+            if contextual is BoundNode previous &&
+                TryFindBoundNodeBySyntax(previous, node, out let child) &&
+                child is BoundNode candidate && IsLikelyStaleFunctionBodyNode(candidate) {
+                ClearCachedSemanticState(root)
+                contextual = null
+            }
+            let boundRoot = contextual ?? BindContextualRootForSemanticQuery(root)
+            if TryGetCachedBoundNode(node) is BoundNode updated && !IsLikelyStaleFunctionBodyNode(updated) {
+                queries.RecordBoundNodeContextualCacheHit()
+                return updated
+            }
+            if TryFindBoundNodeBySyntax(boundRoot, node, out let result) && result is BoundNode selected {
+                queries.RecordBoundNodeContextualCacheHit()
+                CacheBoundNode(node, selected, GetBinder(node))
+                return selected
+            }
+        }
+
+        if TryGetEnclosingFunctionExpression(node, out let enclosing) && enclosing is FunctionExpressionSyntax function {
+            if TryGetCachedBoundNode(node) is BoundNode inBody && !IsLikelyStaleFunctionBodyNode(inBody) {
+                queries.RecordBoundNodeCacheHit()
+                return inBody
+            }
+
+            let rebindRoot = GetFunctionExpressionRebindRoot(function)
+            ClearCachedSemanticState(rebindRoot)
+            let rebound = GetBoundNode(rebindRoot, BoundTreeView.Original)
+            if let updated: BoundNode = TryGetCachedBoundNode(node) {
+                queries.RecordBoundNodeContextualCacheHit()
+                return updated
+            }
+            if TryFindBoundNodeBySyntax(rebound, node, out let result) && result is BoundNode selected {
+                queries.RecordBoundNodeContextualCacheHit()
+                CacheBoundNode(node, selected, GetBinder(node))
+                return selected
+            }
+        }
+
+        if let unit: CompilationUnitSyntax = node {
+            EnsureTopLevelCompilationUnitBound(unit)
+            if let boundUnit: BoundNode = TryGetCachedBoundNode(unit) {
+                queries.RecordBoundNodeCacheHit()
+                return boundUnit
+            }
+            return CreateSyntheticTopLevelBlock(unit)
+        }
+        if let globalStatement: GlobalStatementSyntax = node {
+            return BindContextualRootForSemanticQuery(globalStatement)
+        }
+
+        queries.RecordBoundNodeBindFallback()
+        if IsMemberInitializerExpression(node) {
+            return BindContextualRootForSemanticQuery(node)
+        }
+
+        let binder = GetBinder(node)
+        let bound = BindNodeWithCurrentDiagnosticMode(binder, node)
+        if node is BlockStatementSyntax block && bound is BoundBlockStatement body &&
+            !body.Statements.Any() && block.Statements.Count > 0 &&
+            node.Parent is SyntaxNode declaration && binder is not MethodBodyBinder &&
+            TryResolveMethodSymbolForDeclaration(declaration, out let symbol) && symbol is MethodSymbol method {
+            let parent = GetMethodBodyParentBinder(declaration, binder.ParentBinder, ensureSourceDeclarations: true)
+            let fallback = MethodBodyBinder(method, parent)
+            CacheBinder(node, fallback)
+            return BindNodeWithCurrentDiagnosticMode(fallback, node)
+        }
+        return bound
+    }
+
+    private func GetLoweredBoundNode(node: SyntaxNode) -> BoundNode {
+        let queries = Compilation.PerformanceInstrumentation.SemanticQuery
+        if let cached: BoundNode = TryGetCachedLoweredBoundNode(node) {
+            queries.RecordBoundNodeLoweredCacheHit()
+            return cached
+        }
+
+        let binder = GetBinder(node)
+        var original = TryGetCachedBoundNode(node)
+        if original is null && node is CompilationUnitSyntax unit {
+            EnsureTopLevelCompilationUnitBound(unit)
+            original = TryGetCachedBoundNode(unit) ?? CreateSyntheticTopLevelBlock(unit)
+        }
+
+        let bound = original ?? BindNodeWithCurrentDiagnosticMode(binder, node)
+        queries.RecordBoundNodeLoweredFallback()
+        let lowered = LowerBoundNode(node, binder, bound)
+        CacheLoweredBoundNode(node, lowered, binder)
+        return lowered
+    }
+
+    private func TryFindBoundNodeBySyntax(root: BoundNode, targetSyntax: SyntaxNode,
+        [NotNullWhen(true)] out boundNode: BoundNode?) -> bool {
+        boundNode = _boundNodes.Syntax.Find(root, targetSyntax)
+        return boundNode is not null
+    }
+}

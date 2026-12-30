@@ -7,6 +7,9 @@ distribution constraint.
  
 ## Design goals
 
+For compiler host portability, see the [.NET API inventory and neoCLR
+priorities](neoclr-host-api-inventory.md) and [member list](dotnet-apis.tsv).
+
 Build with "Compiler as a service" in mind. Giving the consumer a great experience through a public API.
 
 For the current live-editing architecture direction, see

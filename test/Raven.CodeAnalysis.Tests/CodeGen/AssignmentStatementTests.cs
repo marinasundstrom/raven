@@ -113,6 +113,40 @@ class Foo {
         Assert.Null(returnValue);
     }
 
+    [Theory]
+    [InlineData("let _ = Step(1), item = Step(2), _ = Step(3)", 1232)]
+    [InlineData("val item = Step(1), _ = Step(2), _ = Step(3)", 1231)]
+    [Trait("Target", "DotNet")]
+    public void MixedDiscardDeclarationsEvaluateEveryInitializerInOrder(string declaration, int expected)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            class Probe {
+                var log: int = 0
+
+                func Step(value: int) -> int {
+                    log = log * 10 + value
+                    return value
+                }
+
+                func Run() -> int {
+                    {{declaration}}
+                    return log * 10 + item
+                }
+            }
+            """);
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("DiscardOrder", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(tree)
+            .AddReferences(references);
+        using var stream = new MemoryStream();
+        var result = compilation.Emit(stream);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        using var loaded = TestAssemblyLoader.LoadFromStream(stream, references);
+        var type = loaded.Assembly.GetType("Probe", throwOnError: true)!;
+        Assert.Equal(expected, type.GetMethod("Run")!.Invoke(Activator.CreateInstance(type), null));
+    }
+
     [Fact]
     public void DiscardLetBinding_DoesNotDeclareSymbol()
     {
@@ -139,6 +173,47 @@ class Foo {
             .Single();
 
         Assert.Null(model.GetDeclaredSymbol(declarator));
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("int[]", typeof(int[]))]
+    [InlineData("List<int>", typeof(List<int>))]
+    [InlineData("ImmutableList<int>", typeof(System.Collections.Immutable.ImmutableList<int>))]
+    [InlineData("ImmutableArray<int>", typeof(System.Collections.Immutable.ImmutableArray<int>))]
+    public void DotNetSequenceRestPreservesCollectionTypeAndContents(string collection, Type expected)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            import System.Collections.Generic.*
+            import System.Collections.Immutable.*
+
+            public class Probe {
+                static func Slice(values: {{collection}}) -> object {
+                    let [_, ..middle, _] = values
+                    return middle
+                }
+
+                static func Empty() -> object => Slice([1, 4])
+                static func Pair() -> object => Slice([1, 2, 3, 4])
+            }
+            """);
+        var compilation = Compilation.Create("SequenceRest", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var probe = loaded.Assembly.GetType("Probe")!;
+
+        IEnumerable<int> Read(string method)
+        {
+            var value = probe.GetMethod(method)!.Invoke(null, null);
+            Assert.IsType(expected, value);
+            return Assert.IsAssignableFrom<IEnumerable<int>>(value);
+        }
+
+        Assert.Empty(Read("Empty"));
+        Assert.Equal(new[] { 2, 3 }, Read("Pair"));
     }
 
     [Fact]

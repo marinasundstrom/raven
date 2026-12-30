@@ -1,0 +1,71 @@
+namespace Raven.CodeAnalysis.Scripting
+
+import System.*
+import System.ComponentModel.*
+import System.Threading.*
+
+/// Provides ambient variable storage for emitted Raven script submissions.
+[EditorBrowsable(EditorBrowsableState.Never)]
+public static class SubmissionRuntime {
+    private static readonly field s_currentContext: AsyncLocal<SubmissionContext?> = AsyncLocal<SubmissionContext?>()
+
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    static func Enter(variables: object?[]) -> IDisposable {
+        ArgumentNullException.ThrowIfNull(variables, nameof(variables))
+        let previous = s_currentContext.Value
+        s_currentContext.Value = SubmissionContext(variables)
+        return Scope(previous)
+    }
+
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    static func Get<T>(slot: int) -> T => (T)GetVariables()[slot]!
+
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    static func Set<T>(slot: int, value: T) {
+        GetVariables()[slot] = value
+    }
+
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    static func SetResult<T>(value: T) {
+        let context = GetContext()
+        context.Result = value
+        context.HasResult = true
+    }
+
+    internal static func TryGetResult(out result: object?) -> bool {
+        let context = GetContext()
+        result = context.Result
+        return context.HasResult
+    }
+
+    private static func GetVariables() -> object?[] => GetContext().Variables
+
+    private static func GetContext() -> SubmissionContext =>
+        s_currentContext.Value ?? throw InvalidOperationException("No Raven script submission is currently executing.")
+
+    private class SubmissionContext(internal val Variables: object?[]) {
+        internal var HasResult: bool { get; set; }
+
+        internal var Result: object? { get; set; }
+    }
+
+    private class Scope : IDisposable {
+        private field _previous: SubmissionContext?
+
+        private field _disposed: bool = false
+
+        internal init(previous: SubmissionContext?) {
+            _previous = previous
+        }
+
+        func Dispose() {
+            if _disposed {
+                return
+            }
+
+            s_currentContext.Value = _previous
+            _previous = null
+            _disposed = true
+        }
+    }
+}

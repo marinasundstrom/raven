@@ -36,7 +36,29 @@ Symbol identity is semantic, not object identity. Equivalent binding paths can
 return different symbol instances for the same source declaration or metadata
 member, especially as incremental snapshots start reusing declaration descriptors
 and recreating snapshot-owned source symbols. Use `SymbolEqualityComparer.Default`
-when comparing or storing `ISymbol` values.
+when comparing or storing `Symbol` values.
+
+Qualified non-generic aliases prefer an exact indexed source declaration over a
+same-named bootstrap metadata type, including while source signatures are being
+declared. This applies both with and without suppressed namespace declaration
+completion. The alias target and its use in return/parameter types retain source
+assembly ownership independently of source-file order or namespace style.
+
+Preliminary method signatures use the same source-first ownership rule for
+wildcard imports, exact type imports, and qualified names. An already-declared
+source type takes precedence over a same-named bootstrap metadata type. Otherwise
+a provisional base signature can incorrectly reject a valid override before full
+binding resolves the source-owned parameter types.
+
+Nullable wrappers compare and hash by their underlying semantic type. An alias
+therefore preserves identity inside a nullable type, including array and generic
+signatures: `Original?[]` and `Alias?[]` denote the same type when `Alias` targets
+`Original`. `Default` still distinguishes nullable from non-nullable types;
+`IgnoringNullability` ignores nullable reference decoration but preserves nullable
+value-type distinctions. Nullable ABI projections do not change language-level
+identity; inspect `GetNullableAbiProjection` separately when choosing runtime
+representations. These identity rules belong to the shared compiler for both
+.NET and neoCLR.
 
 ---
 
@@ -187,3 +209,99 @@ and `GetDeclaredSymbol` return the same imported type regardless of whether a
 symbol, declaration or diagnostics query runs first, and regardless of source-file
 order. This remains compiler-owned lazy binding, with no language-service cache
 bypass or requirement to request diagnostics first.
+
+Type-parameter `IsReferenceType` follows effective class constraints and chained
+parameter constraints for both source and metadata symbols. Interface-only,
+value-type, object, ValueType and Enum constraints do not independently establish
+a known reference type. The traversal is cycle-protected and does not cache
+answers before source constraints have been resolved.
+
+### Qualified construction while declaring source signatures
+
+Namespace-qualified expression lookup admits an indexed source declaration of the requested arity before
+accepting a same-named bootstrap metadata type during reentrant declaration
+binding. This includes static field initializers. Declared types, constructor
+symbols and the emitted field receiver retain source assembly ownership in either
+source-tree order. Diagnostic-first queries must agree with cold `GetSymbolInfo`
+queries; a tooling query is not required to make compilation succeed. The rule is
+shared by both targets and preserves ordinary metadata-provider selection when
+there is no matching source declaration.
+
+### Enclosing namespace lookup
+
+Simple type and leading namespace-name lookup walks namespace levels omitted by
+a dotted declaration. Scope-local lookup does not fall back to global names before
+the enclosing namespace and its imports have been considered. The namespace binder
+walk stops at its parent binder's namespace boundary so outer imports retain their
+lexical position. Explicit qualified segments still use direct namespace members.
+
+A function declared in a namespace block retains its namespace owner even
+when the file also has executable statements. For example, a qualified call
+to `Helpers.Value()` and the declaration of `Value` in `namespace Helpers { ... }`
+resolve to the same static method before and after diagnostics. Capture
+analysis uses the same scope boundary. Only direct file-level functions or
+functions in a file-scoped namespace can be local to the implicit entry point.
+
+The compiler admits indexed source types/namespaces lazily within the selected
+scope and preserves canonical metadata providers. Public symbol/type queries and
+normal diagnostic binding use this same path; callers need no namespace-cache or
+incremental-state API. These rules belong to shared binding before .NET/neoCLR
+metadata encoding.
+
+### Imported factories beside local types
+
+An unqualified factory call can share its name with a type in the current
+namespace. A local type takes precedence over imported types, but must not hide
+static value members brought into scope by a type-scope import. Type annotations
+continue to resolve the local type. Available-state invocation queries consider
+functions before falling back to constructor candidates, matching diagnostic
+binding. Cold and diagnostics-first symbol/type queries must agree. This is
+shared binding policy; .NET remains the default target. Source declarations retain
+their existing symbol identity during import lookup; they must not be routed
+through metadata lookup and trigger whole-compilation declaration setup.
+
+### Imported type arity
+
+A same-name generic declaration does not hide an imported non-generic type.
+Type annotations, constructor calls, generic arguments and static receivers use
+arity-aware resolution. A matching local declaration still takes precedence;
+multiple matching imports remain ambiguous. When no matching import exists,
+the original missing-type-arguments diagnostic is retained. This is shared
+binder behavior, independent of runtime target selection.
+
+### Value receivers and namespace names
+
+When interpreting a member-access expression as a qualified type, a value in
+scope takes precedence over a same-name namespace. For example, given a
+`Syntax` property, `Syntax.SyntaxTree?.Options` evaluates that property and its
+`SyntaxTree` member; it does not denote a namespace-qualified type. This applies
+to locals, parameters, fields and properties, including inherited properties.
+Type-only contexts continue to use type lookup.
+
+### Property override candidates
+
+Explicit interface property implementations are excluded from class property
+and indexer override lookup. They implement an interface slot rather than a
+class virtual slot. A same-name ordinary virtual property remains overridable
+regardless of the order of the explicit implementation and virtual declaration.
+An explicit implementation alone cannot supply an override target.
+
+### Unqualified lookup in interface bodies
+
+Default interface members use the same interface-member lookup as explicit
+receivers. This includes inherited interface signatures and the target's
+canonical object members, so unqualified `GetType()` and `ToString()` resolve
+consistently with `self.GetType()` and `self.ToString()`. Existing signature
+deduplication and target-owned native Self filtering remain in SymbolQuery.
+Nullability of the resolved member is preserved, including `object.ToString()`'s
+nullable return annotation.
+
+
+During imported named-type lookup, an already-declared source type takes
+precedence over a referenced type with the same fully qualified metadata name.
+This also applies while declaration completion is suppressed: the resolver uses
+the source symbols already present in the namespace rather than forcing another
+completion pass. Exact arity filtering and ambiguity across different imported
+namespaces remain intact. The bootstrap assembly can therefore coexist with
+source definitions without making `ExpressionSyntax<T>` hide an imported
+non-generic source `ExpressionSyntax`.

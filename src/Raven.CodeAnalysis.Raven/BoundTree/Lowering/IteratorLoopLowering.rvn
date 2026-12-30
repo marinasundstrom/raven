@@ -1,0 +1,67 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal abstract class IteratorLoopLowering(
+    operators: BinaryOperatorServices, disposal: UseLoweringServices, conversions: TypeInferenceServices,
+    machine: SynthesizedIteratorTypeSymbol, owner: MethodSymbol) : StateMachineLoopRewriter(operators) {
+    protected val Dispatch = IteratorStateDispatch(operators, owner, machine.StateField)
+
+    protected val Storage = IteratorLocalStorage(machine, owner, disposal.UnitTypeSymbol)
+
+    protected var CurrentFinally: IteratorFinallyFrame? { get; set; }
+
+    override func CanExpand(node: BoundForStatement) -> bool =>
+        node.Iteration.Kind is ForIterationKind.Range or ForIterationKind.Array or ForIterationKind.Generic or ForIterationKind.NonGeneric
+
+    protected override func Temporary(name: string, type: TypeSymbol) -> LocalSymbol => Storage.CreateTemp(name, type)
+
+    protected override func Read(local: LocalSymbol) -> BoundExpression => Storage.Access(local)
+
+    protected override func ConvertValue(value: BoundExpression, type: TypeSymbol) -> BoundExpression =>
+        IteratorHelperLowering.ConvertIfNeeded(conversions, value, type)
+
+    protected override func Initialize(local: LocalSymbol, value: BoundExpression) -> BoundStatement => Storage.Assign(local, value)
+
+    protected override func Assign(local: LocalSymbol, value: BoundExpression) -> BoundStatement => Storage.Assign(local, value)
+
+    override func CreateLoopLabel(name: string) -> LabelSymbol =>
+        LabelSymbolImplementation(name, owner, machine, machine.ContainingNamespace, [Location.None], [])
+
+    protected override func Enumeration(node: BoundForStatement, end: LabelSymbol, next: LabelSymbol) -> BoundStatement {
+        let iteration = node.Iteration
+        let method = iteration.GetEnumeratorMethod!
+        let collection = VisitExpression(node.Collection) ?? node.Collection
+        let iterator = Temporary("forEnumerator", method.ReturnType)
+        let acquire = Initialize(iterator, EnumeratorLowering.Acquire(method, collection))
+        let receiver = Read(iterator)
+        let condition = ConvertValue(EnumeratorLowering.Call(iteration.MoveNextMethod!, receiver),
+            operators.GetSpecialType(SpecialType.System_Boolean))
+        let current = EnumeratorLowering.Call(iteration.CurrentGetter!, receiver)
+        let cleanup: BoundBlockStatement? = EnumeratorLowering.Cleanup(disposal, receiver)
+        let statements = List<BoundStatement>(7)
+        let action: BoundBlockStatement = cleanup else {
+            statements.Add(acquire)
+            let body = VisitLoopBody(node.Body, end, next)
+            return Finish(statements, node.Local, body, end, next, condition, current)
+        }
+
+        // Record only suspensions inside the loop. Failed acquisition owns no resource.
+        let firstState = Dispatch.Count
+        let guarded = Dispatch.GuardFinally(action)
+        let outer = CurrentFinally
+        let frame = IteratorFinallyFrame(outer)
+        frame.FinallyBlock = guarded
+        CurrentFinally = frame
+        try {
+            let rewritten = VisitLoopBody(node.Body, end, next)
+            let expanded = Finish(statements, node.Local, rewritten, end, next, condition, current)
+            let region = Dispatch.Protect(BoundTryStatement(expanded, ImmutableArray<BoundCatchClause>.Empty, guarded), firstState)
+            return BoundBlockStatement(ImmutableArray.Create<BoundStatement>(acquire, region))
+        } finally {
+            CurrentFinally = outer
+        }
+    }
+}

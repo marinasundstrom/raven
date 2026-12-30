@@ -1,0 +1,228 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Threading.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    func GetTypeInfo(expr: ExpressionSyntax) -> TypeInfo {
+        ValidateSyntaxNode(expr, nameof(expr))
+        use semanticAccess = EnterSemanticAccess(CancellationToken.None)
+        use semanticQueryBinding = EnterSemanticQueryBinding()
+        Compilation.PerformanceInstrumentation.SemanticQuery.RecordTypeInfoQuery()
+
+        if let invocation: FreestandingMacroExpressionSyntax = expr {
+            let expansion = GetMacroExpansion(invocation)
+            if expansion?.Statement is not null {
+                return TypeInfo(null, null)
+            }
+
+            // Bind the expansion under its own contract before considering the caller's conversion.
+            if expansion?.ExpressionResultType is not null && !TryGetMacroReplacementSyntax(invocation, out _) {
+                _ = GetBoundNode(invocation)
+            }
+        }
+
+        EnsureContainingFreestandingMacroReplacementSyntax(expr)
+        if TryGetMacroReplacementSyntax(expr, out let replacement) &&
+            replacement is ExpressionSyntax rewritten && !object.ReferenceEquals(rewritten, expr) {
+            let info = GetTypeInfo(rewritten)
+            return if expr is FreestandingMacroExpressionSyntax {
+                CacheExpressionTypeInfo(expr, info)
+            } else {
+                CacheQueryTypeInfo(expr, info)
+            }
+        }
+
+        if Compilation.Options.EnableIsNotNullNarrowing &&
+            GetBoundNode(expr) is BoundExpression { Type: TypeSymbol narrowedType } narrowed &&
+            narrowed is BoundNullableValueExpression or BoundConversionExpression { IsNullableSuppression: true } {
+            return CacheExpressionTypeInfo(expr, AvailableIdentity(narrowedType))
+        }
+
+        if expr is PostfixOperatorExpressionSyntax {
+            Kind: SyntaxKind.SuppressNullableWarningExpression,
+            Expression: LiteralExpressionSyntax { Kind: SyntaxKind.NullLiteralExpression }
+        } && TryBindInterestRegion(expr, out let suppressed) &&
+            suppressed is BoundConversionExpression { IsNullableSuppression: true, Type: TypeSymbol suppressedType } {
+            // Argument inference can cache null before the enclosing call supplies its target.
+            return CacheExpressionTypeInfo(expr, AvailableIdentity(suppressedType))
+        }
+
+        if TryGetAvailableTypeInfo(expr, out let available) {
+            Compilation.PerformanceInstrumentation.SemanticQuery.RecordTypeInfoSymbolHit()
+            return CacheExpressionTypeInfo(expr, available)
+        }
+
+        if expr is FunctionExpressionSyntax callback && TryGetFunctionExpressionDelegateType(callback, out let callable) &&
+            callable is TypeSymbol { TypeKind: not TypeKind.Error } delegateType {
+            Compilation.PerformanceInstrumentation.SemanticQuery.RecordTypeInfoSymbolHit()
+            return CacheExpressionTypeInfo(expr, AvailableIdentity(delegateType))
+        }
+
+        if TryGetNodeInterestSymbolType(expr, out let interest) && interest is TypeSymbol { TypeKind: not TypeKind.Error } known {
+            Compilation.PerformanceInstrumentation.SemanticQuery.RecordTypeInfoSymbolHit()
+            return CacheExpressionTypeInfo(expr, AvailableIdentity(known))
+        }
+
+        if expr is DefaultExpressionSyntax { Type: null } && TryGetTargetTypeForExpression(expr, out let target) &&
+            target is TypeSymbol { TypeKind: not TypeKind.Error } defaultTarget {
+            Compilation.PerformanceInstrumentation.SemanticQuery.RecordTypeInfoSymbolHit()
+            return CacheExpressionTypeInfo(expr, AvailableIdentity(defaultTarget.GetDefaultValueType()))
+        }
+
+        let symbol = GetSymbolInfo(expr).Symbol
+        var symbolType = GetTypeFromSymbol(symbol)
+        if symbolType is null && symbol is Symbol declaration {
+            EnsureDeclarationInterestBound(declaration)
+            symbolType = GetTypeFromSymbol(declaration)
+        }
+        if symbolType is TypeSymbol { TypeKind: not TypeKind.Error } resolved {
+            Compilation.PerformanceInstrumentation.SemanticQuery.RecordTypeInfoSymbolHit()
+            return CacheExpressionTypeInfo(expr, AvailableIdentity(resolved))
+        }
+
+        Compilation.PerformanceInstrumentation.SemanticQuery.RecordTypeInfoBoundFallback()
+        var bound = GetBoundNode(expr) as BoundExpression
+        var naturalType = bound?.Type
+        var convertedType = bound?.GetConvertedType() ?? naturalType
+        if convertedType is null && TryBindInterestRegion(expr, out let candidate) && candidate is BoundExpression region {
+            bound = region
+            naturalType = region.Type
+            convertedType = region.GetConvertedType() ?? naturalType
+        }
+
+        if bound is null {
+            return TypeInfo(null, null)
+        }
+
+        if TryGetContextualConvertedType(expr, naturalType, out let contextual) {
+            convertedType = contextual
+        }
+
+        let conversion = bound match {
+            BoundConversionExpression cast => cast.Conversion
+            BoundAsExpression asExpression => asExpression.Conversion
+            _ => ComputeConversion(naturalType, convertedType)
+        }
+
+        return CacheQueryTypeInfo(expr, TypeInfo(naturalType, convertedType, conversion))
+    }
+
+    private func CacheExpressionTypeInfo(expression: ExpressionSyntax, info: TypeInfo) -> TypeInfo {
+        if TryGetContextualConvertedType(expression, info.Type, out let contextual) &&
+            !SymbolEqualityComparer.Default.Equals(info.ConvertedType, contextual) {
+            return CacheQueryTypeInfo(expression, TypeInfo(info.Type, contextual, ComputeConversion(info.Type, contextual)))
+        }
+
+        return CacheQueryTypeInfo(expression, info)
+    }
+
+    private func CacheQueryTypeInfo(node: SyntaxNode, info: TypeInfo) -> TypeInfo {
+        if HasTypeInfo(info) {
+            StoreTypeMapping(node, info)
+        }
+        return info
+    }
+
+    func TryGetTypeInfo(expression: ExpressionSyntax, out typeInfo: TypeInfo) -> bool {
+        typeInfo = GetTypeInfo(expression)
+        return HasTypeInfo(typeInfo)
+    }
+
+    private func TryGetNodeInterestSymbolType(expression: ExpressionSyntax, out type: TypeSymbol?) -> bool {
+        if let visible: Symbol = TryLookupVisibleValueSymbol(expression) {
+            type = GetTypeFromSymbol(visible)
+            if type is not null {
+                return true
+            }
+        }
+
+        if TryGetNodeInterestSymbolInfo(expression, out let info) {
+            type = GetTypeFromSymbol(info.Symbol)
+            return type is not null
+        }
+
+        type = null
+        return false
+    }
+
+    internal func GetConstantValue(expression: ExpressionSyntax) -> TypedConstant {
+        ValidateSyntaxNode(expression, nameof(expression))
+        if ConstantValueEvaluator.TryEvaluate(expression, out let value) {
+            let info = GetTypeInfo(expression)
+            return TypedConstant.CreatePrimitive(info.ConvertedType ?? info.Type, value)
+        }
+
+        use semanticAccess = EnterSemanticAccess(CancellationToken.None)
+        use semanticQueryBinding = EnterSemanticQueryBinding()
+        if !TryGetBoundNodeForSemanticQuery(expression, out let node) || node is not BoundExpression bound {
+            return TypedConstant.CreateError(null)
+        }
+
+        return BoundConstantQuery.Create(bound)
+    }
+
+    func GetTypeInfo(typeSyntax: TypeSyntax) -> TypeInfo {
+        ValidateSyntaxNode(typeSyntax, nameof(typeSyntax))
+        use semanticAccess = EnterSemanticAccess(CancellationToken.None)
+        use semanticQueryBinding = EnterSemanticQueryBinding()
+
+        if typeSyntax is ExpressionSyntax expression && !IsExplicitTypeSyntaxContext(typeSyntax) {
+            return GetTypeInfo(expression)
+        }
+
+        if TryGetCachedTypeInfo(typeSyntax, out let cached) && cached is TypeInfo info && HasNonErrorTypeInfo(info) {
+            return info
+        }
+
+        if let predefined: TypeInfo = GetAvailablePredefinedTypeInfo(typeSyntax) {
+            return CacheQueryTypeInfo(typeSyntax, predefined)
+        }
+
+        Compilation.EnsureSourceDeclarationsDeclared()
+        if TryGetAvailableTypeInfo(typeSyntax, out let available) {
+            return available
+        }
+
+        if TryGetTypeFromOwningDeclaration(typeSyntax, out let declared) && declared is TypeSymbol declaredType {
+            return CacheQueryTypeInfo(typeSyntax, AvailableIdentity(declaredType))
+        }
+
+        let binder = GetBinder(typeSyntax)
+        try {
+            let result = binder.BindTypeSyntax(typeSyntax)
+            if !result.Success || result.ResolvedType is not TypeSymbol { TypeKind: not TypeKind.Error } type {
+                return TypeInfo(null, null)
+            }
+
+            return CacheQueryTypeInfo(typeSyntax, AvailableIdentity(type))
+        } catch {
+            return TypeInfo(null, null)
+        }
+    }
+
+    private func TryGetTypeFromOwningDeclaration(typeSyntax: TypeSyntax, [NotNullWhen(true)] out type: TypeSymbol?) -> bool {
+        type = null
+        let annotation: TypeAnnotationClauseSyntax = typeSyntax.Parent else {
+            return false
+        }
+
+        type = annotation.Parent match {
+            PropertyDeclarationSyntax property when GetDeclaredSymbol(property) is PropertySymbol member => member.Type
+            EventDeclarationSyntax declaration when GetDeclaredSymbol(declaration) is EventSymbol eventSymbol => eventSymbol.Type
+            IndexerDeclarationSyntax indexer when GetDeclaredSymbol(indexer) is PropertySymbol indexed => indexed.Type
+            ParameterSyntax parameter when GetDeclaredSymbol(parameter) is ParameterSymbol value => value.Type
+            _ => null
+        }
+
+        return type is TypeSymbol { TypeKind: not TypeKind.Error }
+    }
+
+    func TryGetTypeInfo(typeSyntax: TypeSyntax, out typeInfo: TypeInfo) -> bool {
+        typeInfo = GetTypeInfo(typeSyntax)
+        return HasTypeInfo(typeInfo)
+    }
+}

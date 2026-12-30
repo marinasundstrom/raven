@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
 
 using Raven.CodeAnalysis.Symbols;
 
@@ -11,21 +12,14 @@ internal enum RuntimeTypeUsage
     CustomAttribute
 }
 
-internal sealed class RuntimeTypeMap
+internal sealed class RuntimeTypeMap(CodeGenerator codeGen)
 {
-    private readonly CodeGenerator _codeGen;
+    private readonly CodeGenerator _codeGen = codeGen ?? throw new ArgumentNullException(nameof(codeGen));
 
-    public RuntimeTypeMap(CodeGenerator codeGen)
+    public bool TryResolveTypeParameter(TypeParameterSymbol symbol, RuntimeTypeUsage usage, [NotNullWhen(true)] out Type? type)
     {
-        _codeGen = codeGen ?? throw new ArgumentNullException(nameof(codeGen));
-    }
-
-    public bool TryResolveTypeParameter(ITypeParameterSymbol symbol, RuntimeTypeUsage usage, out Type type)
-    {
-        if (symbol is null)
-            throw new ArgumentNullException(nameof(symbol));
+        ArgumentNullException.ThrowIfNull(symbol);
 
         return _codeGen.TryResolveRuntimeTypeParameter(symbol, usage, out type);
     }
 }
-

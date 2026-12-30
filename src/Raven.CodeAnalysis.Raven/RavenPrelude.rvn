@@ -1,0 +1,22 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Text.*
+
+public static class RavenPrelude {
+    const DefaultSource: string = """
+        global {
+            import System.*
+            import System.Collections.*
+            import System.Collections.Generic.*
+            import System.IO.*
+            import System.Linq.*
+            import System.Net.Http.*
+            import System.Threading.*
+            import System.Threading.Tasks.*
+            import System.Result.*
+            import ${OptionalFacts.QualifiedTypeName}.*
+        }
+        """
+
+    static func CreateDefaultSourceText() -> SourceText => SourceText.From(DefaultSource)
+}

@@ -1,0 +1,19 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class ExtensionMemberAccess {
+    internal static func Resolve(diagnostics: DiagnosticBag, modifiers: SyntaxTokenList, kind: string, name: string) -> Accessibility {
+        var access = Accessibility.Public
+        for modifier in modifiers {
+            modifier.Kind match {
+                SyntaxKind.InternalKeyword => access = Accessibility.Internal
+                SyntaxKind.PrivateKeyword or SyntaxKind.ProtectedKeyword or SyntaxKind.FileprivateKeyword => {
+                    DiagnosticBagExtensions.ReportModifierNotValidOnMember(diagnostics, modifier.Text, kind, name, modifier.GetLocation())
+                }
+                _ => {}
+            }
+        }
+        return access
+    }
+}

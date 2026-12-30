@@ -1,0 +1,114 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class IteratorCancellationLowering {
+    internal static func Create(services: BinaryOperatorServices, original: FieldSymbol,
+        effective: FieldSymbol, combined: FieldSymbol?, parameter: ParameterSymbol) -> BoundIfStatement {
+        let unitType = services.GetSpecialType(SpecialType.System_Unit)
+        let originalToken = BoundFieldAccess(original)
+        let suppliedToken = BoundParameterAccess(parameter)
+        let tokenType = originalToken.Type!
+        let suppliedType = suppliedToken.Type!
+        let empty = BoundDefaultValueExpression(tokenType)
+        let originalEquals = FindEquals(tokenType, tokenType)
+        let suppliedEquals = if object.ReferenceEquals(tokenType, suppliedType) {
+            originalEquals
+        } else {
+            FindEquals(suppliedType, tokenType)
+        }
+
+        let useOriginal = Assign(effective, originalToken, unitType)
+        let useSupplied = Assign(effective, suppliedToken, unitType)
+        let linked = TryLink(combined, effective, originalToken, suppliedToken, unitType)
+
+        return BoundIfStatement(Equal(services, originalEquals, originalToken, empty), useSupplied,
+            BoundIfStatement(Equal(services, suppliedEquals, suppliedToken, empty), useOriginal,
+                BoundIfStatement(Equal(services, suppliedEquals, suppliedToken, originalToken), useOriginal,
+                    linked ?? useOriginal)))
+    }
+
+    private static func TryLink(combined: FieldSymbol?, effective: FieldSymbol,
+        original: BoundFieldAccess, supplied: BoundParameterAccess, unitType: TypeSymbol) -> BoundStatement? {
+        let storage: FieldSymbol = combined else {
+            return null
+        }
+        let source: NamedTypeSymbol = storage.Type else {
+            return null
+        }
+        let factory: MethodSymbol = FindFactory(source, original.Type!, supplied.Type!) else {
+            return null
+        }
+
+        for member in source.GetMembers("Token") {
+            let property: PropertySymbol = member else {
+                continue
+            }
+            if property.IsStatic || !SymbolEqualityComparer.Default.Equals(property.Type, original.Type) {
+                continue
+            }
+            let getter: MethodSymbol = property.GetMethod else {
+                continue
+            }
+
+            let create = BoundInvocationExpression(factory, ImmutableArray.Create<BoundExpression>(original, supplied))
+            let read = BoundInvocationExpression(getter, ImmutableArray<BoundExpression>.Empty, BoundFieldAccess(storage))
+            return BoundBlockStatement(ImmutableArray.Create<BoundStatement>(
+                Assign(storage, create, unitType), Assign(effective, read, unitType)))
+        }
+
+        return null
+    }
+
+    private static func FindFactory(source: NamedTypeSymbol, original: TypeSymbol, supplied: TypeSymbol) -> MethodSymbol? {
+        for member in source.GetMembers("CreateLinkedTokenSource") {
+            let method: MethodSymbol = member else {
+                continue
+            }
+            let parameters = method.Parameters
+            if method.IsStatic && parameters.Length == 2 &&
+                SymbolEqualityComparer.Default.Equals(parameters[0].Type, original) &&
+                SymbolEqualityComparer.Default.Equals(parameters[1].Type, supplied) {
+                return method
+            }
+        }
+
+        return null
+    }
+
+    private static func FindEquals(receiver: TypeSymbol, argument: TypeSymbol) -> MethodSymbol? {
+        if let named: NamedTypeSymbol = receiver {
+            for member in named.GetMembers("Equals") {
+                let method: MethodSymbol = member else {
+                    continue
+                }
+                let parameters = method.Parameters
+                if !method.IsStatic && parameters.Length == 1 &&
+                    SymbolEqualityComparer.Default.Equals(parameters[0].Type, argument) &&
+                    method.ReturnType.SpecialType == SpecialType.System_Boolean {
+                    return method
+                }
+            }
+        }
+
+        return null
+    }
+
+    private static func Equal(services: BinaryOperatorServices, method: MethodSymbol?,
+        left: BoundExpression, right: BoundExpression) -> BoundExpression {
+        if let equals: MethodSymbol = method {
+            return BoundInvocationExpression(equals, ImmutableArray.Create<BoundExpression>(right), left)
+        }
+
+        if BoundBinaryOperator.TryLookup(services, SyntaxKind.EqualsEqualsToken, left.Type!, right.Type!, out let op) {
+            return BoundBinaryExpression(left, op, right)
+        }
+
+        throw InvalidOperationException("Iterator lowering requires operator 'EqualsEqualsToken'.")
+    }
+
+    private static func Assign(target: FieldSymbol, value: BoundExpression, unitType: TypeSymbol) -> BoundAssignmentStatement =>
+        BoundAssignmentStatement(BoundFieldAssignmentExpression(null, target, value, unitType))
+}

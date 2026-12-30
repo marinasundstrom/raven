@@ -1,0 +1,69 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface FreestandingMacroServices {
+    val Scope: Binder { get; }
+
+    func Expand(syntax: FreestandingMacroExpressionSyntax) -> FreestandingMacroExpansionResult?
+
+    func BindReplacement(syntax: ExpressionSyntax, target: TypeSymbol?) -> BoundExpression
+
+    func Accepts(target: TypeSymbol, source: TypeSymbol) -> bool
+
+    func Remember(syntax: SyntaxNode, bound: BoundNode) -> ()
+}
+
+internal static class FreestandingMacroBinding {
+    private static readonly field s_resultTypeMismatch: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        "RAVM023", "Macro expression result type mismatch", "", "",
+        "Macro '{0}' promises an expression compatible with '{1}', but its expansion has type '{2}'.",
+        "compiler", DiagnosticSeverity.Error, true)
+
+    internal static func Expression(host: FreestandingMacroServices, syntax: FreestandingMacroExpressionSyntax,
+        target: TypeSymbol?) -> BoundExpression {
+        let scope = host.Scope
+        if syntax.Name is SimpleNameSyntax name && scope.LookupSymbol(name.Identifier.ValueText) is LocalSymbol or ParameterSymbol {
+            scope.Diagnostics.ReportInvalidInvocation(name.GetLocation())
+            return scope.Compilation.BoundNodeFactory.ErrorExpression(reason: BoundExpressionReason.NotFound)
+        }
+
+        let expansion = host.Expand(syntax)
+        let replacement: ExpressionSyntax = expansion?.Expression else {
+            return scope.Compilation.BoundNodeFactory.ErrorExpression(reason: BoundExpressionReason.NotFound)
+        }
+
+        scope.RequiredSemanticModel.RegisterMacroReplacementSyntaxTree(syntax, replacement)
+        let promised: TypeSymbol? = if let runtimeType: Type = expansion?.ExpressionResultType {
+            MacroExpressionTypeFacts.ResolveConstraint(scope.Compilation, runtimeType)
+        } else {
+            null
+        }
+        var bound = host.BindReplacement(replacement, promised ?? target)
+        if promised is TypeSymbol expected && bound.Type is TypeSymbol actual && !host.Accepts(expected, actual) {
+            scope.Diagnostics.Report(Diagnostic.Create(
+                s_resultTypeMismatch, syntax.Name.GetLocation(), syntax.Name.ToString(),
+                expected.ToDisplayStringForDiagnostics(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                actual.ToDisplayStringForDiagnostics(SymbolDisplayFormat.MinimallyQualifiedFormat)))
+            bound = BoundErrorExpression(expected, bound.Symbol, BoundExpressionReason.OtherError)
+        }
+
+        host.Remember(replacement, bound)
+        return bound
+    }
+
+    internal static func Statement(host: FreestandingMacroServices, syntax: FreestandingMacroExpressionSyntax) -> BoundStatement {
+        let scope = host.Scope
+        let replacement: StatementSyntax = host.Expand(syntax)?.Statement else {
+            return BoundExpressionStatement(scope.Compilation.BoundNodeFactory.ErrorExpression(reason: BoundExpressionReason.NotFound))
+        }
+
+        scope.RequiredSemanticModel.RegisterMacroReplacementSyntaxTree(syntax, replacement)
+        let bound = scope.BindStatement(replacement)
+        host.Remember(replacement, bound)
+        return bound
+    }
+}

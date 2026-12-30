@@ -1,0 +1,68 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public class TargetTypedUnionCaseRefactoringProvider : CodeRefactoringProvider {
+    override func RegisterRefactorings(context: CodeRefactoringContext) {
+        if !RefactoringSelectionHelper.TryGetSelectedNode(context, out _, out _, out var selected) {
+            return
+        }
+        let node: SyntaxNode = selected else {
+            return
+        }
+        let model: SemanticModel = context.Document.GetSemanticModelAsync(context.CancellationToken).GetAwaiter().GetResult() else {
+            return
+        }
+
+        if let declaration: LocalDeclarationStatementSyntax = node.FirstAncestorOrSelf<LocalDeclarationStatementSyntax>() {
+            if RefactoringSelectionHelper.IntersectsSelection(context, declaration.Span) &&
+                TryCreateDeclarationSuggestion(declaration, model, out let suggestion) {
+                context.RegisterRefactoring(CodeAction.CreateTextChange(
+                    "Rewrite declaration using target-typed union case construction", context.Document.Id,
+                    TextChange(declaration.Span, suggestion.RewrittenStatementText)))
+            }
+        }
+
+        var current: SyntaxNode? = node
+        while let ancestor: SyntaxNode = current {
+            current = ancestor.Parent
+            let expression: ExpressionSyntax = ancestor else {
+                continue
+            }
+            if !RefactoringSelectionHelper.IntersectsSelection(context, expression.Span) {
+                continue
+            }
+            if !TryCreateExpressionSuggestion(expression, model, out let replacement) {
+                continue
+            }
+
+            context.RegisterRefactoring(CodeAction.CreateTextChange(
+                "Rewrite to target-typed union case syntax", context.Document.Id,
+                TextChange(expression.Span, replacement.RewrittenExpressionText)))
+            break
+        }
+    }
+
+    private static func TryCreateDeclarationSuggestion(declaration: LocalDeclarationStatementSyntax,
+        model: SemanticModel, out suggestion: PreferTargetTypedUnionCaseAnalyzer.Suggestion) -> bool {
+        try {
+            return PreferTargetTypedUnionCaseAnalyzer.TryCreateSuggestion(declaration, model, out suggestion)
+        } catch (NotSupportedException) {
+            suggestion = default
+            return false
+        }
+    }
+
+    private static func TryCreateExpressionSuggestion(expression: ExpressionSyntax,
+        model: SemanticModel, out suggestion: PreferTargetTypedUnionCaseInTargetTypedContextAnalyzer.Suggestion) -> bool {
+        try {
+            return PreferTargetTypedUnionCaseInTargetTypedContextAnalyzer.TryCreateSuggestion(expression, model, out suggestion)
+        } catch (NotSupportedException) {
+            suggestion = default
+            return false
+        }
+    }
+}

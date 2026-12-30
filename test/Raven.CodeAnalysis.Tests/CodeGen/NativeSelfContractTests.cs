@@ -1,7 +1,10 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
+
 using Raven.CodeAnalysis.Syntax;
 using Raven.CodeAnalysis.Testing;
 
-using Mono.Cecil;
+using static Raven.CodeAnalysis.Tests.NativeSelfFixture;
 
 namespace Raven.CodeAnalysis.Tests;
 
@@ -34,28 +37,167 @@ public class NativeSelfContractTests
         }
         """;
 
-    private static CompilationOptions SelfOptions() => CompilationOptions.NeoCLR
-        .WithOutputKind(OutputKind.DynamicallyLinkedLibrary)
-        .WithRuntimeTypeOfContract(null)
-        .WithRuntimeSelfTypeContract(new("NativeSelfReference", "NativeSelfMarker"));
-
-    private static MetadataReference[] References()
+    [Fact]
+    [Trait("Target", "NeoCLR")]
+    public void NeoClr_MetadataAdapterCanImplementImportedContracts()
     {
-        var marker = Compilation.Create("NativeSelfReference", [SyntaxTree.ParseText("public sealed class NativeSelfMarker {}")],
-            TestMetadataReferences.Default, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-        using var image = new MemoryStream();
-        Assert.True(marker.Emit(image).Success);
-        // A synthetic CLI core keeps these compiler/metadata tests independent of
-        // external neoCLR bundles. Native execution is verified in the runtime repo.
-        var corePath = TestMetadataReferences.Default.OfType<PortableExecutableReference>()
-            .Single(reference => Path.GetFileName(reference.FilePath) == "System.Runtime.dll").FilePath!;
-        using var core = AssemblyDefinition.ReadAssembly(corePath);
-        core.Name.Name = "NeoCLR.CoreProbe";
-        core.Name.PublicKey = [];
-        using var coreImage = new MemoryStream();
-        core.Write(coreImage);
-        return [.. TestMetadataReferences.Default, MetadataReference.CreateFromImage(coreImage.ToArray()),
-            MetadataReference.CreateFromImage(image.ToArray())];
+        foreach (var contract in new[] { typeof(IImportedAssociatedType), typeof(IImportedSelfConstraint) })
+        {
+            var friends = contract.Assembly.GetCustomAttributes<InternalsVisibleToAttribute>();
+            Assert.Contains(friends, friend => friend.AssemblyName == "Raven.CodeAnalysis.NeoClr");
+        }
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_AssociatedTypeMembersAndProjectionsReportTargetDiagnostics()
+    {
+        var tree = SyntaxTree.ParseText("""
+            interface Source { type Item }
+            class Reader {
+                func Read<T>(item: T::Item) -> unit { }
+            }
+            """);
+        var compilation = Compilation.Create("AssociatedTypeTarget", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+        Assert.Contains(errors, error => error.Id == "RAV0479");
+        Assert.Contains(errors, error => error.Id == "RAV0478");
+        var projection = Assert.Single(tree.GetRoot().DescendantNodes().OfType<AssociatedTypeSyntax>());
+        Assert.Null(compilation.GetSemanticModel(tree).GetAssociatedTypeInfo(projection));
+    }
+
+    [Theory]
+    [Trait("Target", "NeoCLR")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NeoClr_AssociatedTypeBindingsKeepRequirementIdentity(bool qualified)
+    {
+        var name = qualified ? "Source::Item" : "Item";
+        var tree = SyntaxTree.ParseText($$"""
+            public interface Source {
+                type Item
+                type Error
+            }
+            public struct Text : Source {
+                type Error = int
+                type {{name}} = string
+            }
+            """);
+        var compilation = Compilation.Create("AssociatedTypeBindings", [tree], References(), SelfOptions());
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error);
+        Assert.Empty(errors);
+        var receiver = compilation.GetTypeByMetadataName("Text")!;
+        var item = Assert.Single(compilation.GetAssociatedTypeBindings(receiver, "Item"));
+        var error = Assert.Single(compilation.GetAssociatedTypeBindings(receiver, "Error"));
+        Assert.Equal("Source", item.Requirement.DeclaringInterface.Name);
+        Assert.Equal<string>(["Item", "Error"], AssociatedTypeRequirement.GetNames(item.Conformance));
+        Assert.Empty(AssociatedTypeRequirement.GetNames(receiver));
+        Assert.Equal(item.Requirement.DeclaringInterface, error.Requirement.DeclaringInterface);
+        Assert.Equal(SpecialType.System_String, item.BoundType.SpecialType);
+        Assert.Equal(SpecialType.System_Int32, error.BoundType.SpecialType);
+        Assert.Empty(compilation.GetAssociatedTypeBindings(receiver, "Unknown"));
+    }
+
+    [Theory]
+    [Trait("Target", "NeoCLR")]
+    [InlineData("Item")]
+    [InlineData("Source::Item")]
+    public void NeoClr_UnionBindsAssociatedTypesInRequirementOrder(string item)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            public interface Source {
+                type Item
+                type Error
+            }
+
+            public union ReadResult : Source {
+                type Error = int
+                type {{item}} = string
+                case Empty
+            }
+            """);
+        var compilation = Compilation.Create("UnionBindings", [tree], References(), SelfOptions());
+        Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        var receiver = compilation.GetTypeByMetadataName("ReadResult")!;
+        var output = Assert.Single(compilation.GetAssociatedTypeBindings(receiver, "Item"));
+        var error = Assert.Single(compilation.GetAssociatedTypeBindings(receiver, "Error"));
+        Assert.Equal(SpecialType.System_String, output.BoundType.SpecialType);
+        Assert.Equal(SpecialType.System_Int32, error.BoundType.SpecialType);
+        Assert.Equal(output.Conformance, error.Conformance);
+    }
+
+    [Fact]
+    [Trait("Target", "NeoCLR")]
+    public void NeoClr_UnionWithoutInterfacesReportsUnusedBinding()
+    {
+        var tree = SyntaxTree.ParseText("union Choice { type Item = int; case Empty }");
+        var compilation = Compilation.Create("UnusedBinding", [tree], References(), SelfOptions());
+        var error = Assert.Single(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Equal("RAV0479", error.Id);
+        Assert.Contains("No matching interface requirement", error.GetMessage());
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_UnionBindingReportsOnlyTargetDiagnostic()
+    {
+        var tree = SyntaxTree.ParseText("union Choice { type Item = int; case Empty }");
+        var compilation = Compilation.Create("UnsupportedBinding", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        var error = Assert.Single(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Equal("RAV0479", error.Id);
+        Assert.Contains("require the neoCLR target", error.GetMessage());
+    }
+
+    [Theory]
+    [Trait("Target", "NeoCLR")]
+    [InlineData("ValueContract")]
+    [InlineData("Inherited")]
+    public void NeoClr_StructReceiverRequiresValueImplementationsAndConstrainsCallers(string bound)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            interface ValueContract where Self: struct {}
+            interface Inherited : ValueContract {}
+            struct Value : {{bound}} {}
+            class Reference : {{bound}} {}
+            class Caller {
+                static func Copy<T>(item: T) -> T where T: {{bound}} => item
+            }
+            """);
+        var compilation = Compilation.Create("ReceiverBounds", [tree], References(), SelfOptions());
+        var error = Assert.Single(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Equal("RAV0320", error.Id);
+        Assert.Contains("Reference", error.GetMessage());
+        var caller = compilation.GetTypeByMetadataName("Caller")!;
+        var parameter = Assert.Single(Assert.Single(caller.GetMembers("Copy").OfType<MethodSymbol>()).TypeParameters);
+        Assert.True(parameter.IsValueType);
+    }
+
+    [Theory]
+    [Trait("Target", "NeoCLR")]
+    [InlineData("where Self: class")]
+    [InlineData("where Self: struct where Self: struct")]
+    public void NeoClr_InvalidReceiverClauseIsDiagnosed(string clauses)
+    {
+        var tree = SyntaxTree.ParseText($"interface Contract {clauses} {{}}");
+        var compilation = Compilation.Create("InvalidReceiver", [tree], References(), SelfOptions());
+        Assert.Contains(compilation.GetDiagnostics(), d => d.Id == "RAV0399");
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_StructReceiverRequiresNativeSelfButExplicitTypeParameterIsOrdinary()
+    {
+        var tree = SyntaxTree.ParseText("""
+            interface Native where Self: struct {}
+            interface Ordinary<Self> where Self: struct {}
+            """);
+        var compilation = Compilation.Create("ReceiverScope", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var diagnostic = Assert.Single(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Equal("RAV0399", diagnostic.Id);
+        Assert.Equal(0, diagnostic.Location.GetLineSpan().StartLinePosition.Line);
     }
 
     const string InheritanceSource = """
@@ -89,12 +231,12 @@ public class NativeSelfContractTests
         var diagnostics = compilation.GetDiagnostics();
         Assert.True(!diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error), string.Join("\n", diagnostics));
         var baseType = compilation.GetTypeByMetadataName("Base")!;
-        Assert.Same(baseType, baseType.GetMembers("Clone").OfType<IMethodSymbol>().Single().ReturnType);
+        Assert.Same(baseType, baseType.GetMembers("Clone").OfType<MethodSymbol>().Single().ReturnType);
         var derived = compilation.GetTypeByMetadataName("Derived")!;
         if (variant == 1)
-            Assert.Same(baseType, derived.GetMembers("Clone").OfType<IMethodSymbol>().Single().ReturnType);
+            Assert.Same(baseType, derived.GetMembers("Clone").OfType<MethodSymbol>().Single().ReturnType);
         if (variant == 2)
-            Assert.Same(derived, derived.GetMembers().OfType<IMethodSymbol>()
+            Assert.Same(derived, derived.GetMembers().OfType<MethodSymbol>()
                 .Single(method => !method.ExplicitInterfaceImplementations.IsEmpty).ReturnType);
         AssertRequiresNativeBackend(compilation);
     }
@@ -143,6 +285,22 @@ public class NativeSelfContractTests
         Assert.Equal(redeclared, compilation.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error));
     }
 
+    [Theory]
+    [Trait("Target", "NeoCLR")]
+    [InlineData("func Update(other: Self) -> int", "func Contract.Update(other: Self) -> int => 1")]
+    [InlineData("val Current: Self { get; }", "val Contract.Current: Self => self")]
+    [InlineData("val self[key: Self]: int { get; }", "val Contract.self[key: Self]: int => 1")]
+    public void ExplicitSelfSignatureUsesImplementingType(string requirement, string implementation)
+    {
+        var source = $$"""
+            interface Contract { {{requirement}} }
+            class Owner : Contract { {{implementation}} }
+            """;
+        var compilation = Compilation.Create("ExplicitSelf", [SyntaxTree.ParseText(source)], References(), SelfOptions());
+        var diagnostics = compilation.GetDiagnostics();
+        Assert.True(!diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error), string.Join("\n", diagnostics));
+    }
+
     [Fact]
     [Trait("Target", "NeoCLR")]
     public void NativeSelfKeepsInterfaceArityAndGenericResult()
@@ -163,11 +321,11 @@ public class NativeSelfContractTests
         var comparable = Assert.Single(number.Interfaces);
         Assert.Equal("Comparable", comparable.Name);
         Assert.Equal("NativeSelfMarker", Assert.Single(comparable.TypeArguments).Name);
-        Assert.Same(count, count.GetMembers("Compare").OfType<IMethodSymbol>().Single().Parameters.Single().Type);
-        Assert.Same(count, count.GetMembers("Add").OfType<IMethodSymbol>().Single().ReturnType);
+        Assert.Same(count, count.GetMembers("Compare").OfType<MethodSymbol>().Single().Parameters.Single().Type);
+        Assert.Same(count, count.GetMembers("Add").OfType<MethodSymbol>().Single().ReturnType);
         var consumer = compilation.GetTypeByMetadataName("Consumer")!;
-        Assert.Single(consumer.GetMembers("Sum").OfType<IMethodSymbol>().Single().TypeParameters);
-        var copy = consumer.GetMembers("Copy").OfType<IMethodSymbol>().Single();
+        Assert.Single(consumer.GetMembers("Sum").OfType<MethodSymbol>().Single().TypeParameters);
+        var copy = consumer.GetMembers("Copy").OfType<MethodSymbol>().Single();
         Assert.Same(Assert.Single(copy.TypeParameters), copy.ReturnType);
         Assert.Equal("Cloneable", copy.TypeParameters[0].ConstraintTypes.Single().Name);
         AssertRequiresNativeBackend(compilation);

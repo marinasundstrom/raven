@@ -1,0 +1,37 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    func GetMatchExhaustiveness(
+        matchExpression: MatchExpressionSyntax,
+        options: MatchExhaustivenessOptions = default) -> MatchExhaustivenessInfo =>
+        GetMatchExhaustivenessCore(matchExpression, options, nameof(matchExpression))
+
+    func GetMatchExhaustiveness(
+        matchExpression: PostfixMatchExpressionSyntax,
+        options: MatchExhaustivenessOptions = default) -> MatchExhaustivenessInfo =>
+        GetMatchExhaustivenessCore(matchExpression, options, nameof(matchExpression))
+
+    func GetMatchExhaustiveness(
+        matchStatement: MatchStatementSyntax,
+        options: MatchExhaustivenessOptions = default) -> MatchExhaustivenessInfo =>
+        GetMatchExhaustivenessCore(matchStatement, options, nameof(matchStatement))
+
+    private func GetMatchExhaustivenessCore(
+        matchSyntax: SyntaxNode,
+        options: MatchExhaustivenessOptions,
+        parameterName: string) -> MatchExhaustivenessInfo {
+        ValidateSyntaxNode(matchSyntax, parameterName)
+        use semanticAccess = EnterSemanticAccess(CancellationToken.None)
+
+        let evaluator = MatchExhaustivenessEvaluator(Compilation, node => TryGetCachedBoundNode(node) ?? GetBoundNode(node))
+        return GetBoundNode(matchSyntax) match {
+            BoundMatchExpression expression => evaluator.Evaluate(matchSyntax, expression, options)
+            BoundMatchStatement statement => evaluator.Evaluate(matchSyntax, statement, options)
+            _ => MatchExhaustivenessInfo(true, ImmutableArray<string>.Empty, false)
+        }
+    }
+}

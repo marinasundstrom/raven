@@ -26,50 +26,43 @@ public sealed class PreferDuLinqExtensionsCodeFixProvider : CodeFixProvider
         if (args.Length < 1 || args[0] is not string preferredName || string.IsNullOrWhiteSpace(preferredName))
             return;
 
-        var syntaxTree = context.Document.GetSyntaxTreeAsync(context.CancellationToken).GetAwaiter().GetResult();
-        var root = syntaxTree?.GetRoot(context.CancellationToken);
-        if (root is null)
+        var root = context.Document.SyntaxTree?.GetRoot(context.CancellationToken);
+        var span = diagnostic.Location.SourceSpan;
+        if (root is null || span.End > root.FullSpan.End)
             return;
 
-        var token = root.FindToken(diagnostic.Location.SourceSpan.Start);
-        var simpleName = token.Parent?.FirstAncestorOrSelf<SimpleNameSyntax>();
+        var name = root.FindToken(span.Start).Parent?.FirstAncestorOrSelf<SimpleNameSyntax>();
+        if (name?.FirstAncestorOrSelf<InvocationExpressionSyntax>() is not { } invocation)
+            return;
 
-        var replacementSpan = simpleName?.Identifier.Span ?? diagnostic.Location.SourceSpan;
-        var invocation = simpleName?.FirstAncestorOrSelf<InvocationExpressionSyntax>();
+        var identifier = name.Identifier.Span;
+        if (identifier.Start != span.Start || name.Span.End != span.End)
+            return;
 
-        if (!preferredName.EndsWith("OrError", StringComparison.Ordinal) || invocation is null)
+        if (!preferredName.EndsWith("OrError", StringComparison.Ordinal))
         {
-            var renameChange = new TextChange(replacementSpan, preferredName);
-            context.RegisterCodeFix(
-                CodeAction.CreateTextChange(
-                    $"Replace with '{preferredName}'",
-                    context.Document.Id,
-                    renameChange,
-                    $"{nameof(PreferDuLinqExtensionsCodeFixProvider)}.Rename:{preferredName}"));
+            context.RegisterCodeFix(CodeAction.CreateTextChange(
+                $"Replace with '{preferredName}'", context.Document.Id, new TextChange(identifier, preferredName),
+                $"{nameof(PreferDuLinqExtensionsCodeFixProvider)}.Rename:{preferredName}"));
             return;
         }
 
-        var closeParenPosition = invocation.ArgumentList.CloseParenToken.Span.Start;
-        var hasExistingArguments = invocation.ArgumentList.Arguments.Count > 0;
-        var placeholderArgument = hasExistingArguments
-            ? ", () => \"TODO: provide error\""
-            : "() => \"TODO: provide error\"";
+        // Keep the original identifier outside the edit so the parser can reuse it.
+        if (preferredName != name.Identifier.ValueText + "OrError")
+            return;
 
-        context.RegisterCodeFix(
-            CodeAction.Create(
-                $"Replace with '{preferredName}' and add error placeholder",
-                (solution, _) =>
-                {
-                    var document = solution.GetDocument(context.Document.Id);
-                    if (document is null)
-                        return solution;
+        var list = invocation.ArgumentList;
+        if (list.CloseParenToken.IsMissing)
+            return;
 
-                    var updatedText = document.Text
-                        .WithChange(new TextChange(new TextSpan(closeParenPosition, 0), placeholderArgument))
-                        .WithChange(new TextChange(replacementSpan, preferredName));
-
-                    return solution.WithDocumentText(context.Document.Id, updatedText);
-                },
-                $"{nameof(PreferDuLinqExtensionsCodeFixProvider)}.Placeholder:{preferredName}"));
+        var end = list.CloseParenToken.Span.Start;
+        var arguments = list.Arguments;
+        var separator = arguments.Count == 0 ? "" : arguments.SeparatorCount == arguments.Count ? " " : ", ";
+        var middle = context.Document.Text.GetSubText(TextSpan.FromBounds(identifier.End, end));
+        var replacement = "OrError" + middle + separator + "() => \"TODO: provide error\"";
+        context.RegisterCodeFix(CodeAction.CreateTextChange(
+            $"Replace with '{preferredName}' and add error placeholder", context.Document.Id,
+            new TextChange(TextSpan.FromBounds(identifier.End, end), replacement),
+            $"{nameof(PreferDuLinqExtensionsCodeFixProvider)}.Placeholder:{preferredName}"));
     }
 }

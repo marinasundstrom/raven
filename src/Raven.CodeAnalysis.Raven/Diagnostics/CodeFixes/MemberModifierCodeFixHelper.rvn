@@ -1,0 +1,66 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal static class MemberModifierCodeFixHelper {
+    static func CreateMakePrivateChange(declaration: MemberDeclarationSyntax, text: SourceText) -> TextChange? {
+        let modifiers = declaration.Modifiers
+        for i in 0..modifiers.Count {
+            let first = modifiers[i]
+            if !IsAccessibilityModifier(first.Kind) {
+                continue
+            }
+            if i + 1 < modifiers.Count && IsAccessibilityModifier(modifiers[i + 1].Kind) {
+                let second = modifiers[i + 1]
+                for position in first.Span.End..second.SpanStart {
+                    if !char.IsWhiteSpace(text[position]) {
+                        return null
+                    }
+                }
+                return TextChange(TextSpan.FromBounds(first.SpanStart, second.Span.End), "private")
+            }
+            if first.Kind == SyntaxKind.PrivateKeyword {
+                return null
+            }
+            return TextChange(first.Span, "private")
+        }
+
+        let keyword = match declaration {
+            MethodDeclarationSyntax method => method.FuncKeyword
+            PropertyDeclarationSyntax property => if property.BindingKeyword.Kind == SyntaxKind.None {
+                property.Identifier
+            } else {
+                property.BindingKeyword
+            }
+            FieldDeclarationSyntax fieldDecl => fieldDecl.FieldKeyword
+            EventDeclarationSyntax eventDecl => eventDecl.EventKeyword
+            IndexerDeclarationSyntax indexer => indexer.BindingKeyword
+            _ => SyntaxToken()
+        }
+        if keyword.IsMissing {
+            return null
+        }
+        let start = if modifiers.Count == 0 { keyword.SpanStart } else { modifiers[0].SpanStart }
+        return TextChange(TextSpan(start, 0), "private ")
+    }
+
+    static func CreateMakeStaticChange(method: MethodDeclarationSyntax) -> TextChange? {
+        let modifiers = method.Modifiers
+        var position = method.FuncKeyword.SpanStart
+        for i in 0..modifiers.Count {
+            let modifier = modifiers[i]
+            if modifier.Kind == SyntaxKind.StaticKeyword {
+                return null
+            }
+            if !IsAccessibilityModifier(modifier.Kind) {
+                position = Math.Min(position, modifier.SpanStart)
+            }
+        }
+        return TextChange(TextSpan(position, 0), "static ")
+    }
+
+    private static func IsAccessibilityModifier(kind: SyntaxKind) -> bool =>
+        kind is SyntaxKind.PublicKeyword or SyntaxKind.PrivateKeyword or SyntaxKind.ProtectedKeyword or SyntaxKind.InternalKeyword
+}

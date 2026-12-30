@@ -1,0 +1,184 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.*
+import System.Linq.*
+import System.Text.*
+import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public class CompilerSetupInstrumentation {
+    readonly record struct Snapshot(
+        EnsureSemanticModelsCreatedCalls: long,
+        SemanticModelsCreated: long,
+        EnsureSourceDeclarationsDeclaredCalls: long,
+        EnsureSourceDeclarationsCompleteCalls: long,
+        EnsureDeclarationsCalls: long,
+        DeclarationPasses: long,
+        EnsureRootBinderCreatedCalls: long,
+        RootBinderCreations: long)
+
+    private readonly field _isEnabled: bool
+
+    private field _ensureSemanticModelsCreatedCalls: long = default
+
+    private field _semanticModelsCreated: long = default
+
+    private field _ensureSourceDeclarationsDeclaredCalls: long = default
+
+    private field _ensureSourceDeclarationsCompleteCalls: long = default
+
+    private field _ensureDeclarationsCalls: long = default
+
+    private field _declarationPasses: long = default
+
+    private field _ensureRootBinderCreatedCalls: long = default
+
+    private field _rootBinderCreations: long = default
+
+    internal init(isEnabled: bool) {
+        _isEnabled = isEnabled
+    }
+
+    val EnsureSemanticModelsCreatedCalls: long => Volatile.Read(ref _ensureSemanticModelsCreatedCalls)
+
+    val SemanticModelsCreated: long => Volatile.Read(ref _semanticModelsCreated)
+
+    val EnsureSourceDeclarationsDeclaredCalls: long => Volatile.Read(ref _ensureSourceDeclarationsDeclaredCalls)
+
+    val EnsureSourceDeclarationsCompleteCalls: long => Volatile.Read(ref _ensureSourceDeclarationsCompleteCalls)
+
+    val EnsureDeclarationsCalls: long => Volatile.Read(ref _ensureDeclarationsCalls)
+
+    val DeclarationPasses: long => Volatile.Read(ref _declarationPasses)
+
+    val EnsureRootBinderCreatedCalls: long => Volatile.Read(ref _ensureRootBinderCreatedCalls)
+
+    val RootBinderCreations: long => Volatile.Read(ref _rootBinderCreations)
+
+    func CaptureSnapshot() -> Snapshot => Snapshot(
+        EnsureSemanticModelsCreatedCalls,
+        SemanticModelsCreated,
+        EnsureSourceDeclarationsDeclaredCalls,
+        EnsureSourceDeclarationsCompleteCalls,
+        EnsureDeclarationsCalls,
+        DeclarationPasses,
+        EnsureRootBinderCreatedCalls,
+        RootBinderCreations)
+
+    static func Subtract(end: Snapshot, start: Snapshot) -> Snapshot => Snapshot(
+        end.EnsureSemanticModelsCreatedCalls - start.EnsureSemanticModelsCreatedCalls,
+        end.SemanticModelsCreated - start.SemanticModelsCreated,
+        end.EnsureSourceDeclarationsDeclaredCalls - start.EnsureSourceDeclarationsDeclaredCalls,
+        end.EnsureSourceDeclarationsCompleteCalls - start.EnsureSourceDeclarationsCompleteCalls,
+        end.EnsureDeclarationsCalls - start.EnsureDeclarationsCalls,
+        end.DeclarationPasses - start.DeclarationPasses,
+        end.EnsureRootBinderCreatedCalls - start.EnsureRootBinderCreatedCalls,
+        end.RootBinderCreations - start.RootBinderCreations)
+
+    static func FormatDelta(delta: Snapshot) -> string => "ensureModels=${delta.EnsureSemanticModelsCreatedCalls}, " +
+        "modelsCreated=${delta.SemanticModelsCreated}, " +
+        "ensureSourceDeclsDeclared=${delta.EnsureSourceDeclarationsDeclaredCalls}, " +
+        "ensureSourceDeclsComplete=${delta.EnsureSourceDeclarationsCompleteCalls}, " +
+        "ensureDecls=${delta.EnsureDeclarationsCalls}, " +
+        "declarationPasses=${delta.DeclarationPasses}, " +
+        "ensureRootBinders=${delta.EnsureRootBinderCreatedCalls}, " +
+        "rootBindersCreated=${delta.RootBinderCreations}"
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    func Reset() {
+        if !_isEnabled {
+            return
+        }
+        Interlocked.Exchange(ref _ensureSemanticModelsCreatedCalls, 0)
+        Interlocked.Exchange(ref _semanticModelsCreated, 0)
+        Interlocked.Exchange(ref _ensureSourceDeclarationsDeclaredCalls, 0)
+        Interlocked.Exchange(ref _ensureSourceDeclarationsCompleteCalls, 0)
+        Interlocked.Exchange(ref _ensureDeclarationsCalls, 0)
+        Interlocked.Exchange(ref _declarationPasses, 0)
+        Interlocked.Exchange(ref _ensureRootBinderCreatedCalls, 0)
+        Interlocked.Exchange(ref _rootBinderCreations, 0)
+    }
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordEnsureSemanticModelsCreatedCall() {
+        if !_isEnabled {
+            return
+        }
+        Interlocked.Increment(ref _ensureSemanticModelsCreatedCalls)
+    }
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordSemanticModelCreated() {
+        if !_isEnabled {
+            return
+        }
+        Interlocked.Increment(ref _semanticModelsCreated)
+    }
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordEnsureSourceDeclarationsDeclaredCall() {
+        if !_isEnabled {
+            return
+        }
+        Interlocked.Increment(ref _ensureSourceDeclarationsDeclaredCalls)
+    }
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordEnsureSourceDeclarationsCompleteCall() {
+        if !_isEnabled {
+            return
+        }
+        Interlocked.Increment(ref _ensureSourceDeclarationsCompleteCalls)
+    }
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordEnsureDeclarationsCall() {
+        if !_isEnabled {
+            return
+        }
+        Interlocked.Increment(ref _ensureDeclarationsCalls)
+    }
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordDeclarationPass() {
+        if !_isEnabled {
+            return
+        }
+        Interlocked.Increment(ref _declarationPasses)
+    }
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordEnsureRootBinderCreatedCall() {
+        if !_isEnabled {
+            return
+        }
+        Interlocked.Increment(ref _ensureRootBinderCreatedCalls)
+    }
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordRootBinderCreated() {
+        if !_isEnabled {
+            return
+        }
+        Interlocked.Increment(ref _rootBinderCreations)
+    }
+
+    func GetSummary() -> string {
+        let builder = StringBuilder()
+        builder.AppendLine("# Compiler setup instrumentation")
+        builder.AppendLine("EnsureSemanticModelsCreated calls: ${EnsureSemanticModelsCreatedCalls}")
+        builder.AppendLine("Semantic models created: ${SemanticModelsCreated}")
+        builder.AppendLine("EnsureSourceDeclarationsDeclared calls: ${EnsureSourceDeclarationsDeclaredCalls}")
+        builder.AppendLine("EnsureSourceDeclarationsComplete calls: ${EnsureSourceDeclarationsCompleteCalls}")
+        builder.AppendLine("EnsureDeclarations calls: ${EnsureDeclarationsCalls}")
+        builder.AppendLine("Declaration passes: ${DeclarationPasses}")
+        builder.AppendLine("EnsureRootBinderCreated calls: ${EnsureRootBinderCreatedCalls}")
+        builder.AppendLine("Root binders created: ${RootBinderCreations}")
+        return builder.ToString()
+    }
+}

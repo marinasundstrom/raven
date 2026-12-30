@@ -1,0 +1,12 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import Raven.CodeAnalysis.*
+
+// A property getter must return the value stored in the property metadata.
+internal static class UnitReturn {
+    internal static func IsGetter(method: MethodSymbol) -> bool =>
+        method.MethodKind == MethodKind.PropertyGet && method.ReturnType.SpecialType == SpecialType.System_Unit
+
+    internal static func UsesVoid(method: MethodSymbol) -> bool =>
+        method.MethodKind != MethodKind.PropertyGet && method.ReturnType.SpecialType == SpecialType.System_Unit
+}

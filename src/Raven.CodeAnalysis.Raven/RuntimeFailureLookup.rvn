@@ -1,0 +1,53 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class RuntimeFailureLookup {
+    internal static func Resolve(contract: RuntimeFailureContract, root: NamespaceSymbol) -> MethodSymbol? {
+        var current = root
+        for part in contract.NamespaceName.Split('.') {
+            var next: NamespaceSymbol? = null
+            for member in current.GetMembers(part) {
+                let child: NamespaceSymbol = member else {
+                    continue
+                }
+                if next is not null {
+                    return null
+                }
+                next = child
+            }
+            let resolved: NamespaceSymbol = next else {
+                return null
+            }
+            current = resolved
+        }
+
+        // A namespace function can also appear through its synthesized container.
+        var result: MethodSymbol? = null
+        for member in current.GetMembers() {
+            if member is MethodSymbol method && !Consider(contract, method, ref result) {
+                return null
+            }
+            let container: SynthesizedNamespaceMembersClassSymbol = member else {
+                continue
+            }
+            for candidate in container.GetMembers(contract.FunctionName) {
+                if candidate is MethodSymbol function && !Consider(contract, function, ref result) {
+                    return null
+                }
+            }
+        }
+        return result
+    }
+
+    private static func Consider(contract: RuntimeFailureContract, method: MethodSymbol, ref result: MethodSymbol?) -> bool {
+        if method.Name != contract.FunctionName || !contract.Matches(method) {
+            return true
+        }
+        if result is not null {
+            return SymbolEqualityComparer.Default.Equals(result, method)
+        }
+        result = method
+        return true
+    }
+}

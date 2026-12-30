@@ -5,7 +5,7 @@ using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
 
-internal readonly record struct MacroFragmentVisibleSymbol(string Name, ISymbol Symbol);
+internal readonly record struct MacroFragmentVisibleSymbol(string Name, Symbol Symbol);
 
 internal sealed class MacroFragmentBinder : BlockBinder
 {
@@ -22,41 +22,49 @@ internal sealed class MacroFragmentBinder : BlockBinder
             parent.ContainingSymbol ?? parent.Compilation.GlobalNamespace,
             parent)
     {
+        if (fragmentLocals.IsEmpty)
+        {
+            _fragmentSymbols = visibleSymbols;
+            return;
+        }
+
+        var owner = ContainingSymbol;
+        var containingNamespace = owner as NamespaceSymbol ?? owner.ContainingNamespace;
         var builder = ImmutableArray.CreateBuilder<MacroFragmentVisibleSymbol>(fragmentLocals.Length + visibleSymbols.Length);
         foreach (var local in fragmentLocals)
         {
             var locations = local.DeclarationSpan is { } declarationSpan
                 ? new[] { Location.Create(syntaxTree, declarationSpan) }
                 : [];
-            ISymbol symbol = local.IsParameter
+            Symbol symbol = local.IsParameter
                 ? new SourceParameterSymbol(
                     local.Name,
                     local.Type,
-                    ContainingSymbol,
-                    ContainingSymbol.ContainingType,
-                    ContainingSymbol as INamespaceSymbol ?? ContainingSymbol.ContainingNamespace,
+                    owner,
+                    owner.ContainingType,
+                    containingNamespace,
                     locations,
                     declaringSyntaxReferences: [])
                 : new SourceLocalSymbol(
                     local.Name,
                     local.Type,
                     isMutable: false,
-                    ContainingSymbol,
-                    ContainingSymbol.ContainingType,
-                    ContainingSymbol as INamespaceSymbol ?? ContainingSymbol.ContainingNamespace,
+                    owner,
+                    owner.ContainingType,
+                    containingNamespace,
                     locations,
                     declaringSyntaxReferences: []);
             builder.Add(new MacroFragmentVisibleSymbol(local.Name, symbol));
         }
 
         builder.AddRange(visibleSymbols);
-        _fragmentSymbols = builder.ToImmutable();
+        _fragmentSymbols = builder.MoveToImmutable();
     }
 
-    public override ISymbol? LookupSymbol(string name)
+    public override Symbol? LookupSymbol(string name)
         => LookupSymbols(name).FirstOrDefault();
 
-    public override IEnumerable<ISymbol> LookupSymbols(string name)
+    public override IEnumerable<Symbol> LookupSymbols(string name)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var visibleSymbol in _fragmentSymbols)
@@ -75,7 +83,7 @@ internal sealed class MacroFragmentBinder : BlockBinder
         }
     }
 
-    public override IEnumerable<ISymbol> LookupAvailableSymbols()
+    public override IEnumerable<Symbol> LookupAvailableSymbols()
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var visibleSymbol in _fragmentSymbols)
@@ -88,6 +96,22 @@ internal sealed class MacroFragmentBinder : BlockBinder
         {
             if (seen.Add(symbol.GetLookupIdentityKey()))
                 yield return symbol;
+        }
+    }
+
+    internal void BindFragment(SyntaxNode fragment, TypeSymbol? targetType)
+    {
+        switch (fragment)
+        {
+            case ExpressionSyntax expression when targetType is not null:
+                BindExpressionWithTargetTypeForSemanticQuery(expression, targetType);
+                break;
+            case ExpressionSyntax expression:
+                BindExpression(expression);
+                break;
+            case StatementSyntax statement:
+                BindStatement(statement);
+                break;
         }
     }
 
@@ -120,12 +144,12 @@ internal sealed class MacroFragmentBinder : BlockBinder
 
     protected override FreestandingMacroExpansionResult? GetFreestandingMacroExpansion(
         FreestandingMacroExpressionSyntax syntax)
-        => SemanticModel.GetFreestandingMacroExpansionForFragmentTooling(syntax);
+        => RequiredSemanticModel.GetFreestandingMacroExpansionForFragmentTooling(syntax);
 
     private void CaptureNestedMacroVisibleSymbols(FreestandingMacroExpressionSyntax syntax)
     {
         var builder = ImmutableArray.CreateBuilder<MacroFragmentVisibleSymbol>();
-        var localSymbols = new HashSet<ISymbol>(ReferenceEqualityComparer.Instance);
+        var localSymbols = new HashSet<Symbol>(ReferenceEqualityComparer.Instance);
         foreach (var (name, local) in _locals)
         {
             builder.Add(new MacroFragmentVisibleSymbol(name, local.Symbol));
@@ -146,30 +170,40 @@ internal sealed class MacroFragmentBinder : BlockBinder
         out ImmutableArray<MacroFragmentVisibleSymbol> visibleSymbols)
         => _nestedMacroVisibleSymbols.TryGetValue((syntax.Span.Start, syntax.Span.Length), out visibleSymbols);
 
-    protected override void OnComprehensionTargetBound(IdentifierNameSyntax syntax, ILocalSymbol local)
+    protected override void OnComprehensionTargetBound(IdentifierNameSyntax syntax, LocalSymbol local)
     {
         if (local.Type.TypeKind != TypeKind.Error)
             _inferredTypeAnnotations.Add(new MacroFragmentInferredTypeAnnotation(syntax.Identifier.Span, local.Type));
     }
 
-    protected override void OnLocalDeclared(ILocalSymbol local, SyntaxNode declaringSyntax)
+    protected override void OnLocalDeclared(LocalSymbol local, SyntaxNode declaringSyntax)
     {
         base.OnLocalDeclared(local, declaringSyntax);
 
-        if (declaringSyntax is VariableDeclaratorSyntax { TypeAnnotation: null } declarator &&
-            local.Type.TypeKind != TypeKind.Error &&
-            !_inferredTypeAnnotations.Any(annotation => annotation.Span == declarator.Identifier.Span))
+        if (local.Type.TypeKind == TypeKind.Error)
+            return;
+
+        switch (declaringSyntax)
         {
-            _inferredTypeAnnotations.Add(new MacroFragmentInferredTypeAnnotation(declarator.Identifier.Span, local.Type));
+            case VariableDeclaratorSyntax { TypeAnnotation: null } declarator:
+                AddInferredLocal(declarator.Identifier, local.Type);
+                break;
+            case SingleVariableDesignationSyntax designation when IsInferredPatternDesignation(designation):
+                AddInferredLocal(designation.Identifier, local.Type);
+                break;
+        }
+    }
+
+    private void AddInferredLocal(SyntaxToken identifier, TypeSymbol type)
+    {
+        var span = identifier.Span;
+        foreach (var annotation in _inferredTypeAnnotations)
+        {
+            if (annotation.Span == span)
+                return;
         }
 
-        if (declaringSyntax is SingleVariableDesignationSyntax designation &&
-            IsInferredPatternDesignation(designation) &&
-            local.Type.TypeKind != TypeKind.Error &&
-            !_inferredTypeAnnotations.Any(annotation => annotation.Span == designation.Identifier.Span))
-        {
-            _inferredTypeAnnotations.Add(new MacroFragmentInferredTypeAnnotation(designation.Identifier.Span, local.Type));
-        }
+        _inferredTypeAnnotations.Add(new MacroFragmentInferredTypeAnnotation(span, type));
     }
 
     private static bool IsInferredPatternDesignation(SingleVariableDesignationSyntax designation)
@@ -181,13 +215,21 @@ internal sealed class MacroFragmentBinder : BlockBinder
             return false;
         }
 
-        return designation.Ancestors().Any(static ancestor => ancestor is PatternSyntax) &&
-            !designation.Ancestors().Any(static ancestor => ancestor is TypedVariableDesignationSyntax);
+        var inPattern = false;
+        foreach (var ancestor in designation.Ancestors())
+        {
+            if (ancestor is TypedVariableDesignationSyntax)
+                return false;
+            if (ancestor is PatternSyntax)
+                inPattern = true;
+        }
+
+        return inPattern;
     }
 
     internal ImmutableArray<MacroFragmentInferredTypeAnnotation> GetInferredTypeAnnotations()
         => _inferredTypeAnnotations.ToImmutableArray();
 
-    internal static ImmutableArray<MacroFragmentVisibleSymbol> CreateVisibleSymbols(IEnumerable<ISymbol> symbols)
+    internal static ImmutableArray<MacroFragmentVisibleSymbol> CreateVisibleSymbols(IEnumerable<Symbol> symbols)
         => symbols.Select(static symbol => new MacroFragmentVisibleSymbol(symbol.Name, symbol)).ToImmutableArray();
 }

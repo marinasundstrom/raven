@@ -1,0 +1,163 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class ReceiverAddressEmission {
+    internal static func EmitReceiver(host: ExpressionGenerator, receiver: BoundExpression?, member: Symbol, alreadyLoaded: bool) {
+        if alreadyLoaded || member.IsStatic {
+            return
+        }
+
+        if let value: BoundExpression = receiver {
+            host.EmitPreservedValue(value)
+        } else if host.MethodSymbol.IsStatic {
+            throw InvalidOperationException("Instance member '${member.Name}' requires a receiver.")
+        } else {
+            host.ILGenerator.Emit(OpCodes.Ldarg_0)
+        }
+    }
+
+    internal static func EmitReferenceOwner(host: ExpressionGenerator, receiver: BoundExpression?, member: FieldSymbol,
+        alreadyLoaded: bool = false) {
+        EmitReceiver(host, receiver, member, alreadyLoaded)
+        // CLI field instructions require an object reference even for a class-constrained T.
+        if !member.IsStatic && receiver?.Type is TypeParameterSymbol parameter {
+            host.ILGenerator.Emit(OpCodes.Box, Generator.InstantiateType(host.ResolveClrType(parameter)))
+        }
+    }
+
+    internal static func TryEmitValue(host: ExpressionGenerator, receiver: BoundExpression?, runtimeType: TypeSymbol?, declaredType: TypeSymbol?) -> bool {
+        let type = runtimeType ?? declaredType
+        if type is TypeParameterSymbol &&
+            receiver is BoundParameterAccess { Parameter.RefKind: RefKind.Ref or RefKind.Out } parameter {
+            VariableAccessEmission.EmitParameterAddress(host, parameter.Parameter)
+            return true
+        }
+
+        return type?.IsValueType == true && TryEmit(host, receiver)
+    }
+
+    // An open T can be a struct or a reference in a covariant array.
+    internal static func TryEmitConstrained(host: ExpressionGenerator, receiver: BoundExpression?) -> bool {
+        if let element: BoundArrayAccessExpression = receiver {
+            ArrayAccessEmission.Address(host, element, constrainedReceiver: true)
+            return true
+        }
+
+        return receiver is not BoundParameterAccess { Parameter.RefKind: RefKind.In or RefKind.RefReadOnly or RefKind.RefReadOnlyParameter } &&
+            TryEmit(host, receiver)
+    }
+
+    internal static func TryEmit(host: ExpressionGenerator, receiver: BoundExpression?) -> bool {
+        match receiver {
+            null or BoundSelfExpression or BoundBaseExpression => {
+                if receiver is BoundSelfExpression instance && host.MethodBodyGenerator.LambdaClosure is not null &&
+                    VariableAccessEmission.TryLoadCapture(host, instance.Symbol ?? instance.Type, address: true) {
+                    return true
+                }
+                if host.MethodSymbol.IsStatic {
+                    return false
+                }
+                host.ILGenerator.Emit(OpCodes.Ldarg_0)
+                return true
+            }
+            BoundAddressOfExpression address => {
+                StorageAddressEmission.Emit(host, address)
+                return true
+            }
+            BoundDereferenceExpression dereference => {
+                host.EmitExpression(dereference.Reference)
+                return true
+            }
+            BoundLocalAccess local => {
+                if VariableAccessEmission.TryLoadCapture(host, local.Local, address: true) {
+                    return true
+                }
+                let slot: IILocal = host.GetLocal(local.Local) else {
+                    return false
+                }
+                host.ILGenerator.Emit(OpCodes.Ldloca, slot)
+                return true
+            }
+            BoundParameterAccess parameter => {
+                VariableAccessEmission.EmitParameterAddress(host, parameter.Parameter)
+                return true
+            }
+            BoundArrayAccessExpression element => {
+                ArrayAccessEmission.Address(host, element)
+                return true
+            }
+            BoundFieldAccess access => {
+                return TryEmitField(host, access.Receiver, access.Field)
+            }
+            BoundMemberAccessExpression { Member: FieldSymbol member } access => {
+                return TryEmitField(host, access.Receiver, member)
+            }
+            _ => {
+                return false
+            }
+        }
+    }
+
+    private static func TryEmitField(host: ExpressionGenerator, owner: BoundExpression?, member: FieldSymbol) -> bool {
+        if member.IsConst || member.IsReadOnly && !IsInitializing(host.MethodSymbol, member, owner) {
+            return false
+        }
+
+        if !member.IsStatic {
+            // A class owner supplies its object, not the address of the reference slot.
+            if member.ContainingType?.IsValueType == false && owner is not null {
+                EmitReferenceOwner(host, owner, member)
+            } else if !TryEmit(host, owner) {
+                return false
+            }
+        }
+
+        EmitFieldAddress(host, member)
+        return true
+    }
+
+    private static func IsInitializing(method: MethodSymbol, member: FieldSymbol, owner: BoundExpression?) -> bool {
+        if !SymbolEqualityComparer.Default.Equals(method.ContainingType, member.ContainingType) {
+            return false
+        }
+        return if member.IsStatic {
+            method.MethodKind == MethodKind.StaticConstructor
+        } else {
+            method.MethodKind == MethodKind.Constructor && owner is null or BoundSelfExpression
+        }
+    }
+
+    internal static func EmitFieldAddress(host: ExpressionGenerator, member: FieldSymbol) {
+        host.ILGenerator.Emit(if member.IsStatic then OpCodes.Ldsflda else OpCodes.Ldflda, host.GetField(member))
+        if let label: string = AsyncInvestigationEmission.Label(host, member) {
+            host.ILGenerator.Emit(OpCodes.Dup)
+            AsyncInvestigationEmission.Log(host, label, "addr")
+        }
+    }
+
+    internal static func SpillValue(host: ExpressionGenerator, runtimeType: TypeSymbol?, declaredType: TypeSymbol? = null) {
+        let type: TypeSymbol = runtimeType ?? declaredType else {
+            return
+        }
+        if !type.IsValueType {
+            return
+        }
+
+        var clr = host.ResolveClrType(type)
+        if clr.ContainsGenericParameters && declaredType is TypeSymbol declaration && !object.ReferenceEquals(type, declaration) {
+            let declared = host.ResolveClrType(declaration)
+            if !declared.ContainsGenericParameters {
+                clr = declared
+            }
+        }
+
+        let il = host.ILGenerator
+        let temporary = il.DeclareLocal(clr)
+        il.Emit(OpCodes.Stloc, temporary)
+        il.Emit(OpCodes.Ldloca, temporary)
+    }
+}

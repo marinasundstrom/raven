@@ -18,7 +18,7 @@ Examples use illustrative macro names, not necessarily available library macros.
 | 2. Statement/block form | `<macro>! <expr> { <content> }` | Existing expression-header carrier with a token body. |
 | 3. Invocation form | `<macro>!(<parameter>)` | Existing parenthesized invocation carrier. |
 | 4. Binding form | `<macro>! <identifier> = <expr>` | Future candidate for an explicit binding carrier and binding semantics. |
-| 5. Clause-like macro | `func Test(value: int) requires! <expr> { ... }` | Future candidate for a clause attached to a function declaration. |
+| 5. Clause-like macro | `func Test(value: int) requires! <expr> { ... }` | Existing clause on a block-bodied method. |
 | Function-like declaration | `<macro>! <identifier>(<parameters>) -> <type> { <content> }` | Existing structured declaration carrier. |
 | Type-like declaration | `<macro>! <identifier> : <base-types> { <content> }` | Existing structured declaration carrier. |
 
@@ -39,7 +39,7 @@ input shape. **Existing** means the carrier supports that position;
 | 2. `<macro>! <expr> { ... }` | Existing | Existing | — | — | — | — |
 | 3. `<macro>!(<parameter>)` | Existing | Existing | Existing | Candidate | Candidate | — |
 | 4. `<macro>! <identifier> = <expr>` | — | Candidate for local binding | Candidate for field/property-like binding | — | — | — |
-| 5. `requires! <expr>` after a function signature | — | — | — | — | — | Candidate |
+| 5. `requires! <expr>` after a method signature | — | — | — | — | — | Existing |
 | Function-like declaration | — | — | Existing | — | — | — |
 | Type-like declaration | — | — | Existing | — | — | — |
 
@@ -55,9 +55,9 @@ position** is a pattern within matching syntax. A type-like declaration
 introduces a declaration rather than occupying a type position. Type and pattern placement for Form 3 is proposed in the carrier syntax
 design, but is not implemented.
 
-A **function-header clause position** lies after the signature and before the
-function body. It needs an explicit extension to the containing declaration
-grammar; ordinary statement support does not grant access to that position.
+A **function-header clause position** follows the method signature and
+its constraints, immediately before the method body. See the
+[macro specification](../../lang/spec/macros.md) for parsing rules.
 Whether other callable declarations should accept such clauses remains open.
 
 At a declaration boundary, `<macro>! <identifier>` (with or without a body)
@@ -167,24 +167,30 @@ type inference, initializer evaluation, and any cleanup or lifetime behavior.
 An assignment-shaped expression accepted as an expression header would not,
 by itself, establish this binding contract.
 
-### Form 5: clause-like macro
+### Form 5. Method clause
 
 ```raven
-func Test(value: int)
-    requires! value > 1 && value < 10 {
+class Orders {
+    func Test(value: int)
+        requires! value > 1 && value < 10 {
+    }
 }
 ```
 
-The candidate places a macro clause between a function signature and its body.
-In this example, the braces belong to `Test`; the proposed clause payload is
-`value > 1 && value < 10`. The macro’s name suggests a precondition, but its
-checking and expansion behavior are not specified by this shape.
+The braces belong to `Test`. The attached macro receives the expression
+`value > 1 && value < 10`. Attributes expand first, followed by clauses in
+source order. Each clause sees the effective declaration produced so far.
 
-The design must define clause boundaries, access to function parameters,
-composition and ordering of multiple clauses, and how a clause contributes to
-the containing declaration. This extends ordinary function declaration syntax;
-it is distinct from a standalone statement macro inside the function body and
-from proposed custom clauses on a macro’s own declaration-shaped carrier.
+A typed parameter such as `ExpressionSyntax<bool>` requires an implicit
+conversion to the requested type. The compiler checks the expression in
+the authored method scope using a lazily created compilation with attached
+macro expansion disabled. This makes method parameters and sibling methods
+available without recursively requesting the replacement under construction.
+Binding diagnostics point to the original expression. An existing binding
+error stops conversion checking so it does not produce a second type error.
+
+[MethodClauseMacroTests](../../../test/Raven.CodeAnalysis.Tests/Macros/MethodClauseMacroTests.cs)
+covers expansion order, scope and diagnostic spans.
 
 ## Implementation follow-up
 

@@ -1,0 +1,122 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class UnionCaseValueBinding {
+    internal static func Lookup(host: ImplicitMemberServices, target: TypeSymbol?, name: string,
+        location: Location) -> BoundExpression? {
+        let expected: TypeSymbol = target else {
+            return null
+        }
+        let carrier: NamedTypeSymbol = host.CarrierTarget(expected.UnwrapLiteralType() ?? expected) else {
+            return null
+        }
+        if !carrier.TryFindUnionCaseType(name, out let candidate) {
+            return null
+        }
+        let type: NamedTypeSymbol = candidate else {
+            return null
+        }
+
+        let accessible = host.AccessibleType(type, location)
+        return if accessible.TypeKind == TypeKind.Error {
+            BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.Inaccessible)
+        } else {
+            FromType(accessible, carrier)
+        }
+    }
+
+    internal static func FromType(type: TypeSymbol, carrier: NamedTypeSymbol?) -> BoundExpression? {
+        let variant = type.TryGetUnionCase()
+        let containing: UnionSymbol? = if let named: NamedTypeSymbol = type {
+            named.ContainingType?.TryGetUnion()
+        } else {
+            null
+        }
+        if variant == null && containing == null &&
+            !type.DeclaringSyntaxReferences.Any(func(r) => r.GetSyntax() is CaseDeclarationSyntax) {
+            return null
+        }
+
+        let caseType: NamedTypeSymbol = type else {
+            return BoundTypeExpression(type)
+        }
+
+        let owner: NamedTypeSymbol? = carrier ?? variant?.Union ?? containing
+        let empty = caseType.InstanceConstructors.FirstOrDefault(func(ctor) => ctor.Parameters.IsEmpty)
+        if let root: NamedTypeSymbol = owner {
+            return BoundUnionCaseExpression(root, caseType, empty, [])
+        }
+        if let constructor: MethodSymbol = empty {
+            return BoundObjectCreationExpression(constructor, ImmutableArray<BoundExpression>.Empty)
+        }
+        return BoundTypeExpression(type)
+    }
+
+    internal static func Project(host: ImplicitMemberServices, expression: BoundExpression, syntax: SyntaxNode) -> BoundExpression {
+        let value: BoundUnionCaseExpression = expression else {
+            return expression
+        }
+        let expected: TypeSymbol = host.Expected(syntax) else {
+            return expression
+        }
+
+        let type = host.CarrierTarget(expected)
+        let target: UnionSymbol = type.TryGetUnion() ?? type.TryGetUnionCase()?.Union else {
+            return expression
+        }
+        let source = value.UnionType
+        let comparer = SymbolEqualityComparer.Default
+        if !comparer.Equals(source.OriginalDefinition, target.OriginalDefinition) ||
+            comparer.Equals(source, target) || (!ConstructorInference.IsOpen(source) && ConstructorInference.IsOpen(target)) {
+            return expression
+        }
+
+        let projected = ConstructorInference.ProjectCase(value.CaseType, target)
+        var constructor = value.CaseConstructor
+        if constructor is MethodSymbol previous && !comparer.Equals(projected, value.CaseType) {
+            let count = previous.Parameters.Length
+            constructor = projected.InstanceConstructors.FirstOrDefault(func(candidate) => candidate.Parameters.Length == count)
+        }
+        return BoundUnionCaseExpression(target, projected, constructor, value.Arguments)
+    }
+
+    // Only a value needs a complete constructor. A call still has its own arguments to bind.
+    internal static func Complete(host: ImplicitMemberServices, value: BoundUnionCaseExpression,
+        syntax: ExpressionSyntax) -> BoundExpression {
+        // A qualified case in a pattern tests the active variant without constructing it.
+        if syntax is (MemberAccessExpressionSyntax or QualifiedNameSyntax) && syntax.Parent is ConstantPatternSyntax {
+            return value
+        }
+        if syntax.Parent is InvocationExpressionSyntax invocation && object.ReferenceEquals(invocation.Expression, syntax) {
+            return value
+        }
+
+        let type = value.CaseType
+        let location = syntax.GetLocation()
+        for constructor in type.InstanceConstructors {
+            let parameters = constructor.Parameters
+            if parameters.Length != 1 {
+                continue
+            }
+            let payload = parameters[0].Type
+            if payload.SpecialType != SpecialType.System_Unit &&
+                !SymbolEqualityComparer.Default.Equals(payload, host.Scope.Compilation.GetSpecialType(SpecialType.System_Unit)) {
+                continue
+            }
+
+            if !host.CheckMember(constructor, location) {
+                return BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.Inaccessible)
+            }
+            host.UseMember(constructor, location)
+            return BoundUnionCaseExpression(value.UnionType, type, constructor, [BoundUnitExpression(payload)])
+        }
+
+        host.Scope.Diagnostics.ReportNoOverloadForMethod("constructor for type", type.Name, 0, location)
+        return BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.OverloadResolutionFailed)
+    }
+}

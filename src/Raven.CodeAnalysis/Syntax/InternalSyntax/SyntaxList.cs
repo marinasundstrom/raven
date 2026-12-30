@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 
 namespace Raven.CodeAnalysis.Syntax.InternalSyntax;
 
@@ -7,23 +7,23 @@ internal class SyntaxList : GreenNode
 {
     public static readonly SyntaxList Empty = new([]);
 
-    private readonly GreenNode[] _items;
+    private readonly GreenNode?[] _items;
 
-    public SyntaxList(GreenNode[] items,
+    public SyntaxList(GreenNode?[] items,
         IEnumerable<DiagnosticInfo>? diagnostics = null,
         IEnumerable<SyntaxAnnotation>? annotations = null)
-        : base(SyntaxKind.List, items?.Length ?? 0, diagnostics, annotations)
+        : base(SyntaxKind.List, items is null ? 0 : items.Length, diagnostics, annotations)
     {
         _items = items ?? throw new ArgumentNullException(nameof(items));
 
         CalculateWidths();
     }
 
-    public override GreenNode GetSlot(int index) => _items[index];
+    public override GreenNode? GetSlot(int index) => _items[index];
 
-    public GreenNode this[int index] => _items[index];
+    public GreenNode? this[int index] => _items[index];
 
-    internal override GreenNode With(GreenNode[] children, DiagnosticInfo[]? diagnostics = null, SyntaxAnnotation[]? annotations = null)
+    internal override GreenNode With(GreenNode?[] children, DiagnosticInfo[]? diagnostics = null, SyntaxAnnotation[]? annotations = null)
     {
         return new SyntaxList(children, diagnostics ?? _diagnostics, annotations ?? _annotations);
     }

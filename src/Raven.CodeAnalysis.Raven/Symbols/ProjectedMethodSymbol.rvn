@@ -1,0 +1,98 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Documentation.*
+
+internal class ProjectedMethodSymbol : SymbolBase, MethodSymbol {
+    internal init(receiverType: NamedTypeSymbol, adapterMethod: MethodSymbol)
+        : base(receiverType, receiverType, receiverType.ContainingNamespace, [], [],
+            adapterMethod.DeclaredAccessibility, addAsMember: false) {
+        AdapterMethod = adapterMethod
+    }
+
+    internal val AdapterMethod: MethodSymbol { get; }
+
+    override val Kind: SymbolKind => SymbolKind.Method
+
+    override val Name: string => AdapterMethod.Name
+
+    override val MetadataName: string => AdapterMethod.MetadataName
+
+    override val ContainingAssembly: AssemblySymbol? => ContainingType?.ContainingAssembly
+
+    override val ContainingModule: ModuleSymbol? => ContainingType?.ContainingModule
+
+    override val IsImplicitlyDeclared: bool => true
+
+    override val IsStatic: bool => SymbolExtensions.GetExtensionMemberKind(AdapterMethod) == ExtensionMemberKind.Static
+
+    override val UnderlyingSymbol: Symbol => AdapterMethod
+
+    override func GetDocumentationComment() -> DocumentationComment? => AdapterMethod.GetDocumentationComment()
+
+    val MethodKind: MethodKind => AdapterMethod.MethodKind
+
+    val ReturnType: TypeSymbol => AdapterMethod.ReturnType
+
+    val Parameters: ImmutableArray<ParameterSymbol> => if SymbolExtensions.GetExtensionMemberKind(AdapterMethod) == ExtensionMemberKind.Instance {
+        AdapterMethod.Parameters.RemoveAt(0)
+    } else {
+        AdapterMethod.Parameters
+    }
+
+    val OriginalDefinition: MethodSymbol? => self
+
+    val IsAbstract: bool => false
+
+    val IsAsync: bool => false
+
+    val IsCheckedBuiltin: bool => false
+
+    val IsDefinition: bool => true
+
+    val IsExtensionMethod: bool => false
+
+    val IsExtern: bool => false
+
+    val IsUnsafe: bool => AdapterMethod.IsUnsafe
+
+    val IsGenericMethod: bool => false
+
+    val IsOverride: bool => false
+
+    val IsReadOnly: bool => false
+
+    val IsFinal: bool => true
+
+    val IsVirtual: bool => false
+
+    val IsIterator: bool => false
+
+    val IteratorKind: IteratorMethodKind => IteratorMethodKind.None
+
+    val IteratorElementType: TypeSymbol? => null
+
+    val ExplicitInterfaceImplementations: ImmutableArray<MethodSymbol> => []
+
+    val TypeParameters: ImmutableArray<TypeParameterSymbol> => []
+
+    val TypeArguments: ImmutableArray<TypeSymbol> => []
+
+    val ConstructedFrom: MethodSymbol? => self
+
+    val SetsRequiredMembers: bool => false
+
+    func GetReturnTypeAttributes() -> ImmutableArray<AttributeData> => AdapterMethod.GetReturnTypeAttributes()
+
+    func Construct(params typeArguments: TypeSymbol[]) -> MethodSymbol {
+        if typeArguments.Length != 0 {
+            throw InvalidOperationException("Framework projection methods in the standard catalog are not generic.")
+        }
+        return self
+    }
+
+    override func Accept(visitor: SymbolVisitor) => visitor.VisitMethod(self)
+
+    override func Accept<TResult>(visitor: SymbolVisitor<TResult>) -> TResult => visitor.VisitMethod(self)
+}

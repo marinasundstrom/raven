@@ -1,0 +1,134 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface AssignmentServices : IncrementServices, ElementAssignmentServices, ConditionalChainServices, MutationBindingServices {
+    func BindLeft(syntax: ExpressionSyntax) -> BoundExpression
+
+    func CanSubscribe(accessor: MethodSymbol, syntax: SyntaxNode) -> bool
+}
+
+internal readonly struct AssignmentBinding(host: AssignmentServices, scope: Binder, diagnostics: DiagnosticBag) {
+    internal func Bind(syntax: ExpressionSyntax, right: ExpressionSyntax, node: SyntaxNode,
+        op: SyntaxKind, supplied: BoundExpression?) -> BoundExpression {
+        if op == SyntaxKind.EqualsToken {
+            return BindCore(syntax, right, node, op, SyntaxKind.None, supplied)
+        }
+
+        let binary: SyntaxKind = CompoundOperatorBinding.BinaryKind(op) else {
+            return host.Factory.ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation)
+        }
+        let result = BindCore(syntax, right, node, op, binary, null)
+        if op == SyntaxKind.QuestionQuestionEqualsToken {
+            return MutationBinding.GuardNullCoalescingAssignment(host, result, syntax)
+        }
+        return if let assignment: BoundAssignmentExpression = result {
+            MutationBinding.Stabilize(host, assignment, MutationBinding.GetTarget(assignment), syntax)
+        } else {
+            result
+        }
+    }
+
+    private func BindCore(syntax: ExpressionSyntax, right: ExpressionSyntax, node: SyntaxNode,
+        op: SyntaxKind, binary: SyntaxKind, supplied: BoundExpression?) -> BoundExpression {
+        if syntax is DiscardExpressionSyntax {
+            if binary != SyntaxKind.None {
+                return Invalid(node)
+            }
+            let value = supplied ?? scope.BindExpression(right)
+            let type = value.Type ?? scope.Compilation.ErrorTypeSymbol
+            let discard = if type.TypeKind == TypeKind.Error then scope.Compilation.ErrorTypeSymbol else type
+            return host.Factory.CreatePatternAssignmentExpression(type, BoundDiscardPattern(discard), value)
+        }
+        if let element: ElementAccessExpressionSyntax = syntax {
+            return ElementAssignmentBinding.Bind(host, diagnostics, scope.BindExpression(element.Expression),
+                element, right, node, op, binary, supplied)
+        }
+
+        let left = host.BindLeft(syntax)
+        if left is BoundErrorExpression {
+            return left
+        }
+        if let direct: EventSymbol = left.Symbol {
+            return Subscribe(direct, MemberAssignmentBinding.Receiver(left), syntax, right, op, binary)
+        }
+        if let conditional: BoundConditionalAccessExpression = left {
+            if conditional.WhenNotNull is BoundMemberAccessExpression { Member: EventSymbol guarded } member {
+                let call = Subscribe(guarded, member.Receiver, syntax, right, op, binary)
+                if call is BoundErrorExpression {
+                    return call
+                }
+                let type = call.Type ?? scope.Compilation.ErrorTypeSymbol
+                return BoundConditionalAccessExpression(conditional.Receiver, call,
+                    if type.IsNullable then type else type.GetNullableType())
+            }
+            if let chain: ConditionalAccessExpressionSyntax = syntax {
+                return ConditionalChainBinding.Assign(host, diagnostics, chain, conditional.Receiver, right, node, op)
+            }
+        }
+
+        if binary != SyntaxKind.None {
+            if let instance: BoundExpression = InstanceOperatorBinding.Bind(host, scope, diagnostics, left, right, syntax, op, false) {
+                return instance
+            }
+        }
+        if left is BoundDereferenceExpression or BoundLocalAccess or BoundParameterAccess {
+            return VariableAssignmentBinding.Bind(host, diagnostics, left, syntax, right, node, binary, supplied)
+        }
+        return MemberAssignmentBinding.Bind(host, diagnostics, left, syntax, right, supplied, binary)
+    }
+
+    // Conditional chains already captured the receiver. Rebinding the syntax would evaluate it twice.
+    internal func BoundTarget(left: BoundExpression, right: ExpressionSyntax, node: SyntaxNode,
+        syntax: ConditionalAccessExpressionSyntax, op: SyntaxKind) -> BoundExpression {
+        var binary = SyntaxKind.None
+        if op != SyntaxKind.EqualsToken {
+            let kind: SyntaxKind = CompoundOperatorBinding.BinaryKind(op) else {
+                return host.Factory.ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation)
+            }
+            binary = kind
+            if let instance: BoundExpression = InstanceOperatorBinding.Bind(host, scope, diagnostics, left, right, syntax, op, false) {
+                return instance
+            }
+        }
+
+        return match left {
+            BoundArrayAccessExpression array => ElementAssignmentBinding.ArrayStore(host, array, right, binary, null)
+            BoundIndexerAccessExpression indexer => ElementAssignmentBinding.IndexerStore(host, diagnostics, indexer, right, node, binary, null)
+            BoundExpression { Symbol: FieldSymbol or PropertySymbol } =>
+                MemberAssignmentBinding.Bind(host, diagnostics, left, syntax, right, null, binary)
+            _ => Invalid(node)
+        }
+    }
+
+    private func Subscribe(symbol: EventSymbol, receiver: BoundExpression?, syntax: ExpressionSyntax,
+        right: ExpressionSyntax, op: SyntaxKind, binary: SyntaxKind) -> BoundExpression {
+        if op is not (SyntaxKind.PlusEqualsToken or SyntaxKind.MinusEqualsToken) {
+            DiagnosticBagExtensions.ReportEventCanOnlyBeUsedWithPlusOrMinus(diagnostics, symbol.Name, syntax.GetLocation())
+            return host.Factory.ErrorExpression(reason: BoundExpressionReason.NotFound)
+        }
+        let type = symbol.Type
+        let value = host.Right(right, type, binary)
+        if value is BoundErrorExpression {
+            return value
+        }
+        let converted = host.ConvertResult(value, type, right)
+        if converted is BoundErrorExpression {
+            return converted
+        }
+        let method = if op == SyntaxKind.PlusEqualsToken then symbol.AddMethod else symbol.RemoveMethod
+        let accessor: MethodSymbol = method else {
+            return host.Factory.ErrorExpression(reason: BoundExpressionReason.NotFound)
+        }
+        if !host.CanSubscribe(accessor, syntax) {
+            return host.Factory.ErrorExpression(reason: BoundExpressionReason.Inaccessible)
+        }
+        return BoundInvocationExpression(accessor, [converted], receiver)
+    }
+
+    private func Invalid(node: SyntaxNode) -> BoundExpression {
+        DiagnosticBagExtensions.ReportLeftOfAssignmentMustBeAVariablePropertyOrIndexer(diagnostics, node.GetLocation())
+        return host.Factory.ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation)
+    }
+}

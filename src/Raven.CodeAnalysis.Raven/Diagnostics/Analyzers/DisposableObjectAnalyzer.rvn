@@ -1,0 +1,250 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Operations.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public class DisposableObjectAnalyzer : DiagnosticAnalyzer {
+    const DiagnosticId: string = "RAV9033"
+
+    private static readonly field Descriptor: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        id: DiagnosticId,
+        title: "Disposable object is not disposed",
+        description: null,
+        helpLinkUri: string.Empty,
+        messageFormat: "Disposable value is not disposed before leaving scope.",
+        category: "Usage",
+        defaultSeverity: DiagnosticSeverity.Warning)
+
+    override val SupportedDiagnostics: ImmutableArray<DiagnosticDescriptor> => [Descriptor]
+
+    override func Initialize(context: AnalysisContext) {
+        context.RegisterSyntaxNodeAction(AnalyzeBlock, SyntaxKind.BlockStatement)
+        context.RegisterSyntaxNodeAction(AnalyzeCompilationUnit, SyntaxKind.CompilationUnit)
+    }
+
+    private static func AnalyzeBlock(context: SyntaxNodeAnalysisContext) {
+        if let block: BlockStatementSyntax = context.Node {
+            AnalyzeStatements(block.Statements, context)
+        }
+    }
+
+    private static func AnalyzeCompilationUnit(context: SyntaxNodeAnalysisContext) {
+        let root: CompilationUnitSyntax = context.Node else {
+            return
+        }
+        AnalyzeStatements(root.Members.OfType<GlobalStatementSyntax>().Select(static func(item) => item.Statement), context)
+    }
+
+    private static func AnalyzeStatements(statements: IEnumerable<StatementSyntax>, context: SyntaxNodeAnalysisContext) {
+        let tracked = Dictionary<LocalSymbol, Location>(SymbolEqualityComparer.Default)
+        for statement in statements {
+            context.CancellationToken.ThrowIfCancellationRequested()
+            ApplyStatementEffects(statement, context, tracked)
+        }
+        ReportAndClear(context, tracked)
+    }
+
+    private static func ApplyStatementEffects(
+        statement: StatementSyntax,
+        context: SyntaxNodeAnalysisContext,
+        tracked: Dictionary<LocalSymbol, Location>
+    ) {
+        match statement {
+            LocalDeclarationStatementSyntax local => TrackDeclaration(local.Declaration, false, context, tracked)
+            UseDeclarationStatementSyntax binding => {
+                TrackDeclaration(binding.Declaration, true, context, tracked)
+                if let block: BlockStatementSyntax = binding.InBlockClause?.Block {
+                    ApplyStatementEffects(block, context, tracked)
+                }
+            }
+            AssignmentStatementSyntax assignment => TrackAssignment(assignment, context, tracked)
+            ExpressionStatementSyntax expression => TrackExpressionStatement(expression, context, tracked)
+            ReturnStatementSyntax result => {
+                if tracked.Count != 0 && result.Expression is ExpressionSyntax value {
+                    if let returned: LocalSymbol = TryGetLocalSymbol(value, context.SemanticModel) {
+                        tracked.Remove(returned)
+                    }
+                }
+                ReportAndClear(context, tracked)
+            }
+            ThrowStatementSyntax => ReportAndClear(context, tracked)
+            BlockStatementSyntax block => {
+                for child in block.Statements {
+                    ApplyStatementEffects(child, context, tracked)
+                }
+            }
+            _ => {}
+        }
+    }
+
+    private static func TrackDeclaration(
+        declaration: VariableDeclarationSyntax,
+        isUseDeclaration: bool,
+        context: SyntaxNodeAnalysisContext,
+        tracked: Dictionary<LocalSymbol, Location>
+    ) {
+        for declarator in declaration.Declarators {
+            let local: LocalSymbol = context.SemanticModel.GetDeclaredSymbol(declarator) else {
+                continue
+            }
+            tracked.Remove(local)
+            if isUseDeclaration {
+                continue
+            }
+            let initializer: ExpressionSyntax = declarator.Initializer?.Value else {
+                continue
+            }
+            if TryGetDisposableProducer(initializer, context) {
+                tracked[local] = declarator.Identifier.GetLocation()
+            }
+        }
+    }
+
+    private static func TrackAssignment(
+        assignment: AssignmentStatementSyntax,
+        context: SyntaxNodeAnalysisContext,
+        tracked: Dictionary<LocalSymbol, Location>
+    ) {
+        if !TryGetDisposableProducer(assignment.Right, context) {
+            return
+        }
+        if assignment.IsDiscard {
+            Report(context, assignment.Right.GetLocation())
+            return
+        }
+
+        let local: LocalSymbol = TryGetLocalSymbol(assignment.Left, context.SemanticModel) else {
+            return
+        }
+        if tracked.TryGetValue(local, out let previous) {
+            Report(context, previous)
+        }
+        tracked[local] = assignment.Left.GetLocation()
+    }
+
+    private static func TrackExpressionStatement(
+        statement: ExpressionStatementSyntax,
+        context: SyntaxNodeAnalysisContext,
+        tracked: Dictionary<LocalSymbol, Location>
+    ) {
+        let model = context.SemanticModel
+        let expression = statement.Expression
+        if UnusedExpressionResultAnalyzer.IsImplicitValueReturnTarget(statement, model) {
+            // Returning a local transfers ownership just as an explicit return does.
+            if tracked.Count != 0 && TryGetLocalSymbol(expression, model) is LocalSymbol returned {
+                tracked.Remove(returned)
+            }
+            return
+        }
+
+        let value: Operation = model.GetOperation(expression) else {
+            return
+        }
+        let operation = UnwrapParenthesized(value)
+        if operation is InvocationOperation invocation && IsDisposeInvocation(invocation) {
+            if tracked.Count != 0 && TryGetInvocationReceiverLocal(invocation, model) is LocalSymbol disposed {
+                tracked.Remove(disposed)
+            }
+            return
+        }
+
+        if TryGetDisposableProducer(operation, context.Compilation) {
+            Report(context, expression.GetLocation())
+        }
+    }
+
+    private static func ReportAndClear(context: SyntaxNodeAnalysisContext, tracked: Dictionary<LocalSymbol, Location>) {
+        if tracked.Count == 0 {
+            return
+        }
+        for location in tracked.Values.OrderBy(static func(location) => location.SourceSpan.Start) {
+            Report(context, location)
+        }
+        tracked.Clear()
+    }
+
+    private static func TryGetDisposableProducer(expression: ExpressionSyntax, context: SyntaxNodeAnalysisContext) -> bool {
+        let operation: Operation = context.SemanticModel.GetOperation(expression) else {
+            return false
+        }
+        return TryGetDisposableProducer(operation, context.Compilation)
+    }
+
+    private static func TryGetDisposableProducer(operation: Operation, compilation: Compilation) -> bool {
+        return match UnwrapParenthesized(operation) {
+            ConversionOperation { Operand: Operation operand } conversion =>
+                TryGetDisposableProducer(operand, compilation) && SupportsSyncDispose(compilation, conversion.Type ?? operand.Type)
+            AwaitOperation { Operation: Operation awaited } result =>
+                TryGetDisposableProducer(awaited, compilation) && SupportsSyncDispose(compilation, result.Type)
+            InvocationOperation invocation => {
+                if IsDisposeInvocation(invocation) {
+                    return false
+                }
+                let method = invocation.TargetMethod
+                let result = if method.IsConstructor {
+                    invocation.Type ?? method.ContainingType
+                } else {
+                    method.ReturnType
+                }
+                SupportsSyncDispose(compilation, result)
+            }
+            ObjectCreationOperation creation => SupportsSyncDispose(compilation, creation.Type)
+            _ => false
+        }
+    }
+
+    private static func TryGetInvocationReceiverLocal(invocation: InvocationOperation, model: SemanticModel) -> LocalSymbol? {
+        if invocation.Syntax is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access } {
+            return TryGetLocalSymbol(access.Expression, model)
+        }
+        return TryGetLocalSymbol(invocation.Instance)
+    }
+
+    private static func IsDisposeInvocation(invocation: InvocationOperation) -> bool =>
+        invocation.TargetMethod.Name == nameof(IDisposable.Dispose) &&
+        invocation.TargetMethod.Parameters.Length == 0 &&
+        !invocation.TargetMethod.IsStatic
+
+    private static func UnwrapParenthesized(operation: Operation) -> Operation {
+        var current = operation
+        while current is ParenthesizedOperation { Operand: Operation operand } {
+            current = operand
+        }
+        return current
+    }
+
+    private static func TryGetLocalSymbol(syntax: SyntaxNode, model: SemanticModel) -> LocalSymbol? {
+        if let operation: Operation = model.GetOperation(syntax) {
+            return TryGetLocalSymbol(operation)
+        }
+        return model.GetSymbolInfo(syntax).Symbol?.UnderlyingSymbol as LocalSymbol
+    }
+
+    private static func TryGetLocalSymbol(operation: Operation?) -> LocalSymbol? {
+        let value: Operation = operation else {
+            return null
+        }
+        var current = UnwrapParenthesized(value)
+        while current is ConversionOperation { Operand: Operation operand } {
+            current = UnwrapParenthesized(operand)
+        }
+        return match current {
+            LocalReferenceOperation local => local.Local
+            VariableReferenceOperation variable => variable.Variable
+            _ => null
+        }
+    }
+
+    private static func SupportsSyncDispose(compilation: Compilation, type: TypeSymbol?) -> bool =>
+        type is TypeSymbol { TypeKind: not TypeKind.Error } candidate &&
+        UseDisposalUtilities.SupportsUseDisposal(compilation, candidate, preferAsync: false)
+
+    private static func Report(context: SyntaxNodeAnalysisContext, location: Location) =>
+        context.ReportDiagnostic(Diagnostic.Create(Descriptor, location))
+}

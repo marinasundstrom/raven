@@ -1,0 +1,160 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface ConstructorServices : InvocationArgumentServices, ConstructorAccessibility {
+    func Filter(methods: ImmutableArray<MethodSymbol>, arguments: SeparatedSyntaxList<ArgumentSyntax>) -> ImmutableArray<MethodSymbol>
+
+    func ValidateConstraints(type: NamedTypeSymbol, location: Location) -> bool
+
+    func Target(call: SyntaxNode) -> TypeSymbol?
+
+    func Compatible(parameter: ParameterSymbol, lambda: BoundFunctionExpression) -> bool
+
+    func Accessible(constructor: MethodSymbol, location: Location) -> bool
+
+    func ReportUse(constructor: MethodSymbol, location: Location) -> ()
+
+    func Convert(constructor: MethodSymbol, arguments: BoundArgument[], call: SyntaxNode) -> BoundExpression[]
+
+    func Initialize(type: NamedTypeSymbol, syntax: ObjectInitializerExpressionSyntax) -> BoundObjectInitializer
+
+    func ClearLambdas(invocation: InvocationExpressionSyntax) -> ()
+}
+
+internal static class ConstructorBinding {
+    internal static func Bind(host: ConstructorServices, type: NamedTypeSymbol,
+        invocation: InvocationExpressionSyntax, receiverSyntax: SyntaxNode, receiver: BoundExpression?) -> BoundExpression {
+        host.Scope.RequiredSemanticModel.AddAvailableImplicitDefaultConstructor(type)
+        let arguments = invocation.ArgumentList.Arguments
+        let candidates = host.Filter(ConstructorCandidateLookup.ForBinding(host, type.Constructors), arguments)
+        let bound = InvocationArgumentBinding.Bind(host, candidates, arguments, out let failed, null, null, [])
+        if failed {
+            return BoundErrorExpression(type, null, BoundExpressionReason.ArgumentBindingFailed)
+        }
+        return Bind(host, type, bound, invocation, receiverSyntax, receiver)
+    }
+
+    internal static func Bind(host: ConstructorServices, type: NamedTypeSymbol, arguments: BoundArgument[],
+        call: SyntaxNode, receiverSyntax: SyntaxNode, receiver: BoundExpression?) -> BoundExpression {
+        if type.TypeKind == TypeKind.Error {
+            return BoundErrorExpression(type, null, BoundExpressionReason.OtherError)
+        }
+
+        // Box<T> inside Box<T> is explicit even when T is the declaration's own parameter.
+        let explicitTypes = call is InvocationExpressionSyntax {
+            Expression: GenericNameSyntax or MemberAccessExpressionSyntax { Name: GenericNameSyntax }
+        }
+        let needsArguments = !explicitTypes && ConstructorInference.IsOpen(type)
+        if type.IsGenericType && !needsArguments && !host.ValidateConstraints(type, receiverSyntax.GetLocation()) {
+            return BoundErrorExpression(type, null, BoundExpressionReason.TypeMismatch)
+        }
+
+        let scope = host.Scope
+        let diagnostics = scope.Diagnostics
+        if type.IsStatic {
+            DiagnosticBagExtensions.ReportStaticTypeCannotBeInstantiated(diagnostics, type.Name, call.GetLocation())
+            return BoundErrorExpression(type, null, BoundExpressionReason.OtherError)
+        }
+        if type.IsAbstract {
+            DiagnosticBagExtensions.ReportCannotInstantiateAbstractType(diagnostics, type.Name, call.GetLocation())
+            return BoundErrorExpression(type, null, BoundExpressionReason.OtherError)
+        }
+
+        // Close before resolution so a placeholder cannot capture the caller's type parameter.
+        if needsArguments {
+            let inferred = ConstructorInference.FromArguments(host, type, arguments) ??
+                ConstructorInference.FromTarget(type, host.Target(call))
+            if inferred is NamedTypeSymbol closedType && !SymbolEqualityComparer.Default.Equals(closedType, type) {
+                return Rebind(host, closedType, arguments, call, receiverSyntax, receiver)
+            }
+            DiagnosticBagExtensions.ReportTypeRequiresTypeArguments(diagnostics, type.Name, type.Arity, receiverSyntax.GetLocation())
+            return BoundErrorExpression(type, null, BoundExpressionReason.OtherError)
+        }
+
+        let constructors = type.Constructors
+        let candidates = ConstructorCandidateLookup.ForBinding(host, constructors)
+        let resolution = OverloadResolver.ResolveOverload(candidates, arguments, scope.Compilation, binder: scope,
+            canBindLambda: host.Compatible, callSyntax: call)
+        if resolution.IsAmbiguous {
+            DiagnosticBagExtensions.ReportCallIsAmbiguous(diagnostics, type.Name, resolution.AmbiguousCandidates, call.GetLocation())
+            return BoundErrorExpression(type, null, BoundExpressionReason.Ambiguous,
+                ImmutableArray<Symbol>.CastUp<MethodSymbol>(resolution.AmbiguousCandidates))
+        }
+
+        if let constructor: MethodSymbol = resolution.Method {
+            if !host.Accessible(constructor, receiverSyntax.GetLocation()) {
+                return BoundErrorExpression(type, null, BoundExpressionReason.Inaccessible)
+            }
+            host.ReportUse(constructor, call.GetLocation())
+            let converted = host.Convert(constructor, arguments, call)
+            let initializer: BoundObjectInitializer? = if call is InvocationExpressionSyntax { Initializer: ObjectInitializerExpressionSyntax syntax } {
+                host.Initialize(type, syntax)
+            } else {
+                null
+            }
+            if !constructor.SetsRequiredMembers {
+                CheckRequired(diagnostics, type, call, initializer)
+            }
+            return BoundObjectCreationExpression(constructor, converted, receiver, initializer)
+        }
+
+        // A hidden constructor can explain a failure but cannot win the call.
+        if candidates.Length != constructors.Length {
+            let fallback = OverloadResolver.ResolveOverload(constructors, arguments, scope.Compilation, binder: scope,
+                canBindLambda: host.Compatible, callSyntax: call)
+            if !fallback.IsAmbiguous && fallback.Method is MethodSymbol hidden && !host.Accessible(hidden, receiverSyntax.GetLocation()) {
+                return BoundErrorExpression(type, null, BoundExpressionReason.Inaccessible)
+            }
+        }
+
+        if !explicitTypes && ConstructorInference.FromArguments(host, type, arguments) is NamedTypeSymbol alternative &&
+            !SymbolEqualityComparer.Default.Equals(alternative, type) {
+            return Rebind(host, alternative, arguments, call, receiverSyntax, receiver)
+        }
+
+        ArgumentDiagnostics.ReportSuppressed(diagnostics, arguments)
+        DiagnosticBagExtensions.ReportNoOverloadForMethod(diagnostics, "constructor for type", type.Name, arguments.Length, call.GetLocation())
+        return BoundErrorExpression(type, null, BoundExpressionReason.OverloadResolutionFailed)
+    }
+
+    private static func Rebind(host: ConstructorServices, type: NamedTypeSymbol, arguments: BoundArgument[],
+        call: SyntaxNode, receiverSyntax: SyntaxNode, receiver: BoundExpression?) -> BoundExpression {
+        if let invocation: InvocationExpressionSyntax = call {
+            host.ClearLambdas(invocation)
+            return Bind(host, type, invocation, receiverSyntax, receiver)
+        }
+        return Bind(host, type, arguments, call, receiverSyntax, receiver)
+    }
+
+    private static func CheckRequired(diagnostics: DiagnosticBag, type: NamedTypeSymbol, call: SyntaxNode, initializer: BoundObjectInitializer?) -> () {
+        // Only direct assignments belong to this object. Nested creations validate themselves.
+        var assigned: HashSet<string>? = null
+        var current: NamedTypeSymbol? = type
+        while let owner: NamedTypeSymbol = current {
+            for member in owner.GetMembers() {
+                if member is not (FieldSymbol { IsRequired: true } or PropertySymbol { IsRequired: true }) {
+                    continue
+                }
+                if assigned is null && initializer is BoundObjectInitializer bound {
+                    let names = HashSet<string>(StringComparer.Ordinal)
+                    for entry in bound.Entries {
+                        if let assignment: BoundObjectInitializerAssignmentEntry = entry {
+                            names.Add(assignment.Member.Name)
+                        }
+                    }
+                    assigned = names
+                }
+                if assigned is HashSet<string> initialized && initialized.Contains(member.Name) {
+                    continue
+                }
+                DiagnosticBagExtensions.ReportRequiredMemberMustBeSet(diagnostics, member.Name, call.GetLocation())
+            }
+            current = owner.BaseType
+        }
+    }
+}

@@ -71,6 +71,16 @@ public sealed class SyntaxNormalizer : SyntaxRewriter
             return token;
         }
 
+        // Interpolation delimiters have lexical boundaries
+        // that ordinary block-brace formatting must not split or rewrite.
+        if (IsInterpolationToken(token))
+        {
+            _previousToken = token;
+            _pendingLineBreaks = 0;
+            _isFirstToken = false;
+            return token;
+        }
+
         if (!ShouldRewriteToken(token))
         {
             TrackTokenFlow(token, token);
@@ -85,13 +95,17 @@ public sealed class SyntaxNormalizer : SyntaxRewriter
 
         var originalToken = token;
         var effectiveIndent = _indentLevel;
-        if (token.Kind == SyntaxKind.CloseBraceToken && effectiveIndent > 0)
+        if (token.Kind == SyntaxKind.CloseBraceToken && !IsPatternBrace(token) && effectiveIndent > 0)
         {
             effectiveIndent--;
         }
 
         var leading = CreateLeadingTrivia(token, effectiveIndent);
-        var trailing = SyntaxFactory.TriviaList();
+        // An unformatted successor won't consume pending line breaks.
+        var trailing = _hasFormatterAnnotation && ContainsLineBreakTrivia(token.TrailingTrivia)
+            && TokenOrAncestorsHaveFormatterAnnotation(token, requireLastToken: true)
+            ? token.TrailingTrivia
+            : SyntaxFactory.TriviaList();
 
         token = token.WithLeadingTrivia(leading).WithTrailingTrivia(trailing);
 
@@ -100,14 +114,32 @@ public sealed class SyntaxNormalizer : SyntaxRewriter
         return token;
     }
 
+    private static bool IsInterpolationToken(SyntaxToken token)
+    {
+        for (var node = token.Parent; node is not null; node = node.Parent)
+            if (node is InterpolatedStringExpressionSyntax)
+                return true;
+        return false;
+    }
+
+    private static bool IsPatternBrace(SyntaxToken token)
+    {
+        if (token.Kind is not (SyntaxKind.OpenBraceToken or SyntaxKind.CloseBraceToken))
+            return false;
+        for (var node = token.Parent; node is not null; node = node.Parent)
+            if (node is PatternSyntax)
+                return true;
+        return false;
+    }
+
     private void TrackTokenFlow(SyntaxToken originalToken, SyntaxToken rewrittenToken)
     {
-        if (rewrittenToken.Kind == SyntaxKind.CloseBraceToken && _indentLevel > 0)
+        if (rewrittenToken.Kind == SyntaxKind.CloseBraceToken && !IsPatternBrace(originalToken) && _indentLevel > 0)
         {
             _indentLevel--;
         }
 
-        if (rewrittenToken.Kind == SyntaxKind.OpenBraceToken)
+        if (rewrittenToken.Kind == SyntaxKind.OpenBraceToken && !IsPatternBrace(originalToken))
         {
             _indentLevel++;
         }
@@ -152,6 +184,7 @@ public sealed class SyntaxNormalizer : SyntaxRewriter
             lineBreaks = Math.Max(lineBreaks, 1);
         }
         else if (token.Kind == SyntaxKind.CloseBraceToken
+            && !IsPatternBrace(token)
             && _previousToken.Kind != SyntaxKind.OpenBraceToken
             && !previousHasTrailingLineBreak)
         {
@@ -218,7 +251,7 @@ public sealed class SyntaxNormalizer : SyntaxRewriter
                ContainsElasticTrivia(token.TrailingTrivia);
     }
 
-    private static bool TokenOrAncestorsHaveFormatterAnnotation(SyntaxToken token)
+    private static bool TokenOrAncestorsHaveFormatterAnnotation(SyntaxToken token, bool requireLastToken = false)
     {
         if (token.GetAnnotation(Formatter.Annotation.Kind) is not null)
         {
@@ -227,7 +260,8 @@ public sealed class SyntaxNormalizer : SyntaxRewriter
 
         for (var current = token.Parent; current is not null; current = current.Parent)
         {
-            if (current.GetAnnotation(Formatter.Annotation.Kind) is not null)
+            if (current.GetAnnotation(Formatter.Annotation.Kind) is not null
+                && (!requireLastToken || AreSameToken(current.GetLastToken(includeZeroWidth: false), token)))
             {
                 return true;
             }
@@ -365,12 +399,12 @@ public sealed class SyntaxNormalizer : SyntaxRewriter
             return 1;
         }
 
-        if (token.Kind == SyntaxKind.OpenBraceToken)
+        if (token.Kind == SyntaxKind.OpenBraceToken && !IsPatternBrace(token))
         {
             return 1;
         }
 
-        if (token.Kind == SyntaxKind.CloseBraceToken)
+        if (token.Kind == SyntaxKind.CloseBraceToken && !IsPatternBrace(token))
         {
             return 1;
         }
@@ -394,33 +428,23 @@ public sealed class SyntaxNormalizer : SyntaxRewriter
         {
             var lastToken = current.GetLastToken(includeZeroWidth: false);
             if (!AreSameToken(lastToken, token))
-                continue;
+                return false; // A later token in this node also follows it in every ancestor.
 
-            if (current is AccessorDeclarationSyntax)
+            if (IsStructuralLineBoundary(current))
                 return true;
-
-            if (current is StatementSyntax statement && statement.Parent is BlockStatementSyntax)
-                return true;
-
-            if (current is MemberDeclarationSyntax member &&
-                member.Parent is TypeDeclarationSyntax or CompilationUnitSyntax or BaseNamespaceDeclarationSyntax)
-            {
-                return true;
-            }
-
-            if (current.Kind is SyntaxKind.ImportDirective
-                or SyntaxKind.AliasDirective
-                or SyntaxKind.GlobalStatement
-                or SyntaxKind.MatchArm
-                or SyntaxKind.EnumMemberDeclaration
-                or SyntaxKind.CaseDeclaration)
-            {
-                return true;
-            }
         }
 
         return false;
     }
+
+    private static bool IsStructuralLineBoundary(SyntaxNode node) => node switch
+    {
+        AccessorDeclarationSyntax => true,
+        StatementSyntax { Parent: BlockStatementSyntax } => true,
+        MemberDeclarationSyntax { Parent: TypeDeclarationSyntax or CompilationUnitSyntax or BaseNamespaceDeclarationSyntax } => true,
+        _ => node.Kind is SyntaxKind.ImportDirective or SyntaxKind.AliasDirective or SyntaxKind.GlobalStatement
+            or SyntaxKind.MatchArm or SyntaxKind.EnumMemberDeclaration or SyntaxKind.CaseDeclaration
+    };
 
     private static bool AreSameToken(SyntaxToken left, SyntaxToken right)
     {
@@ -460,27 +484,8 @@ public sealed class SyntaxNormalizer : SyntaxRewriter
             if (!AreSameToken(firstToken, token))
                 continue;
 
-            if (current is AccessorDeclarationSyntax)
+            if (IsStructuralLineBoundary(current))
                 return true;
-
-            if (current is StatementSyntax statement && statement.Parent is BlockStatementSyntax)
-                return true;
-
-            if (current is MemberDeclarationSyntax member &&
-                member.Parent is TypeDeclarationSyntax or CompilationUnitSyntax or BaseNamespaceDeclarationSyntax)
-            {
-                return true;
-            }
-
-            if (current.Kind is SyntaxKind.ImportDirective
-                or SyntaxKind.AliasDirective
-                or SyntaxKind.GlobalStatement
-                or SyntaxKind.MatchArm
-                or SyntaxKind.EnumMemberDeclaration
-                or SyntaxKind.CaseDeclaration)
-            {
-                return true;
-            }
         }
 
         return false;
@@ -498,6 +503,11 @@ public sealed class SyntaxNormalizer : SyntaxRewriter
             return false;
         }
 
+        if (previous.Kind == SyntaxKind.OpenBraceToken && IsPatternBrace(previous) ||
+            current.Kind == SyntaxKind.CloseBraceToken && IsPatternBrace(current) ||
+            previous.Kind == SyntaxKind.CloseBraceToken && IsPatternBrace(previous) && IsWord(current.Kind))
+            return true;
+
         if (IsNoSpaceBefore(current.Kind) || IsNoSpaceAfter(previous.Kind))
         {
             return false;
@@ -513,6 +523,14 @@ public sealed class SyntaxNormalizer : SyntaxRewriter
         {
             return true;
         }
+
+        // Keep keyword-led negation separate from adjacent macro spelling (if!()).
+        if (current.Parent is PrefixOperatorExpressionSyntax && IsWord(previous.Kind))
+            return true;
+
+        // Preserve the required prefix adjacency for from-end indexes: ^1, not ^ 1.
+        if (previous.Kind == SyntaxKind.CaretToken && previous.Parent is IndexExpressionSyntax)
+            return false;
 
         if (IsOperator(previous) || IsOperator(current))
         {
@@ -546,6 +564,7 @@ public sealed class SyntaxNormalizer : SyntaxRewriter
                 or SyntaxKind.WhileKeyword
                 or SyntaxKind.CatchKeyword
                 or SyntaxKind.MatchKeyword
+                or SyntaxKind.ReturnKeyword
                 or SyntaxKind.ValKeyword
                 or SyntaxKind.LetKeyword
                 or SyntaxKind.VarKeyword;
@@ -567,6 +586,9 @@ public sealed class SyntaxNormalizer : SyntaxRewriter
         {
             return previous.Kind != SyntaxKind.DollarToken;
         }
+
+        if (previous.Kind == SyntaxKind.OutKeyword && current.Kind == SyntaxKind.UnderscoreToken)
+            return true;
 
         if (IsWord(previous.Kind) && IsWord(current.Kind))
         {

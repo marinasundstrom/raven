@@ -4,11 +4,25 @@ namespace Raven.CodeAnalysis;
 
 internal static class SymbolDeclarationUtilities
 {
-    public static bool HasDeclaringSyntax(ISymbol symbol, SyntaxNode syntax)
-        => symbol.DeclaringSyntaxReferences.Any(reference => reference.GetSyntax() == syntax);
+    public static bool HasDeclaringSyntax(Symbol symbol, SyntaxNode syntax)
+    {
+        foreach (var reference in symbol.DeclaringSyntaxReferences)
+        {
+            if (reference.GetSyntax() == syntax)
+                return true;
+        }
 
-    public static bool HasDeclaringSpan(ISymbol symbol, SyntaxNode syntax)
-        => symbol.DeclaringSyntaxReferences.Any(reference =>
-            reference.SyntaxTree == syntax.SyntaxTree &&
-            reference.Span == syntax.Span);
+        return false;
+    }
+
+    public static bool HasDeclaringSpan(Symbol symbol, SyntaxNode syntax)
+    {
+        foreach (var reference in symbol.DeclaringSyntaxReferences)
+        {
+            if (reference.SyntaxTree == syntax.SyntaxTree && reference.Span == syntax.Span)
+                return true;
+        }
+
+        return false;
+    }
 }

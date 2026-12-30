@@ -6,18 +6,23 @@ public partial class SyntaxNode
 {
     public SyntaxToken GetFirstToken(bool includeZeroWidth = false)
     {
-        return DescendantTokens().FirstOrDefault(t => includeZeroWidth || t.FullWidth > 0);
+        foreach (var token in DescendantTokens())
+        {
+            if (token.Kind != SyntaxKind.None && (includeZeroWidth || token.Width > 0))
+                return token;
+        }
+        return default;
     }
 
     public SyntaxToken GetLastToken(bool includeZeroWidth = false)
     {
-        foreach (var token in DescendantTokens(descendIntoTrivia: false).Reverse())
+        var last = default(SyntaxToken);
+        foreach (var token in DescendantTokens(descendIntoTrivia: false))
         {
-            if (includeZeroWidth || token.Width > 0)
-                return token;
+            if (token.Kind != SyntaxKind.None && (includeZeroWidth || token.Width > 0))
+                last = token;
         }
-
-        return default;
+        return last;
     }
 
     public SyntaxNode FindNode(TextSpan span,
@@ -93,10 +98,10 @@ public partial class SyntaxNode
                 }
             }
 
-            if (token.FullSpan.Contains(position))
+            if (token.Span.Contains(position))
             {
-                // Could be inside the token
-                return default; // or throw, or define "no trivia here"
+                // Token text contains no trivia; trailing trivia is checked below.
+                return default;
             }
 
             foreach (var trivia in token.TrailingTrivia)

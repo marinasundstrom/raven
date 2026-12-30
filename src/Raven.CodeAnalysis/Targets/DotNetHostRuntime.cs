@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.IO;
-using System.Linq;
 using System.Reflection;
 using System.Runtime.Loader;
 using System.Threading;
@@ -15,14 +15,25 @@ namespace Raven.CodeAnalysis.Targets;
 // Host execution services, owned by one compilation's .NET target. Only the
 // existing process-wide assembly/path caches are shared; no semantic symbols or
 // compilation references are retained here.
-internal sealed class DotNetHostRuntime
+internal sealed class DotNetHostRuntime : DotNetMetadataHost
 {
+    IEnumerable<string> DotNetMetadataHost.GetHostMetadataAssemblyPaths() => GetHostMetadataAssemblyPaths();
+
+    void DotNetMetadataHost.RegisterSharedMetadataAssemblyPath(string name, string path) => RegisterSharedMetadataAssemblyPath(name, path);
+
+    void DotNetMetadataHost.RegisterMetadataAssemblyPath(string name, string path) => RegisterMetadataAssemblyPath(name, path);
+
+    string? DotNetMetadataHost.GetRegisteredMetadataAssemblyPath(string name) => GetRegisteredMetadataAssemblyPath(name);
+
+    void DotNetMetadataHost.RegisterRuntimeAssembly(Assembly assembly, string? explicitPath) => RegisterRuntimeAssembly(assembly, explicitPath);
+
     private readonly ConcurrentDictionary<string, string> _assemblyPathMap = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<Assembly, Assembly> _metadataToRuntimeAssemblyMap = new();
     private readonly ConcurrentDictionary<string, Assembly> _runtimeAssemblyCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, string> s_globalAssemblyPathMap = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, Assembly> s_globalRuntimeAssemblyCache = new(StringComparer.OrdinalIgnoreCase);
-    private static int s_trustedPlatformAssembliesInitialized;
+    private static readonly Lazy<ImmutableArray<string>> s_platformNames =
+        new(ReadPlatformNames, LazyThreadSafetyMode.ExecutionAndPublication);
     private bool _trustedPlatformAssembliesCached;
 
     internal Assembly RuntimeCoreAssembly => typeof(object).Assembly;
@@ -33,15 +44,42 @@ internal sealed class DotNetHostRuntime
         return _assemblyPathMap.Values;
     }
 
-    internal static void RegisterSharedMetadataAssemblyPath(string name, string path)
-        => s_globalAssemblyPathMap[name] = path;
+    // A continuation must reuse the session's collectible assemblies. Their
+    // file paths expire at disposal and must never enter process-wide caches.
+    private ImmutableDictionary<string, Assembly>? _submissionAssemblies;
+
+    internal void RegisterSubmissionAssemblies(ImmutableDictionary<string, Assembly> assemblies) =>
+        _submissionAssemblies = assemblies;
+
+    private void RegisterSharedMetadataAssemblyPath(string name, string path)
+    {
+        if (_submissionAssemblies?.ContainsKey(name) != true)
+            s_globalAssemblyPathMap[name] = path;
+    }
+
+    internal static Assembly? FindLoadedAssembly(Assembly[] assemblies, string name)
+    {
+        foreach (var assembly in assemblies)
+        {
+            try
+            {
+                if (string.Equals(assembly.GetName().Name, name, StringComparison.OrdinalIgnoreCase) &&
+                    AssemblyLoadContext.GetLoadContext(assembly) is not FrameworkLoadContext)
+                    return assembly;
+            }
+            catch (BadImageFormatException)
+            {
+                // An unrelated loaded assembly can have unreadable identity metadata.
+                continue;
+            }
+        }
+
+        return null;
+    }
 
     internal Assembly? ResolveEmitCoreAssembly()
     {
-        var loadedSystemRuntime = AppDomain.CurrentDomain
-            .GetAssemblies()
-            .FirstOrDefault(static assembly =>
-                string.Equals(assembly.GetName().Name, "System.Runtime", StringComparison.OrdinalIgnoreCase));
+        var loadedSystemRuntime = FindLoadedAssembly(AppDomain.CurrentDomain.GetAssemblies(), "System.Runtime");
         if (loadedSystemRuntime is not null)
             return loadedSystemRuntime;
 
@@ -72,13 +110,13 @@ internal sealed class DotNetHostRuntime
     internal void RegisterMetadataAssemblyPath(string name, string path)
     {
         _assemblyPathMap[name] = path;
-        s_globalAssemblyPathMap[name] = path;
+        RegisterSharedMetadataAssemblyPath(name, path);
     }
 
     internal string? GetRegisteredMetadataAssemblyPath(string name)
         => _assemblyPathMap.TryGetValue(name, out var path) ? path : null;
 
-    internal Assembly? RegisterRuntimeAssembly(Assembly metadataAssembly, string? explicitPath = null)
+    internal Assembly? RegisterRuntimeAssembly(Assembly? metadataAssembly, string? explicitPath = null)
     {
         if (metadataAssembly is null)
             return null;
@@ -86,9 +124,10 @@ internal sealed class DotNetHostRuntime
         EnsureTrustedPlatformAssembliesCached();
 
         var identity = metadataAssembly.GetName();
-        if (!string.IsNullOrEmpty(explicitPath) && identity.Name is not null)
-            _assemblyPathMap[identity.Name] = explicitPath;
-        else if (identity.Name is { } identityName)
+        var identityName = identity.Name;
+        if (!string.IsNullOrEmpty(explicitPath) && identityName is not null)
+            _assemblyPathMap[identityName] = explicitPath;
+        else if (identityName is not null)
         {
             if (!_assemblyPathMap.ContainsKey(identityName) && s_globalAssemblyPathMap.TryGetValue(identityName, out var sharedPath))
                 _assemblyPathMap.TryAdd(identityName, sharedPath);
@@ -107,24 +146,40 @@ internal sealed class DotNetHostRuntime
             }
         }
 
-        if (identity.Name is not null &&
-            !_runtimeAssemblyCache.ContainsKey(identity.Name) &&
-            s_globalRuntimeAssemblyCache.TryGetValue(identity.Name, out var sharedRuntimeAssembly))
+        if (identityName is not null && _submissionAssemblies is { } submissions &&
+            submissions.TryGetValue(identityName, out var submission))
         {
-            _runtimeAssemblyCache.TryAdd(identity.Name, sharedRuntimeAssembly);
+            _metadataToRuntimeAssemblyMap[metadataAssembly] = submission;
+            _runtimeAssemblyCache[identityName] = submission;
+            return submission;
         }
 
         if (_metadataToRuntimeAssemblyMap.TryGetValue(metadataAssembly, out var cached))
             return cached;
 
+        // A shared framework can be referenced by different projects in either order.
+        // Never reuse another version's implementation from a simple-name cache.
+        if (identityName is not null && explicitPath is not null &&
+            TryLoadSharedFramework(identity, explicitPath) is { } frameworkAssembly)
+        {
+            _metadataToRuntimeAssemblyMap[metadataAssembly] = frameworkAssembly;
+            _runtimeAssemblyCache[identityName] = frameworkAssembly;
+            return frameworkAssembly;
+        }
+
+        if (identityName is not null &&
+            !_runtimeAssemblyCache.ContainsKey(identityName) &&
+            s_globalRuntimeAssemblyCache.TryGetValue(identityName, out var sharedRuntimeAssembly))
+        {
+            _runtimeAssemblyCache.TryAdd(identityName, sharedRuntimeAssembly);
+        }
+
         Assembly? runtimeAssembly = null;
         string? resolvedPath = null;
 
-        if (identity.Name is not null)
+        if (identityName is not null)
         {
-            var alreadyLoaded = AppDomain.CurrentDomain
-                .GetAssemblies()
-                .FirstOrDefault(a => string.Equals(a.GetName().Name, identity.Name, StringComparison.OrdinalIgnoreCase));
+            var alreadyLoaded = FindLoadedAssembly(AppDomain.CurrentDomain.GetAssemblies(), identityName);
 
             if (alreadyLoaded is not null)
             {
@@ -134,13 +189,13 @@ internal sealed class DotNetHostRuntime
             }
         }
 
-        if (identity.Name is not null && _runtimeAssemblyCache.TryGetValue(identity.Name, out var fromCache))
+        if (identityName is not null && _runtimeAssemblyCache.TryGetValue(identityName, out var fromCache))
         {
             runtimeAssembly = fromCache;
             if (!string.IsNullOrEmpty(runtimeAssembly.Location))
                 resolvedPath = runtimeAssembly.Location;
         }
-        else if (identity.Name is not null && _assemblyPathMap.TryGetValue(identity.Name, out var knownPath))
+        else if (identityName is not null && _assemblyPathMap.TryGetValue(identityName, out var knownPath))
         {
             var runtimePath = DotNetRuntimeAssemblyPathResolver.FindImplementation(knownPath) ?? knownPath;
             runtimeAssembly = LoadRuntimeAssemblyFromPath(identity, runtimePath);
@@ -196,22 +251,22 @@ internal sealed class DotNetHostRuntime
 
         if (runtimeAssembly is not null)
         {
-            if (identity.Name is not null)
+            if (identityName is not null)
             {
-                _runtimeAssemblyCache[identity.Name] = runtimeAssembly;
+                _runtimeAssemblyCache[identityName] = runtimeAssembly;
 
                 if (!string.IsNullOrEmpty(resolvedPath))
                 {
-                    _assemblyPathMap[identity.Name] = resolvedPath;
-                    s_globalAssemblyPathMap[identity.Name] = resolvedPath;
+                    _assemblyPathMap[identityName] = resolvedPath;
+                    s_globalAssemblyPathMap[identityName] = resolvedPath;
                 }
                 else if (!string.IsNullOrEmpty(runtimeAssembly.Location))
                 {
-                    _assemblyPathMap[identity.Name] = runtimeAssembly.Location;
-                    s_globalAssemblyPathMap[identity.Name] = runtimeAssembly.Location;
+                    _assemblyPathMap[identityName] = runtimeAssembly.Location;
+                    s_globalAssemblyPathMap[identityName] = runtimeAssembly.Location;
                 }
 
-                s_globalRuntimeAssemblyCache[identity.Name] = runtimeAssembly;
+                s_globalRuntimeAssemblyCache[identityName] = runtimeAssembly;
             }
 
             _metadataToRuntimeAssemblyMap[metadataAssembly] = runtimeAssembly;
@@ -225,53 +280,60 @@ internal sealed class DotNetHostRuntime
         if (_trustedPlatformAssembliesCached)
             return;
 
-        if (Interlocked.CompareExchange(ref s_trustedPlatformAssembliesInitialized, 1, 0) == 0)
-        {
-            var platformAssemblies = AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string;
-            if (!string.IsNullOrWhiteSpace(platformAssemblies))
-            {
-                var candidates = platformAssemblies.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries);
-
-                foreach (var candidate in candidates)
-                {
-                    if (string.IsNullOrWhiteSpace(candidate) || !File.Exists(candidate))
-                        continue;
-
-                    System.Reflection.AssemblyName? candidateIdentity;
-                    try
-                    {
-                        candidateIdentity = DotNetMetadataContextFactory.ReadAssemblyName(candidate);
-                    }
-                    catch
-                    {
-                        continue;
-                    }
-
-                    if (candidateIdentity.Name is not { Length: > 0 } candidateName)
-                        continue;
-
-                    s_globalAssemblyPathMap.TryAdd(candidateName, candidate);
-
-                    if (s_globalRuntimeAssemblyCache.ContainsKey(candidateName))
-                        continue;
-
-                    var alreadyLoaded = AppDomain.CurrentDomain
-                        .GetAssemblies()
-                        .FirstOrDefault(a => string.Equals(a.GetName().Name, candidateName, StringComparison.OrdinalIgnoreCase));
-
-                    if (alreadyLoaded is not null)
-                        s_globalRuntimeAssemblyCache.TryAdd(candidateName, alreadyLoaded);
-                }
-            }
-        }
-
+        var platformNames = s_platformNames.Value;
         foreach (var (assemblyName, path) in s_globalAssemblyPathMap)
             _assemblyPathMap.TryAdd(assemblyName, path);
 
-        foreach (var (assemblyName, runtimeAssembly) in s_globalRuntimeAssemblyCache)
-            _runtimeAssemblyCache.TryAdd(assemblyName, runtimeAssembly);
+        // A shared path permits dependency resolution. Only platform assemblies provide implicit types.
+        foreach (var assemblyName in platformNames)
+        {
+            if (s_globalRuntimeAssemblyCache.TryGetValue(assemblyName, out var assembly))
+                _runtimeAssemblyCache.TryAdd(assemblyName, assembly);
+        }
 
         _trustedPlatformAssembliesCached = true;
+    }
+
+    private static ImmutableArray<string> ReadPlatformNames()
+    {
+        var names = ImmutableArray.CreateBuilder<string>();
+        var loaded = AppDomain.CurrentDomain.GetAssemblies();
+        var platformAssemblies = AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string;
+        if (!string.IsNullOrWhiteSpace(platformAssemblies))
+        {
+            var candidates = platformAssemblies.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries);
+
+            foreach (var candidate in candidates)
+            {
+                if (string.IsNullOrWhiteSpace(candidate) || !File.Exists(candidate))
+                    continue;
+
+                System.Reflection.AssemblyName? candidateIdentity;
+                try
+                {
+                    candidateIdentity = DotNetMetadataContextFactory.ReadAssemblyName(candidate);
+                }
+                catch
+                {
+                    continue;
+                }
+
+                if (candidateIdentity.Name is not { Length: > 0 } candidateName)
+                    continue;
+
+                names.Add(candidateName);
+                s_globalAssemblyPathMap.TryAdd(candidateName, candidate);
+
+                if (s_globalRuntimeAssemblyCache.ContainsKey(candidateName))
+                    continue;
+
+                var alreadyLoaded = FindLoadedAssembly(loaded, candidateName);
+
+                if (alreadyLoaded is not null)
+                    s_globalRuntimeAssemblyCache.TryAdd(candidateName, alreadyLoaded);
+            }
+        }
+        return names.ToImmutable();
     }
 
     private Assembly? MapToRuntimeImplementation(AssemblyName identity)
@@ -293,14 +355,65 @@ internal sealed class DotNetHostRuntime
         return null;
     }
 
-    private static Assembly? LoadRuntimeAssemblyFromPath(AssemblyName identity, string? path)
+    private static readonly ConcurrentDictionary<string, Lazy<FrameworkLoadContext>> s_frameworks = new();
+
+    // In-memory macros have no dependency directory. Share only an exact
+    // identity already loaded in one of our isolated framework contexts.
+    internal static Assembly? FindLoadedFrameworkAssembly(AssemblyName identity)
+    {
+        if (identity.Version is null)
+            return null;
+
+        var fullName = identity.FullName;
+        foreach (var (_, framework) in s_frameworks)
+        {
+            if (!framework.IsValueCreated)
+                continue;
+
+            foreach (var assembly in framework.Value.Assemblies)
+            {
+                if (string.Equals(assembly.FullName, fullName, StringComparison.OrdinalIgnoreCase))
+                    return assembly;
+            }
+        }
+
+        return null;
+    }
+
+    private static Assembly? TryLoadSharedFramework(AssemblyName identity, string reference)
+    {
+        if (!reference.Contains("Microsoft.AspNetCore.App.Ref", StringComparison.OrdinalIgnoreCase) ||
+            (identity.Version?.Major == Environment.Version.Major && s_platformNames.Value.Contains("Microsoft.AspNetCore")) ||
+            DotNetRuntimeAssemblyPathResolver.FindImplementation(reference) is not { } path ||
+            Path.GetDirectoryName(path) is not { } directory ||
+            Path.GetFileName(Path.GetDirectoryName(directory)) != "Microsoft.AspNetCore.App")
+            return null;
+
+        var context = s_frameworks.GetOrAdd(directory, static root =>
+            new Lazy<FrameworkLoadContext>(() => new FrameworkLoadContext(root))).Value;
+        return LoadRuntimeAssemblyFromPath(identity, path, context);
+    }
+
+    private sealed class FrameworkLoadContext(string directory) : AssemblyLoadContext(directory)
+    {
+        protected override Assembly? Load(AssemblyName identity)
+        {
+            if (identity.Name is not { Length: > 0 } name || Path.GetFileName(name) != name)
+                return null;
+
+            var path = Path.Combine(directory, name + ".dll");
+            return File.Exists(path) ? LoadFromAssemblyPath(path) : null;
+        }
+    }
+
+    private static Assembly? LoadRuntimeAssemblyFromPath(AssemblyName identity, string? path, AssemblyLoadContext? context = null)
     {
         if (string.IsNullOrEmpty(path))
             return null;
 
         try
         {
-            return AssemblyLoadContext.Default.LoadFromAssemblyPath(path);
+            return (context ?? AssemblyLoadContext.Default).LoadFromAssemblyPath(path);
         }
         catch (FileLoadException)
         {
@@ -333,7 +446,7 @@ internal sealed class DotNetHostRuntime
         if (symbol is null)
             throw new ArgumentNullException(nameof(symbol));
 
-        var metadataName = ((INamedTypeSymbol)symbol).ToFullyQualifiedMetadataName();
+        var metadataName = ((NamedTypeSymbol)symbol).ToFullyQualifiedMetadataName();
 
         if (string.IsNullOrEmpty(metadataName))
             return null;

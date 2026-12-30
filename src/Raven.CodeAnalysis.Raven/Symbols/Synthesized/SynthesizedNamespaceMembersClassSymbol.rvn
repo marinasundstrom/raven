@@ -1,0 +1,25 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import Raven.CodeAnalysis.Metadata.*
+
+internal partial class SynthesizedNamespaceMembersClassSymbol(
+    services: IntrinsicTypeServices,
+    containingNamespace: NamespaceSymbol,
+    locations: Location[],
+    syntaxReferences: SyntaxReference[],
+    usesNativeMemberIdentity: bool = false)
+    : SourceNamedTypeSymbol(MetadataTypeName, services.GetSpecialType(SpecialType.System_Object), TypeKind.Class,
+        containingNamespace, null, containingNamespace, locations, syntaxReferences,
+        isStatic: true, declaredAccessibility: Accessibility.Public), TypeSymbol, ICliRuntimeNamespaceContainer {
+    internal val UsesNativeMemberIdentity: bool { get; } = usesNativeMemberIdentity
+
+    val ICliRuntimeNamespaceContainer.IsRuntimeNamespaceContainer: bool => true
+
+    const MetadataTypeName: string = "NamespaceMembers"
+
+    override val ContainingAssembly: AssemblySymbol => ContainingSymbol!.ContainingAssembly!
+
+    override val ContainingModule: ModuleSymbol => ContainingSymbol!.ContainingModule!
+
+    override val IsImplicitlyDeclared: bool => true
+}

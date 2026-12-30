@@ -56,15 +56,20 @@ public sealed class GeneratorExecutionContext
     }
 
     internal ImmutableArray<GeneratedSourceResult> GetGeneratedSources(string generatorName, string? outputPath = null)
-        => _sources
-            .OrderBy(static item => item.Key, StringComparer.Ordinal)
-            .Select(item => new GeneratedSourceResult(
-                item.Key,
-                item.Value,
-                Syntax.SyntaxTree.ParseGeneratedText(
-                    item.Value,
-                    path: Path.Combine(outputPath ?? "generated", SanitizePathSegment(generatorName), item.Key))))
-            .ToImmutableArray();
+    {
+        if (_sources.Count == 0)
+            return [];
+
+        var directory = Path.Combine(outputPath ?? "generated", SanitizePathSegment(generatorName));
+        var sources = ImmutableArray.CreateBuilder<GeneratedSourceResult>(_sources.Count);
+        foreach (var (hintName, source) in _sources.OrderBy(static item => item.Key, StringComparer.Ordinal))
+        {
+            var tree = Syntax.SyntaxTree.ParseGeneratedText(source, path: Path.Combine(directory, hintName));
+            sources.Add(new GeneratedSourceResult(hintName, source, tree));
+        }
+
+        return sources.MoveToImmutable();
+    }
 
     internal ImmutableArray<Diagnostic> GetDiagnostics() => _diagnostics.ToImmutableArray();
 

@@ -1,0 +1,60 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import System.Runtime.InteropServices.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class ParameterDefaultMetadata {
+    private static readonly field DefaultAttributeConstructor: ConstructorInfo? =
+        typeof(DefaultParameterValueAttribute).GetConstructor([typeof(object)])
+
+    internal static func Attributes(parameter: ParameterSymbol) -> ParameterAttributes {
+        if !parameter.HasExplicitDefaultValue {
+            return ParameterAttributes.None
+        }
+
+        return if parameter.ExplicitDefaultValue is OptionNoneParameterDefaultValue or Missing or decimal {
+            ParameterAttributes.Optional
+        } else {
+            ParameterAttributes.Optional | ParameterAttributes.HasDefault
+        }
+    }
+
+    internal static func Apply(codeGen: CodeGenerator, parameterBuilder: ParameterBuilder, parameterSymbol: ParameterSymbol) {
+        ArgumentNullException.ThrowIfNull(parameterBuilder, nameof(parameterBuilder))
+        ArgumentNullException.ThrowIfNull(parameterSymbol, nameof(parameterSymbol))
+        if !parameterSymbol.HasExplicitDefaultValue {
+            return
+        }
+
+        let defaultValue = parameterSymbol.ExplicitDefaultValue
+        if defaultValue is OptionNoneParameterDefaultValue {
+            codeGen.ApplyRavenOptionNoneDefaultValueAttribute(parameterBuilder.SetCustomAttribute)
+            return
+        }
+
+        // Missing denotes an absent constant. An explicit null is a real default.
+        if defaultValue is Missing {
+            return
+        }
+
+        if let number: decimal = defaultValue {
+            parameterBuilder.SetCustomAttribute(DecimalConstantMetadata.Attribute(number))
+            return
+        }
+
+        parameterBuilder.SetConstant(defaultValue)
+
+        // Some reflection consumers read the attribute instead of the constant.
+        if let constructor: ConstructorInfo = DefaultAttributeConstructor {
+            let attribute = CustomAttributeBuilder(constructor, [defaultValue])
+            try {
+                parameterBuilder.SetCustomAttribute(attribute)
+            } catch (NotImplementedException) {
+                // Reflection.Emit cannot encode every primitive through the object constructor.
+            }
+        }
+    }
+}

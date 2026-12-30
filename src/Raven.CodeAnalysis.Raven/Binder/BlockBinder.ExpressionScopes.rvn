@@ -1,0 +1,125 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Threading.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : BlockDeclarationBinder, ContextualTypeServices {
+    private field _currentTarget: TargetTypeFrame?
+
+    private field _allowReturnsInExpression: bool
+
+    private field _allowReturnsInBlockExpressionsOnly: bool
+
+    init(containingSymbol: Symbol, parent: Binder) : base(containingSymbol, parent) {
+        // A frame with a null type masks outer targets. Only an absent frame permits lookup in the parent.
+        if let block: BlockBinder = parent {
+            _currentTarget = block._currentTarget
+        }
+    }
+
+    val ContextualTypeServices.Scope: Binder => self
+
+    val ContextualTypeServices.CurrentTarget: TargetTypeFrame? => _currentTarget
+
+    val ContextualTypeServices.ReturnTarget: TypeSymbol? => GetContainingReturnTargetType()
+
+    func ContextualTypeServices.ConstructorType(syntax: TypeSyntax) -> NamedTypeSymbol? {
+        if let type: BoundTypeExpression = BindTypeSyntaxAsExpression(syntax) {
+            return type.Type as NamedTypeSymbol
+        }
+        return null
+    }
+
+    protected override func GetScopedTargetType(node: SyntaxNode) -> TypeSymbol? => _currentTarget?.ForNode(node)
+
+    func BindExpression(syntax: ExpressionSyntax, allowReturn: bool, allowReturnInBlockExpressionsOnly: bool = false) -> BoundExpression {
+        use scope = EnterExecutionScope()
+        return BindWithReturnContext(syntax, allowReturn, allowReturnInBlockExpressionsOnly)
+    }
+
+    // The execution gate is held by the caller, including through virtual dispatch.
+    private func BindWithReturnContext(syntax: ExpressionSyntax, allowReturn: bool, allowReturnInBlockExpressionsOnly: bool) -> BoundExpression {
+        let previousAllowReturn = _allowReturnsInExpression
+        let previousAllowReturnInBlocksOnly = _allowReturnsInBlockExpressionsOnly
+        _allowReturnsInExpression = allowReturn
+        _allowReturnsInBlockExpressionsOnly = allowReturnInBlockExpressionsOnly
+        try {
+            return BindExpression(syntax)
+        } finally {
+            _allowReturnsInExpression = previousAllowReturn
+            _allowReturnsInBlockExpressionsOnly = previousAllowReturnInBlocksOnly
+        }
+    }
+
+    func PushTargetType(targetType: TypeSymbol?) -> TargetTypeScope =>
+        PushTargetTypeCore(TargetTypeFrame(targetType, null, true))
+
+    internal func PushTargetType(targetType: TypeSymbol?, root: ExpressionSyntax) -> TargetTypeScope =>
+        PushTargetTypeCore(TargetTypeFrame(targetType, root, false))
+
+    private func PushTargetTypeCore(frame: TargetTypeFrame) -> TargetTypeScope {
+        Monitor.Enter(_executionGate)
+        let previous = _currentTarget
+        _currentTarget = frame
+        return TargetTypeScope(self, previous)
+    }
+
+    private func RestoreTargetType(previous: TargetTypeFrame?) {
+        _currentTarget = previous
+        Monitor.Exit(_executionGate)
+    }
+
+    protected override func BindExpressionWithTargetType(
+        syntax: ExpressionSyntax,
+        targetType: TypeSymbol?,
+        allowReturn: bool = true,
+        allowReturnInBlockExpressionsOnly: bool = false
+    ) -> BoundExpression {
+        if targetType is null {
+            return BindExpression(syntax, allowReturn, allowReturnInBlockExpressionsOnly)
+        }
+
+        use scope = PushTargetType(targetType, syntax)
+        return BindWithReturnContext(syntax, allowReturn, allowReturnInBlockExpressionsOnly)
+    }
+
+    internal func BindExpressionWithTargetTypeForSemanticQuery(
+        syntax: ExpressionSyntax,
+        targetType: TypeSymbol,
+        applyAssignmentConversion: bool = true
+    ) -> BoundExpression {
+        let expression = BindExpressionWithTargetType(syntax, targetType)
+        if let methodGroup: BoundMethodGroupExpression = expression {
+            return ConvertMethodGroupToDelegate(methodGroup, targetType, syntax)
+        }
+
+        if applyAssignmentConversion && IsAssignable(targetType, expression, out let conversion) {
+            return ApplyConversion(expression, targetType, conversion, syntax)
+        }
+        return expression
+    }
+
+    private func BindExpressionWithoutTargetType(
+        syntax: ExpressionSyntax,
+        allowReturn: bool = true,
+        allowReturnInBlockExpressionsOnly: bool = false
+    ) -> BoundExpression {
+        use scope = PushTargetType(null)
+        return BindWithReturnContext(syntax, allowReturn, allowReturnInBlockExpressionsOnly)
+    }
+
+    readonly struct TargetTypeScope(binder: BlockBinder, previous: TargetTypeFrame?) : IDisposable {
+        func Dispose() => binder.RestoreTargetType(previous)
+    }
+
+    private func EnterExecutionScope() -> ExecutionScope {
+        Monitor.Enter(_executionGate)
+        return ExecutionScope(_executionGate)
+    }
+
+    private readonly struct ExecutionScope(gate: object) : IDisposable {
+        func Dispose() => Monitor.Exit(gate)
+    }
+}

@@ -1,0 +1,260 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private static func GetFunctionExpressionParameters(function: FunctionExpressionSyntax) -> IEnumerable<ParameterSyntax> {
+        match function {
+            SimpleFunctionExpressionSyntax simple => return [simple.Parameter]
+            ParenthesizedFunctionExpressionSyntax parenthesized => return parenthesized.ParameterList.Parameters
+        }
+    }
+
+    private func TryGetAvailableMethodGroupReturnType(expression: ExpressionSyntax, delegateInvokeMethod: MethodSymbol,
+        [NotNullWhen(true)] out returnType: TypeSymbol?) -> bool {
+        returnType = null
+        var methods: ImmutableArray<MethodSymbol> = default
+        if expression is IdentifierNameSyntax identifier &&
+            TryLookupAvailableFunctionDeclarations(identifier, identifier.Identifier.ValueText, false, out let available) {
+            methods = available
+        } else if expression is IdentifierNameSyntax source &&
+            TryLookupAvailableFunctionDeclarations(source, source.Identifier.ValueText, true, out let declared) {
+            methods = declared
+        } else if TryResolveAvailableCallableExpression(expression, out let callable) && callable is MethodSymbol method {
+            methods = ImmutableArray.Create<MethodSymbol>(method)
+        } else {
+            return false
+        }
+
+        returnType = GetAvailableCallbackResult(ImmutableArray<Symbol>.CastUp<MethodSymbol>(methods),
+            delegateInvokeMethod.Parameters, null)
+        return returnType is not null
+    }
+
+    private func TryGetAvailableFunctionExpressionReturnType(function: FunctionExpressionSyntax, delegateInvokeMethod: MethodSymbol,
+        [NotNullWhen(true)] out returnType: TypeSymbol?) -> bool {
+        returnType = null
+        let body: ExpressionSyntax = function.ExpressionBody?.Expression else {
+            return false
+        }
+
+        let inputs = delegateInvokeMethod.Parameters
+        var index = 0
+        var parameterTypes: Dictionary<string, TypeSymbol>? = null
+        for parameter in GetFunctionExpressionParameters(function) {
+            if index >= inputs.Length {
+                return false
+            }
+
+            let input = inputs[index]
+            index++
+            let name = parameter.Identifier.ValueText
+            if string.IsNullOrEmpty(name) || parameter.Identifier.Text == "_" {
+                continue
+            }
+
+            let inputType = input.Type
+            if inputType is not TypeSymbol { TypeKind: not TypeKind.Error } {
+                return false
+            }
+
+            let types = parameterTypes ?? Dictionary<string, TypeSymbol>(StringComparer.Ordinal)
+            types[name] = inputType
+            parameterTypes = types
+        }
+
+        return index == inputs.Length && TryGetAvailableExpressionType(body, parameterTypes, out returnType)
+    }
+
+    private func TryGetAvailableExpressionType(expression: ExpressionSyntax,
+        parameterTypes: IReadOnlyDictionary<string, TypeSymbol>?, [NotNullWhen(true)] out type: TypeSymbol?) -> bool {
+        type = null
+        if expression is IdentifierNameSyntax identifier && parameterTypes is IReadOnlyDictionary<string, TypeSymbol> types &&
+            types.TryGetValue(identifier.Identifier.ValueText, out let parameterType) {
+            type = parameterType
+            return true
+        }
+
+        if expression is MemberAccessExpressionSyntax member &&
+            TryGetAvailableExpressionType(member.Expression, parameterTypes, out let receiver) && receiver is TypeSymbol target {
+            if TryGetAvailableMemberValueType(target, member.Name.Identifier.ValueText, out type) {
+                return true
+            }
+        }
+
+        if expression is InvocationExpressionSyntax invocation &&
+            TryGetAvailableInvocationExpressionType(invocation, parameterTypes, out type) {
+            return true
+        }
+
+        if expression is InfixOperatorExpressionSyntax infix &&
+            TryGetAvailableExpressionType(infix.Left, parameterTypes, out let left) && left is TypeSymbol leftType &&
+            TryGetAvailableExpressionType(infix.Right, parameterTypes, out let right) && right is TypeSymbol rightType &&
+            BoundBinaryOperator.TryLookup(Compilation, infix.OperatorToken.Kind, leftType, rightType, out let op) &&
+            op.ResultType.TypeKind != TypeKind.Error {
+            type = op.ResultType
+            return true
+        }
+
+        if TryGetAvailableLiteralType(expression, out let literal) &&
+            literal is TypeSymbol { TypeKind: not TypeKind.Error } {
+            type = literal
+            return true
+        }
+
+        if expression is IdentifierNameSyntax enclosing &&
+            TryGetEnclosingParameterTypeFromSyntax(enclosing, out let enclosingType, allowCandidateLookup: false) {
+            type = enclosingType
+            return true
+        }
+
+        if expression is IdentifierNameSyntax local &&
+            TryResolveAvailableLocalReferenceFromSyntax(local, out let symbol) &&
+            symbol?.Type is TypeSymbol { TypeKind: not TypeKind.Error } localType {
+            type = localType
+            return true
+        }
+
+        return false
+    }
+
+    private func TryGetAvailableMemberValueType(receiverType: TypeSymbol, memberName: string,
+        [NotNullWhen(true)] out type: TypeSymbol?) -> bool {
+        type = null
+        let receiver: NamedTypeSymbol = receiverType.GetNonNullableType() else {
+            return false
+        }
+
+        var memberType = GetTypeFromSymbol(LookupAvailableMember(receiver, memberName))
+        if memberType is not TypeSymbol { TypeKind: not TypeKind.Error } &&
+            TryEnsureSourceTypeValueMemberSignatureDeclared(receiver, memberName, out _, out let members) {
+            memberType = GetTypeFromSymbol(members.FirstOrDefault())
+        }
+
+        type = memberType
+        return memberType is TypeSymbol { TypeKind: not TypeKind.Error }
+    }
+
+    private func TryGetAvailableInvocationExpressionType(invocation: InvocationExpressionSyntax,
+        parameterTypes: IReadOnlyDictionary<string, TypeSymbol>?, [NotNullWhen(true)] out type: TypeSymbol?) -> bool {
+        type = null
+        let member: MemberAccessExpressionSyntax = invocation.Expression else {
+            return false
+        }
+        if !TryGetAvailableExpressionType(member.Expression, parameterTypes, out let receiver) ||
+            receiver is not TypeSymbol target {
+            return false
+        }
+
+        let members = target.GetNonNullableType().GetMembers(member.Name.Identifier.ValueText)
+        if members.IsDefaultOrEmpty {
+            return false
+        }
+
+        let arguments = invocation.ArgumentList.Arguments
+        let inputs = if arguments.Count == 0 then Array.Empty<TypeSymbol>() else TypeSymbol[](arguments.Count)
+        for index in 0..arguments.Count {
+            if !TryGetAvailableExpressionType(arguments[index].Expression, parameterTypes, out let input) ||
+                input is not TypeSymbol argumentType {
+                return false
+            }
+
+            inputs[index] = argumentType
+        }
+
+        type = GetAvailableCallbackResult(members, default, inputs)
+        return type is not null
+    }
+
+    private func GetAvailableCallbackResult(candidates: ImmutableArray<Symbol>,
+        delegateInputs: ImmutableArray<ParameterSymbol>, arguments: TypeSymbol[]?) -> TypeSymbol? {
+        let count = arguments?.Length ?? delegateInputs.Length
+        var bestScore = -1
+        var best: TypeSymbol? = null
+        var ambiguous = false
+        for candidate in candidates {
+            let method: MethodSymbol = candidate else {
+                continue
+            }
+
+            let parameters = method.Parameters
+            if parameters.Length != count {
+                continue
+            }
+
+            var score = 0
+            for index in 0..count {
+                let input = if let values: TypeSymbol[] = arguments then values[index] else delegateInputs[index].Type
+                if !TryScoreAvailableArgumentConversion(input, parameters[index].Type, ref score) {
+                    score = -1
+                    break
+                }
+            }
+
+            if score < 0 || score < bestScore ||
+                method.ReturnType is not TypeSymbol { TypeKind: not TypeKind.Error } result {
+                continue
+            }
+
+            if score > bestScore {
+                best = result
+                bestScore = score
+                ambiguous = false
+            } else if !HaveEquivalentAvailableTypeShape(best, result) {
+                ambiguous = true
+            }
+        }
+
+        return if ambiguous then null else best
+    }
+
+    private static func LookupAvailableMember(receiverType: TypeSymbol, memberName: string) -> Symbol? {
+        if string.IsNullOrEmpty(memberName) {
+            return null
+        }
+
+        var current = receiverType as NamedTypeSymbol
+        while let receiver: NamedTypeSymbol = current {
+            let member = receiver.GetMembers(memberName).FirstOrDefault(IsAvailableLookupMember)
+            if member is not null {
+                return member
+            }
+            current = receiver.BaseType
+        }
+
+        return null
+    }
+
+    private static func LookupAvailableMembers(receiverType: TypeSymbol, memberName: string) -> ImmutableArray<Symbol> {
+        if string.IsNullOrEmpty(memberName) {
+            return ImmutableArray<Symbol>.Empty
+        }
+
+        var current = receiverType as NamedTypeSymbol
+        while let receiver: NamedTypeSymbol = current {
+            let members = receiver.GetMembers(memberName).Where(IsAvailableLookupMember).ToImmutableArray()
+            if !members.IsDefaultOrEmpty {
+                return members
+            }
+            current = receiver.BaseType
+        }
+
+        return ImmutableArray<Symbol>.Empty
+    }
+
+    private static func IsAvailableLookupMember(candidate: Symbol) -> bool =>
+        candidate match {
+            FieldSymbol => true
+            PropertySymbol property => !property.IsIndexer && property.ExplicitInterfaceImplementations.IsDefaultOrEmpty
+            EventSymbol @event => @event.ExplicitInterfaceImplementations.IsDefaultOrEmpty
+            MethodSymbol method => (method.MethodKind is MethodKind.Ordinary or MethodKind.Function or MethodKind.ReducedExtension) &&
+                method.ExplicitInterfaceImplementations.IsDefaultOrEmpty
+            _ => false
+        }
+}

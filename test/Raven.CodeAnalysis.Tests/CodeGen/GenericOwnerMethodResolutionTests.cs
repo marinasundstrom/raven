@@ -6,7 +6,43 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 
 public class GenericOwnerMethodResolutionTests
 {
-    [Theory]
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData(OptimizationLevel.Release)]
+    [InlineData(OptimizationLevel.Debug)]
+    public void DotNet_ClosedOwnerPreservesOverloadAndArgumentOrder(OptimizationLevel optimization)
+    {
+        var tree = SyntaxTree.ParseText("""
+            import System.Text.*
+
+            static class Selectors<T> {
+                static func Pick<U>(tag: string, value: T, other: U) -> U => default(U)
+                static func Pick<U>(tag: int, value: T, other: U) -> U => other
+                static func Forward<V>(log: StringBuilder, value: V) -> V {
+                    return Selectors<string>.Pick<V>(log.Append("a").Length, log.Append("b").ToString(), Mark<V>(log, value))
+                }
+                static func Mark<V>(log: StringBuilder, value: V) -> V {
+                    log.Append("c")
+                    return value
+                }
+            }
+
+            func Main() -> int {
+                let log = StringBuilder()
+                let result = Selectors<int>.Forward<long>(log, 5000000000L)
+                if log.ToString() != "abc" { return 1 }
+                if result != 5000000000L { return 2 }
+                return 42
+            }
+            """);
+        var compilation = Compilation.Create("GenericOverloads", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.ConsoleApplication).WithOptimizationLevel(optimization));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        Assert.Equal(42, Assembly.Load(image.ToArray()).EntryPoint!.Invoke(null, null));
+    }
+
+    [Theory, Trait("Target", "DotNet")]
     [InlineData(OptimizationLevel.Release)]
     [InlineData(OptimizationLevel.Debug)]
     public void StaticGenericOwnersKeepTypeAndMethodScopesIndependent(OptimizationLevel optimization)
@@ -40,5 +76,4 @@ public class GenericOwnerMethodResolutionTests
         Assert.True(result.Success, string.Join("; ", result.Diagnostics));
         Assert.Equal(42, Assembly.Load(image.ToArray()).EntryPoint!.Invoke(null, null));
     }
-
 }

@@ -1,0 +1,31 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : ElementAssignmentServices {
+    val AssignmentValueServices.Factory: BoundNodeFactory => BoundFactory
+
+    func ReferenceAssignmentServices.ReferenceTemp(type: TypeSymbol, syntax: SyntaxNode) -> LocalSymbol =>
+        CreateTempLocal("reference", type, syntax)
+
+    val ElementAssignmentServices.ErrorType: TypeSymbol => Compilation.ErrorTypeSymbol
+
+    func ElementAssignmentServices.InstanceAssignment(access: BoundArrayAccessExpression,
+        right: ExpressionSyntax, syntax: ElementAccessExpressionSyntax, op: SyntaxKind) -> BoundExpression? =>
+        TryBindInstanceCompoundAssignment(access, right, syntax, op)
+
+    func AssignmentValueServices.Right(syntax: ExpressionSyntax, target: TypeSymbol, binary: SyntaxKind) -> BoundExpression =>
+        BindCompoundRight(syntax, target, binary)
+
+    func AssignmentValueServices.Value(left: BoundExpression, right: BoundExpression, target: TypeSymbol,
+        binary: SyntaxKind, syntax: ExpressionSyntax) -> BoundExpression =>
+        if binary == SyntaxKind.None {
+            ConvertValueForAssignment(right, target, syntax)
+        } else {
+            BindCompoundAssignmentValue(left, right, target, binary, syntax)
+        }
+
+    func ElementAssignmentServices.Access(receiver: BoundExpression, resolution: IndexerResolution,
+        indexer: PropertySymbol, syntax: SyntaxNode) -> BoundIndexerAccessExpression =>
+        IndexerAccessBinding.Access(self, receiver, resolution, indexer, syntax)
+}

@@ -1,0 +1,26 @@
+namespace Raven.CodeAnalysis
+
+internal static class StateMachineIdentity {
+    // A rebind produces new parameter symbols for the same declaration slots.
+    internal static func Matches(owner: MethodSymbol, method: MethodSymbol) -> bool {
+        if object.ReferenceEquals(owner, method) {
+            return true
+        }
+
+        let references = method.DeclaringSyntaxReferences
+        let originals = owner.DeclaringSyntaxReferences
+        if references.IsDefaultOrEmpty || originals.IsDefaultOrEmpty {
+            return false
+        }
+
+        let declaration = references[0]
+        for reference in originals {
+            if object.ReferenceEquals(reference.SyntaxTree, declaration.SyntaxTree) && reference.Span == declaration.Span {
+                return owner.MethodKind == method.MethodKind && owner.IsStatic == method.IsStatic &&
+                    owner.TypeParameters.Length == method.TypeParameters.Length && owner.Parameters.Length == method.Parameters.Length
+            }
+        }
+
+        return false
+    }
+}

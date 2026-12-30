@@ -1,0 +1,57 @@
+namespace Raven.CodeAnalysis.Targets
+
+import System.*
+import System.Collections.Generic.*
+import System.Reflection.*
+import Raven.CodeAnalysis.Metadata.*
+
+// Per-compilation metadata lifecycle, independent of artifact emission.
+// Target selection stays with CompilationTarget; services own reflection policy.
+internal class DotNetMetadataServices {
+    private readonly field _references: IEnumerable<MetadataReference>
+
+    private readonly field _importOptions: MetadataImportOptions?
+
+    private readonly field _reflectionTypeLoader: Lazy<ReflectionTypeLoader>
+
+    private field _metadataSession: DotNetMetadataSession? = null
+
+    private field _previousMetadataSessionForReuse: DotNetMetadataSession? = null
+
+    internal init(references: IEnumerable<MetadataReference>, importOptions: MetadataImportOptions?, services: ReflectionTypeServices) {
+        _references = references
+        _importOptions = importOptions
+        // Construction and projector access must not enumerate references or bind.
+        _reflectionTypeLoader = Lazy<ReflectionTypeLoader>(func() => ReflectionTypeLoader(services, func(type) => _metadataSession?.ReadInterfaces(type) ?? default))
+    }
+
+    internal val ReflectionTypeLoader: ReflectionTypeLoader => _reflectionTypeLoader.Value
+
+    internal val HostRuntime: DotNetHostRuntime { get; } = DotNetHostRuntime()
+
+    internal var CoreAssembly: Assembly? { get; private set; } = null
+
+    internal var RuntimeCoreAssembly: Assembly? { get; private set; } = null
+
+    internal var EmitCoreAssembly: Assembly? { get; private set; } = null
+
+    internal func AdoptMetadataReuseFrom(previous: DotNetMetadataServices) {
+        // Retain only compilation-independent metadata, never the previous owner.
+        _previousMetadataSessionForReuse = previous._metadataSession
+    }
+
+    internal func BeginSetup() {
+        RuntimeCoreAssembly = HostRuntime.RuntimeCoreAssembly
+        EmitCoreAssembly = RuntimeCoreAssembly
+    }
+
+    internal func InitializeSemanticData() -> ISemanticDataLoader {
+        let session = DotNetSemanticDataLoader.OpenSession(_references, _importOptions, HostRuntime, _previousMetadataSessionForReuse)
+        _metadataSession = session
+        _previousMetadataSessionForReuse = null
+        CoreAssembly = session.CoreAssembly
+        EmitCoreAssembly = HostRuntime.ResolveEmitCoreAssembly() ?? RuntimeCoreAssembly
+        HostRuntime.RegisterRuntimeAssembly(CoreAssembly, RuntimeCoreAssembly!.Location)
+        return DotNetSemanticDataLoader(session, ReflectionTypeLoader, HostRuntime)
+    }
+}

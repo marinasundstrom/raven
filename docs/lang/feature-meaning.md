@@ -112,6 +112,12 @@ Choose a record struct when value-type storage and semantics fit. Choose a
 record class when reference storage fits while structural value behavior
 remains meaningful.
 
+C# records define the compatibility model for Raven record behavior. Records can
+hold state in body fields and properties and expose additional constructors;
+value equality includes stored state, including private state. Computed properties
+do not become equality components. The ongoing compatibility work and remaining
+gaps are tracked in [record implementation status](../compiler/record-inheritance-equality.md).
+
 A record wrapper can also give a primitive a domain identity:
 
 ```raven
@@ -563,6 +569,11 @@ can also be compiled into a `Func<User, bool>` delegate and executed by the
 running program. This is why an expression-tree parameter means something
 different from a delegate parameter, even though both describe a predicate
 with the same input and result types.
+
+This conversion recognizes `System.Linq.Expressions.Expression<TDelegate>` by
+its namespace and generic metadata identity. An unrelated type named
+`Expression<T>` is an ordinary type and does not acquire lambda conversion or
+expression-tree lowering. Aliases to the framework type retain its meaning.
 
 Expression trees are also distinct from Raven macros. A macro transforms
 authored syntax during compilation and emits ordinary program syntax or bound

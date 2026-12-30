@@ -7,14 +7,14 @@ namespace Raven.CodeAnalysis;
 
 internal partial class BoundUnaryOperator
 {
-    public ITypeSymbol OperandType { get; }
-    public ITypeSymbol ResultType { get; }
+    public TypeSymbol OperandType { get; }
+    public TypeSymbol ResultType { get; }
     public BoundUnaryOperatorKind OperatorKind { get; }
 
     private BoundUnaryOperator(
         BoundUnaryOperatorKind operatorKind,
-        ITypeSymbol operandType,
-        ITypeSymbol resultType)
+        TypeSymbol operandType,
+        TypeSymbol resultType)
     {
         OperatorKind = operatorKind;
         OperandType = operandType;
@@ -24,9 +24,11 @@ internal partial class BoundUnaryOperator
     internal BoundUnaryOperator WithCheckedNegation()
         => new(BoundUnaryOperatorKind.CheckedUnaryMinus, OperandType, ResultType);
 
-    public static bool TryLookup(Compilation compilation, SyntaxKind kind, ITypeSymbol operandType, out BoundUnaryOperator op)
+    public static bool TryLookup(OperatorTypeProvider compilation, SyntaxKind kind, TypeSymbol operandType, out BoundUnaryOperator op)
     {
-        operandType = operandType.UnwrapLiteralType() ?? operandType;
+        operandType = operandType is ILiteralTypeInfo literal
+            ? literal.UnderlyingType ?? operandType
+            : operandType;
 
         if (operandType.TypeKind == TypeKind.Error)
         {
@@ -35,6 +37,12 @@ internal partial class BoundUnaryOperator
                 compilation.ErrorTypeSymbol,
                 compilation.ErrorTypeSymbol);
             return false;
+        }
+
+        if (kind == SyntaxKind.TildeToken && operandType is NamedTypeSymbol { EnumUnderlyingType: not null })
+        {
+            op = new BoundUnaryOperator(BoundUnaryOperatorKind.BitwiseNot, operandType, operandType);
+            return true;
         }
 
         var intType = compilation.GetSpecialType(SpecialType.System_Int32);

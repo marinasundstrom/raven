@@ -1,0 +1,51 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.Collections.Generic.*
+import System.Text.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class ExtensionReceiverName {
+    internal static func Create(receiver: TypeSymbol) -> string {
+        if receiver is TypeParameterSymbol {
+            return receiver.Name
+        }
+
+        let builder = StringBuilder()
+        Append(receiver, builder, HashSet<TypeSymbol>(SymbolEqualityComparer.Default))
+        return builder.ToString()
+    }
+
+    private static func Append(type: TypeSymbol, builder: StringBuilder, visiting: HashSet<TypeSymbol>) {
+        if !visiting.Add(type) {
+            builder.Append(type.Name)
+            return
+        }
+
+        match type {
+            NamedTypeSymbol named => {
+                builder.Append(named.Name)
+                let arguments = if let constructed: ConstructedNamedTypeSymbol = named {
+                    constructed.GetExplicitTypeArgumentsForInference()
+                } else {
+                    named.TypeArguments
+                }
+                if !arguments.IsDefaultOrEmpty {
+                    for argument in arguments {
+                        builder.Append('_')
+                        Append(argument, builder, visiting)
+                    }
+                }
+            }
+            ArrayTypeSymbol array => {
+                Append(array.ElementType, builder, visiting)
+                builder.Append("_Array")
+            }
+            _ => {
+                builder.Append(type.Name)
+            }
+        }
+
+        visiting.Remove(type)
+    }
+}

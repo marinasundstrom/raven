@@ -2,9 +2,9 @@ using System.Linq;
 
 namespace Raven.CodeAnalysis;
 
-internal partial class BoundInvocationExpression : BoundExpression
+internal sealed partial class BoundInvocationExpression : BoundExpression
 {
-    public IMethodSymbol Method { get; }
+    public MethodSymbol Method { get; }
     public IEnumerable<BoundExpression> Arguments { get; }
     public BoundExpression? Receiver { get; }
     public BoundExpression? ExtensionReceiver { get; }
@@ -12,7 +12,7 @@ internal partial class BoundInvocationExpression : BoundExpression
     public bool IsConditionallyOmitted { get; }
 
     public BoundInvocationExpression(
-        IMethodSymbol method,
+        MethodSymbol method,
         IEnumerable<BoundExpression> arguments,
         BoundExpression? receiver = null,
         BoundExpression? extensionReceiver = null,
@@ -30,7 +30,9 @@ internal partial class BoundInvocationExpression : BoundExpression
 
     public override string ToString()
     {
-        var receiverStr = Receiver is not null ? $"{Receiver}." : $"{Method.ContainingType.Name}.";
+        var receiverStr = Receiver is { } receiver
+            ? $"{receiver}."
+            : Method.ContainingType is { } containingType ? $"{containingType.Name}." : string.Empty;
         var argsStr = string.Join(", ", Arguments.Select(a => a?.ToString() ?? "<missing>"));
         return $"{receiverStr}{Method.Name}({argsStr})";
     }

@@ -1,0 +1,211 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface ObjectInitializerServices : CompoundOperatorServices {
+    val Factory: BoundNodeFactory { get; }
+
+    func Members(type: NamedTypeSymbol, name: string) -> ImmutableArray<Symbol>
+
+    func Reference(name: IdentifierNameSyntax, member: Symbol) -> ()
+
+    func Accessible(member: Symbol, location: Location, kind: string) -> bool
+
+    func CanAccess(accessor: MethodSymbol) -> bool
+
+    func Right(expression: ExpressionSyntax, target: TypeSymbol?) -> BoundExpression
+
+    func Guard(store: BoundExpression, syntax: SyntaxNode) -> BoundExpression
+}
+
+internal static class ObjectInitializerBinding {
+    internal static func Bind(host: ObjectInitializerServices, diagnostics: DiagnosticBag,
+        type: NamedTypeSymbol, syntax: ObjectInitializerExpressionSyntax) -> BoundObjectInitializer {
+        let entries = ImmutableArray.CreateBuilder<BoundObjectInitializerEntry>(syntax.Entries.Count)
+        var content: PropertySymbol? = null
+        var seen = false
+        for entry in syntax.Entries {
+            if let assignment: ObjectInitializerAssignmentEntrySyntax = entry {
+                if let bound: BoundObjectInitializerAssignmentEntry = Assignment(host, diagnostics, type, assignment) {
+                    entries.Add(bound)
+                }
+                continue
+            }
+
+            let item: ObjectInitializerExpressionEntrySyntax = entry else {
+                continue
+            }
+            if !seen && type.TypeKind != TypeKind.Error {
+                content = Content(host, type)
+            }
+            let duplicate = seen
+            seen = true
+            let property: PropertySymbol = content else {
+                entries.Add(BoundObjectInitializerExpressionEntry(host.Right(item.Expression, null)))
+                continue
+            }
+            if duplicate {
+                host.Right(item.Expression, property.Type)
+                DiagnosticBagExtensions.ReportMultipleContentEntriesNotAllowed(diagnostics,
+                    type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat), item.Expression.GetLocation())
+                continue
+            }
+
+            if !Writable(host, diagnostics, property, item.GetLocation()) {
+                host.Right(item.Expression, property.Type)
+                continue
+            }
+            let value = host.Prepare(host.Right(item.Expression, property.Type), property.Type, item.Expression)
+            if value is not BoundErrorExpression {
+                entries.Add(BoundObjectInitializerAssignmentEntry(property, value))
+            }
+        }
+        return BoundObjectInitializer(entries.DrainToImmutable())
+    }
+
+    private static func Content(host: ObjectInitializerServices, type: NamedTypeSymbol) -> PropertySymbol? {
+        for member in host.Members(type, "Content") {
+            if member is PropertySymbol { IsStatic: false, IsMutable: true } property {
+                return if property.Type.TypeKind == TypeKind.Error then null else property
+            }
+        }
+        return null
+    }
+
+    private static func Writable(host: ObjectInitializerServices, diagnostics: DiagnosticBag,
+        property: PropertySymbol, location: Location) -> bool {
+        if !host.Accessible(property, location, "property") {
+            return false
+        }
+        if property.SetMethod is MethodSymbol setter && host.CanAccess(setter) {
+            return true
+        }
+        DiagnosticBagExtensions.ReportPropertyOrIndexerCannotBeAssignedIsReadOnly(diagnostics, property.Name, location)
+        return false
+    }
+
+    internal static func Select(members: ImmutableArray<Symbol>) -> Symbol? {
+        // Preserve property, field, event priority without rescanning the group.
+        var storage: FieldSymbol? = null
+        var handler: EventSymbol? = null
+        for member in members {
+            if member.IsStatic {
+                continue
+            }
+            match member {
+                PropertySymbol property => return property
+                FieldSymbol slot => storage ??= slot
+                EventSymbol subscription => handler ??= subscription
+                _ => {}
+            }
+        }
+        return if let slot: FieldSymbol = storage then slot else handler
+    }
+
+    private static func Assignment(host: ObjectInitializerServices, diagnostics: DiagnosticBag,
+        owner: NamedTypeSymbol, syntax: ObjectInitializerAssignmentEntrySyntax) -> BoundObjectInitializerAssignmentEntry? {
+        let name = syntax.Name
+        let expression = syntax.Expression
+        if owner.TypeKind == TypeKind.Error {
+            host.Right(expression, null)
+            return null
+        }
+
+        let label = name.Identifier.ValueText
+        let member: Symbol = Select(host.Members(owner, label)) else {
+            DiagnosticBagExtensions.ReportMemberDoesNotContainDefinition(diagnostics,
+                owner.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat), label, name.GetLocation())
+            host.Right(expression, null)
+            return null
+        }
+
+        // Initializer labels participate in semantic queries despite the implicit receiver.
+        host.Reference(name, member)
+        let token = syntax.EqualsToken
+        match member {
+            PropertySymbol property => {
+                if !Writable(host, diagnostics, property, name.GetLocation()) {
+                    return null
+                }
+                if token.Kind != SyntaxKind.EqualsToken {
+                    let getter: MethodSymbol = property.GetMethod else {
+                        DiagnosticBagExtensions.ReportPropertyCannotBeReadWithoutGetter(diagnostics, property.Name, name.GetLocation())
+                        return null
+                    }
+                    if !host.Accessible(getter, name.GetLocation(), "getter") {
+                        return null
+                    }
+                }
+                return Store(host, diagnostics, owner, property, property.Type, token, expression)
+            }
+            FieldSymbol storage => {
+                if !host.Accessible(storage, name.GetLocation(), "field") {
+                    return null
+                }
+                if storage.IsConst || storage.IsReadOnly {
+                    DiagnosticBagExtensions.ReportReadOnlyFieldCannotBeAssignedTo(diagnostics, name.GetLocation())
+                    return null
+                }
+                return Store(host, diagnostics, owner, storage, storage.Type, token, expression)
+            }
+            EventSymbol subscription => {
+                if !host.Accessible(subscription, name.GetLocation(), "event") {
+                    return null
+                }
+                if token.Kind is not (SyntaxKind.PlusEqualsToken or SyntaxKind.MinusEqualsToken) {
+                    DiagnosticBagExtensions.ReportEventCanOnlyBeUsedWithPlusOrMinus(diagnostics, subscription.Name, name.GetLocation())
+                    host.Right(expression, null)
+                    return null
+                }
+                let right = host.Right(expression, subscription.Type)
+                if right is BoundErrorExpression {
+                    return null
+                }
+                let converted = host.ConvertResult(right, subscription.Type, expression)
+                return if converted is BoundErrorExpression then null else BoundObjectInitializerAssignmentEntry(subscription, token.Kind, converted)
+            }
+            _ => return null
+        }
+    }
+
+    private static func Store(host: ObjectInitializerServices, diagnostics: DiagnosticBag,
+        owner: NamedTypeSymbol, member: Symbol, type: TypeSymbol, token: SyntaxToken,
+        syntax: ExpressionSyntax) -> BoundObjectInitializerAssignmentEntry? {
+        let binary = CompoundOperatorBinding.BinaryKind(token.Kind)
+        let target: TypeSymbol? = if binary is SyntaxKind kind && CompoundOperatorBinding.IsShift(kind) then null else type
+        let right = host.Right(syntax, target)
+        if right is BoundErrorExpression {
+            return null
+        }
+        if token.Kind == SyntaxKind.EqualsToken {
+            let value = host.Prepare(right, type, syntax)
+            return if value is BoundErrorExpression then null else BoundObjectInitializerAssignmentEntry(member, value)
+        }
+        let operation: SyntaxKind = binary else {
+            DiagnosticBagExtensions.ReportOperatorCannotBeAppliedToOperandsOfTypes(diagnostics, token.Text,
+                type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                (right.Type ?? host.ErrorType).ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat), syntax.GetLocation())
+            return null
+        }
+
+        // Lowering replaces only the marker for the newly allocated instance.
+        let receiver = BoundTypeExpression(owner)
+        let left = BoundMemberAccessExpression(receiver, member)
+        let result = CompoundOperatorBinding.Bind(host, diagnostics, left, right, type, operation, syntax)
+        if result is BoundErrorExpression {
+            return null
+        }
+        var store: BoundExpression = if let storage: FieldSymbol = member {
+            host.Factory.CreateFieldAssignmentExpression(receiver, storage, result)
+        } else {
+            host.Factory.CreatePropertyAssignmentExpression(receiver, (PropertySymbol)member, result)
+        }
+        if operation == SyntaxKind.QuestionQuestionToken {
+            store = host.Guard(store, syntax)
+        }
+        return BoundObjectInitializerAssignmentEntry(member, token.Kind, right, InitializerOperation(receiver, right, store))
+    }
+}

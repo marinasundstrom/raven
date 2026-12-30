@@ -22,6 +22,11 @@ casts, and property accesses.
     (`Name: pattern`). Named elements bind by `Deconstruct` parameter name
     rather than source position and may appear in any order. Unnamed elements
     continue to fill the remaining unmatched parameters in declaration order.
+
+    This ordering also applies to nominal patterns for cases of a sealed
+    hierarchy. For a case declared as `record Entry(Id: int, Name: string) : Item`,
+    the pattern `Entry(Name: let name, Id: 42)` captures the string and tests
+    the integer, even when the scrutinee has type `Item`.
   * A trailing whole-pattern designation may capture the successfully matched
     nominal value: `Person(1, name, _) person`.
   * The number of positional elements must match the selected `Deconstruct`
@@ -67,8 +72,10 @@ or stylistic clarity:
 * `.Case(...)` — target-typed/member shorthand when the scrutinee determines the
   union.
 
-For a case carrying a single `unit` payload, a bare `Case` pattern is sugar for
-`Case(())`.
+For a case carrying a single `unit` payload, both `Case` and `Case()` are
+shorthand for `Case(())`. This rule uses the payload type after generic
+substitution. For example, if `Ok` carries a value of type `T` and `T` is
+`int`, the pattern `.Ok()` reports `RAV2106`. Use `.Ok(_)` to ignore the value.
 
 Parenthesized unions do not synthesize case names. They are matched using the
 ordinary pattern for one of their declared variant types:
@@ -106,8 +113,27 @@ static values retain their existing value-pattern meaning.
 * `not pattern` — **complement**. Succeeds when the operand fails. `not` never
   introduces bindings.
 
+At the outer level of a comparison operand or range bound, `and`, `or` and
+`|` belong to the pattern. For example, `> 1 and < 10` is a conjunction of
+two comparison patterns, and `1..10 and not 5` combines a range and a
+complement. Parentheses within an operand retain ordinary expression rules:
+`> (1 | 2) and < 10` uses bitwise OR inside its first operand. The `|` spelling
+is also accepted as a pattern alternative.
+
+In an `is` expression, `&&` and `||` belong to the enclosing boolean expression,
+not to a constant, comparison operand or range bound. Thus
+`value is 1 or 2 && ready` means `(value is 1 or 2) && ready`.
+The right side retains ordinary short-circuit evaluation, including side effects.
+This also applies in an unparenthesized `if` condition.
+
 Precedence: `not` > `and` > `or`. `or` associates left-to-right. Parentheses
-override precedence.
+override precedence: `not (1 or 2)` complements the whole alternative.
+An unnamed single pattern in parentheses is grouping, represented by
+`ParenthesizedPatternSyntax`; it does not request deconstruction. A one-element
+positional pattern uses a comma (`(pattern,)`), a named element, or a trailing
+whole-pattern designation. Implicit deconstruction binding contexts retain their
+positional interpretation. The trailing comma in `(pattern,)` is required and
+must not be removed by the unnecessary-separator code fix.
 
 ## Imported member-union shorthand
 

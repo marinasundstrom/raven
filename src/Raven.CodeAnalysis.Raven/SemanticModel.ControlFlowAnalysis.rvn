@@ -1,0 +1,116 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    func AnalyzeControlFlow(statement: StatementSyntax) -> ControlFlowAnalysis {
+        ValidateSyntaxNode(statement, nameof(statement))
+        use semanticAccess = EnterSemanticAccess(CancellationToken.None)
+        EnsureControlFlowBindingReady(statement)
+        return AnalyzeControlFlowInternal(ControlFlowRegion(statement), statement)
+    }
+
+    func AnalyzeControlFlow(firstStatement: StatementSyntax, lastStatement: StatementSyntax) -> ControlFlowAnalysis {
+        ValidateSyntaxNode(firstStatement, nameof(firstStatement))
+        ValidateSyntaxNode(lastStatement, nameof(lastStatement))
+        use semanticAccess = EnterSemanticAccess(CancellationToken.None)
+
+        if ControlFlowRegion.IsValidRange(firstStatement, lastStatement) &&
+            firstStatement.Parent is SyntaxNode parent {
+            let region = ControlFlowRegion(firstStatement, lastStatement)
+            EnsureControlFlowBindingReady(parent)
+            let walker = ControlFlowWalker(self, region)
+            walker.AnalyzeRange(firstStatement, lastStatement)
+            return walker.ToResult()
+        }
+
+        return ControlFlowAnalysis() { Succeeded = false }
+    }
+
+    internal func AnalyzeControlFlowInternal(
+        region: ControlFlowRegion, statement: StatementSyntax, analyzeJumpPoints: bool = true) -> ControlFlowAnalysis {
+        let walker = ControlFlowWalker(self, region, analyzeJumpPoints)
+        walker.Analyze(statement)
+        return walker.ToResult()
+    }
+
+    internal func AnalyzeControlFlowInternal(block: BlockSyntax, analyzeJumpPoints: bool = true) -> ControlFlowAnalysis {
+        let statements = block.Statements
+        if statements.Count == 0 {
+            return ControlFlowAnalysis() {
+                StartPointIsReachable = true,
+                EndPointIsReachable = true,
+                ReturnStatements = ImmutableArray<SyntaxNode>.Empty,
+                EntryPoints = ImmutableArray<SyntaxNode>.Empty,
+                ExitPoints = ImmutableArray<SyntaxNode>.Empty,
+                UnreachableStatements = ImmutableArray<StatementSyntax>.Empty,
+                Succeeded = true
+            }
+        }
+
+        let region = ControlFlowRegion(statements[0], statements[statements.Count - 1])
+        let walker = ControlFlowWalker(self, region, analyzeJumpPoints)
+        walker.Analyze(block)
+        return walker.ToResult()
+    }
+
+    func GetLabelTarget(gotoStatement: GotoStatementSyntax) -> LabeledStatementSyntax? {
+        EnsureControlFlowBindingReady(gotoStatement)
+        return GetRegisteredLabelTarget(gotoStatement)
+    }
+
+    // Binding may ask for reachability before it can safely start a semantic query.
+    internal func GetRegisteredLabelTarget(gotoStatement: GotoStatementSyntax) -> LabeledStatementSyntax? {
+        if SyntaxReferenceKey.TryCreate(gotoStatement, out let key) && _gotoTargets.TryGetValue(key, out let entry) {
+            return entry.Target
+        }
+
+        return null
+    }
+
+    func HasExternalGotoToLabel(labeledStatement: LabeledStatementSyntax, region: ControlFlowRegion) -> bool {
+        EnsureControlFlowBindingReady(labeledStatement)
+        for entry in _gotoTargets.Values {
+            let (jump, target) = entry
+            if object.ReferenceEquals(target.SyntaxTree, labeledStatement.SyntaxTree) &&
+                target.Span == labeledStatement.Span && !region.Contains(jump) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private func EnsureControlFlowBindingReady(node: SyntaxNode) {
+        EnsureBindingReadyForSemanticQuery()
+        let root = GetControlFlowBindingRoot(node)
+        if let compilationUnit: CompilationUnitSyntax = root {
+            EnsureTopLevelCompilationUnitBound(compilationUnit)
+        } else {
+            _ = TryGetBoundNodeForSemanticQuery(root, out _)
+        }
+    }
+
+    private static func GetControlFlowBindingRoot(node: SyntaxNode) -> SyntaxNode {
+        var ancestor: SyntaxNode? = node
+        while let current: SyntaxNode = ancestor {
+            if current is BlockStatementSyntax or BlockSyntax {
+                return current
+            }
+
+            if let global: GlobalStatementSyntax = current {
+                if let unit: CompilationUnitSyntax = global.SyntaxTree?.GetRoot() {
+                    return unit
+                }
+
+                return global
+            }
+
+            ancestor = current.Parent
+        }
+
+        return node
+    }
+}

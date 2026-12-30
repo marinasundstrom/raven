@@ -1,0 +1,7 @@
+namespace Raven.CodeAnalysis
+
+internal interface MethodGroupInferenceServices : TypeInferenceMatchingServices {
+    val UsesStructuralFunctions: bool { get; }
+
+    func InferCandidate(candidate: MethodSymbol, arguments: BoundArgument[], out constraintFailure: TypeArgumentConstraintFailure?) -> MethodSymbol?
+}

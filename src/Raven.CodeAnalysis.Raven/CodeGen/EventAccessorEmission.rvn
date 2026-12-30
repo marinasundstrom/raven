@@ -1,0 +1,43 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class EventAccessorEmission {
+    private static readonly field Combine: MethodInfo = Resolve(nameof(Delegate.Combine))
+
+    private static readonly field Remove: MethodInfo = Resolve(nameof(Delegate.Remove))
+
+    private static func Resolve(name: string) -> MethodInfo =>
+        typeof(Delegate).GetMethod(name, [typeof(Delegate), typeof(Delegate)])
+            ?? throw MissingMethodException(typeof(Delegate).FullName, name)
+
+    internal static func EmitOrReturn(host: MethodBodyGenerator) {
+        let il = host.ILGenerator
+        let method = host.MethodSymbol
+        if method.ContainingSymbol is not SourceEventSymbol { BackingField: SourceFieldSymbol backingField } source {
+            il.Emit(OpCodes.Ret)
+            return
+        }
+
+        let generator = host.MethodGenerator
+        let storage = generator.TypeGenerator.CodeGen.RuntimeSymbolResolver.GetFieldInfo(backingField)
+        let delegateType = generator.ResolveClrType(source.Type)
+        let isStatic = source.IsStatic
+        if !isStatic {
+            // Keep the receiver for the store after reading the current delegate.
+            il.Emit(OpCodes.Ldarg_0)
+            il.Emit(OpCodes.Dup)
+        }
+
+        il.Emit(if isStatic then OpCodes.Ldsfld else OpCodes.Ldfld, storage)
+        il.Emit(if isStatic then OpCodes.Ldarg_0 else OpCodes.Ldarg_1)
+        il.Emit(OpCodes.Call, if method.MethodKind == MethodKind.EventAdd then Combine else Remove)
+        il.Emit(OpCodes.Castclass, delegateType)
+        il.Emit(if isStatic then OpCodes.Stsfld else OpCodes.Stfld, storage)
+        il.Emit(OpCodes.Ret)
+    }
+}

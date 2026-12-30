@@ -13,6 +13,33 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class IsPatternSemanticTests : DiagnosticTestBase
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("System")]
+    [InlineData("System.Collections")]
+    public void NamespaceInPropertyPattern_ReportsInvalidType(string name)
+    {
+        var tree = Raven.CodeAnalysis.Syntax.SyntaxTree.ParseText($"func Test(value: object) -> bool => value is {name} {{ }}");
+        var compilation = Compilation.Create("NamespacePattern", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var diagnostic = Assert.Single(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Equal("RAV0103", diagnostic.Id);
+    }
+
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData("nuint", "-1")]
+    [InlineData("nuint?", "-1")]
+    [InlineData("uint", "-1")]
+    [InlineData("byte", "256")]
+    [InlineData("short", "-32769")]
+    public void ConstantPatternOutsideIntegralRangeReportsDiagnostic(string type, string literal)
+    {
+        var verifier = CreateVerifier(
+            $"func Test(value: {type}) -> bool => value is {literal}",
+            [new DiagnosticResult("RAV2102").WithAnySpan().WithArguments("int", type.Replace("nuint", "UIntPtr"))]);
+        verifier.Verify();
+    }
+
     [Fact]
     public void IsPattern_WithQualifiedMetadataType_BindsDeclaredType()
     {
@@ -61,6 +88,29 @@ let result = member is System.Reflection.MethodInfo method
         var localAssembly = designator.Local.Type.ContainingAssembly;
         Assert.NotNull(localAssembly);
         Assert.Equal(declaredAssembly, localAssembly);
+    }
+
+    [Fact]
+    [Trait("Target", "Shared")]
+    public void ExplicitDeclarationPatternTypeParameterSurvivesInputInference()
+    {
+        var tree = Raven.CodeAnalysis.Syntax.SyntaxTree.ParseText("""
+            class Box<U> {}
+            func Check<T>(value: Box<int>) -> bool {
+                return value is Box<T> capture
+            }
+            """);
+        var compilation = Compilation.Create("ExplicitPatternArguments", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == Raven.CodeAnalysis.DiagnosticSeverity.Error);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<IsPatternExpressionSyntax>().Single();
+        var bound = Assert.IsType<BoundIsPatternExpression>(compilation.GetSemanticModel(tree).GetBoundNode(syntax));
+        var declaration = Assert.IsType<BoundDeclarationPattern>(bound.Pattern);
+        var local = Assert.IsType<BoundSingleVariableDesignator>(declaration.Designator).Local;
+        var type = Assert.IsAssignableFrom<NamedTypeSymbol>(declaration.DeclaredType);
+        var parameter = Assert.IsAssignableFrom<TypeParameterSymbol>(Assert.Single(type.TypeArguments));
+        Assert.Equal("T", parameter.Name);
+        Assert.True(SymbolEqualityComparer.Default.Equals(type, local.Type));
     }
 
     [Theory]
@@ -253,7 +303,7 @@ class C {
             .OfType<IsPatternExpressionSyntax>()
             .Single();
 
-        var parameterSymbol = Assert.IsAssignableFrom<IParameterSymbol>(model.GetDeclaredSymbol(parameter));
+        var parameterSymbol = Assert.IsAssignableFrom<ParameterSymbol>(model.GetDeclaredSymbol(parameter));
         var bound = Assert.IsType<BoundIsPatternExpression>(model.GetBoundNode(isPattern));
         var propertyPattern = Assert.IsType<BoundPropertyPattern>(bound.Pattern);
         var property = Assert.Single(propertyPattern.Properties);
@@ -392,8 +442,8 @@ class GuardedText {
         var declarationPattern = Assert.IsType<BoundDeclarationPattern>(notPattern.Pattern);
         var designator = Assert.IsType<BoundSingleVariableDesignator>(declarationPattern.Designator);
 
-        var declared = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(designation));
-        var referenced = Assert.IsAssignableFrom<ILocalSymbol>(model.GetSymbolInfo(usage).Symbol);
+        var declared = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(designation));
+        var referenced = Assert.IsAssignableFrom<LocalSymbol>(model.GetSymbolInfo(usage).Symbol);
 
         Assert.True(SymbolEqualityComparer.Default.Equals(declared, designator.Local));
         Assert.True(SymbolEqualityComparer.Default.Equals(declared, referenced));
@@ -436,8 +486,8 @@ class C {
         var bound = Assert.IsType<BoundIsPatternExpression>(model.GetBoundNode(isPattern));
         var declarationPattern = Assert.IsType<BoundDeclarationPattern>(bound.Pattern);
         var designator = Assert.IsType<BoundSingleVariableDesignator>(declarationPattern.Designator);
-        var declared = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(designation));
-        var referenced = Assert.IsAssignableFrom<ILocalSymbol>(model.GetSymbolInfo(usage).Symbol);
+        var declared = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(designation));
+        var referenced = Assert.IsAssignableFrom<LocalSymbol>(model.GetSymbolInfo(usage).Symbol);
 
         Assert.True(SymbolEqualityComparer.Default.Equals(declared, designator.Local));
         Assert.True(SymbolEqualityComparer.Default.Equals(declared, referenced));
@@ -450,7 +500,7 @@ class C {
         Assert.Equal("Box", pattern.ReceiverType.Name);
         var subpattern = Assert.Single(pattern.Properties);
         Assert.Equal("Flag", subpattern.Member.Name);
-        Assert.IsAssignableFrom<IPropertySymbol>(subpattern.Member);
+        Assert.IsAssignableFrom<PropertySymbol>(subpattern.Member);
         Assert.IsType<BoundConstantPattern>(subpattern.Pattern);
     }
 }

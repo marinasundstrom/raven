@@ -1,0 +1,185 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class OverloadInferenceTypes {
+    internal static func NormalizeType(type: TypeSymbol) -> TypeSymbol {
+        return match type {
+            LiteralTypeSymbol literal => literal.UnderlyingType
+            AddressTypeSymbol addressType => NormalizeType(addressType.ReferencedType)
+            RefTypeSymbol refType => NormalizeType(refType.ElementType)
+            _ => type
+        }
+    }
+
+    internal static func GetByRefInferenceElementType(type: TypeSymbol) -> TypeSymbol => match type {
+        AddressTypeSymbol addressType => addressType.ReferencedType
+        RefTypeSymbol refType => refType.ElementType
+        _ => type
+    }
+
+    internal static func TryGetTupleInferenceElementTypes(type: TypeSymbol, out elementTypes: ImmutableArray<TypeSymbol>) -> bool {
+        if let tuple: TupleTypeSymbol = type {
+            elementTypes = tuple.TupleElements.Select(func(element) => element.Type).ToImmutableArray()
+            return true
+        }
+        if type is NamedTypeSymbol named && (named.ConstructedFrom ?? named).SpecialType is >= SpecialType.System_ValueTuple_T1 and <= SpecialType.System_ValueTuple_TRest {
+            elementTypes = TypeSubstitution.GetShallowTypeArguments(named)
+            return !elementTypes.IsDefaultOrEmpty
+        }
+        elementTypes = default
+        return false
+    }
+
+    internal static func TryGetNullableInferenceUnderlyingType(type: TypeSymbol, [NotNullWhen(true)] out underlyingType: TypeSymbol?) -> bool {
+        if let nullable: NullableTypeSymbol = type {
+            underlyingType = nullable.UnderlyingType
+            return true
+        }
+        if type is NamedTypeSymbol named && (named.ConstructedFrom ?? named).SpecialType == SpecialType.System_Nullable_T {
+            let arguments = TypeSubstitution.GetShallowTypeArguments(named)
+            if arguments.Length == 1 {
+                underlyingType = arguments[0]
+                return true
+            }
+        }
+        underlyingType = null
+        return false
+    }
+
+    internal static func GetCanonicalTypeParameter(typeParameter: TypeParameterSymbol, inferenceMethod: MethodSymbol?) -> TypeParameterSymbol {
+        let method: MethodSymbol = inferenceMethod else {
+            return typeParameter
+        }
+        if typeParameter.ContainingSymbol is MethodSymbol && typeParameter.Ordinal >= 0 && typeParameter.Ordinal < method.TypeParameters.Length {
+            return method.TypeParameters[typeParameter.Ordinal]
+        }
+        return typeParameter
+    }
+
+    internal static func SubstituteConstraintType(type: TypeSymbol, substitutions: Dictionary<TypeParameterSymbol, TypeSymbol>) -> TypeSymbol =>
+        Substitution(substitutions, constraint: true).Rewrite(type)
+
+    internal static func SubstituteType(type: TypeSymbol, substitutions: IReadOnlyDictionary<TypeParameterSymbol, TypeSymbol>) -> TypeSymbol =>
+        Substitution(substitutions, constraint: false).Rewrite(type)
+
+    private readonly struct Substitution(substitutions: IReadOnlyDictionary<TypeParameterSymbol, TypeSymbol>, constraint: bool) {
+        internal func Rewrite(type: TypeSymbol) -> TypeSymbol {
+            match type {
+                TypeParameterSymbol parameter => {
+                    if substitutions.TryGetValue(parameter, out var replacement) ||
+                        (!constraint && TypeSubstitution.TryGetEquivalentTypeParameterSubstitution(parameter, substitutions, out replacement)) {
+                        return replacement!
+                    }
+                    return type
+                }
+                NullableTypeSymbol nullable => {
+                    let underlying = Rewrite(nullable.UnderlyingType)
+                    return if SymbolEqualityComparer.Default.Equals(underlying, nullable.UnderlyingType) {
+                        type
+                    } else {
+                        underlying.ApplySubstitutedNullability(nullable)
+                    }
+                }
+                ArrayTypeSymbol array => {
+                    let element = Rewrite(array.ElementType)
+                    return if SymbolEqualityComparer.Default.Equals(element, array.ElementType) {
+                        type
+                    } else {
+                        ArrayTypeSymbolImplementation.WithElement(array, element)
+                    }
+                }
+                FunctionReturnTypeSymbolImplementation projection => return projection.Substitute(Rewrite)
+                StructuralFunctionSubstitution function => return function.Substitute(Rewrite)
+                StructuralUnionTypeSymbol @union => return TypeSubstitution.SubstituteStructuralUnion(@union, Rewrite)
+                IntersectionTypeSymbol intersection => return TypeSubstitution.SubstituteIntersection(intersection, Rewrite)
+                TupleTypeSymbol tuple => return TypeSubstitution.SubstituteTupleElements(tuple, Rewrite)
+                NamedTypeSymbol named => return RewriteNamedType(named)
+                _ => return type
+            }
+        }
+
+        private func RewriteNamedType(named: NamedTypeSymbol) -> TypeSymbol {
+            let arguments = TypeSubstitution.GetShallowTypeArguments(named)
+            if arguments.IsDefaultOrEmpty {
+                return named
+            }
+
+            var rewritten: TypeSymbol[]? = null
+            for i in 0..arguments.Length {
+                let original = arguments[i]
+                let replacement = Rewrite(original)
+                let unchanged = if constraint {
+                    ReferenceEquals(original, replacement)
+                } else {
+                    SymbolEqualityComparer.Default.Equals(original, replacement)
+                }
+                if unchanged {
+                    continue
+                }
+
+                let buffer = rewritten ?? arguments.ToArray()
+                buffer[i] = replacement
+                rewritten = buffer
+            }
+
+            let updated: TypeSymbol[] = rewritten else {
+                return named
+            }
+
+            try {
+                let definition = TypeSubstitution.GetDefinitionForSubstitution(named)
+                return if definition.Arity == updated.Length then definition.Construct(updated) else named
+            } catch (Exception ex) when constraint && ex is not OperationCanceledException {
+                // Constraint checking can continue with the original bound.
+                return named
+            }
+        }
+    }
+
+    internal static func TryGetInferredTypeArgument(typeParameter: TypeParameterSymbol, substitutions: IReadOnlyDictionary<TypeParameterSymbol, TypeSymbol>, [NotNullWhen(true)] out inferredType: TypeSymbol?) -> bool {
+        if substitutions.TryGetValue(typeParameter, out inferredType) {
+            return true
+        }
+        for entry in substitutions {
+            if !AreEquivalentTypeParameters(typeParameter, entry.Key) {
+                continue
+            }
+            inferredType = entry.Value
+            return true
+        }
+        inferredType = null
+        return false
+    }
+
+    internal static func AreEquivalentTypeParameters(left: TypeParameterSymbol, right: TypeParameterSymbol) -> bool {
+        if SymbolEqualityComparer.Default.Equals(left, right) {
+            return true
+        }
+        if left.OwnerKind != right.OwnerKind || left.Ordinal != right.Ordinal {
+            return false
+        }
+        return HaveEquivalentTypeParameterOwners(left.ContainingSymbol, right.ContainingSymbol)
+    }
+
+    internal static func HaveEquivalentTypeParameterOwners(leftOwner: Symbol?, rightOwner: Symbol?) -> bool {
+        if leftOwner is null || rightOwner is null {
+            return false
+        }
+        if SymbolEqualityComparer.Default.Equals(leftOwner, rightOwner) {
+            return true
+        }
+        if leftOwner is NamedTypeSymbol leftType && rightOwner is NamedTypeSymbol rightType {
+            return SymbolEqualityComparer.Default.Equals(TypeSubstitution.GetDefinitionForSubstitution(leftType), TypeSubstitution.GetDefinitionForSubstitution(rightType))
+        }
+        if leftOwner is MethodSymbol leftMethod && rightOwner is MethodSymbol rightMethod {
+            return SymbolEqualityComparer.Default.Equals(leftMethod.OriginalDefinition ?? leftMethod, rightMethod.OriginalDefinition ?? rightMethod)
+        }
+        return false
+    }
+}

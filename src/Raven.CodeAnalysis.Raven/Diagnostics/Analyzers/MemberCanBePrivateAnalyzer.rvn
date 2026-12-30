@@ -1,0 +1,182 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+
+public class MemberCanBePrivateAnalyzer : DiagnosticAnalyzer {
+    const DiagnosticId: string = "RAV9016"
+
+    private static readonly field Descriptor: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        id: DiagnosticId,
+        title: "Member can be private",
+        description: null,
+        helpLinkUri: string.Empty,
+        messageFormat: "'{0}' can be made private.",
+        category: "Design",
+        defaultSeverity: DiagnosticSeverity.Info)
+
+    override func Initialize(context: AnalysisContext) =>
+        context.RegisterCompilationAction(AnalyzeCompilation)
+
+    private static func AnalyzeCompilation(context: CompilationAnalysisContext) {
+        let isConsole = context.Compilation.Options.OutputKind == OutputKind.ConsoleApplication
+        let candidates = CollectCandidates(context.Compilation, isConsole, context.SyntaxTree, context.CancellationToken)
+        if candidates.Count == 0 {
+            return
+        }
+
+        let referenced = HashSet<Symbol>(SymbolEqualityComparer.Default)
+        MarkReferences(context.Compilation, candidates, referenced, context.CancellationToken)
+        for pair in candidates {
+            if referenced.Contains(pair.Key) {
+                context.ReportDiagnostic(Diagnostic.Create(Descriptor, pair.Value.Location, pair.Key.Name))
+            }
+        }
+    }
+
+    private static func CollectCandidates(compilation: Compilation, isConsole: bool,
+        targetTree: SyntaxTree?, token: CancellationToken) -> Dictionary<Symbol, Candidate> {
+        let candidates = Dictionary<Symbol, Candidate>(SymbolEqualityComparer.Default)
+        let trees: IEnumerable<SyntaxTree> = if let selected: SyntaxTree = targetTree {
+            [selected]
+        } else {
+            compilation.SyntaxTrees
+        }
+        for tree in trees {
+            let model = compilation.GetSemanticModel(tree)
+            let root = tree.GetRoot(token)
+            for typeDecl in root.DescendantNodesAndSelf().OfType<TypeDeclarationSyntax>() {
+                token.ThrowIfCancellationRequested()
+                if typeDecl.Kind is not (SyntaxKind.ClassDeclaration or SyntaxKind.StructDeclaration) {
+                    continue
+                }
+                let owner: NamedTypeSymbol = model.GetDeclaredSymbol(typeDecl) else {
+                    continue
+                }
+                for member in typeDecl.Members {
+                    let candidate: SyntaxNode? = match member {
+                        MethodDeclarationSyntax method => method
+                        EventDeclarationSyntax eventDecl => eventDecl
+                        FieldDeclarationSyntax fieldDecl when fieldDecl.Declaration.Declarators.Count == 1 =>
+                            fieldDecl.Declaration.Declarators[0]
+                        _ => null
+                    }
+                    let declaration: SyntaxNode = candidate else {
+                        continue
+                    }
+                    let symbol: Symbol = model.GetDeclaredSymbol(declaration) else {
+                        continue
+                    }
+                    if !CanBePrivate(symbol, isConsole) {
+                        continue
+                    }
+                    let location = match declaration {
+                        MethodDeclarationSyntax method => method.Identifier.GetLocation()
+                        EventDeclarationSyntax eventDecl => eventDecl.Identifier.GetLocation()
+                        VariableDeclaratorSyntax variable => variable.Identifier.GetLocation()
+                        _ => declaration.GetLocation()
+                    }
+                    candidates[AnalyzerContractFacts.GetDeclaration(symbol)] = Candidate(owner, location)
+                }
+            }
+        }
+        return candidates
+    }
+
+    private static func CanBePrivate(candidate: Symbol, isConsole: bool) -> bool {
+        let symbol = candidate.UnderlyingSymbol
+        if symbol.IsImplicitlyDeclared ||
+            symbol.DeclaredAccessibility is Accessibility.Private or Accessibility.NotApplicable ||
+            symbol.ContainingType?.TypeKind is not (TypeKind.Class or TypeKind.Struct) {
+            return false
+        }
+        if !isConsole && symbol.DeclaredAccessibility != Accessibility.Internal {
+            return false
+        }
+        return match symbol {
+            MethodSymbol method => method.MethodKind == MethodKind.Ordinary && !method.IsAbstract &&
+                !AnalyzerContractFacts.IsContractMethod(method)
+            EventSymbol evt => evt.ExplicitInterfaceImplementations.IsDefaultOrEmpty && !ImplementsInterfaceEvent(evt)
+            FieldSymbol => true
+            _ => false
+        }
+    }
+
+    private static func ImplementsInterfaceEvent(symbol: EventSymbol) -> bool {
+        let owner: NamedTypeSymbol = symbol.ContainingType else {
+            return false
+        }
+        for contract in owner.AllInterfaces {
+            for member in contract.GetMembers(symbol.Name) {
+                if member is EventSymbol evt && SymbolEqualityComparer.Default.Equals(evt.Type, symbol.Type) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private static func MarkReferences(compilation: Compilation, candidates: Dictionary<Symbol, Candidate>,
+        referenced: HashSet<Symbol>, token: CancellationToken) {
+        let names = HashSet<string>(StringComparer.Ordinal)
+        for key in candidates.Keys {
+            names.Add(key.Name)
+        }
+        for tree in compilation.SyntaxTrees {
+            let model = compilation.GetSemanticModel(tree)
+            let root = tree.GetRoot(token)
+            for node in root.DescendantNodesAndSelf() {
+                let name: SimpleNameSyntax = node else {
+                    continue
+                }
+                if !names.Contains(name.Identifier.ValueText) {
+                    continue
+                }
+
+                token.ThrowIfCancellationRequested()
+                let reference: SyntaxNode = if name.Parent is MemberAccessExpressionSyntax access && access.Name.Span == name.Span {
+                    access
+                } else {
+                    name
+                }
+
+                // Resolve the callee. Invoking a delegate field binds the call itself to Invoke.
+                var resolved: Symbol? = null
+                try {
+                    resolved = model.GetSymbolInfo(reference, token).Symbol
+                } catch (Exception ex) when ex is not OperationCanceledException {
+                    continue
+                }
+
+                let symbol: Symbol = resolved else {
+                    continue
+                }
+                let key = AnalyzerContractFacts.GetDeclaration(symbol)
+                if !candidates.TryGetValue(key, out let candidate) {
+                    continue
+                }
+                if IsInsideContainingType(node, model, candidate.ContainingType) {
+                    referenced.Add(key)
+                } else {
+                    candidates.Remove(key)
+                }
+                if candidates.Count == 0 {
+                    return
+                }
+            }
+        }
+    }
+
+    private static func IsInsideContainingType(node: SyntaxNode, model: SemanticModel, containingType: NamedTypeSymbol) -> bool {
+        let owner: TypeDeclarationSyntax = node.FirstAncestorOrSelf<TypeDeclarationSyntax>() else {
+            return false
+        }
+        return SymbolEqualityComparer.Default.Equals(model.GetDeclaredSymbol(owner), containingType)
+    }
+
+    private readonly record struct Candidate(ContainingType: NamedTypeSymbol, Location: Location)
+}

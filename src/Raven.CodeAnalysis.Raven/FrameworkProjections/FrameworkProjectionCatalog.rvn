@@ -1,0 +1,54 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Reflection.*
+import System.Threading.*
+
+internal static partial class FrameworkProjectionCatalog {
+    private const ResourceName: string = "Raven.CodeAnalysis.FrameworkProjections.standard.json"
+
+    private static readonly field s_standard: Lazy<ImmutableArray<FrameworkProjectionDescriptor>> =
+        Lazy<ImmutableArray<FrameworkProjectionDescriptor>>(LoadStandard, LazyThreadSafetyMode.ExecutionAndPublication)
+
+    static func TryGetStandard(
+        receiverType: TypeSymbol,
+        memberName: string,
+        [NotNullWhen(true)] out descriptor: FrameworkProjectionDescriptor?
+    ) -> bool {
+        for candidate in s_standard.Value {
+            if FrameworkProjectionResolver.MatchesReceiver(candidate, receiverType) &&
+                string.Equals(candidate.MemberName, memberName, StringComparison.Ordinal) {
+                descriptor = candidate
+                return true
+            }
+        }
+        descriptor = null
+        return false
+    }
+
+    static func GetStandardMethods(
+        services: FrameworkProjectionServices,
+        receiverType: TypeSymbol,
+        memberName: string? = null
+    ) -> ImmutableArray<MethodSymbol> => ResolveStandardMethods(services, receiverType, memberName).Methods
+
+    static func ResolveStandardMethods(
+        services: FrameworkProjectionServices,
+        receiverType: TypeSymbol,
+        memberName: string? = null
+    ) -> FrameworkProjectionResolution =>
+        FrameworkProjectionResolver.Resolve(services, s_standard.Value, receiverType, memberName)
+
+    internal static func IsProjectionAdapter(method: MethodSymbol) -> bool =>
+        FrameworkProjectionResolver.IsProjectionAdapter(method)
+
+    private static func LoadStandard() -> ImmutableArray<FrameworkProjectionDescriptor> {
+        let stream: System.IO.Stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(ResourceName) else {
+            return ImmutableArray<FrameworkProjectionDescriptor>.Empty
+        }
+        use input = stream
+        return FrameworkProjectionCatalogReader.Read(input)
+    }
+}

@@ -1,0 +1,80 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal enum AwaitablePatternFailure {
+    None,
+    GetAwaiterMissing,
+    AwaiterTypeError,
+    IsCompletedMissing,
+    GetResultMissing,
+}
+
+internal readonly record struct AwaitablePatternInfo {
+    init(getAwaiterMethod: MethodSymbol, isCompletedProperty: PropertySymbol, getResultMethod: MethodSymbol) : self() {
+        GetAwaiterMethod = getAwaiterMethod ?? throw ArgumentNullException(nameof(getAwaiterMethod))
+        IsCompletedProperty = isCompletedProperty ?? throw ArgumentNullException(nameof(isCompletedProperty))
+        GetResultMethod = getResultMethod ?? throw ArgumentNullException(nameof(getResultMethod))
+        AwaiterType = getAwaiterMethod.ReturnType ?? throw ArgumentNullException(nameof(getAwaiterMethod.ReturnType))
+    }
+
+    val GetAwaiterMethod: MethodSymbol { get; }
+
+    val IsCompletedProperty: PropertySymbol { get; }
+
+    val GetResultMethod: MethodSymbol { get; }
+
+    val AwaiterType: TypeSymbol { get; }
+}
+
+internal static class AwaitablePattern {
+    static func TryFind(type: TypeSymbol?, isAccessible: Func<Symbol, bool>?, out awaitable: AwaitablePatternInfo,
+        out failure: AwaitablePatternFailure, out awaiterType: TypeSymbol?) -> bool {
+        awaitable = default
+        failure = AwaitablePatternFailure.None
+        awaiterType = null
+        let inputType: TypeSymbol = type else {
+            failure = AwaitablePatternFailure.AwaiterTypeError
+            return false
+        }
+        if inputType.TypeKind == TypeKind.Error {
+            failure = AwaitablePatternFailure.AwaiterTypeError
+            return false
+        }
+        let getAwaiter: MethodSymbol = inputType.GetMembers("GetAwaiter").OfType<MethodSymbol>()
+            .FirstOrDefault(method => !method.IsStatic && method.Parameters.Length == 0 && IsAllowed(method, isAccessible)) else {
+            failure = AwaitablePatternFailure.GetAwaiterMissing
+            return false
+        }
+        awaiterType = getAwaiter.ReturnType
+        let resolvedAwaiter: TypeSymbol = awaiterType else {
+            failure = AwaitablePatternFailure.AwaiterTypeError
+            return false
+        }
+        if resolvedAwaiter.TypeKind == TypeKind.Error {
+            failure = AwaitablePatternFailure.AwaiterTypeError
+            return false
+        }
+        let isCompleted: PropertySymbol = resolvedAwaiter.GetMembers("IsCompleted").OfType<PropertySymbol>()
+            .FirstOrDefault(property => !property.IsStatic && property.Type.SpecialType == SpecialType.System_Boolean && IsAllowed(property, isAccessible)) else {
+            failure = AwaitablePatternFailure.IsCompletedMissing
+            return false
+        }
+        let getResult: MethodSymbol = resolvedAwaiter.GetMembers("GetResult").OfType<MethodSymbol>()
+            .FirstOrDefault(method => !method.IsStatic && method.Parameters.Length == 0 && IsAllowed(method, isAccessible)) else {
+            failure = AwaitablePatternFailure.GetResultMissing
+            return false
+        }
+        awaitable = AwaitablePatternInfo(getAwaiter, isCompleted, getResult)
+        return true
+    }
+
+    private static func IsAllowed(member: Symbol, isAccessible: Func<Symbol, bool>?) -> bool {
+        let accessible: Func<Symbol, bool> = isAccessible else {
+            return true
+        }
+        return accessible(member)
+    }
+}

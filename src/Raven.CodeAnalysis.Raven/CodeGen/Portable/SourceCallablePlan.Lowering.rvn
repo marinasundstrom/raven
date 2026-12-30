@@ -1,0 +1,23 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+
+// Recheck admission because a plan may have been collected without a target.
+internal partial record SourceCallablePlan {
+    internal func TryLowerBody(compilation: Compilation, permitsConsoleWrite: (BoundInvocationExpression) -> bool,
+        out body: LinearMethodBody?, out failure: LinearBodyFailure?, capabilities: EmissionCapabilities) -> bool {
+        if !IsSupportedBy(capabilities) {
+            body = null
+            failure = LinearBodyFailure("target does not support declaration ${DeclarationKind} or its signature", Syntax)
+            return false
+        }
+        if Body is not { SyntaxTree: {} tree } source ||
+            !compilation.TryGetSemanticModel(tree, out let candidate) || candidate is not {} model {
+            body = null
+            failure = LinearBodyFailure("source callable body unavailable", Syntax)
+            return false
+        }
+        return LinearMethodBody.TryLower(Symbol, model, source,
+            permitsConsoleWrite, out body, out failure, capabilities, preparedBody: PreparedBody)
+    }
+}

@@ -1,0 +1,72 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : ConditionalChainServices {
+    private func BindConditionalAccessExpression(syntax: ConditionalAccessExpressionSyntax) -> BoundExpression {
+        let receiver = BindExpressionAllowingEvent(syntax.Expression)
+        return ApplyConditionalCallPolicy(ConditionalAccessBinding.Bind(self, _diagnostics, syntax, receiver), syntax)
+    }
+
+    func ConditionalAccessServices.CommonResultError(carrier: NamedTypeSymbol, left: TypeSymbol, right: TypeSymbol) -> NamedTypeSymbol? =>
+        Compilation.CommonResultError(carrier, left, right)
+
+    func ConditionalAccessServices.BindContinuation(syntax: ExpressionSyntax, receiver: BoundExpression, lookup: TypeSymbol?) -> BoundExpression =>
+        ConditionalChainBinding.Bind(self, _diagnostics, syntax, receiver, lookup)
+
+    func ConditionalAccessServices.EventReceiver(symbol: EventSymbol, access: BoundMemberAccessExpression, syntax: ExpressionSyntax) -> BoundExpression =>
+        InvocationCalleeBinding.EventReceiver(self, symbol, access, syntax)
+
+    func ConditionalChainServices.Member(receiver: BoundExpression, name: SimpleNameSyntax,
+        preferMethods: bool, conditional: bool, lookup: TypeSymbol?) -> BoundExpression =>
+        BindMemberAccessOnReceiver(receiver, name, preferMethods, allowEventAccess: !preferMethods,
+            suppressNullWarning: conditional, receiverTypeForLookup: lookup, forceExtensionReceiver: conditional)
+
+    func ConditionalChainServices.Pointer(receiver: BoundExpression, member: MemberAccessExpressionSyntax, preferMethods: bool) -> BoundExpression =>
+        MemberReceiverBinding.Pointer(self, member, preferMethods, !preferMethods, receiver)
+
+    func ConditionalChainServices.Element(receiver: BoundExpression, arguments: BracketedArgumentListSyntax,
+        syntax: ExpressionSyntax, conditional: bool) -> BoundExpression =>
+        BindElementAccessExpression(receiver, arguments, syntax, suppressNullWarning: conditional)
+
+    func ConditionalChainServices.Invoke(target: BoundExpression, syntax: InvocationExpressionSyntax) -> BoundExpression =>
+        if let methods: BoundMethodGroupExpression = target {
+            BindInvocationOnMethodGroup(methods, syntax)
+        } else {
+            DispatchInvocation(target, "Invoke", syntax)
+        }
+
+    func ConditionalChainServices.Cache(syntax: ExpressionSyntax, result: BoundExpression) =>
+        CacheBoundNode(syntax, result)
+
+    func ConditionalChainServices.HasValue(receiver: BoundExpression) -> BoundExpression =>
+        CreateNullableHasValueCondition(receiver)
+
+    func ConditionalChainServices.Assign(target: BoundExpression, right: ExpressionSyntax, node: SyntaxNode,
+        left: ConditionalAccessExpressionSyntax, op: SyntaxKind) -> BoundExpression =>
+        AssignmentBinding(self, self, _diagnostics).BoundTarget(target, right, node, left, op)
+
+    private func CreateNullableHasValueCondition(nullableOperand: BoundExpression) -> BoundExpression {
+        let nullableType: TypeSymbol = nullableOperand.Type else {
+            return ErrorExpression(reason: BoundExpressionReason.NotFound)
+        }
+
+        if nullableType.TryGetUnion() is { TypeKind: TypeKind.Struct } && nullableType is NamedTypeSymbol namedUnionType {
+            for member in namedUnionType.GetMembers("HasValue") {
+                if member is PropertySymbol property && property.GetMethod is MethodSymbol getter &&
+                    SymbolEqualityComparer.Default.Equals(property.ContainingType, namedUnionType) {
+                    return BoundInvocationExpression(getter, Array.Empty<BoundExpression>(), nullableOperand,
+                        requiresReceiverAddress: true)
+                }
+            }
+        }
+
+        let nullLiteral = BoundLiteralExpression(BoundLiteralExpressionKind.NullLiteral, null, nullableType)
+        if !BoundBinaryOperator.TryLookup(Compilation, SyntaxKind.NotEqualsToken, nullableType, nullableType, out let notEquals) {
+            return ErrorExpression(reason: BoundExpressionReason.NotFound)
+        }
+        return BoundBinaryExpression(nullableOperand, notEquals, nullLiteral)
+    }
+}

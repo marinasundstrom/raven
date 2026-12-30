@@ -1,0 +1,32 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : ParameterPatternServices {
+    internal func BindNamedParameterPatterns(method: MethodSymbol) -> ImmutableArray<BoundStatement> =>
+        NamedParameterBinding.Bind(self, _diagnostics, method)
+
+    val ParameterPatternServices.Assignments: PatternAssignmentServices => self
+
+    val ParameterPatternServices.Sequence: SequencePatternServices => self
+
+    val ParameterPatternServices.Positional: PositionalPatternServices => self
+
+    func ParameterPatternServices.Unwrap(input: TypeSymbol) -> TypeSymbol => UnwrapAlias(input)
+
+    func ParameterPatternServices.CanBeNull(input: TypeSymbol) -> bool => CanBeNull(input)
+
+    func ParameterPatternServices.CanAssign(target: TypeSymbol, source: TypeSymbol) -> bool =>
+        IsAssignable(target, source, out _)
+
+    func ParameterPatternServices.Equivalent(left: TypeSymbol, right: TypeSymbol) -> bool =>
+        ArePatternTypesEquivalent(left, right)
+
+    func ParameterPatternServices.TupleElements(input: TypeSymbol) -> ImmutableArray<TypeSymbol> =>
+        GetTupleElementTypes(input)
+
+    func ParameterPatternServices.CachedPattern(syntax: PatternSyntax) -> BoundPattern? =>
+        TryGetCachedBoundNode(syntax) as BoundPattern
+}

@@ -1,0 +1,129 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.IO.*
+import System.Reflection.*
+import Raven.CodeAnalysis.Metadata.*
+import Mono.Cecil.*
+
+// Cecil needs enum definitions when writing optional-parameter constants. Resolve
+// those definitions from explicit compilation references, including image-backed
+// references whose temporary file name differs from their assembly identity.
+internal class CompilationReferenceAssemblyResolver : DefaultAssemblyResolver {
+    private readonly field _paths: Dictionary<string, string> = Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+
+    private readonly field _resolved: Dictionary<string, AssemblyDefinition> = Dictionary<string, AssemblyDefinition>(StringComparer.OrdinalIgnoreCase)
+
+    private readonly field _targets: Dictionary<string, AssemblyNameReference> = Dictionary<string, AssemblyNameReference>(StringComparer.OrdinalIgnoreCase)
+
+    internal val TargetReferences: IReadOnlyDictionary<string, AssemblyNameReference> => _targets
+
+    init(references: IEnumerable<PortableExecutableReference>) {
+        let referenceDirectories = HashSet<string>(StringComparer.Ordinal)
+        for reference in references {
+            let path = reference.FilePath
+            let identity = DotNetMetadataContextFactory.ReadAssemblyName(path)
+            _paths.TryAdd(identity.FullName, path)
+            AddTarget(identity)
+            if let directory: string = Path.GetDirectoryName(path) {
+                if directory.Length > 0 {
+                    referenceDirectories.Add(directory)
+                }
+            }
+        }
+
+        // Forwarded framework types may use implementation assemblies absent
+        // from the reference pack. Only supplement missing simple names.
+        for directory in referenceDirectories {
+            let shared: string = SharedFrameworkDirectory(directory) else {
+                continue
+            }
+
+            for path in Directory.EnumerateFiles(shared, "*.dll") {
+                try {
+                    AddTarget(DotNetMetadataContextFactory.ReadAssemblyName(path))
+                } catch (BadImageFormatException) {
+                } catch (FileLoadException) {
+                } catch (FileNotFoundException) {
+                }
+            }
+        }
+    }
+
+    private static func SharedFrameworkDirectory(directory: string) -> string? {
+        // packs/<framework>.Ref/<version>/ref/<tfm> maps to shared/<framework>/<version>.
+        let reference: DirectoryInfo = DirectoryInfo(directory).Parent else {
+            return null
+        }
+        if !reference.Name.Equals("ref", StringComparison.OrdinalIgnoreCase) {
+            return null
+        }
+        let version: DirectoryInfo = reference.Parent else {
+            return null
+        }
+        let pack: DirectoryInfo = version.Parent else {
+            return null
+        }
+        let packs: DirectoryInfo = pack.Parent else {
+            return null
+        }
+        if !pack.Name.EndsWith(".Ref", StringComparison.OrdinalIgnoreCase) ||
+            !packs.Name.Equals("packs", StringComparison.OrdinalIgnoreCase) {
+            return null
+        }
+        let root: DirectoryInfo = packs.Parent else {
+            return null
+        }
+
+        let name = pack.Name
+        let shared = Path.Combine(root.FullName, "shared", name.Substring(0, name.Length - 4), version.Name)
+        return if Directory.Exists(shared) {
+            shared
+        } else {
+            null
+        }
+    }
+
+    private func AddTarget(identity: AssemblyName) -> unit {
+        let name: string = identity.Name else {
+            return
+        }
+        if !string.IsNullOrWhiteSpace(name) && !_targets.ContainsKey(name) {
+            _targets.Add(name, CreateReference(identity))
+        }
+    }
+
+    internal static func CreateReference(identity: AssemblyName) -> AssemblyNameReference {
+        let name: string = identity.Name else {
+            throw ArgumentNullException(nameof(identity.Name))
+        }
+        let reference = AssemblyNameReference(name, identity.Version ?? Version(0, 0, 0, 0)) {
+            Culture = identity.CultureName ?? string.Empty
+        }
+        if let token: byte[] = identity.GetPublicKeyToken() {
+            if token.Length > 0 {
+                reference.PublicKeyToken = token
+            }
+        }
+        return reference
+    }
+
+    override func Resolve(name: AssemblyNameReference, parameters: ReaderParameters) -> AssemblyDefinition {
+        let fullName = name.FullName
+        if _resolved.TryGetValue(fullName, out let resolved) {
+            return resolved
+        }
+        if !_paths.TryGetValue(fullName, out let path) {
+            return base.Resolve(name, parameters)
+        }
+        let assembly = AssemblyDefinition.ReadAssembly(path, ReaderParameters {
+            AssemblyResolver = self,
+            InMemory = true,
+            ReadingMode = ReadingMode.Deferred
+        })
+        RegisterAssembly(assembly)
+        _resolved.Add(fullName, assembly)
+        return assembly
+    }
+}

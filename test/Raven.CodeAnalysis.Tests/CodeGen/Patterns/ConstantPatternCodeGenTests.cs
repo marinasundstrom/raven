@@ -9,6 +9,63 @@ namespace Raven.CodeAnalysis.Tests;
 public sealed class ConstantPatternCodeGenTests
 {
     [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("long?", 42L, 4294967338L)]
+    [InlineData("double", 42d, 42.5d)]
+    [InlineData("float", 42f, 42.5f)]
+    public void DotNetIntegerLiteralUsesSubjectRepresentation(string type, object equal, object different)
+        => Check(type, "42", equal, different);
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("nint")]
+    [InlineData("nint?")]
+    [InlineData("nuint")]
+    [InlineData("nuint?")]
+    public void DotNetIntegerLiteralMatchesNativeWidth(string type)
+    {
+        var different = IntPtr.Size == 8 ? 4294967338L : 43L;
+        if (type.StartsWith("nuint", StringComparison.Ordinal))
+            Check(type, "42", (nuint)42, (nuint)different);
+        else
+            Check(type, "42", (nint)42, (nint)different);
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNetIntegerLiteralMatchesDecimalByValue()
+        => Check("decimal", "42", 42.00m, 42.01m);
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("double", "System.Double.NaN", double.NaN, 0d)]
+    [InlineData("double?", "System.Double.NaN", double.NaN, 1d)]
+    [InlineData("float", "System.Single.NaN", float.NaN, 0f)]
+    [InlineData("object?", "System.Double.NaN", double.NaN, float.NaN)]
+    public void DotNetNaNConstantMatchesOnlyNaNOfTheExpectedType(string type, string pattern, object equal, object different)
+        => Check(type, pattern, equal, different);
+
+    private static void Check(string type, string pattern, object equal, object different)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            public class Consumer {
+                static func Read(value: {{type}}) -> bool => value is {{pattern}}
+            }
+            """);
+        var compilation = Compilation.Create("ConstantPattern", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var stream = new MemoryStream();
+        var emitted = compilation.Emit(stream);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(stream, compilation.References);
+        var read = loaded.Assembly.GetType("Consumer")!.GetMethod("Read")!;
+        Assert.Equal(true, read.Invoke(null, [equal]));
+        Assert.Equal(false, read.Invoke(null, [different]));
+        if (type.EndsWith('?'))
+            Assert.Equal(false, read.Invoke(null, [null]));
+    }
+
+    [Theory]
     [InlineData(42L, true)]
     [InlineData(-42L, false)]
     [InlineData(4294967338L, false)]

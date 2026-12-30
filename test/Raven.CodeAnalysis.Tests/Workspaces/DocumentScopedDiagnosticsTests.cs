@@ -7,6 +7,22 @@ namespace Raven.CodeAnalysis.Tests.Workspaces;
 
 public sealed class DocumentScopedDiagnosticsTests
 {
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNet_DocumentDiagnosticsDoNotCombinePathlessTrees()
+    {
+        var first = SyntaxTree.ParseText("class First { func Read() -> MissingFirst => 1 }");
+        var second = SyntaxTree.ParseText("class Second { func Read() -> MissingSecond => 2 }");
+        var compilation = Compilation.Create("documents", [first, second], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        foreach (var tree in compilation.SyntaxTrees)
+        {
+            var diagnostics = compilation.GetDocumentDiagnostics(tree);
+            Assert.Contains(diagnostics, d => d.Severity == DiagnosticSeverity.Error);
+            Assert.All(diagnostics, d => Assert.Same(tree, d.Location.SourceTree));
+        }
+    }
+
     [Fact]
     public void CompilationGetDiagnostics_SyntaxTree_ReturnsOnlyDiagnosticsForRequestedTree()
     {

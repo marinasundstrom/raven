@@ -1,0 +1,207 @@
+namespace Raven.CodeAnalysis.Documentation
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Text.*
+import System.Text.RegularExpressions.*
+import System.Xml.Linq.*
+
+public static class DocumentationStructureExtractor {
+    static func Extract(documentation: DocumentationComment?) -> DocumentationStructure {
+        let comment: DocumentationComment = documentation else {
+            return Empty(DocumentationFormat.Markdown)
+        }
+        return comment.Format match {
+            DocumentationFormat.Markdown => FromMarkdown(comment)
+            DocumentationFormat.Xml => FromXml(comment)
+            _ => Empty(comment.Format)
+        }
+    }
+
+    private static func FromMarkdown(documentation: DocumentationComment) -> DocumentationStructure {
+        let markdownSections = SplitMarkdownSections(documentation.Body)
+        let summary = MarkdownDocumentationStructureExtractor.GetFirstParagraph(markdownSections.Body)
+        let additionalBody = MarkdownDocumentationStructureExtractor.GetRemainingParagraphs(markdownSections.Body)
+        var returns = documentation.Tags.FirstOrDefault(func(tag) => tag.Kind == DocumentationTagKind.Returns)?.Content
+        var value = documentation.Tags.FirstOrDefault(func(tag) => tag.Kind == DocumentationTagKind.Value)?.Content
+        var remarks = documentation.Tags.FirstOrDefault(func(tag) => tag.Kind == DocumentationTagKind.Remarks)?.Content
+        var example = documentation.Tags.FirstOrDefault(func(tag) => tag.Kind == DocumentationTagKind.Example)?.Content
+        let inheritDocReference = NormalizeReference(documentation.Tags.FirstOrDefault(func(tag) => tag.Kind == DocumentationTagKind.InheritDoc)?.Argument)
+        if string.IsNullOrWhiteSpace(returns) {
+            returns = markdownSections.Returns
+        }
+        if string.IsNullOrWhiteSpace(value) {
+            value = markdownSections.Value
+        }
+        if string.IsNullOrWhiteSpace(remarks) {
+            remarks = markdownSections.Remarks
+        }
+        if string.IsNullOrWhiteSpace(example) {
+            example = markdownSections.Example
+        }
+        return DocumentationStructure(
+            SourceFormat: DocumentationFormat.Markdown,
+            Summary: summary,
+            Body: markdownSections.Body,
+            AdditionalBody: additionalBody,
+            Returns: EmptyToNull(returns),
+            Value: EmptyToNull(value),
+            Remarks: EmptyToNull(remarks),
+            Example: EmptyToNull(example),
+            InheritDocReference: EmptyToNull(inheritDocReference),
+            TypeParameters: ConvertEntries(documentation.Tags.Where(func(tag) => tag.Kind == DocumentationTagKind.TypeParam)),
+            Parameters: ConvertEntries(documentation.Tags.Where(func(tag) => tag.Kind == DocumentationTagKind.Param)),
+            Exceptions: ConvertEntries(documentation.Tags.Where(func(tag) => tag.Kind == DocumentationTagKind.Exception)),
+            See: ConvertEntries(documentation.Tags.Where(func(tag) => tag.Kind == DocumentationTagKind.See)),
+            SeeAlso: ConvertEntries(documentation.Tags.Where(func(tag) => tag.Kind == DocumentationTagKind.SeeAlso)))
+    }
+
+    private static func SplitMarkdownSections(body: string) -> MarkdownSectionSplit {
+        if string.IsNullOrWhiteSpace(body) {
+            return MarkdownSectionSplit(string.Empty, null, null, null, null)
+        }
+        let normalizedBody = body.Replace("\r\n", "\n", StringComparison.Ordinal)
+        let lines = normalizedBody.Split('\n')
+        let bodyBuilder = StringBuilder()
+        let sectionBuilder = StringBuilder()
+        var currentSection: string? = null
+        var remarks: string? = null
+        var returns: string? = null
+        var value: string? = null
+        var example: string? = null
+        func FlushSection() {
+            if currentSection is null {
+                return
+            }
+            let content = sectionBuilder.ToString().Trim()
+            match currentSection {
+                "remarks" => {
+                    remarks ??= EmptyToNull(content)
+                }
+                "returns" => {
+                    returns ??= EmptyToNull(content)
+                }
+                "value" => {
+                    value ??= EmptyToNull(content)
+                }
+                "example" => {
+                    example ??= EmptyToNull(content)
+                }
+                _ => {
+                }
+            }
+            sectionBuilder.Clear()
+            currentSection = null
+        }
+        for line in lines {
+            let headingSection = TryGetRecognizedHeadingSection(line)
+            if headingSection is not null {
+                FlushSection()
+                currentSection = headingSection
+                continue
+            }
+            if currentSection is not null {
+                sectionBuilder.AppendLine(line)
+            } else {
+                bodyBuilder.AppendLine(line)
+            }
+        }
+        FlushSection()
+        return MarkdownSectionSplit(Body: bodyBuilder.ToString().Trim(), Returns: returns, Value: value, Remarks: remarks, Example: example)
+    }
+
+    private static func TryGetRecognizedHeadingSection(line: string) -> string? {
+        let @match = Regex.Match(line, "^\\s{0,3}#{1,6}\\s+(?<name>.+?)\\s*$")
+        if !@match.Success {
+            return null
+        }
+        let heading = @match.Groups["name"].Value.Trim()
+        return heading.ToLowerInvariant()match {
+            "remarks" => "remarks"
+            "returns" => "returns"
+            "value" => "value"
+            "example" or "examples" => "example"
+            _ => null
+        }
+    }
+
+    private static func FromXml(documentation: DocumentationComment) -> DocumentationStructure {
+        try {
+            let document = XDocument.Parse("<doc>${documentation . Content}</doc>" , LoadOptions.PreserveWhitespace)
+            let root: XElement = document.Root else {
+                return Empty(DocumentationFormat.Xml)
+            }
+            let summary = XmlDocumentationTextExtractor.RenderElementBody(root.Element(XName.Get("summary")))
+            let remarks = XmlDocumentationTextExtractor.RenderElementBody(root.Element(XName.Get("remarks")))
+            let returns = XmlDocumentationTextExtractor.RenderElementBody(root.Element(XName.Get("returns")))
+            let value = XmlDocumentationTextExtractor.RenderElementBody(root.Element(XName.Get("value")))
+            let example = XmlDocumentationTextExtractor.RenderElementBody(root.Element(XName.Get("example")))
+            return DocumentationStructure(
+                SourceFormat: DocumentationFormat.Xml,
+                Summary: summary,
+                Body: summary,
+                AdditionalBody: string.Empty,
+                Returns: EmptyToNull(returns),
+                Value: EmptyToNull(value),
+                Remarks: EmptyToNull(remarks),
+                Example: EmptyToNull(example),
+                InheritDocReference: NormalizeReference((string?)root.Element(XName.Get("inheritdoc"))?.Attribute(XName.Get("cref"))),
+                TypeParameters: root.Elements(XName.Get("typeparam")).Select(ToEntry).ToImmutableArray(),
+                Parameters: root.Elements(XName.Get("param")).Select(ToEntry).ToImmutableArray(),
+                Exceptions: root.Elements(XName.Get("exception")).Select(ToEntry).ToImmutableArray(),
+                See: root.Elements(XName.Get("see")).Select(ToEntry).ToImmutableArray(),
+                SeeAlso: root.Elements(XName.Get("seealso")).Select(ToEntry).ToImmutableArray())
+        } catch {
+            return Empty(DocumentationFormat.Xml)
+        }
+    }
+
+    private static func ToEntry(element: XElement) -> DocumentationEntry => DocumentationEntry(
+        Name: EmptyToNull((string?)element.Attribute(XName.Get("name"))),
+        Reference: NormalizeReference((string?)element.Attribute(XName.Get("cref"))),
+        Content: XmlDocumentationTextExtractor.RenderElementBody(element))
+
+    private static func ConvertEntries(tags: IEnumerable<DocumentationTag>) -> ImmutableArray<DocumentationEntry> {
+        return tags.Select(func(tag) => DocumentationEntry(Name: EmptyToNull(tag.Argument), Reference: NormalizeReference(tag.Argument), Content: tag.Content)).ToImmutableArray()
+    }
+
+    private static func Empty(format: DocumentationFormat) -> DocumentationStructure => DocumentationStructure(
+        SourceFormat: format,
+        Summary: string.Empty,
+        Body: string.Empty,
+        AdditionalBody: string.Empty,
+        Returns: null,
+        Value: null,
+        Remarks: null,
+        Example: null,
+        InheritDocReference: null,
+        TypeParameters: ImmutableArray<DocumentationEntry>.Empty,
+        Parameters: ImmutableArray<DocumentationEntry>.Empty,
+        Exceptions: ImmutableArray<DocumentationEntry>.Empty,
+        See: ImmutableArray<DocumentationEntry>.Empty,
+        SeeAlso: ImmutableArray<DocumentationEntry>.Empty)
+
+    private static func NormalizeReference(reference: string?) -> string? {
+        let value: string = reference else {
+            return null
+        }
+        if string.IsNullOrWhiteSpace(value) {
+            return null
+        }
+        return if value.StartsWith("xref:", StringComparison.OrdinalIgnoreCase) {
+            value["xref:".Length..].Trim()
+        } else {
+            value.Trim()
+        }
+    }
+
+    private static func EmptyToNull(value: string?) -> string? => if string.IsNullOrWhiteSpace(value) {
+        null
+    } else {
+        value
+    }
+
+    private record class MarkdownSectionSplit(Body: string, Returns: string?, Value: string?, Remarks: string?, Example: string?)
+}

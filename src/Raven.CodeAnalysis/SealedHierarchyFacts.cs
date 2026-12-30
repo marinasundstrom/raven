@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 
 using Raven.CodeAnalysis.Symbols;
@@ -8,28 +9,29 @@ namespace Raven.CodeAnalysis;
 internal static class SealedHierarchyFacts
 {
     public static bool TryGetCaseDefinition(
-        ITypeSymbol? lookupType,
+        TypeSymbol? lookupType,
         string caseName,
-        out INamedTypeSymbol sealedRoot,
-        out INamedTypeSymbol? caseDefinition)
+        [NotNullWhen(true)] out NamedTypeSymbol? sealedRoot,
+        out NamedTypeSymbol? caseDefinition)
     {
-        sealedRoot = null!;
+        sealedRoot = null;
         caseDefinition = null;
 
         if (lookupType is null || !TypeCoverageHelper.TryGetSealedHierarchy(lookupType, out sealedRoot))
             return false;
 
-        caseDefinition = sealedRoot.PermittedDirectSubtypes
-            .FirstOrDefault(candidate => string.Equals(candidate.Name, caseName, System.StringComparison.Ordinal));
+        var cases = sealedRoot.PermittedDirectSubtypes;
+        if (!cases.IsDefaultOrEmpty)
+            caseDefinition = cases.FirstOrDefault(candidate => string.Equals(candidate.Name, caseName, System.StringComparison.Ordinal));
         return true;
     }
 
-    public static INamedTypeSymbol ProjectCaseTypeToHierarchyArguments(
-        INamedTypeSymbol caseType,
-        INamedTypeSymbol hierarchyType)
+    public static NamedTypeSymbol ProjectCaseTypeToHierarchyArguments(
+        NamedTypeSymbol caseType,
+        NamedTypeSymbol hierarchyType)
     {
-        var caseDefinition = (caseType.OriginalDefinition as INamedTypeSymbol) ?? caseType;
-        var hierarchyDefinition = (hierarchyType.OriginalDefinition as INamedTypeSymbol) ?? hierarchyType;
+        var caseDefinition = (caseType.OriginalDefinition as NamedTypeSymbol) ?? caseType;
+        var hierarchyDefinition = (hierarchyType.OriginalDefinition as NamedTypeSymbol) ?? hierarchyType;
 
         if (!caseDefinition.IsGenericType || caseDefinition.TypeParameters.IsDefaultOrEmpty)
             return caseDefinition;
@@ -37,15 +39,19 @@ internal static class SealedHierarchyFacts
         if (hierarchyType.TypeArguments.IsDefaultOrEmpty || hierarchyDefinition.TypeParameters.IsDefaultOrEmpty)
             return caseDefinition;
 
+        if (SymbolEqualityComparer.Default.Equals(caseDefinition, hierarchyDefinition))
+            return hierarchyType;
+
         var implementedHierarchy = FindImplementedHierarchy(caseDefinition, hierarchyDefinition);
         if (implementedHierarchy is null)
             return caseDefinition;
 
-        var substitutions = new Dictionary<ITypeParameterSymbol, ITypeSymbol>(SymbolEqualityComparer.Default);
+        var substitutions = new Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default);
         var templateArguments = implementedHierarchy.TypeArguments;
         var actualArguments = hierarchyType.TypeArguments;
-        var count = System.Math.Min(templateArguments.Length, actualArguments.Length);
-        for (var i = 0; i < count; i++)
+        if (templateArguments.IsDefaultOrEmpty || templateArguments.Length != actualArguments.Length)
+            return caseDefinition;
+        for (var i = 0; i < templateArguments.Length; i++)
         {
             if (!TryCollectTypeParameterSubstitutions(templateArguments[i], actualArguments[i], substitutions))
                 return caseDefinition;
@@ -54,7 +60,7 @@ internal static class SealedHierarchyFacts
         if (substitutions.Count == 0)
             return caseDefinition;
 
-        var projectedArguments = new ITypeSymbol[caseDefinition.TypeParameters.Length];
+        var projectedArguments = new TypeSymbol[caseDefinition.TypeParameters.Length];
         var changed = false;
         for (var i = 0; i < caseDefinition.TypeParameters.Length; i++)
         {
@@ -72,37 +78,47 @@ internal static class SealedHierarchyFacts
         }
 
         return changed
-            ? (INamedTypeSymbol)caseDefinition.Construct(projectedArguments)
+            ? (NamedTypeSymbol)caseDefinition.Construct(projectedArguments)
             : caseDefinition;
     }
 
-    private static INamedTypeSymbol? FindImplementedHierarchy(
-        INamedTypeSymbol caseDefinition,
-        INamedTypeSymbol hierarchyDefinition)
+    private static NamedTypeSymbol? FindImplementedHierarchy(
+        NamedTypeSymbol caseDefinition,
+        NamedTypeSymbol hierarchyDefinition)
     {
-        if (caseDefinition.BaseType is INamedTypeSymbol baseType &&
-            SymbolEqualityComparer.Default.Equals(
-                (baseType.OriginalDefinition as INamedTypeSymbol) ?? baseType,
-                hierarchyDefinition))
+        var pending = new Queue<NamedTypeSymbol>();
+        var visited = new HashSet<NamedTypeSymbol>(SymbolEqualityComparer.Default);
+        pending.Enqueue(caseDefinition);
+        while (pending.TryDequeue(out var current))
         {
-            return baseType;
+            var definition = current.OriginalDefinition as NamedTypeSymbol ?? current;
+            if (SymbolEqualityComparer.Default.Equals(definition, hierarchyDefinition))
+                return current;
+            if (!visited.Add(definition))
+                continue;
+            if (current.BaseType is { } baseType)
+                pending.Enqueue(baseType);
+            var interfaces = current.Interfaces;
+            if (!interfaces.IsDefaultOrEmpty)
+            {
+                foreach (var implemented in interfaces)
+                    pending.Enqueue(implemented);
+            }
         }
-
-        return caseDefinition.Interfaces.FirstOrDefault(interfaceType =>
-            SymbolEqualityComparer.Default.Equals(
-                (interfaceType.OriginalDefinition as INamedTypeSymbol) ?? interfaceType,
-                hierarchyDefinition));
+        return null;
     }
 
     private static bool TryCollectTypeParameterSubstitutions(
-        ITypeSymbol template,
-        ITypeSymbol actual,
-        Dictionary<ITypeParameterSymbol, ITypeSymbol> substitutions)
+        TypeSymbol template,
+        TypeSymbol actual,
+        Dictionary<TypeParameterSymbol, TypeSymbol> substitutions)
     {
-        template = template.UnwrapLiteralType() ?? template;
-        actual = actual.UnwrapLiteralType() ?? actual;
+        if (template is ILiteralTypeInfo templateLiteral)
+            template = templateLiteral.UnderlyingType;
+        if (actual is ILiteralTypeInfo actualLiteral)
+            actual = actualLiteral.UnderlyingType;
 
-        if (template is ITypeParameterSymbol templateParameter)
+        if (template is TypeParameterSymbol templateParameter)
         {
             if (substitutions.TryGetValue(templateParameter, out var existing))
                 return SymbolEqualityComparer.Default.Equals(existing, actual);
@@ -111,8 +127,8 @@ internal static class SealedHierarchyFacts
             return true;
         }
 
-        if (template is NullableTypeSymbol templateNullable &&
-            actual is NullableTypeSymbol actualNullable)
+        if (template is INullableTypeIdentity templateNullable &&
+            actual is INullableTypeIdentity actualNullable)
         {
             return TryCollectTypeParameterSubstitutions(
                 templateNullable.UnderlyingType,
@@ -120,8 +136,8 @@ internal static class SealedHierarchyFacts
                 substitutions);
         }
 
-        if (template is IArrayTypeSymbol templateArray &&
-            actual is IArrayTypeSymbol actualArray &&
+        if (template is ArrayTypeSymbol templateArray &&
+            actual is ArrayTypeSymbol actualArray &&
             templateArray.Rank == actualArray.Rank)
         {
             return TryCollectTypeParameterSubstitutions(
@@ -130,8 +146,8 @@ internal static class SealedHierarchyFacts
                 substitutions);
         }
 
-        if (template is RefTypeSymbol templateRef &&
-            actual is RefTypeSymbol actualRef)
+        if (template is IByRefTypeInfo templateRef &&
+            actual is IByRefTypeInfo actualRef)
         {
             return TryCollectTypeParameterSubstitutions(
                 templateRef.ElementType,
@@ -139,8 +155,8 @@ internal static class SealedHierarchyFacts
                 substitutions);
         }
 
-        if (template is IAddressTypeSymbol templateAddress &&
-            actual is IAddressTypeSymbol actualAddress)
+        if (template is AddressTypeSymbol templateAddress &&
+            actual is AddressTypeSymbol actualAddress)
         {
             return TryCollectTypeParameterSubstitutions(
                 templateAddress.ReferencedType,
@@ -148,11 +164,11 @@ internal static class SealedHierarchyFacts
                 substitutions);
         }
 
-        if (template is INamedTypeSymbol templateNamed &&
-            actual is INamedTypeSymbol actualNamed)
+        if (template is NamedTypeSymbol templateNamed &&
+            actual is NamedTypeSymbol actualNamed)
         {
-            var templateDefinition = (templateNamed.OriginalDefinition as INamedTypeSymbol) ?? templateNamed;
-            var actualDefinition = (actualNamed.OriginalDefinition as INamedTypeSymbol) ?? actualNamed;
+            var templateDefinition = (templateNamed.OriginalDefinition as NamedTypeSymbol) ?? templateNamed;
+            var actualDefinition = (actualNamed.OriginalDefinition as NamedTypeSymbol) ?? actualNamed;
             if (!SymbolEqualityComparer.Default.Equals(templateDefinition, actualDefinition))
                 return false;
 

@@ -15,26 +15,15 @@ internal sealed class PEMetadataAssemblyState
     private static readonly ConditionalWeakTable<Assembly, Lazy<PEMetadataAssemblyState>> s_states = new();
     private static readonly ConditionalWeakTable<Assembly, Lazy<PEMetadataExtensionMethodState>> s_extensionStates = new();
 
-    private readonly ImmutableDictionary<string, ImmutableArray<Type>> _topLevelTypesByNamespace;
-    private readonly ImmutableDictionary<(string NamespaceName, string Name), ImmutableArray<Type>> _topLevelTypesByNamespaceAndName;
-    private readonly ImmutableDictionary<(string Name, int Arity), ImmutableArray<Type>> _typesBySimpleName;
-    private readonly ImmutableHashSet<string> _namespaces;
+    private readonly PETypeIndex _typeIndex;
     private readonly ConcurrentDictionary<string, Lazy<ImmutableDictionary<string, ImmutableArray<Type>>>> _extensionMethodContainersByNamespace;
     private readonly Lazy<ImmutableArray<Type>> _extensionConversionContainers;
     private readonly Assembly _assembly;
 
-    private PEMetadataAssemblyState(
-        Assembly assembly,
-        ImmutableDictionary<string, ImmutableArray<Type>> topLevelTypesByNamespace,
-        ImmutableDictionary<(string NamespaceName, string Name), ImmutableArray<Type>> topLevelTypesByNamespaceAndName,
-        ImmutableDictionary<(string Name, int Arity), ImmutableArray<Type>> typesBySimpleName,
-        ImmutableHashSet<string> namespaces)
+    private PEMetadataAssemblyState(Assembly assembly, PETypeIndex typeIndex)
     {
         _assembly = assembly;
-        _topLevelTypesByNamespace = topLevelTypesByNamespace;
-        _topLevelTypesByNamespaceAndName = topLevelTypesByNamespaceAndName;
-        _typesBySimpleName = typesBySimpleName;
-        _namespaces = namespaces;
+        _typeIndex = typeIndex;
         _extensionMethodContainersByNamespace = new ConcurrentDictionary<string, Lazy<ImmutableDictionary<string, ImmutableArray<Type>>>>(
             StringComparer.Ordinal);
         _extensionConversionContainers = new Lazy<ImmutableArray<Type>>(
@@ -42,12 +31,14 @@ internal sealed class PEMetadataAssemblyState
             LazyThreadSafetyMode.ExecutionAndPublication);
     }
 
-    public static PEMetadataAssemblyState Create(Assembly assembly)
+    public static PEMetadataAssemblyState Create(Assembly assembly) => GetLazyState(assembly).Value;
+
+    internal static Lazy<PEMetadataAssemblyState> GetLazyState(Assembly assembly)
         => s_states.GetValue(
             assembly,
             static key => new Lazy<PEMetadataAssemblyState>(
                 () => CreateUncached(key),
-                LazyThreadSafetyMode.ExecutionAndPublication)).Value;
+                LazyThreadSafetyMode.ExecutionAndPublication));
 
     public static ImmutableArray<Type> GetExtensionMethodContainers(
         Assembly assembly,
@@ -60,52 +51,16 @@ internal sealed class PEMetadataAssemblyState
                 LazyThreadSafetyMode.ExecutionAndPublication)).Value.GetExtensionMethodContainers(namespaceMetadataName, methodName);
 
     private static PEMetadataAssemblyState CreateUncached(Assembly assembly)
-    {
-        var typesByNamespace = new Dictionary<string, ImmutableArray<Type>.Builder>(StringComparer.Ordinal);
-        var typesByNamespaceAndName = new Dictionary<(string NamespaceName, string Name), ImmutableArray<Type>.Builder>();
-        var typesBySimpleName = new Dictionary<(string Name, int Arity), ImmutableArray<Type>.Builder>();
-        var namespaces = ImmutableHashSet.CreateBuilder<string>(StringComparer.Ordinal);
-        namespaces.Add(string.Empty);
-
-        var allTypes = GetLoadableTypes(assembly);
-        foreach (var type in allTypes)
-        {
-            var namespaceName = type.Namespace ?? string.Empty;
-            AddNamespaceAndParents(namespaces, namespaceName);
-            Add(typesBySimpleName, (StripArity(type.Name), GetArity(type.Name)), type);
-
-            if (type.IsNested)
-                continue;
-
-            Add(typesByNamespace, namespaceName, type);
-            Add(typesByNamespaceAndName, (namespaceName, StripArity(type.Name)), type);
-
-            if (!string.Equals(type.Name, StripArity(type.Name), StringComparison.Ordinal))
-                Add(typesByNamespaceAndName, (namespaceName, type.Name), type);
-        }
-
-        return new PEMetadataAssemblyState(
-            assembly,
-            Freeze(typesByNamespace),
-            Freeze(typesByNamespaceAndName),
-            Freeze(typesBySimpleName),
-            namespaces.ToImmutable());
-    }
+        => new(assembly, PETypeIndex.Create(GetLoadableTypes(assembly)));
 
     public ImmutableArray<Type> GetTopLevelTypes(string namespaceMetadataName)
-        => _topLevelTypesByNamespace.TryGetValue(namespaceMetadataName, out var types)
-            ? types
-            : ImmutableArray<Type>.Empty;
+        => _typeIndex.GetTopLevelTypes(namespaceMetadataName);
 
     public ImmutableArray<Type> GetTopLevelTypes(string namespaceMetadataName, string name)
-        => _topLevelTypesByNamespaceAndName.TryGetValue((namespaceMetadataName, name), out var types)
-            ? types
-            : ImmutableArray<Type>.Empty;
+        => _typeIndex.GetTopLevelTypes(namespaceMetadataName, name);
 
     public ImmutableArray<Type> GetTypesBySimpleName(string name, int arity)
-        => _typesBySimpleName.TryGetValue((name, arity), out var types)
-            ? types
-            : ImmutableArray<Type>.Empty;
+        => _typeIndex.GetTypesBySimpleName(name, arity);
 
     public ImmutableArray<Type> GetExtensionMethodContainers(string namespaceMetadataName, string methodName)
         => GetExtensionMethodContainerIndex(namespaceMetadataName).TryGetValue(methodName, out var types)
@@ -116,47 +71,10 @@ internal sealed class PEMetadataAssemblyState
         => _extensionConversionContainers.Value;
 
     public bool NamespaceExists(string metadataName)
-        => _namespaces.Contains(metadataName);
+        => _typeIndex.NamespaceExists(metadataName);
 
     public ImmutableArray<string> GetDirectNestedNamespaceNames(string namespaceMetadataName)
-    {
-        var prefix = string.IsNullOrEmpty(namespaceMetadataName)
-            ? string.Empty
-            : namespaceMetadataName + ".";
-        var builder = ImmutableArray.CreateBuilder<string>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-
-        foreach (var candidate in _namespaces)
-        {
-            if (!candidate.StartsWith(prefix, StringComparison.Ordinal) ||
-                candidate.Length <= prefix.Length)
-            {
-                continue;
-            }
-
-            var remainder = candidate[prefix.Length..];
-            var separator = remainder.IndexOf('.');
-            var name = separator >= 0 ? remainder[..separator] : remainder;
-
-            if (seen.Add(name))
-                builder.Add(name);
-        }
-
-        return builder.ToImmutable();
-    }
-
-    private static void AddNamespaceAndParents(ImmutableHashSet<string>.Builder namespaces, string namespaceName)
-    {
-        namespaces.Add(namespaceName);
-
-        var separator = namespaceName.LastIndexOf('.');
-        while (separator >= 0)
-        {
-            namespaceName = namespaceName[..separator];
-            namespaces.Add(namespaceName);
-            separator = namespaceName.LastIndexOf('.');
-        }
-    }
+        => _typeIndex.GetDirectNestedNamespaceNames(namespaceMetadataName);
 
     private static ImmutableArray<Type> GetLoadableTypes(Assembly assembly)
     {
@@ -198,37 +116,6 @@ internal sealed class PEMetadataAssemblyState
         }
 
         builder.Add(type);
-    }
-
-    private static void Add<TKey>(Dictionary<TKey, ImmutableArray<Type>.Builder> map, TKey key, Type type)
-        where TKey : notnull
-    {
-        if (!map.TryGetValue(key, out var builder))
-        {
-            builder = ImmutableArray.CreateBuilder<Type>();
-            map.Add(key, builder);
-        }
-
-        builder.Add(type);
-    }
-
-    private static ImmutableDictionary<string, ImmutableArray<Type>> Freeze(Dictionary<string, ImmutableArray<Type>.Builder> map)
-    {
-        var builder = ImmutableDictionary.CreateBuilder<string, ImmutableArray<Type>>(StringComparer.Ordinal);
-        foreach (var (key, value) in map)
-            builder.Add(key, value.ToImmutable());
-
-        return builder.ToImmutable();
-    }
-
-    private static ImmutableDictionary<TKey, ImmutableArray<Type>> Freeze<TKey>(Dictionary<TKey, ImmutableArray<Type>.Builder> map)
-        where TKey : notnull
-    {
-        var builder = ImmutableDictionary.CreateBuilder<TKey, ImmutableArray<Type>>();
-        foreach (var (key, value) in map)
-            builder.Add(key, value.ToImmutable());
-
-        return builder.ToImmutable();
     }
 
     private ImmutableDictionary<string, ImmutableArray<Type>> GetExtensionMethodContainerIndex(string namespaceMetadataName)
@@ -328,6 +215,18 @@ internal sealed class PEMetadataAssemblyState
         return builder.ToImmutable();
     }
 
+    private static string? GetAssemblyLocation(Assembly assembly)
+    {
+        try
+        {
+            return assembly.Location;
+        }
+        catch (NotSupportedException)
+        {
+            return null;
+        }
+    }
+
     private static bool TryCreateExtensionMethodContainersForNameFromMetadata(
         Assembly assembly,
         string namespaceMetadataName,
@@ -336,17 +235,8 @@ internal sealed class PEMetadataAssemblyState
     {
         containers = ImmutableArray<Type>.Empty;
 
-        string location;
-        try
-        {
-            location = assembly.Location;
-        }
-        catch (NotSupportedException)
-        {
-            return false;
-        }
-
-        if (string.IsNullOrWhiteSpace(location) || !File.Exists(location))
+        if (GetAssemblyLocation(assembly) is not { } location ||
+            string.IsNullOrWhiteSpace(location) || !File.Exists(location))
             return false;
 
         try
@@ -413,17 +303,8 @@ internal sealed class PEMetadataAssemblyState
     {
         index = ImmutableDictionary<string, ImmutableArray<Type>>.Empty;
 
-        string location;
-        try
-        {
-            location = assembly.Location;
-        }
-        catch (NotSupportedException)
-        {
-            return false;
-        }
-
-        if (string.IsNullOrWhiteSpace(location) || !File.Exists(location))
+        if (GetAssemblyLocation(assembly) is not { } location ||
+            string.IsNullOrWhiteSpace(location) || !File.Exists(location))
             return false;
 
         try
@@ -524,17 +405,8 @@ internal sealed class PEMetadataAssemblyState
     {
         containers = ImmutableArray<Type>.Empty;
 
-        string location;
-        try
-        {
-            location = assembly.Location;
-        }
-        catch (NotSupportedException)
-        {
-            return false;
-        }
-
-        if (string.IsNullOrWhiteSpace(location) || !File.Exists(location))
+        if (GetAssemblyLocation(assembly) is not { } location ||
+            string.IsNullOrWhiteSpace(location) || !File.Exists(location))
             return false;
 
         try
@@ -562,11 +434,7 @@ internal sealed class PEMetadataAssemblyState
                         continue;
                     }
 
-                    var typeNamespace = reader.GetString(typeDefinition.Namespace);
-                    containerType ??= ResolveMetadataType(
-                        assembly,
-                        typeNamespace,
-                        reader.GetString(typeDefinition.Name));
+                    containerType ??= ResolveMetadataType(assembly, reader, typeHandle);
                     if (containerType is not null)
                         builder.Add(containerType);
 
@@ -625,28 +493,24 @@ internal sealed class PEMetadataAssemblyState
 
     private static bool IsExtensionMarkerAttributeType(MetadataReader reader, EntityHandle typeHandle)
     {
-        string namespaceName;
-        string typeName;
-
         switch (typeHandle.Kind)
         {
             case HandleKind.TypeReference:
                 var typeReference = reader.GetTypeReference((TypeReferenceHandle)typeHandle);
-                namespaceName = reader.GetString(typeReference.Namespace);
-                typeName = reader.GetString(typeReference.Name);
-                break;
+                return IsExtensionMarkerAttributeName(
+                    reader.GetString(typeReference.Namespace), reader.GetString(typeReference.Name));
             case HandleKind.TypeDefinition:
                 var typeDefinition = reader.GetTypeDefinition((TypeDefinitionHandle)typeHandle);
-                namespaceName = reader.GetString(typeDefinition.Namespace);
-                typeName = reader.GetString(typeDefinition.Name);
-                break;
+                return IsExtensionMarkerAttributeName(
+                    reader.GetString(typeDefinition.Namespace), reader.GetString(typeDefinition.Name));
             default:
                 return false;
         }
-
-        return string.Equals(namespaceName, "System.Runtime.CompilerServices", StringComparison.Ordinal) &&
-               typeName is nameof(ExtensionAttribute) or "ExtensionMarkerNameAttribute";
     }
+
+    private static bool IsExtensionMarkerAttributeName(string namespaceName, string typeName)
+        => string.Equals(namespaceName, "System.Runtime.CompilerServices", StringComparison.Ordinal) &&
+           typeName is nameof(ExtensionAttribute) or "ExtensionMarkerAttribute" or "ExtensionMarkerNameAttribute";
 
     private static bool IsConversionOperatorName(string name)
         => name is "op_Implicit" or "op_Explicit";
@@ -691,6 +555,19 @@ internal sealed class PEMetadataAssemblyState
     private static bool IsExtensionAttributeName(string namespaceName, string typeName)
         => string.Equals(namespaceName, "System.Runtime.CompilerServices", StringComparison.Ordinal) &&
            string.Equals(typeName, nameof(ExtensionAttribute), StringComparison.Ordinal);
+
+    private static Type? ResolveMetadataType(Assembly assembly, MetadataReader reader, TypeDefinitionHandle handle)
+    {
+        var definition = reader.GetTypeDefinition(handle);
+        var metadataName = reader.GetString(definition.Name);
+        while (!definition.GetDeclaringType().IsNil)
+        {
+            definition = reader.GetTypeDefinition(definition.GetDeclaringType());
+            metadataName = reader.GetString(definition.Name) + "+" + metadataName;
+        }
+
+        return ResolveMetadataType(assembly, reader.GetString(definition.Namespace), metadataName);
+    }
 
     private static Type? ResolveMetadataType(Assembly assembly, string namespaceName, string metadataName)
     {
@@ -793,7 +670,7 @@ internal sealed class PEMetadataAssemblyState
             {
                 if (attribute.AttributeType.FullName is
                     "System.Runtime.CompilerServices.ExtensionAttribute" or
-                    "System.Runtime.CompilerServices.ExtensionMarkerNameAttribute")
+                    "System.Runtime.CompilerServices.ExtensionMarkerAttribute" or "System.Runtime.CompilerServices.ExtensionMarkerNameAttribute")
                 {
                     return true;
                 }
@@ -833,20 +710,6 @@ internal sealed class PEMetadataAssemblyState
         }
 
         return builder.ToImmutable();
-    }
-
-    private static string StripArity(string name)
-    {
-        var index = name.IndexOf('`');
-        return index >= 0 ? name[..index] : name;
-    }
-
-    private static int GetArity(string name)
-    {
-        var index = name.IndexOf('`');
-        return index >= 0 && int.TryParse(name.AsSpan(index + 1), out var arity)
-            ? arity
-            : 0;
     }
 
     private sealed class PEMetadataExtensionMethodState

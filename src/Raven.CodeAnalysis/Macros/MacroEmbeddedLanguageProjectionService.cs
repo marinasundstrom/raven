@@ -5,10 +5,10 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Macros;
 
-internal static class MacroEmbeddedLanguageProjectionService
+internal static partial class MacroEmbeddedLanguageProjectionService
 {
     public static bool TryFindInvocationAtPosition(
-        SemanticModel semanticModel,
+        MacroProjectionServices services,
         int position,
         CancellationToken cancellationToken,
         out SyntaxNode? syntax,
@@ -18,7 +18,7 @@ internal static class MacroEmbeddedLanguageProjectionService
         resolutionContext = null;
         cancellationToken.ThrowIfCancellationRequested();
 
-        var root = semanticModel.SyntaxTree.GetRoot(cancellationToken);
+        var root = services.SyntaxTree.GetRoot(cancellationToken);
         var searchPosition = Math.Clamp(position - 1, 0, root.FullSpan.End);
         var token = root.FindToken(searchPosition);
         var invocation = token.Parent?.AncestorsAndSelf()
@@ -32,10 +32,10 @@ internal static class MacroEmbeddedLanguageProjectionService
         resolutionContext = invocation;
         for (var nestingDepth = 0; nestingDepth < 16; nestingDepth++)
         {
-            var regions = ReferenceEquals(invocation.SyntaxTree, semanticModel.SyntaxTree)
-                ? semanticModel.GetMacroInputSnapshotCore(invocation, cancellationToken).FragmentRegions
+            var regions = ReferenceEquals(invocation.SyntaxTree, services.SyntaxTree)
+                ? services.GetInputFragmentRegions(invocation, cancellationToken)
                 : MacroFragmentRegionService.GetFragmentRegions(
-                    semanticModel,
+                    services,
                     invocation,
                     resolutionContext,
                     cancellationToken);
@@ -47,7 +47,7 @@ internal static class MacroEmbeddedLanguageProjectionService
                 .FirstOrDefault();
             if (region is null)
             {
-                if (CanProvideProjectionAtPosition(semanticModel, invocation, resolutionContext, position, cancellationToken))
+                if (CanProvideProjectionAtPosition(services, invocation, resolutionContext, position, cancellationToken))
                 {
                     syntax = invocation;
                     return true;
@@ -56,7 +56,7 @@ internal static class MacroEmbeddedLanguageProjectionService
                 return false;
             }
 
-            var context = CreateContext(semanticModel, invocation, cancellationToken);
+            var context = services.CreateFragmentContext(invocation, cancellationToken);
             var fragment = ParseFragment(context, region);
             var nestedSearchPosition = Math.Clamp(position - 1, fragment.FullSpan.Start, fragment.FullSpan.End);
             var nestedToken = fragment.FindToken(nestedSearchPosition);
@@ -73,13 +73,7 @@ internal static class MacroEmbeddedLanguageProjectionService
     }
 
     public static MacroEmbeddedLanguageProjection? GetProjection(
-        SemanticModel semanticModel,
-        SyntaxNode syntax,
-        CancellationToken cancellationToken)
-        => GetProjection(semanticModel, syntax, syntax, cancellationToken);
-
-    public static MacroEmbeddedLanguageProjection? GetProjection(
-        SemanticModel semanticModel,
+        MacroProjectionServices services,
         SyntaxNode syntax,
         SyntaxNode resolutionContext,
         CancellationToken cancellationToken)
@@ -89,8 +83,7 @@ internal static class MacroEmbeddedLanguageProjectionService
         if (!FreestandingMacroInvocation.TryCreate(syntax, out var invocation) ||
             invocation.TokenTree is null ||
             !invocation.TryGetMacroName(out var name) ||
-            !semanticModel.Compilation.GetMacroRegistry().TryResolveFreestandingMacro(
-                semanticModel.Compilation,
+            !services.TryResolveFreestandingMacro(
                 resolutionContext,
                 name,
                 out var loaded,
@@ -103,9 +96,7 @@ internal static class MacroEmbeddedLanguageProjectionService
 
         try
         {
-            var context = new TokenTreeMacroContext(
-                semanticModel.Compilation,
-                semanticModel,
+            var context = services.CreateTokenTreeContext(
                 invocation,
                 loaded.Macro,
                 cancellationToken);
@@ -134,7 +125,7 @@ internal static class MacroEmbeddedLanguageProjectionService
     }
 
     private static bool CanProvideProjectionAtPosition(
-        SemanticModel semanticModel,
+        MacroProjectionServices services,
         SyntaxNode syntax,
         SyntaxNode resolutionContext,
         int position,
@@ -144,8 +135,7 @@ internal static class MacroEmbeddedLanguageProjectionService
         if (!FreestandingMacroInvocation.TryCreate(syntax, out var invocation) ||
             invocation.TokenTree is null ||
             !invocation.TryGetMacroName(out var name) ||
-            !semanticModel.Compilation.GetMacroRegistry().TryResolveFreestandingMacro(
-                semanticModel.Compilation,
+            !services.TryResolveFreestandingMacro(
                 resolutionContext,
                 name,
                 out var loaded,
@@ -156,38 +146,12 @@ internal static class MacroEmbeddedLanguageProjectionService
             return false;
         }
 
-        var context = new TokenTreeMacroContext(
-            semanticModel.Compilation,
-            semanticModel,
+        var context = services.CreateTokenTreeContext(
             invocation,
             loaded.Macro,
             cancellationToken);
         return context.BodySpan.Contains(position) || context.BodySpan.End == position;
     }
-
-    private static TokenTreeMacroContext CreateContext(
-        SemanticModel semanticModel,
-        SyntaxNode syntax,
-        CancellationToken cancellationToken)
-        => syntax switch
-        {
-            FreestandingMacroExpressionSyntax expression => new TokenTreeMacroContext(
-                semanticModel.Compilation,
-                semanticModel,
-                expression,
-                cancellationToken),
-            FreestandingMacroDeclarationSyntax declaration => new TokenTreeMacroContext(
-                semanticModel.Compilation,
-                semanticModel,
-                declaration,
-                cancellationToken),
-            FreestandingMacroMemberDeclarationSyntax member => new TokenTreeMacroContext(
-                semanticModel.Compilation,
-                semanticModel,
-                member,
-                cancellationToken),
-            _ => throw new InvalidOperationException("Unsupported macro fragment carrier.")
-        };
 
     private static SyntaxNode ParseFragment(
         TokenTreeMacroContext context,

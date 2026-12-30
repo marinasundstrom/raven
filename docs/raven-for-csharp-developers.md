@@ -29,6 +29,17 @@ Records, pattern matching, function-valued dependencies, and top-level code
 are useful in C# too. Choose them for what they model. Their presence alone
 is not a reason to redesign a working application when moving to Raven.
 
+An `if` expression can infer an interface from one branch when the
+other branch returns a struct that implements it. On .NET, for example,
+choosing between an `IEnumerable<int>` and an `ImmutableArray<int>`
+preserves the interface and boxes the array only when selected.
+See [type inference](lang/spec/expressions-and-inference.md#type-inference).
+
+Generic method inference respects declared variance. Passing a non-null string
+alongside `IComparer<string?>` does not by itself make the inferred value type
+nullable; swapping the parameter order preserves the result. See
+[variance and inference](lang/spec/type-system.md#variance).
+
 ## Entry points do not require a `Program` class
 
 As with C# top-level statements, a small Raven program can start directly:
@@ -62,7 +73,10 @@ WriteLine(normalizeCarrier("  raven express  "))
 ```
 
 The final expression supplies the result. An explicit `return` is also valid.
-See [functions](lang/spec/functions.md) for declarations and function types.
+As in C#, a call to a guard such as `ArgumentNullException.ThrowIfNull(value)`
+can supply the text `value` for its omitted caller-expression argument.
+As in C#, a final `params` parameter may follow optional parameters.
+See [functions](lang/spec/functions.md#caller-information) for caller attributes and optional parameters.
 
 ## Inject one operation as one function
 
@@ -197,6 +211,14 @@ A union associates each alternative with the data it needs. Use an enum for
 named constants, a union for alternatives with payloads, and an open class or
 interface when external implementations should extend the model.
 
+Enum constant access also supports a value named after its enum type: a property
+`Format: Format` does not prevent `Format.Markdown` from naming the enum constant.
+The access does not evaluate the property getter. See
+[enum declarations](lang/spec/enum-declarations.md#enum-names-shared-with-values). The same type interpretation
+also applies to static fields and properties when the simple value name has the
+same type; the value's getter is not evaluated. See
+[static data access](lang/spec/classes-and-members.md#type-names-shared-with-values-in-static-data-access).
+
 Raven targets .NET 11's union and closed-hierarchy contracts and also supports
 .NET 10 through Raven.Core compatibility metadata. One difference is intentional:
 Raven supports closed interfaces, while C# 15 / .NET 11 RC 1 does not. A C# caller
@@ -244,6 +266,10 @@ class `open` or `abstract`. Raven uses `sealed` for a closed family of subtypes,
 with an optional `permits` list. This differs from C#'s `sealed`, which prevents
 subclassing altogether.
 
+On modern .NET, an override of a getter-only property or indexer can return
+a more specific reference type, just like a method override. Both declarations
+must be getter-only. See [covariant overrides](lang/spec/inheritance-and-partial-types.md#generic-and-covariant-method-overrides).
+
 ## A practical decision sequence
 
 Start with the shape the application needs: a function for an operation, a record
@@ -255,3 +281,9 @@ C# assemblies.
 Continue with [the language tour](introduction.md),
 [domain modeling](lang/domain-modeling.md), or the
 [language reference](lang/spec/index.md).
+
+
+Qualified property patterns can be used directly in control-flow headers, for
+example `if value is not Models.Item { Value: not null } { return false }`.
+The first clause tests members and the second block is the statement body. See
+[property patterns](lang/spec/sequence-and-property-patterns.md#property-patterns).

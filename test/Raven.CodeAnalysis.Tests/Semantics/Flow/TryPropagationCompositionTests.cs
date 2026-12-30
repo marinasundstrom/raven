@@ -6,6 +6,59 @@ namespace Raven.CodeAnalysis.Tests;
 
 public class TryPropagationCompositionTests
 {
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData("", false)]
+    [InlineData("", true)]
+    [InlineData("class Result<T, E> {}", false)]
+    [InlineData("class Result<T, E> {}", true)]
+    [InlineData("namespace System\nclass Result<T, E> {}", false)]
+    [InlineData("namespace System\nclass Result<T, E> {}", true)]
+    public void DotNet_TryExpressionRequiresRuntimeResult(string declaration, bool diagnosticsFirst)
+    {
+        var tree = SyntaxTree.ParseText(declaration + "\nclass C { static func Run() { let value = try 1\n } }");
+        var compilation = Compilation.Create("missing-result", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        if (diagnosticsFirst)
+            _ = compilation.GetDiagnostics();
+
+        var model = compilation.GetSemanticModel(tree);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<TryExpressionSyntax>().Single();
+        if (model.TryGetTypeInfo(syntax, out var available))
+            Assert.Equal(TypeKind.Error, available.Type?.TypeKind);
+        var error = Assert.Single(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Equal("RAV1926", error.Id);
+        Assert.Equal(syntax.TryKeyword.Span, error.Location.SourceSpan);
+        Assert.Equal(TypeKind.Error, model.GetTypeInfo(syntax).Type?.TypeKind);
+    }
+
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DotNet_TryExpressionUsesRuntimeResultDespiteLocalNames(bool diagnosticsFirst)
+    {
+        var tree = SyntaxTree.ParseText("""
+            class Result<T, E> {}
+            class C { static func Run(x: int) { let value = try x
+            } }
+            """);
+        var compilation = Compilation.Create("runtime-result", [tree],
+            [.. TestMetadataReferences.Default, MetadataReference.CreateFromFile(
+                Path.Combine(AppContext.BaseDirectory, "Raven.Core.dll"))],
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        if (diagnosticsFirst)
+            _ = compilation.GetDiagnostics();
+
+        var model = compilation.GetSemanticModel(tree);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<TryExpressionSyntax>().Single();
+        Assert.True(model.TryGetTypeInfo(syntax, out var available));
+        var result = Assert.IsAssignableFrom<NamedTypeSymbol>(available.Type);
+        Assert.True(SymbolEqualityComparer.Default.Equals(compilation.GetTypeByMetadataName("System.Result`2"), result.OriginalDefinition));
+        Assert.Equal(SpecialType.System_Int32, result.TypeArguments[0].SpecialType);
+        Assert.Equal(SpecialType.System_Exception, result.TypeArguments[1].SpecialType);
+        Assert.True(SymbolEqualityComparer.Default.Equals(result, model.GetTypeInfo(syntax).Type));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -36,8 +89,8 @@ class C {
         Assert.Equal(SyntaxKind.AwaitExpression, awaitExpression.Kind);
         Assert.Equal("Result", model.GetTypeInfo(awaitExpression).Type!.Name);
         Assert.Equal(SpecialType.System_Int32, model.GetTypeInfo(propagation).Type!.SpecialType);
-        Assert.IsAssignableFrom<IAwaitOperation>(model.GetOperation(awaitExpression));
-        Assert.IsAssignableFrom<IPropagationOperation>(model.GetOperation(propagation));
+        Assert.IsAssignableFrom<AwaitOperation>(model.GetOperation(awaitExpression));
+        Assert.IsAssignableFrom<PropagationOperation>(model.GetOperation(propagation));
         Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
     }
 
@@ -87,18 +140,18 @@ class C {
         var model = compilation.GetSemanticModel(tree);
         var declarations = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>()
             .ToDictionary(d => d.Identifier.ValueText);
-        var inner = Assert.IsAssignableFrom<INamedTypeSymbol>(
-            Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(declarations["inner"])).Type);
+        var inner = Assert.IsAssignableFrom<NamedTypeSymbol>(
+            Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(declarations["inner"])).Type);
         Assert.Equal("Result", inner.Name);
         Assert.Equal(SpecialType.System_Int32, inner.TypeArguments[0].SpecialType);
         Assert.Equal(SpecialType.System_Int32,
-            Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(declarations["value"])).Type.SpecialType);
+            Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(declarations["value"])).Type.SpecialType);
         Assert.Equal(SpecialType.System_String,
-            Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(declarations["description"])).Type.SpecialType);
+            Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(declarations["description"])).Type.SpecialType);
         foreach (var syntax in tree.GetRoot().DescendantNodes().OfType<TryExpressionSyntax>())
-            Assert.IsAssignableFrom<ITryExpressionOperation>(model.GetOperation(syntax));
+            Assert.IsAssignableFrom<TryExpressionOperation>(model.GetOperation(syntax));
         foreach (var syntax in tree.GetRoot().DescendantNodes().OfType<PropagateExpressionSyntax>())
-            Assert.IsAssignableFrom<IPropagationOperation>(model.GetOperation(syntax));
+            Assert.IsAssignableFrom<PropagationOperation>(model.GetOperation(syntax));
         Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
     }
 }

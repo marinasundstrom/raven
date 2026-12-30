@@ -1,0 +1,18 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import Raven.CodeAnalysis.Targets.*
+
+// A structural member, not a nominal interface constraint or a source declaration.
+internal class StructuralFunctionPropertySymbol : SourcePropertySymbol {
+    internal init(owner: TypeSymbol, binding: RuntimeTypeOfBinding)
+       : base("Function", binding.Type, owner, owner as NamedTypeSymbol, null, [], [], declaredAccessibility: Accessibility.Public) {
+        Binding = binding
+        let getter = SourceMethodSymbol("get_Function", binding.Type, [], self,
+            owner as NamedTypeSymbol, null, [], [], isStatic: false, methodKind: MethodKind.PropertyGet, declaredAccessibility: Accessibility.Public)
+        SetAccessors(getter, null)
+    }
+
+    internal val Binding: RuntimeTypeOfBinding { get; }
+
+    override val IsImplicitlyDeclared: bool => true
+}

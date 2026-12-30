@@ -15,29 +15,20 @@ shapes a consistent source-language meaning. Nullable reference and value types,
 for example, are both written and analyzed as `T?` even though .NET represents
 them differently in metadata.
 
-## Never-returning expressions
-
-A function returning `!` can terminate execution or transfer control, but it
-cannot return a value to its caller. Code after an unconditional call is
-unreachable. A call to such a function can occupy a value position of any type.
-
-In `Result<int, !>`, constructing `Failure` would require a value of `!`.
-An exhaustive match can handle just `Ok`. With `Result<!, string>` it can
-handle just `Failure`. A wrapper can still have values: `Optional<!>` has
-`None`, so a failure carrying that optional still needs handling.
-
-neoCLR records `System.Never` directly in method signatures and generic
-arguments. On .NET a direct `-> !` return is emitted as `[DoesNotReturn] void`;
-a generic argument uses the `Raven.Never` marker from Raven.Core.
-
 ## Never
 
 In type position, `!` denotes a computation with no possible value. A function
 declared `-> !` must never complete normally. A call to it can occupy an
 expression position that expects another type. For example, an integer-returning
-function can use `return Stop()` on a terminal path. In `Result<int, !>` the
-function can return a successful integer, and the error case has no possible
-payload. Prefix negation and postfix unwrap retain their expression meanings.
+function can use `return Stop()` on a terminal path. Code after an unconditional
+call is unreachable. Prefix negation and postfix unwrap retain their expression
+meanings.
+
+In `Result<int, !>`, constructing `Failure` would require a value of `!`.
+An exhaustive match can handle just `Ok`. With `Result<!, string>` it can
+handle just `Failure`. A wrapper can still have values. For example,
+`Optional<!>` has `None`, so a failure carrying that optional still needs
+handling.
 
 On neoCLR the canonical type is `System.Never`. On .NET a direct method return
 emits CLR `void` with `System.Diagnostics.CodeAnalysis.DoesNotReturnAttribute`
@@ -108,6 +99,10 @@ exclusive.
 | `object` | `System.Object` | Base type of .NET reference types |
 | `unit` | `System.Unit` | The single no-result value `()` |
 
+A nonnegative constant expression of type `int` converts implicitly to
+`nuint`. This includes either operand in a comparison such as `count == 0`.
+A negative constant or an ordinary `int` variable requires an explicit conversion.
+
 Other library types can be referenced by qualified name, imported name, or alias.
 The neoCLR profile uses `System.Character` for grapheme character values and rejects
 the `char` keyword. Its text representation is not the .NET UTF-16 contract.
@@ -150,14 +145,29 @@ let fixed: int[3] = [1, 2, 3]
 
 Array element types retain their generic arguments and nullability. Raven also
 uses CLR multidimensional array shapes such as `T[,]` where that syntax is
-accepted.
+accepted. Reading an element, assigning to it, and updating it with a compound
+assignment all require one index per dimension. For example, use `row[i]`
+for `int[]` and `matrix[i, j]` for `int[,]`. Only vectors (`T[]`) accept
+from-end indices such as `^1` or stored `System.Index` values. A single range
+on a vector selects a [slice](operators.md) and cannot be an assignment target.
+On .NET, imported rank-one arrays displayed as `T[*]` can have a nonzero
+lower bound and require an ordinary integer index.
 
 A fixed-length `T[N]` implicitly converts to `T[]`. The reverse conversion is
 not implicit. `T[N]` converts to another fixed-length `T[M]` only when `N` and
 `M` are equal.
 
+With array covariance enabled (the .NET default), a `string[]` can widen
+implicitly to `object[]`. Going back requires a runtime check. For example,
+`values as string[]` returns the original array if it is a `string[]` and
+null if it is an `object[]`, even when every element is a string.
+`(string[])values` throws on an incompatible array. Both forms require
+the same rank and preserve the fixed-length rules above. Targets with
+invariant arrays reject both directions between different element types.
+
 Fixed-length inference is conservative. Raven infers or validates a length only
-when the collection expression makes its element count directly available.
+when a collection expression makes its element count directly available, or
+when `T[](count)` supplies a compile-time constant count.
 See [Collection expressions](collection-expressions.md#array-targets).
 
 On .NET, a one-dimensional `T[]` implements `IEnumerable<T>`,
@@ -192,6 +202,18 @@ let tuple = (a: 42, b: 2)
 Console.WriteLine(tuple.a)
 Console.WriteLine(tuple.Item1)
 ```
+
+Unlabelled identifier and member-access elements infer their final identifier as
+the element name: `(left, holder.Value)` exposes `left` and `Value`. Explicit
+labels take precedence. An inferred name is omitted if it duplicates another
+explicit or inferred name, or matches tuple infrastructure (`CompareTo`,
+`Deconstruct`, `Equals`, `GetHashCode`, `Rest`, `ToString`, or canonical `ItemN`).
+Such elements keep their positional name. Other expressions do not infer names.
+Explicitly annotated tuple targets retain their declared element names.
+Each element uses its corresponding target type for implicit conversion.
+For example, `let pair: (byte, int) = (250 + 5, 0)` is valid. Both `256`
+and a nonconstant `int` require an explicit conversion in the first slot.
+A method reference needs a compatible callable type in its own slot.
 
 Tuple types may nest or participate in other type constructs such as unions or
 nullability. On .NET they map to `System.ValueTuple`; neoCLR uses its structural
@@ -229,7 +251,11 @@ types match an existing declaration (including the built-in `Func`/`Action`
 families), the compiler binds to that delegate. Otherwise it synthesizes an
 internal delegate with the appropriate signature so interop with .NET remains
 transparent. Parameter modifiers and names are not permitted inside a function
-type; specify only the types that flow into and out of the function. A `unit`
+type; specify only the types that flow into and out of the function. A named
+parameter such as `(value: int) -> int` is diagnosed rather than silently stripped.
+Names inside a tuple-valued parameter remain valid, for example
+`((first: int, second: string)) -> bool`. Parser recovery retains invalid names and
+comments so diagnostics and editor source positions remain accurate. A `unit`
 return represents an action with no meaningful result.
 
 On neoCLR, function types use structural function signatures and the native
@@ -254,6 +280,11 @@ allocation](spans-and-memory.md).
 
 ## Nullable types
 
+The .NET nullable value wrapper exposes its own instance APIs, including
+`GetValueOrDefault`, `HasValue` and `Value` (**.NET only**). These operate on the
+wrapper without unwrapping; contained-value members still require explicit
+nullable handling. See [nullable runtime members](../nullability.md#nullable-runtime-members-net-only).
+
 Nullability is explicit and uniform. Append `?` when a reference or value type
 may contain `null`:
 
@@ -271,6 +302,17 @@ records the annotation. This ABI difference does not change Raven's
 source-level rules. The expression's static type remains `T?`; Raven does not
 silently replace it with a separate flow-sensitive type after a null check.
 
+When converting a value to a nullable value type, the underlying conversion
+determines whether a cast is required. For example, `int` widens implicitly to
+`long?`, while `long` to `int?` requires a cast. The same distinction applies
+when both value types are nullable. See [nullable casts and unboxing](../nullability.md#nullable-value-conversions).
+
+For an unconstrained generic parameter, `T?` is an annotation on `T`. Substituting
+a value type preserves that value type's representation; it does not introduce
+`System.Nullable<T>`. Conversions between that annotated substitution and the
+underlying value type are identity conversions in both directions. A
+struct-constrained `T?` retains nullable value storage and its lifted conversions.
+
 Targets may disable nullable value declarations with
 `<RavenAllowNullableValueTypes>false</RavenAllowNullableValueTypes>`,
 `--no-nullable-value-types`, or
@@ -284,6 +326,8 @@ Unconstrained type parameters are not diagnosed as known value types.
 
 Explicit `System.Nullable<T>` remains available when interop code needs the CLR
 wrapper and its members. It is not the canonical Raven spelling of `T?`.
+The wrapper is the top-level type in `System`. A nested declaration such as
+`System.Container.Nullable<T>` has ordinary user-defined type semantics.
 
 ### Handling a nullable value
 
@@ -305,6 +349,11 @@ By default, a direct `is null`, `is not null`, `== null`, or `!= null` check doe
 the static type of the checked storage. Dereferencing the original `value`
 inside such a branch remains an error when it has type `string?`. Reference and
 value types follow the same rule.
+
+Testing alternatives such as `value is string or int` also leaves the
+original storage nullable. To pass a non-null value to another method,
+capture it first, for example `if value is object item && item is string or int`.
+Use `item` inside the branch.
 
 Projects can enable `<EnableIsNotNullNarrowing>true</EnableIsNotNullNarrowing>`
 to narrow an immutable local or parameter inside the true branch of a direct
@@ -335,6 +384,16 @@ For a nullable reference, suppression changes the static type without inserting
 a runtime null check. For a nullable value type, it unwraps the value. The
 effect applies only to the annotated expression and reports warning `RAV0403`
 on that full expression.
+
+An explicitly suppressed null literal can use an available reference target:
+`func Missing() -> string => null!` is permitted and still returns null at
+runtime. The same rule applies to typed initializers, assignments, and arguments
+with a known reference parameter type. This does not make an ordinary `null`
+assignable to a non-null type or permit null as a non-nullable value type.
+
+Current implementation gap: an overloaded call whose candidates provide no
+common reference target does not yet resolve a `null!` argument correctly. This
+is an overload-resolution gap, not an intended restriction on null suppression.
 
 The reference-type behavior has the same runtime intent as C#'s null-forgiving
 operator: `!` does not validate a non-null assertion. A null reference remains
@@ -372,9 +431,21 @@ types preserve their type arguments. On .NET they use ordinary CLR generic
 instantiations and interoperate directly with .NET libraries; neoCLR uses native
 generic metadata and runtime support.
 
+In a type annotation, qualifying a name with its namespace or containing
+type does not supply missing generic arguments. For example, given
+`class Outer { public class Box<T> {} }`, use `Outer.Box<int>` for a box
+of integers. Writing `Outer.Box` here produces RAV0305. This rule leaves
+[type pattern inference](fundamental-patterns.md#type-and-binding-patterns)
+and explicit open generic imports unchanged.
+
 A call can provide type arguments explicitly or let Raven infer them from
 arguments and the expected result. If those inputs do not produce one
 consistent choice, the type arguments must be written.
+
+Each part of a qualified type argument must resolve and be accessible at
+the use site. If `Outer.Secret` is private to `Outer`, both
+`Box<Outer.Secret>()` and `Box<Outer.Secret>.Number` report RAV0500
+on `Secret` outside that scope.
 
 ### Generic parameter attributes
 
@@ -382,7 +453,7 @@ Attributes precede a type parameter's variance modifier and name, for example
 `class Holder<[Tag] T>` or `func Read<[Tag] U>() -> int`. They bind to the
 individual parameter and must permit `AttributeTargets.GenericParameter`.
 Normal duplicate-attribute and argument validation applies. Semantic-model
-queries expose the attributes on `ITypeParameterSymbol`; CLR emission writes
+queries expose the attributes on `TypeParameterSymbol`; CLR emission writes
 custom attributes on the corresponding `GenericParam` row. Attributes on a
 parameter do not become attributes on its containing type or method.
 
@@ -432,6 +503,11 @@ func parse<T>(text: string) -> T
 requires a non-nullable value type and excludes `Nullable<T>`. Nominal class
 and interface constraints require the argument to inherit or implement those
 types. Several constraints are conjunctive.
+
+An expression of type `T` can access the instance properties and indexers
+provided by its constraints. For example, `where T: IList<int>` permits
+both `items[0]` and `items[0] = 42` when `items` has type `T`. An indexer
+with only a getter does not permit assignment.
 
 Constraints also make static abstract interface members available through a
 type parameter, as in the `IParsable<T>` example.
@@ -500,6 +576,20 @@ The rules apply equally to Raven declarations and imported .NET metadata. For
 example, `IEnumerable<string>` converts to `IEnumerable<object>`, while
 `IComparer<object>` can be used where `IComparer<string>` is required.
 
+When type arguments differ, variance requires a reference conversion.
+An unconstrained `T` might be a value type, so `Func<T>` cannot widen to
+`Func<object>`, and `Action<object>` cannot substitute for `Action<T>`.
+A class constraint such as `where T: Root` establishes reference semantics.
+The same requirement applies to `T[]` widening to `object[]` when array
+covariance is enabled.
+
+Generic method inference also respects these variance positions. For example,
+if `Pick<T>(value: T, comparer: IComparer<T>)` receives a non-nullable `string`
+and an `IComparer<string?>`, it infers `T` as `string`. The comparer accepting
+null does not make the value nullable. Reversing the parameter order gives the
+same result. Covariant inputs and invariant constraints still contribute their
+own type and nullability requirements.
+
 ## Target typing and inference
 
 Target typing lets surrounding code determine a type. It is used by literals,
@@ -541,10 +631,30 @@ let narrowed = (int)3.14
 let text = value as string
 ```
 
+A widening cast can determine an inferred type or the type used by an
+operator. For example, with two `int` operands, `(long)last - first` performs
+the subtraction in `long`. Assigning `last - first` to a `long` variable
+widens the result after the subtraction.
+
 `(T)expression` performs the requested conversion and throws
-`InvalidCastException` when a runtime reference conversion fails. `expression
-as T` attempts a reference or nullable conversion and produces `null` when it
-fails.
+`InvalidCastException` when a runtime reference conversion fails. Nullable
+reference operands use the same underlying reference conversion as in C#:
+null remains null, and a successful cast preserves object identity. The written
+target determines the result's static type, so an explicit cast to nonnullable
+`T` is an assertion, not a runtime null check. The original storage remains
+nullable; implicit nullable-reference narrowing is still rejected.
+
+Unrelated interface types admit an explicit reference conversion: one runtime
+object can implement both interfaces. This does not establish an implicit
+conversion or an inheritance relationship. A typed property pattern can test
+that second interface and reads its members only after the runtime type test
+succeeds.
+
+`expression as T` attempts a reference or nullable conversion and produces `null` when it
+fails. A nullable reference operand is valid: a null operand produces null, and
+the result remains nullable even when the written target type is non-nullable.
+The operand is evaluated once. This also applies to the null literal.
+Both `null as string` and `null as string?` produce a null `string?` value.
 
 ## Overload resolution
 

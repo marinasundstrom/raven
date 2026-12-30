@@ -1,0 +1,45 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder {
+    private static func GetSymbolKindForDiagnostic(symbol: Symbol) -> string => match symbol {
+        MethodSymbol { MethodKind: MethodKind.Constructor } => "constructor"
+        MethodSymbol => "method"
+        PropertySymbol => "property"
+        FieldSymbol => "field"
+        EventSymbol => "event"
+        NamedTypeSymbol => "type"
+        _ => "member"
+    }
+
+    private func ReportAmbiguousUnionCase(call: SyntaxNode, name: string, typeArgumentCount: int? = null) -> bool {
+        let pair: (First: NamedTypeSymbol, Second: NamedTypeSymbol) =
+            UnionCaseLookup.FindAmbiguity(self, _containingSymbol, name, typeArgumentCount) else {
+            return false
+        }
+
+        let (first, second) = UnionSymbolExtensions.FormatAmbiguousCasePair(pair.First, pair.Second)
+        _diagnostics.ReportCallIsAmbiguous(first, second, call.GetLocation())
+        return true
+    }
+
+    private func ReportNullableValueMemberAccess(receiver: BoundExpression?, receiverSyntax: SyntaxNode) {
+        if receiver is BoundTypeExpression or BoundNamespaceExpression {
+            return
+        }
+
+        if receiver?.Type is TypeSymbol { IsNullable: true } type {
+            _diagnostics.ReportNullableValueMemberAccess(
+                type.ToDisplayStringForDiagnostics(SymbolDisplayFormat.MinimallyQualifiedFormat), receiverSyntax.GetLocation())
+        }
+    }
+
+    private static func HasExpressionErrors(expression: BoundExpression) -> bool =>
+        ArgumentDiagnostics.HasExpressionErrors(expression)
+
+    private func AsErrorExpression(expression: BoundExpression) -> BoundErrorExpression =>
+        (expression as BoundErrorExpression) ??
+            BoundErrorExpression(expression.Type ?? Compilation.ErrorTypeSymbol, null, BoundExpressionReason.OtherError)
+}

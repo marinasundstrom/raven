@@ -1,0 +1,79 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Linq.*
+import System.Reflection.*
+
+internal static class FrameworkProjectionSignatures {
+    internal static func GetSignature(methodBase: MethodBase, includeContainingType: bool) -> string {
+        let returnType = if let method: MethodInfo = methodBase {
+            GetTypeName(method.ReturnType)
+        } else {
+            "System.Void"
+        }
+        let owner = if includeContainingType {
+            "${methodBase.DeclaringType?.FullName}."
+        } else {
+            string.Empty
+        }
+        let parameters = string.Join(", ", methodBase.GetParameters().Select(GetParameterName))
+        return "${returnType} ${owner}${methodBase.Name}(${parameters})"
+    }
+
+    private static func GetParameterName(parameter: ParameterInfo) -> string {
+        let prefix = if parameter.IsOut {
+            "out "
+        } else if parameter.IsIn {
+            "in "
+        } else if parameter.ParameterType.IsByRef {
+            "ref "
+        } else {
+            string.Empty
+        }
+        return "${prefix}${GetTypeName(parameter.ParameterType)}"
+    }
+
+    internal static func GetTypeName(input: Type) -> string {
+        let type = if input.IsByRef {
+            input.GetElementType()!
+        } else {
+            input
+        }
+        if type.IsArray {
+            let rank = type.GetArrayRank()
+            let dimensions = if rank == 1 && !type.IsSZArray {
+                "*"
+            } else {
+                string(',', rank - 1)
+            }
+            return "${GetTypeName(type.GetElementType()!)}[${dimensions}]"
+        }
+        if !type.IsGenericType {
+            return type.FullName ?? type.Name
+        }
+        return GetNamedTypeName(type.GetGenericTypeDefinition(), type.GetGenericArguments())
+    }
+
+    private static func GetNamedTypeName(definition: Type, arguments: Type[]) -> string {
+        let declaring = definition.DeclaringType
+        var name = if declaring is null {
+            definition.FullName ?? definition.Name
+        } else {
+            definition.Name
+        }
+        let tick = name.IndexOf('`')
+        if tick >= 0 {
+            name = name[..tick]
+        }
+        if let owner: Type = declaring {
+            name = "${GetNamedTypeName(owner, arguments)}+${name}"
+        }
+        let inheritedArity = declaring?.GetGenericArguments().Length ?? 0
+        let arity = definition.GetGenericArguments().Length - inheritedArity
+        return if arity == 0 {
+            name
+        } else {
+            "${name}<${string.Join(", ", arguments.Skip(inheritedArity).Take(arity).Select(GetTypeName))}>"
+        }
+    }
+}

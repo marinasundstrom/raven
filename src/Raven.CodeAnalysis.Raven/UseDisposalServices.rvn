@@ -1,0 +1,10 @@
+namespace Raven.CodeAnalysis
+
+// Type lookup and runtime selection; disposal matching remains shared logic.
+internal interface UseDisposalServices {
+    val DisposalContract: RuntimeDisposalContract? { get; }
+
+    func GetDisposalType(metadataName: string, assemblyName: string? = null) -> NamedTypeSymbol?
+
+    func GetSpecialType(specialType: SpecialType) -> NamedTypeSymbol
+}

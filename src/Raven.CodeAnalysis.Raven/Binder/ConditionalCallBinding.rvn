@@ -1,0 +1,127 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class ConditionalCallBinding {
+    internal static func Apply(host: InterpolationHandlerServices, expression: BoundExpression, syntax: SyntaxNode) -> BoundExpression {
+        if let access: BoundConditionalAccessExpression = expression {
+            return access.Update(access.Receiver, Apply(host, access.WhenNotNull, syntax), access.Type ?? host.ErrorType)
+        }
+        let call: BoundInvocationExpression = expression else {
+            return expression
+        }
+
+        let tree = syntax.SyntaxTree ?? host.Scope.SemanticModel?.SyntaxTree
+        if ConditionalAttributeFacts.IsOmitted(call.Method, tree?.Options.PreprocessorSymbolNames ?? []) {
+            return BoundInvocationExpression(call.Method, call.Arguments, call.Receiver,
+                call.ExtensionReceiver, call.RequiresReceiverAddress, isConditionallyOmitted: true)
+        }
+        return InterpolationHandlerBinding.PrepareReceiver(Guard(host, call, syntax))
+    }
+
+    private static func Guard(host: InterpolationHandlerServices, call: BoundInvocationExpression, syntax: SyntaxNode) -> BoundExpression {
+        let parameters = call.Method.Parameters
+        if SymbolExtensions.GetExtensionMemberKind(call.Method) == ExtensionMemberKind.None || parameters.Length < 3 {
+            return call
+        }
+        let capture = parameters[parameters.Length - 1]
+        if !host.Compilation.IsInterpolationCapture(capture.Type) ||
+            call.Method.ReturnType.SpecialType is not (SpecialType.System_Void or SpecialType.System_Unit) {
+            return call
+        }
+
+        for attribute in call.Method.GetAttributes() {
+            if attribute.AttributeClass.ToFullyQualifiedMetadataName() != "System.Runtime.CompilerServices.InterpolationGuardAttribute" ||
+                !SymbolEqualityComparer.Default.Equals(attribute.AttributeClass.ContainingAssembly, capture.Type.ContainingAssembly) {
+                continue
+            }
+            let arguments = attribute.ConstructorArguments
+            if arguments.Length == 2 && arguments[0].Value is string guardName && arguments[1].Value is string parameterName {
+                return BindGuard(host, call, syntax, guardName, parameterName)
+            }
+            return call
+        }
+        return call
+    }
+
+    private static func BindGuard(host: InterpolationHandlerServices, call: BoundInvocationExpression,
+        syntax: SyntaxNode, guardName: string, parameterName: string) -> BoundExpression {
+        let parameters = call.Method.Parameters
+        var index = -1
+        for i in 0..parameters.Length {
+            if parameters[i].RefKind != RefKind.None {
+                return call
+            }
+            if index < 0 && parameters[i].Name == parameterName {
+                index = i
+            }
+        }
+
+        // Both extension syntax and explicit static calls use parameter order.
+        let arguments = if let receiver: BoundExpression = call.ExtensionReceiver {
+            call.Arguments.Prepend(receiver).ToArray()
+        } else {
+            call.Arguments.ToArray()
+        }
+        if arguments.Length != parameters.Length {
+            return call
+        }
+        if index <= 0 || index >= parameters.Length - 1 || parameters[0].Type is not NamedTypeSymbol receiverType {
+            return Invalid(host, syntax, "Interpolation guard argument '${parameterName}' must precede the capture parameter")
+        }
+
+        let guard: MethodSymbol = FindGuard(receiverType, guardName, parameters[index].Type) else {
+            return Invalid(host, syntax, "Interpolation guard '${guardName}' requires a public Boolean predicate on '${receiverType.Name}' accepting '${parameterName}'")
+        }
+
+        // A factory returning an existing capture must still run when disabled.
+        let direct = IsDirectMessage(syntax, parameters[parameters.Length - 1].Name)
+        let eagerCount = if direct then arguments.Length - 1 else arguments.Length
+        let statements = List<BoundStatement>(eagerCount + 1)
+        for n in 0..eagerCount {
+            let local = host.Temp("interpolationGuard", parameters[n].Type, syntax)
+            statements.Add(BoundLocalDeclarationStatement([BoundVariableDeclarator(local, arguments[n])]))
+            arguments[n] = BoundLocalAccess(local)
+        }
+
+        let enabled = BoundInvocationExpression(guard, [arguments[index]], arguments[0])
+        let write = BoundInvocationExpression(call.Method, arguments)
+        statements.Add(BoundIfStatement(enabled, BoundExpressionStatement(write)))
+        return BoundBlockExpression(statements, host.Compilation.GetSpecialType(SpecialType.System_Unit))
+    }
+
+    private static func FindGuard(receiver: NamedTypeSymbol, name: string, type: TypeSymbol) -> MethodSymbol? {
+        for member in receiver.GetMembers(name) {
+            if member is MethodSymbol method && !method.IsStatic && method.Arity == 0 &&
+                method.DeclaredAccessibility == Accessibility.Public && method.ReturnType.SpecialType == SpecialType.System_Boolean &&
+                method.Parameters.Length == 1 && method.Parameters[0].RefKind == RefKind.None &&
+                SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, type) {
+                return method
+            }
+        }
+        return null
+    }
+
+    private static func IsDirectMessage(syntax: SyntaxNode, name: string) -> bool {
+        let invocation: InvocationExpressionSyntax = syntax else {
+            return false
+        }
+        var positional: ArgumentSyntax? = null
+        for argument in invocation.ArgumentList.Arguments {
+            if argument.NameColon == null {
+                positional = argument
+            } else if argument.NameColon?.Name.Identifier.ValueText == name {
+                return BoundArgument.GetDirectInterpolation(argument) != null
+            }
+        }
+        return BoundArgument.GetDirectInterpolation(positional) != null
+    }
+
+    private static func Invalid(host: InterpolationHandlerServices, syntax: SyntaxNode, message: string) -> BoundExpression {
+        host.Diagnostics.ReportInvalidConditionalUsage(message, syntax.GetLocation())
+        return BoundErrorExpression(host.ErrorType, reason: BoundExpressionReason.ArgumentBindingFailed)
+    }
+}

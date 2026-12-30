@@ -1,11 +1,11 @@
 namespace Raven.CodeAnalysis;
 
-internal partial class BoundPropertyAccess : BoundExpression
+internal sealed partial class BoundPropertyAccess : BoundExpression
 {
-    public BoundPropertyAccess(IPropertySymbol property, BoundExpressionReason reason = BoundExpressionReason.None) : base(property.Type, property, reason)
+    public BoundPropertyAccess(PropertySymbol property, BoundExpressionReason reason = BoundExpressionReason.None) : base(property.Type, property, reason)
     {
         Property = property;
     }
 
-    public IPropertySymbol Property { get; }
+    public PropertySymbol Property { get; }
 }

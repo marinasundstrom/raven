@@ -8,6 +8,8 @@ using NodesShared;
 
 using Raven.Generators;
 
+using static Raven.Generators.SyntaxModelLoader;
+
 var repoRoot = Path.GetFullPath(Path.Combine("..", "..", ".."));
 var lockPath = Path.GetFullPath(Path.Combine("..", "obj", "NodeGenerator.lock"));
 using var generationLock = AcquireGenerationLock(lockPath);
@@ -20,6 +22,59 @@ var nodeKinds = LoadNodeKindsFromXml("NodeKinds.xml");
 ValidateModel(model);
 ValidateSyntaxHierarchies(model, hierarchies);
 ValidateFactoryDefinitions(model, factories);
+// The bootstrap port consumes the same ordered kind definitions without running
+// the C# node/factory emitters or changing their incremental-generation stamp.
+var ravenKindOption = Array.IndexOf(args, "--raven-syntax-kind");
+if (ravenKindOption >= 0)
+{
+    if (ravenKindOption + 1 >= args.Length)
+        throw new ArgumentException("--raven-syntax-kind requires an output path.");
+    var outputPath = Path.GetFullPath(args[ravenKindOption + 1]);
+    Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
+    var output = SyntaxKindGenerator.Generate(model, nodeKinds, tokens, raven: true);
+    await File.WriteAllTextAsync(outputPath, output);
+    Console.WriteLine($"Generated Raven syntax kinds: {outputPath}");
+    return;
+}
+
+var ravenFactsOption = Array.IndexOf(args, "--raven-syntax-facts");
+if (ravenFactsOption >= 0)
+{
+    if (ravenFactsOption + 1 >= args.Length)
+        throw new ArgumentException("--raven-syntax-facts requires an output directory.");
+    var outputDirectory = Path.GetFullPath(args[ravenFactsOption + 1]);
+    Directory.CreateDirectory(outputDirectory);
+    await File.WriteAllTextAsync(Path.Combine(outputDirectory, "SyntaxFacts.Tokens.g.rvn"),
+        TokenGenerator.GenerateRavenSyntaxFacts(tokens));
+    await File.WriteAllTextAsync(Path.Combine(outputDirectory, "SyntaxFacts.Nodes.g.rvn"),
+        NodeFactsGenerator.GenerateSyntaxFacts(model, nodeKinds, raven: true));
+    Console.WriteLine($"Generated Raven syntax facts: {outputDirectory}");
+    return;
+}
+
+var ravenTreeOption = Array.IndexOf(args, "--raven-syntax-tree");
+if (ravenTreeOption >= 0)
+{
+    if (ravenTreeOption + 1 >= args.Length)
+        throw new ArgumentException("--raven-syntax-tree requires an output directory.");
+    var outputDirectory = Path.GetFullPath(args[ravenTreeOption + 1]);
+    var files = RavenSyntaxTreeGenerator.Generate(model, hierarchies, factories, tokens, nodeKinds);
+    // Only the Raven-generated subdirectories are owned by this mode. Authored
+    // runtime files, C# output and the C# incremental stamp remain untouched.
+    foreach (var relativeDirectory in new[] { "generated", "InternalSyntax/generated" })
+    {
+        var directory = Path.Combine(outputDirectory, relativeDirectory);
+        Directory.CreateDirectory(directory);
+        foreach (var path in Directory.EnumerateFiles(directory, "*.g.rvn"))
+            if (!files.ContainsKey(relativeDirectory + "/" + Path.GetFileName(path)))
+                File.Delete(path);
+    }
+    foreach (var file in files)
+        await File.WriteAllTextAsync(Path.Combine(outputDirectory, file.Key), file.Value);
+    Console.WriteLine($"Generated Raven syntax tree: {files.Count} files in {outputDirectory}");
+    return;
+}
+
 string hash = await GetHashAsync(
     model,
     hierarchies,
@@ -359,145 +414,6 @@ static async Task<GenerationStats> GenerateCode(
     return stats;
 }
 
-List<SyntaxNodeModel> LoadSyntaxNodesFromXml(string path)
-{
-    var doc = XDocument.Load(path);
-    var result = new List<SyntaxNodeModel>();
-
-    foreach (var nodeElement in doc.Descendants("Node"))
-    {
-        var node = new SyntaxNodeModel
-        {
-            Name = nodeElement.Attribute("Name")?.Value ?? throw new Exception("Node missing Name"),
-            Inherits = nodeElement.Attribute("Inherits")?.Value ?? "",
-            IsAbstract = ParseBool(nodeElement.Attribute("IsAbstract")),
-            HasExplicitKind = ParseBool(nodeElement.Attribute("HasExplicitKind")),
-            AdditionalPermittedTypes = nodeElement.Elements("PermittedType")
-                .Select(element => element.Attribute("Name")?.Value ??
-                    throw new Exception("PermittedType missing Name"))
-                .ToList(),
-            Slots = nodeElement.Elements("Slot").Select(slotEl => new SlotModel
-            {
-                Name = slotEl.Attribute("Name")?.Value ?? throw new Exception("Slot missing Name"),
-                Type = slotEl.Attribute("Type")?.Value ?? throw new Exception("Slot missing Type"),
-                ElementType = slotEl.Attribute("ElementType")?.Value,
-                DefaultToken = slotEl.Attribute("DefaultToken")?.Value,
-                IsOptionalToken = ParseBool(slotEl.Attribute("IsOptionalToken")),
-                IsNullable = ParseBool(slotEl.Attribute("IsNullable")),
-                IsInherited = ParseBool(slotEl.Attribute("IsInherited")),
-                IsAbstract = ParseBool(slotEl.Attribute("IsAbstract"))
-            }).ToList()
-        };
-
-        result.Add(node);
-    }
-
-    return result;
-}
-
-List<SyntaxHierarchyModel> LoadSyntaxHierarchiesFromXml(string path)
-{
-    var doc = XDocument.Load(path);
-
-    return doc.Descendants("Hierarchy")
-        .Select(hierarchyElement => new SyntaxHierarchyModel
-        {
-            Name = hierarchyElement.Attribute("Name")?.Value ??
-                throw new Exception("Hierarchy missing Name"),
-            ModelBase = hierarchyElement.Attribute("ModelBase")?.Value,
-            AdditionalPermittedTypes = hierarchyElement.Elements("PermittedType")
-                .Select(element => element.Attribute("Name")?.Value ??
-                    throw new Exception("PermittedType missing Name"))
-                .ToList()
-        })
-        .ToList();
-}
-
-List<FactoryDefinitionModel> LoadFactoriesFromXml(string path)
-{
-    if (!File.Exists(path))
-        return [];
-
-    var doc = XDocument.Load(path);
-    var result = new List<FactoryDefinitionModel>();
-
-    foreach (var factoryElement in doc.Descendants("Factory"))
-    {
-        var factory = new FactoryDefinitionModel
-        {
-            Node = factoryElement.Attribute("Node")?.Value ?? throw new Exception("Factory missing Node"),
-            Overloads = factoryElement.Elements("Overload").Select(overloadElement => new FactoryOverloadModel
-            {
-                Alias = overloadElement.Attribute("Alias")?.Value,
-                Summary = overloadElement.Attribute("Summary")?.Value,
-                Parameters = overloadElement.Elements("Parameter").Select(parameterElement => new FactoryParameterModel
-                {
-                    Slot = parameterElement.Attribute("Slot")?.Value ?? throw new Exception("Factory parameter missing Slot")
-                }).ToList(),
-                Defaults = overloadElement.Elements("Default").Select(defaultElement => new FactoryDefaultModel
-                {
-                    Slot = defaultElement.Attribute("Slot")?.Value ?? throw new Exception("Factory default missing Slot"),
-                    Token = defaultElement.Attribute("Token")?.Value,
-                    EmptyList = ParseBool(defaultElement.Attribute("EmptyList")),
-                    Null = ParseBool(defaultElement.Attribute("Null"))
-                }).ToList()
-            }).ToList()
-        };
-
-        result.Add(factory);
-    }
-
-    return result;
-}
-
-List<TokenKindModel> LoadTokenKindsFromXml(string path)
-{
-    var doc = XDocument.Load(path);
-    var result = new List<TokenKindModel>();
-
-    foreach (var tokenElement in doc.Descendants("TokenKind"))
-    {
-        var token = new TokenKindModel
-        {
-            Name = tokenElement.Attribute("Name")?.Value ?? throw new Exception("TokenKind missing Name"),
-            Text = tokenElement.Attribute("Text")?.Value,
-            Value = tokenElement.Attribute("Value")?.Value,
-            IsReservedWord = ParseBool(tokenElement.Attribute("IsReservedWord")),
-            IsTrivia = ParseBool(tokenElement.Attribute("IsTrivia")),
-            IsUnaryOperator = ParseBool(tokenElement.Attribute("IsUnaryOperator")),
-            IsBinaryOperator = ParseBool(tokenElement.Attribute("IsBinaryOperator")),
-            Precedence = int.TryParse(tokenElement.Attribute("Precedence")?.Value, out var prec) ? prec : null
-        };
-
-        result.Add(token);
-    }
-
-    return result;
-}
-
-bool ParseBool(XAttribute? attr, bool defaultValue = false)
-{
-    return attr != null && bool.TryParse(attr.Value, out var result) ? result : defaultValue;
-}
-
-List<NodeKindModel> LoadNodeKindsFromXml(string path)
-{
-    var doc = XDocument.Load(path);
-    var result = new List<NodeKindModel>();
-
-    foreach (var nodeKindElement in doc.Descendants("NodeKind"))
-    {
-        var nk = new NodeKindModel
-        {
-            Name = nodeKindElement.Attribute("Name")?.Value ?? throw new Exception("NodeKind missing Name"),
-            Type = nodeKindElement.Attribute("Type")?.Value ?? throw new Exception("NodeKind missing Type")
-        };
-        result.Add(nk);
-    }
-
-    return result;
-}
-
 void ValidateModel(List<SyntaxNodeModel> model)
 {
     var errors = new List<string>();
@@ -722,24 +638,6 @@ void ValidateFactorySlotReference(
     {
         errors.Add($"Factory '{factoryNode}' overload {overloadIndex + 1}: '{referenceKind}' references unknown slot '{slotName}'.");
     }
-}
-
-record TokenKindModel
-{
-    public required string Name { get; init; }
-    public string? Text { get; init; }
-    public string? Value { get; init; }
-    public bool IsReservedWord { get; init; }
-    public bool IsTrivia { get; init; }
-    public bool IsUnaryOperator { get; init; }
-    public bool IsBinaryOperator { get; init; }
-    public int? Precedence { get; init; }
-}
-
-record NodeKindModel
-{
-    public required string Name { get; init; }
-    public required string Type { get; init; }
 }
 
 record GenerationStats

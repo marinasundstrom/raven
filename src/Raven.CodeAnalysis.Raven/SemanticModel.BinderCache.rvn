@@ -1,0 +1,133 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Concurrent.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public open partial class SemanticModel {
+    internal readonly record struct BinderLifecycleSnapshot(
+        BinderType: string,
+        NodeKind: SyntaxKind,
+        NodeSpan: TextSpan,
+        CacheKind: string,
+        IsStructuralCacheable: bool,
+        SourceDeclarationsDeclared: bool,
+        SourceNamespaceLookupSuppressed: bool,
+        ContainingSymbolKey: string,
+        ParentBinderType: string?,
+        ParentContainingSymbolKey: string?)
+
+    private readonly field _binderCache = ConcurrentDictionary<SyntaxNode, Binder>()
+
+    private readonly field _binderCacheByKey = ConcurrentDictionary<SyntaxNodeMapKey, Binder>()
+
+    private readonly field _binderLifecycleSnapshots = ConcurrentDictionary<Binder, BinderLifecycleSnapshot>()
+
+    private func GetCachedBinder(node: SyntaxNode, requireCompatible: bool) -> Binder? {
+        if _binderCache.TryGetValue(node, out let exact) &&
+            (!requireCompatible || IsCachedBinderCompatible(node, exact)) {
+            return exact
+        }
+
+        if CanUseStructuralBinderCache(node) &&
+            _binderCacheByKey.TryGetValue(GetSyntaxNodeMapKey(node), out let structural) &&
+            (!requireCompatible || IsCachedBinderCompatible(node, structural)) {
+            return structural
+        }
+
+        return null
+    }
+
+    private func IsCachedBinderCompatible(node: SyntaxNode, binder: Binder) -> bool {
+        if _binderLifecycleSnapshots.TryGetValue(binder, out let snapshot) {
+            // Keep executable scopes across declaration completion to preserve local symbol identity.
+            if Compilation.SourceDeclarationsDeclared && !snapshot.SourceDeclarationsDeclared && binder is not BlockBinder {
+                return false
+            }
+
+            if snapshot.SourceNamespaceLookupSuppressed &&
+                !Compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed {
+                return false
+            }
+        }
+
+        return node match {
+            MethodDeclarationSyntax => binder is MethodBinder
+            BlockStatementSyntax { Parent: BaseMethodDeclarationSyntax or FunctionStatementSyntax } => binder is MethodBodyBinder
+            BlockStatementSyntax { Parent: MacroDeclarationSyntax } => binder is MacroBodyBinder
+            _ => true
+        }
+    }
+
+    internal func RemoveCachedBinder(node: SyntaxNode) {
+        if _binderCache.TryRemove(node, out let exact) {
+            _binderLifecycleSnapshots.TryRemove(exact, out _)
+        }
+
+        if CanUseStructuralBinderCache(node) && _binderCacheByKey.TryRemove(GetSyntaxNodeMapKey(node), out let structural) {
+            _binderLifecycleSnapshots.TryRemove(structural, out _)
+        }
+    }
+
+    internal func CacheBinderForNode(node: SyntaxNode, binder: Binder) {
+        CacheBinder(node, binder)
+    }
+
+    private func CacheBinder(node: SyntaxNode, binder: Binder) {
+        _binderCache[node] = binder
+        let isStructuralCacheable = CanUseStructuralBinderCache(node)
+        if isStructuralCacheable {
+            _binderCacheByKey[GetSyntaxNodeMapKey(node)] = binder
+        }
+
+        _binderLifecycleSnapshots[binder] = CreateBinderLifecycleSnapshot(node, binder, isStructuralCacheable)
+
+        if TryComputeBinderParentAnchor(node, out let anchor) && anchor is SyntaxNode parent {
+            Compilation.StoreBinderParentAnchorDescriptor(node, Compilation.BinderParentAnchorDescriptor(parent.Span, parent.Kind))
+        }
+    }
+
+    private func CreateBinderLifecycleSnapshot(node: SyntaxNode, binder: Binder, isStructuralCacheable: bool) -> BinderLifecycleSnapshot {
+        let parent = binder.ParentBinder
+        return BinderLifecycleSnapshot(
+            binder.GetType().Name,
+            node.Kind,
+            node.Span,
+            if isStructuralCacheable then "StructuralNode" else "ExactNode",
+            isStructuralCacheable,
+            Compilation.SourceDeclarationsDeclared,
+            Compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed,
+            CreateBinderSymbolKey(binder.ContainingSymbol),
+            parent?.GetType().Name,
+            if let scope: Binder = parent {
+                CreateBinderSymbolKey(scope.ContainingSymbol)
+            } else {
+                null
+            })
+    }
+
+    private static func CreateBinderSymbolKey(symbol: Symbol?) -> string => symbol match {
+        MethodSymbol method => CreateMethodBinderSymbolKey(method)
+        NamedTypeSymbol type => "${type.Kind}:${CreateBinderSymbolKey(type.ContainingSymbol)}.${type.MetadataName}"
+        ParameterSymbol parameter => "${parameter.Kind}:${CreateBinderSymbolKey(parameter.ContainingSymbol)}.${parameter.Name}:${CreateTypeKey(parameter.Type)}:${parameter.RefKind}"
+        Symbol other => "${other.Kind}:${CreateBinderSymbolKey(other.ContainingSymbol)}.${other.Name}"
+        _ => "<null>"
+    }
+
+    private static func CreateMethodBinderSymbolKey(method: MethodSymbol) -> string {
+        let parameters = string.Join(",", method.Parameters.Select(static func(parameter) =>
+            "${parameter.RefKind}:${parameter.Name}:${CreateTypeKey(parameter.Type)}"))
+
+        return "${method.Kind}:${CreateBinderSymbolKey(method.ContainingSymbol)}.${method.Name}<${method.Arity}>(${parameters}):${CreateTypeKey(method.ReturnType)}"
+    }
+
+    private static func CreateTypeKey(type: TypeSymbol?) -> string =>
+        if let resolved: TypeSymbol = type {
+            resolved.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
+        } else {
+            "<null>"
+        }
+}

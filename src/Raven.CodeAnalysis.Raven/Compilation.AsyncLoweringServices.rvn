@@ -1,0 +1,36 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+
+public open partial class Compilation : AsyncLoweringServices {
+    val AsyncLoweringServices.Loops: AwaitForServices => self
+
+    val AsyncLoweringServices.Awaitless: AwaitlessAsyncServices => self
+
+    val AsyncLoweringServices.Regions: AsyncProtectedRegionServices => self
+
+    val AsyncLoweringServices.Runtime: RuntimeAsyncServices => self
+
+    val AsyncLoweringServices.Disposal: UseLoweringServices => self
+
+    val AsyncLoweringServices.PropagateCancellation: bool => Options.PropagateAsyncCancellation
+
+    val AsyncLoweringServices.LowerBlock: (Symbol, BoundBlockStatement) -> BoundBlockStatement => Lowerer.LowerBlock
+
+    func AsyncLoweringServices.CreateMachine(method: MethodSymbol, selfType: TypeSymbol?) -> SynthesizedAsyncStateMachineTypeSymbol =>
+        CreateAsyncStateMachine(method, selfType)
+
+    func AsyncLoweringServices.CreatePreparation(owner: MethodSymbol) -> AsyncBodyPreparation =>
+        AsyncPreparation(owner, self)
+
+    private class AsyncPreparation(owner: MethodSymbol, disposal: UseLoweringServices) : AsyncBodyPreparation(owner, disposal) {
+        protected override func LowerStatement(statement: BoundStatement) -> BoundStatement =>
+            Lowerer.LowerStatement(Owner, statement)
+
+        protected override func LowerExpression(expression: BoundExpression) -> BoundExpression =>
+            Lowerer.LowerExpression(Owner, expression)
+
+        protected override func LowerBlock(block: BoundBlockStatement) -> BoundBlockStatement =>
+            Lowerer.LowerBlock(Owner, block)
+    }
+}

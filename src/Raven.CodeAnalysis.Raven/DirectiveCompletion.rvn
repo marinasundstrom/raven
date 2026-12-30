@@ -1,0 +1,143 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal readonly record struct DirectiveCompletion(Names: CompletionNameLookup, HasArgumentList: bool) {
+    private func Site(prefix: string, span: TextSpan) -> ValueCompletion =>
+        ValueCompletion(prefix, span, Names.Context.Model.SyntaxTree.Options.EnableCharKeyword, HasArgumentList)
+
+    func TryAdd(token: SyntaxToken, position: int, prefix: string, span: TextSpan,
+        seen: HashSet<string>, items: List<CompletionItem>) -> bool {
+        let isImport = token.GetAncestor<ImportDirectiveSyntax>() is not null
+        if !isImport && token.GetAncestor<AliasDirectiveSyntax>() is null {
+            return false
+        }
+
+        if let qualified: QualifiedNameSyntax = token.GetAncestor<QualifiedNameSyntax>() {
+            let target: SyntaxToken? = match qualified.Right {
+                SimpleNameSyntax simple => simple.Identifier
+                WildcardNameSyntax wildcard when isImport => wildcard.StartToken
+                _ => null
+            }
+            if target is SyntaxToken name && ImportCompletion.IsAtImportCompletionName(qualified, name, position) {
+                if let owner: NamespaceOrTypeSymbol = Names.Resolve(qualified.Left, true) {
+                    let site = Site(CompletionText.GetPrefix(name, position), ImportCompletion.GetImportCompletionReplacementSpan(name, position))
+                    AddMembers(owner, Names.Context.Scope, Names.Context.Model.Compilation, site, isImport, seen, items)
+                }
+                return true
+            }
+        }
+
+        let afterEquals = !isImport && token.Kind == SyntaxKind.EqualsToken
+        if !afterEquals && token.Parent is not IdentifierNameSyntax { Parent: ImportDirectiveSyntax or AliasDirectiveSyntax } {
+            return false
+        }
+        let site = if afterEquals then Site(string.Empty, TextSpan(position, 0)) else Site(prefix, span)
+        for symbol in Names.Context.Scope.LookupAvailableSymbols() {
+            if isImport {
+                if symbol is NamespaceOrTypeSymbol {
+                    AddItem(symbol, site, true, seen, items)
+                }
+            } else {
+                site.AddSymbol(symbol, seen, items)
+            }
+        }
+        return true
+    }
+
+    func IsImportLine(node: SyntaxNode) -> bool =>
+        ImportCompletion.IsImportLineCompletionContext(Names.Context.Model.SyntaxTree.GetText().ToString(), node.Span.Start)
+
+    func AddRecoveredImport(access: MemberAccessCompletion, seen: HashSet<string>, items: List<CompletionItem>) -> () {
+        if access.Receiver is NameSyntax name && Names.Resolve(name, true) is NamespaceOrTypeSymbol owner {
+            AddMembers(owner, Names.Context.Scope, Names.Context.Model.Compilation,
+                Site(access.Prefix, access.ReplacementSpan), true, seen, items)
+        }
+    }
+
+    func AddQualified(qualified: QualifiedNameSyntax, name: SyntaxToken, position: int,
+        seen: HashSet<string>, items: List<CompletionItem>) -> () {
+        let isImport = IsImportLine(qualified)
+        let span = if isImport then ImportCompletion.GetImportCompletionReplacementSpan(name, position) else name.Span
+        let site = Site(CompletionText.GetPrefix(name, position), span)
+        let binder = Names.Context.Scope
+        let model = Names.Context.Model
+        if let owner: NamespaceOrTypeSymbol = Names.Resolve(qualified.Left, isImport) {
+            AddMembers(owner, binder, model.Compilation, site, isImport, seen, items)
+            return
+        }
+
+        if isImport {
+            return
+        }
+        let receiver: TypeSymbol = model.GetTypeInfo(qualified.Left).Type else {
+            return
+        }
+        for member in CompletionMembers.GetInstanceMembersIncludingBase(receiver) {
+            if !MemberAccessCompletion.IsAccessible(binder, member) ||
+                (member is MethodSymbol method && CompletionMembers.IsSuppressedCompletionMethod(method)) {
+                continue
+            }
+            site.AddSymbol(member, seen, items)
+        }
+        if receiver.TypeKind != TypeKind.Error {
+            let extensions = ExtensionMemberLookup.Lookup(binder, receiver, kinds: ExtensionMemberKinds.InstanceMethods)
+            ExtensionCompletion.AddItems(extensions, binder, site, seen, items)
+        }
+    }
+
+    static func AddMembers(owner: NamespaceOrTypeSymbol, binder: Binder?, compilation: Compilation,
+        site: ValueCompletion, isImport: bool, seen: HashSet<string>, items: ICollection<CompletionItem>) -> () {
+        if isImport && CompletionText.NameMatchesPrefix("*", site.Prefix) {
+            items.Add(CompletionItem("*", "*", site.ReplacementSpan, Description: "Import all accessible members"))
+        }
+
+        if let scope: NamespaceSymbol = owner {
+            let members = if let contextual: Binder = binder {
+                MemberAccessCompletion.NamespaceMembers(compilation, contextual, scope)
+            } else {
+                ImportCompletion.GetNamespaceCompletionMembers(compilation, scope)
+            }
+            for member in members {
+                AddItem(member, site, isImport, seen, items)
+            }
+            return
+        }
+
+        for member in owner.GetMembers() {
+            if isImport && !CompletionMembers.IsImportDirectiveTypeMemberCompletion(member) {
+                continue
+            }
+            let accessible = if let contextual: Binder = binder {
+                MemberAccessCompletion.IsAccessible(contextual, member)
+            } else {
+                ImportCompletion.IsAccessibleForImportCompletion(member)
+            }
+            if accessible {
+                AddItem(member, site, isImport, seen, items)
+            }
+        }
+    }
+
+    private static func AddItem(symbol: Symbol, site: ValueCompletion, isImport: bool,
+        seen: HashSet<string>, items: ICollection<CompletionItem>) -> () {
+        if !CompletionText.NameMatchesPrefix(symbol.Name, site.Prefix) {
+            return
+        }
+        let (display, insertion, key) = CompletionText.CreateParts(symbol, site.EnableCharKeyword, site.HasArgumentList)
+        if !seen.Add(key) {
+            return
+        }
+        let offset: int? = if symbol is TypeSymbol {
+            insertion.Length
+        } else if isImport {
+            null
+        } else {
+            CompletionMembers.GetDefaultCursorOffset(symbol, insertion)
+        }
+        items.Add(CompletionItem(display, insertion, site.ReplacementSpan, offset, CompletionText.SafeToDisplayString(symbol), symbol))
+    }
+}

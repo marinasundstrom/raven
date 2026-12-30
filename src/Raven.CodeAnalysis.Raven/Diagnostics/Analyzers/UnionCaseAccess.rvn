@@ -1,0 +1,30 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class UnionCaseAccess {
+    static func GetMember(expression: ExpressionSyntax) -> MemberAccessExpressionSyntax? =>
+        match expression {
+            InvocationExpressionSyntax invocation => invocation.Expression as MemberAccessExpressionSyntax
+            MemberAccessExpressionSyntax member => member
+            _ => null
+        }
+
+    static func IsCase(unionSymbol: UnionSymbol, member: MemberAccessExpressionSyntax) -> bool {
+        let name = member.Name.Identifier.ValueText
+        for variant in unionSymbol.Variants {
+            if variant.Name == name {
+                return true
+            }
+        }
+        return false
+    }
+
+    static func Rewrite(expression: ExpressionSyntax, member: MemberAccessExpressionSyntax) -> string {
+        if let call: InvocationExpressionSyntax = expression {
+            return ".${member.Name}${call.ArgumentList}"
+        }
+        return ".${member.Name}"
+    }
+}

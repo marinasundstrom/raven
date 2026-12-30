@@ -395,80 +395,37 @@ internal partial class BaseParseContext : ParseContext
                     continue;
             }
 
-            if (TreatNewlineSequencesAsTrivia)
+            if (!TreatNewlineSequencesAsTrivia || !IsNewLine(token))
+                break;
+
+            // Keep the original text even when different separators share a token kind.
+            var current = token;
+            while (current.Kind == token.Kind)
             {
-                if (token.Kind == SyntaxKind.LineFeedToken)
+                _lexer.ReadToken();
+                var next = _lexer.PeekToken();
+                if (current.Kind == SyntaxKind.CarriageReturnToken && next.Kind == SyntaxKind.LineFeedToken && next.Text == "\n")
                 {
-                    // LineFeedToken
-
-                    Token peeked = default!;
-                    do
-                    {
-                        _lexer.ReadToken();
-                        trivia.Add(new SyntaxTrivia(LineFeedTriviaKind, token.Text));
-                        peeked = _lexer.PeekToken();
-                    } while (peeked.Kind == SyntaxKind.LineFeedToken);
-
-                    if (isTrailingTrivia)
-                    {
-                        break;
-                    }
-                    continue;
+                    _lexer.ReadToken();
+                    trivia.Add(new SyntaxTrivia(CarriageReturnLineFeedTriviaKind, "\r\n"));
+                    next = _lexer.PeekToken();
                 }
-                else if (token.Kind == SyntaxKind.CarriageReturnToken)
+                else
                 {
-                    // Separate CarriageReturnToken or CarriageReturnToken and LineFeedToken
-
-                    Token peeked2;
-                    do
+                    var kind = current.Kind switch
                     {
-                        _lexer.ReadToken();
-                        var next = _lexer.PeekToken();
-                        if (next.Kind == SyntaxKind.LineFeedToken)
-                        {
-                            _lexer.ReadToken();
-                            trivia.Add(
-                                new SyntaxTrivia(LineFeedTriviaKind, token.Text + next.Text));
-                        }
-                        else
-                        {
-                            trivia.Add(new SyntaxTrivia(SyntaxKind.CarriageReturnLineFeedTrivia, token.Text));
-                        }
-
-                        peeked2 = _lexer.PeekToken();
-                    } while (peeked2.Kind == SyntaxKind.CarriageReturnToken);
-
-                    if (isTrailingTrivia)
-                    {
-                        break;
-                    }
-                    continue;
+                        SyntaxKind.CarriageReturnToken => CarriageReturnTriviaKind,
+                        SyntaxKind.CarriageReturnLineFeedToken => CarriageReturnLineFeedTriviaKind,
+                        _ => LineFeedTriviaKind
+                    };
+                    trivia.Add(new SyntaxTrivia(kind, current.Text));
                 }
-                else if (token.Kind == SyntaxKind.CarriageReturnLineFeedToken)
-                {
-                    // Only if lexer produces merged CarriageReturnLineFeedToken
 
-                    Token peeked = default!;
-                    do
-                    {
-                        _lexer.ReadToken();
-                        trivia.Add(new SyntaxTrivia(CarriageReturnLineFeedTriviaKind, token.Text));
-                        peeked = _lexer.PeekToken();
-                    } while (peeked.Kind == SyntaxKind.CarriageReturnLineFeedToken);
-
-                    if (isTrailingTrivia)
-                    {
-                        break;
-                    }
-                    continue;
-                }
-                else if (token.Kind == SyntaxKind.EndOfFileToken)
-                {
-                    break;
-                }
+                current = next;
             }
 
-            break;
+            if (isTrailingTrivia)
+                break;
         }
 
         return new SyntaxTriviaList(trivia.ToArray());

@@ -1,0 +1,177 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import System.Text.*
+import System.Xml.Linq.*
+
+internal static class XmlDocumentationMarkdownFormatter {
+    static func GetXmlContent(member: XElement) -> string {
+        return string.Join(Environment.NewLine, member.Nodes()
+            .Select(func(node) => node.ToString(SaveOptions.DisableFormatting))).Trim()
+    }
+
+    static func Format(member: XElement) -> string {
+        let sections = List<string>()
+        AddIfNotEmpty(sections, RenderElementBody(member.Element(XName.Get("summary"))))
+        let typeParameters = member.Elements(XName.Get("typeparam"))
+            .Select(func(param) => (Name: param.Attribute(XName.Get("name"))?.Value, Text: RenderElementBody(param)))
+            .Where(func(item) => !string.IsNullOrWhiteSpace(item.Name) && !string.IsNullOrWhiteSpace(item.Text))
+            .Select(func(item) => "- `${item.Name}`: ${item.Text}")
+            .ToArray()
+        if typeParameters.Length > 0 {
+            sections.Add("**Type Parameters**\n" + string.Join('\n', typeParameters))
+        }
+        let parameters = member.Elements(XName.Get("param"))
+            .Select(func(param) => (Name: param.Attribute(XName.Get("name"))?.Value, Text: RenderElementBody(param)))
+            .Where(func(item) => !string.IsNullOrWhiteSpace(item.Name) && !string.IsNullOrWhiteSpace(item.Text))
+            .Select(func(item) => "- `${item.Name}`: ${item.Text}")
+            .ToArray()
+        if parameters.Length > 0 {
+            sections.Add("**Parameters**\n" + string.Join('\n', parameters))
+        }
+        AddIfNotEmpty(sections, Prefix("**Returns**", RenderElementBody(member.Element(XName.Get("returns")))))
+        AddIfNotEmpty(sections, Prefix("**Value**", RenderElementBody(member.Element(XName.Get("value")))))
+        AddIfNotEmpty(sections, Prefix("**Remarks**", RenderElementBody(member.Element(XName.Get("remarks")))))
+        AddIfNotEmpty(sections, Prefix("**Example**", RenderElementBody(member.Element(XName.Get("example")))))
+        let exceptions = member.Elements(XName.Get("exception"))
+            .Select(func(ex) => {
+                let cref = NormalizeCref(ex.Attribute(XName.Get("cref"))?.Value)
+                let text = RenderElementBody(ex)
+                return (cref, text)
+            })
+            .Where(func(item) => !string.IsNullOrWhiteSpace(item.cref) || !string.IsNullOrWhiteSpace(item.text))
+            .Select(func(item) => (if string.IsNullOrWhiteSpace(item.cref) {
+                "- ${item.text}"
+            } else {
+                "- `${item.cref}`: ${item.text}"
+            }))
+            .ToArray()
+        if exceptions.Length > 0 {
+            sections.Add("**Exceptions**\n" + string.Join('\n', exceptions))
+        }
+        if sections.Count > 0 {
+            return string.Join("\n\n", sections)
+        }
+        // Fallback for unexpected XML payloads.
+        return NormalizeWhitespace(RenderNodes(member.Nodes()))
+    }
+
+    private static func Prefix(label: string, value: string) -> string {
+        if string.IsNullOrWhiteSpace(value) {
+            return string.Empty
+        }
+        return "${label}\n${value}"
+    }
+
+    private static func AddIfNotEmpty(sections: List<string>, value: string) {
+        if !string.IsNullOrWhiteSpace(value) {
+            sections.Add(value)
+        }
+    }
+
+    internal static func RenderElementBody(element: XElement?) -> string {
+        let value: XElement = element else {
+            return string.Empty
+        }
+        return NormalizeWhitespace(RenderNodes(value.Nodes()))
+    }
+
+    private static func RenderNodes(nodes: IEnumerable<XNode>) -> string {
+        let builder = StringBuilder()
+        for node in nodes {
+            RenderNode(node, builder)
+        }
+        return builder.ToString()
+    }
+
+    private static func RenderNode(node: XNode, builder: StringBuilder) {
+        match node {
+            XText text => {
+                builder.Append(text.Value)
+            }
+            XElement element => {
+                RenderElement(element, builder)
+            }
+            _ => {}
+        }
+    }
+
+    private static func RenderElement(element: XElement, builder: StringBuilder) {
+        match element.Name.LocalName {
+            "see" => {
+                let cref = NormalizeCref(element.Attribute(XName.Get("cref"))?.Value)
+                if !string.IsNullOrWhiteSpace(cref) {
+                    builder.Append('`').Append(cref).Append('`')
+                } else if let { Length: > 0 } langword = element.Attribute(XName.Get("langword"))?.Value {
+                    builder.Append('`').Append(langword).Append('`')
+                }
+            }
+            "paramref" or "typeparamref" => {
+                if let { Length: > 0 } name = element.Attribute(XName.Get("name"))?.Value {
+                    builder.Append('`').Append(name).Append('`')
+                }
+            }
+            "c" => {
+                builder.Append('`').Append(NormalizeWhitespace(RenderNodes(element.Nodes()))).Append('`')
+            }
+            "code" => {
+                let code = element.Value.Trim()
+                if code.Length > 0 {
+                    builder.Append("\n```text\n").Append(code).Append("\n```\n")
+                }
+            }
+            "para" => {
+                builder.Append('\n').Append('\n')
+                builder.Append(NormalizeWhitespace(RenderNodes(element.Nodes())))
+                builder.Append('\n').Append('\n')
+            }
+            "br" => {
+                builder.Append('\n')
+            }
+            _ => {
+                for child in element.Nodes() {
+                    RenderNode(child, builder)
+                }
+            }
+        }
+    }
+
+    private static func NormalizeCref(cref: string?) -> string {
+        let value: string = cref else {
+            return string.Empty
+        }
+        if string.IsNullOrWhiteSpace(value) {
+            return string.Empty
+        }
+        let normalized = if value.Length > 2 && value[1] == ':' {
+            value.Substring(2)
+        } else {
+            value
+        }
+        return normalized.Replace("#ctor", "ctor", StringComparison.Ordinal)
+    }
+
+    private static func NormalizeWhitespace(text: string) -> string {
+        if string.IsNullOrWhiteSpace(text) {
+            return string.Empty
+        }
+        let normalizedNewlines = text.Replace("\r\n", "\n", StringComparison.Ordinal)
+        let lines = normalizedNewlines.Split('\n')
+            .Select(func(line) => line.Trim())
+            .ToArray()
+        // Collapse consecutive blank lines.
+        let result = List<string>(lines.Length)
+        var lastBlank = false
+        for line in lines {
+            let isBlank = line.Length == 0
+            if isBlank && lastBlank {
+                continue
+            }
+            result.Add(line)
+            lastBlank = isBlank
+        }
+        return string.Join('\n', result).Trim()
+    }
+}

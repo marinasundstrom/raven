@@ -1,0 +1,286 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Text.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public class ImplementInterfaceMembersCodeFixProvider : CodeFixProvider {
+    private static readonly field PlaceholderExpression: string = "throw System.NotImplementedException()"
+
+    private static readonly field FixableIds: ImmutableArray<string> =
+        ImmutableArray.Create<string>(CompilerDiagnostics.TypeDoesNotImplementAbstractMember.Id)
+
+    private static readonly field MemberDisplayFormat: SymbolDisplayFormat =
+        SymbolDisplayFormat.MinimallyQualifiedFormat.WithMemberOptions(SymbolDisplayMemberOptions.IncludeParameters)
+
+    private static readonly field PropertyDisplayFormat: SymbolDisplayFormat =
+        MemberDisplayFormat.WithMemberOptions(SymbolDisplayMemberOptions.None)
+
+    private static readonly field GeneratedTypeDisplayFormat: SymbolDisplayFormat =
+        SymbolDisplayFormat.RavenSignatureFormat.WithTypeQualificationStyle(
+            SymbolDisplayTypeQualificationStyle.NameAndContainingTypesAndNamespaces)
+
+    override val FixableDiagnosticIds: IEnumerable<string> => FixableIds
+
+    override func GetFixAllProvider() -> FixAllProvider => WellKnownFixAllProviders.BatchFixer
+
+    override func RegisterCodeFixes(context: CodeFixContext) {
+        let diagnostic = context.Diagnostic
+        if !diagnostic.Location.IsInSource ||
+            !string.Equals(diagnostic.Id, CompilerDiagnostics.TypeDoesNotImplementAbstractMember.Id, StringComparison.OrdinalIgnoreCase) ||
+            !IsPrimaryDiagnostic(context, diagnostic) {
+            return
+        }
+
+        let span = diagnostic.Location.SourceSpan
+        let root: SyntaxNode = context.Document.SyntaxTree?.GetRoot(context.CancellationToken) else {
+            return
+        }
+        let declaration: BaseTypeDeclarationSyntax = FindTypeDeclaration(root, span) else {
+            return
+        }
+        let model: SemanticModel = context.Document.GetSemanticModelAsync(span.Start, context.CancellationToken)
+            .GetAwaiter().GetResult() else {
+            return
+        }
+        let semanticRoot = model.SyntaxTree.GetRoot(context.CancellationToken)
+        let semanticDeclaration: BaseTypeDeclarationSyntax = FindTypeDeclaration(semanticRoot, span) else {
+            return
+        }
+        let typeSymbol: NamedTypeSymbol = model.GetDeclaredSymbol(semanticDeclaration) else {
+            return
+        }
+
+        let missing = GetMissingInterfaceMembers(context, typeSymbol, declaration.Identifier.Span)
+        let change: TextChange = CreateInsertion(context.Document.Text, declaration, missing) else {
+            return
+        }
+        context.RegisterCodeFix(CodeAction.CreateTextChange(
+            "Implement missing interface members", context.Document.Id, change, nameof(ImplementInterfaceMembersCodeFixProvider)))
+    }
+
+    private static func IsPrimaryDiagnostic(context: CodeFixContext, diagnostic: Diagnostic) -> bool {
+        for candidate in context.Diagnostics {
+            if Matches(candidate, diagnostic, diagnostic.Location.SourceSpan) {
+                return object.ReferenceEquals(candidate, diagnostic)
+            }
+        }
+        return true
+    }
+
+    private static func Matches(candidate: Diagnostic, diagnostic: Diagnostic, span: TextSpan) -> bool =>
+        string.Equals(candidate.Id, diagnostic.Id, StringComparison.OrdinalIgnoreCase) &&
+        candidate.Location.SourceSpan == span &&
+        object.ReferenceEquals(candidate.Location.SourceTree, diagnostic.Location.SourceTree)
+
+    private static func FindTypeDeclaration(root: SyntaxNode, span: TextSpan) -> BaseTypeDeclarationSyntax? {
+        let token = root.FindToken(span.Start)
+        return token.Parent?.FirstAncestorOrSelf<BaseTypeDeclarationSyntax>()
+    }
+
+    private static func GetMissingInterfaceMembers(
+        context: CodeFixContext, typeSymbol: NamedTypeSymbol, identifierSpan: TextSpan
+    ) -> IEnumerable<Symbol> {
+        let requested = Dictionary<string, HashSet<string>>(StringComparer.Ordinal)
+        for diagnostic in context.Diagnostics {
+            if !Matches(diagnostic, context.Diagnostic, identifierSpan) {
+                continue
+            }
+            let args = diagnostic.GetMessageArgs()
+            if args.Length < 3 {
+                continue
+            }
+            let typeName: string = args[0] else {
+                continue
+            }
+            if typeName != typeSymbol.Name {
+                continue
+            }
+            let member: string = args[1] else {
+                continue
+            }
+            let contract: string = args[2] else {
+                continue
+            }
+            if !requested.TryGetValue(contract, out var names) {
+                names = HashSet<string>(StringComparer.Ordinal)
+                requested.Add(contract, names)
+            }
+            names.Add(member)
+        }
+
+        let missing = List<Symbol>()
+        for contract in typeSymbol.AllInterfaces {
+            let display = contract.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+            if !requested.TryGetValue(display, out let names) {
+                continue
+            }
+            for member in contract.GetMembers() {
+                if names.Count == 0 {
+                    break
+                }
+                let name: string? = match member {
+                    MethodSymbol { AssociatedSymbol: null } method when method.MethodKind is not (MethodKind.Constructor or MethodKind.StaticConstructor) =>
+                        method.ToDisplayString(MemberDisplayFormat)
+                    PropertySymbol property => property.ToDisplayString(PropertyDisplayFormat)
+                    _ => null
+                }
+                let displayName: string = name else {
+                    continue
+                }
+                if names.Remove(displayName) {
+                    missing.Add(member)
+                }
+            }
+        }
+        return missing.OrderBy(static func(member) =>
+            member.Locations.FirstOrDefault(static func(location) => location.IsInSource)?.SourceSpan.Start ?? int.MaxValue)
+    }
+
+    private static func CreateInsertion(
+        text: SourceText, declaration: BaseTypeDeclarationSyntax, missing: IEnumerable<Symbol>
+    ) -> TextChange? {
+        let close = declaration.CloseBraceToken.Span.Start
+        let line = CodeFixLine.GetLineStart(text, close)
+        let indentEnd = CodeFixLine.GetIndentEnd(text, line, close)
+        let ownLine = indentEnd == close
+        let position = if ownLine { line } else { close }
+        let indent = text.ToString(TextSpan.FromBounds(line, indentEnd))
+        let memberIndent = indent + "    "
+        let newline = CodeFixLine.GetNewline(text, line)
+        let generated = HashSet<string>(StringComparer.Ordinal)
+        let builder = StringBuilder()
+        for member in missing {
+            let stub = match member {
+                MethodSymbol method => GenerateMethod(method)
+                PropertySymbol property => GenerateProperty(property)
+                _ => string.Empty
+            }
+            if stub.Length == 0 || !generated.Add(stub) {
+                continue
+            }
+            if builder.Length > 0 || !ownLine || HasContent(text, declaration.OpenBraceToken.Span.End, position) {
+                builder.Append(newline)
+            }
+            builder.Append(memberIndent)
+            builder.Append(stub.Replace("\n", newline + memberIndent, StringComparison.Ordinal))
+            builder.Append(newline)
+        }
+        if builder.Length == 0 {
+            return null
+        }
+        if !ownLine {
+            builder.Append(indent)
+        }
+        return TextChange(TextSpan(position, 0), builder.ToString())
+    }
+
+    private static func HasContent(text: SourceText, start: int, end: int) -> bool {
+        for i in start..end {
+            if !char.IsWhiteSpace(text[i]) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func GenerateMethod(method: MethodSymbol) -> string {
+        let modifiers = if method.IsStatic { "static " } else { string.Empty }
+        let name = SyntaxFacts.EscapeIdentifier(method.Name)
+        let typeParameters = if method.TypeParameters.IsDefaultOrEmpty {
+            string.Empty
+        } else {
+            "<" + string.Join(", ", method.TypeParameters.Select(static func(p) => SyntaxFacts.EscapeIdentifier(p.Name))) + ">"
+        }
+        let parameters = string.Join(", ", method.Parameters.Select(static func(p) => FormatParameter(p)))
+        let returnType = method.ReturnType.ToDisplayStringKeywordAware(GeneratedTypeDisplayFormat)
+        let signature = "${modifiers}func ${name}${typeParameters}(${parameters}) -> ${returnType}"
+        return signature + FormatConstraints(method.TypeParameters) + " => " + PlaceholderExpression
+    }
+
+    private static func GenerateProperty(property: PropertySymbol) -> string {
+        let bindingKeyword = if property.SetMethod is null { "val" } else { "var" }
+        let name = if property.IsIndexer { "self" } else { SyntaxFacts.EscapeIdentifier(property.Name) }
+        let parameters = if property.IsIndexer {
+            "[" + string.Join(", ", property.Parameters.Select(static func(p) => FormatParameter(p))) + "]"
+        } else {
+            string.Empty
+        }
+        let typeName = property.Type.ToDisplayStringKeywordAware(GeneratedTypeDisplayFormat)
+        let modifiers = if property.IsStatic { "static " } else { string.Empty }
+        let declaration = "${modifiers}${bindingKeyword} ${name}${parameters}: ${typeName}"
+        if property.GetMethod is not null && property.SetMethod is null {
+            return declaration + " => " + PlaceholderExpression
+        }
+
+        let accessors = List<string>()
+        if property.GetMethod is not null {
+            accessors.Add("get => " + PlaceholderExpression)
+        }
+        if let setter: MethodSymbol = property.SetMethod {
+            let keyword = if setter.MethodKind == MethodKind.InitOnly { "init" } else { "set" }
+            accessors.Add(keyword + " => " + PlaceholderExpression)
+        }
+        return declaration + " {\n    " + string.Join("\n    ", accessors) + "\n}"
+    }
+
+    private static func FormatParameter(parameter: ParameterSymbol) -> string {
+        var prefix = match parameter.RefKind {
+            RefKind.Ref => "ref "
+            RefKind.Out => "out "
+            RefKind.In or RefKind.RefReadOnly or RefKind.RefReadOnlyParameter => "in "
+            _ => string.Empty
+        }
+        if parameter.IsVarParams {
+            prefix += "params "
+        }
+        let name = SyntaxFacts.EscapeIdentifier(parameter.Name)
+        let typeName = parameter.Type.ToDisplayStringKeywordAware(GeneratedTypeDisplayFormat)
+        return "${prefix}${name}: ${typeName}"
+    }
+
+    private static func FormatConstraints(typeParameters: ImmutableArray<TypeParameterSymbol>) -> string {
+        if typeParameters.IsDefaultOrEmpty {
+            return string.Empty
+        }
+        let builder = StringBuilder()
+        for parameter in typeParameters {
+            let constraints = List<string>()
+            let kind = parameter.ConstraintKind
+            if (kind & TypeParameterConstraintKind.FunctionType) != 0 {
+                constraints.Add("func")
+            }
+            if (kind & TypeParameterConstraintKind.ReferenceType) != 0 {
+                constraints.Add("class")
+            }
+            if (kind & TypeParameterConstraintKind.ValueType) != 0 {
+                constraints.Add("struct")
+            }
+            if (kind & TypeParameterConstraintKind.NotNull) != 0 {
+                constraints.Add("notnull")
+            }
+            for constraint in parameter.ConstraintTypes {
+                constraints.Add(constraint.ToDisplayStringKeywordAware(GeneratedTypeDisplayFormat))
+            }
+            if (kind & TypeParameterConstraintKind.Constructor) != 0 {
+                constraints.Add("new()")
+            }
+            if (kind & TypeParameterConstraintKind.AllowByRefLike) != 0 {
+                constraints.Add("allows ref struct")
+            }
+            if constraints.Count > 0 {
+                builder.Append(" where ")
+                builder.Append(SyntaxFacts.EscapeIdentifier(parameter.Name))
+                builder.Append(": ")
+                builder.Append(string.Join(", ", constraints.Distinct(StringComparer.Ordinal)))
+            }
+        }
+        return builder.ToString()
+    }
+}

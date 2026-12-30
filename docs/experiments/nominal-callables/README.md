@@ -28,3 +28,12 @@ the resulting HoverProbe.dll to the neoCLR fixture's `--hover-probe` option.
 
 The Neo.Web fixture supplies `--request` to the probe to check the declaration,
 its imported name and the local handler’s asynchronous invocation signature.
+
+## Named method capture
+
+Run `bash capture/verify.sh /path/to/rvnc.dll /path/to/neoCLR-sdk` from this
+directory with a native-enabled compiler. The fixture converts a named function
+and a bound instance method to the same callable type. Each closure escapes
+its declaring function. Mutating the receiver before invocation checks that
+the bound method still refers to the original object. Both the interpreter
+and JIT should print `Captured method passed`.

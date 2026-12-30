@@ -11,6 +11,55 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class MatchExpressionTests : DiagnosticTestBase
 {
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData("Box", "Box<int>", null)]
+    [InlineData("Box<int>", "Box<int>", null)]
+    [InlineData("Box<string>", "Box<string>", "RAV2102")]
+    public void PatternNameInfersOnlyOmittedArgumentsFromNullableInput(string pattern, string type, string? error)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            class Box<T> {}
+            func Test(value: Box<int>?) -> int {
+                return match value {
+                    {{pattern}} => 1
+                    _ => 0
+                }
+            }
+            """);
+        var compilation = Compilation.Create("NullablePatternName", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error);
+        if (error is null)
+            Assert.Empty(errors);
+        else
+            Assert.Equal(error, Assert.Single(errors).Id);
+
+        var syntax = tree.GetRoot().DescendantNodes().OfType<PatternSyntax>().First();
+        var bound = Assert.IsType<BoundDeclarationPattern>(compilation.GetSemanticModel(tree).GetBoundNode(syntax));
+        Assert.Equal(type, bound.DeclaredType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
+        Assert.IsType<BoundDiscardDesignator>(bound.Designator);
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void TargetTypedValuePatternMissingMemberReportsTheSourceIdentifier()
+    {
+        var tree = SyntaxTree.ParseText("""
+            func Test(value: System.Guid) -> int {
+                return match value {
+                    .Missing => 1
+                    _ => 0
+                }
+            }
+            """);
+        var compilation = Compilation.Create("MissingPatternMember", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        var diagnostic = Assert.Single(compilation.GetDiagnostics().Where(d => d.Id == "RAV0103"));
+        Assert.Same(tree, diagnostic.Location.SourceTree);
+        Assert.Equal("Missing", tree.GetText().ToString(diagnostic.Location.SourceSpan));
+    }
+
     [Fact]
     public void MatchExpression_IncompleteSuffix_DiagnosticsDoNotThrow()
     {
@@ -161,7 +210,7 @@ let result = match value {
         const string code = """
 import System.Collections.Generic.*
 
-let values: Dictionary<string, int> = !["a": 1, "b": 2]
+let values: Dictionary<string, int> = ["a": 1, "b": 2]
 
 let result = match values {
     ["a": let first, "b": 2] => first
@@ -193,6 +242,26 @@ let result = match values {
         Assert.IsType<BoundConstantPattern>(dictionaryPattern.Entries[1].Pattern);
     }
 
+    [Theory]
+    [InlineData("string")]
+    [InlineData("null")]
+    public void MatchExpression_InvalidDictionaryValuePatternReportsOnNestedPattern(string pattern)
+    {
+        var code = $$"""
+import System.Collections.Generic.*
+
+let values: Dictionary<string, int> = ["a": 1, "b": 2]
+let result = match values {
+    ["a": 1, "b": {{pattern}}] => 1
+    _ => 0
+}
+""";
+        var compilation = CreateVerifier(code).GetResult().Compilation;
+        var diagnostic = Assert.Single(compilation.GetDiagnostics(),
+            d => d.Descriptor == CompilerDiagnostics.MatchExpressionArmPatternInvalid);
+        Assert.Equal(new TextSpan(code.LastIndexOf(pattern, StringComparison.Ordinal), pattern.Length), diagnostic.Location.SourceSpan);
+    }
+
     [Fact]
     public void MatchExpression_WithDictionaryPatternOnNonDictionaryType_ReportsDictionaryDiagnostic()
     {
@@ -220,7 +289,7 @@ let result = match value {
         const string code = """
 import System.Collections.Generic.*
 
-let values: Dictionary<string, int> = !["a": 1]
+let values: Dictionary<string, int> = ["a": 1]
 
 let result = match values {
     ["a": let first, "a": 1] => first
@@ -517,6 +586,21 @@ let result = match false {
     }
 
     [Fact]
+    public void DeclaredEnumMemberNamedEqualsTakesPrecedenceOverInheritedMethod()
+    {
+        const string source = """
+            enum Comparison { Equals, Other }
+            func Classify(value: Comparison) -> int {
+                return match value {
+                    .Equals => 1
+                    .Other => 2
+                }
+            }
+            """;
+        AssertMatchExhaustiveness(source, expectedExhaustive: true);
+    }
+
+    [Fact]
     public void MatchExpression_WithTargetTypedMemberPattern_ResolvesAgainstInputType()
     {
         const string code = """
@@ -590,7 +674,7 @@ func Evaluate(expr: Expr<float>) -> int {
             .DescendantNodes()
             .OfType<SingleVariableDesignationSyntax>()
             .Single(designation => designation.Identifier.ValueText == "value");
-        var valueLocal = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(valueDesignation));
+        var valueLocal = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(valueDesignation));
 
         Assert.Equal(SpecialType.System_Single, valueLocal.Type.SpecialType);
     }
@@ -1050,7 +1134,7 @@ func Describe(color: Color) -> string {
                 .DescendantNodes()
                 .OfType<InvocationExpressionSyntax>()
                 .Single(invocation => invocation.Expression.ToString() == "Stable");
-            var stable = Assert.IsAssignableFrom<IMethodSymbol>(model.GetSymbolInfo(stableInvocation).Symbol);
+            var stable = Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(stableInvocation).Symbol);
             var exhaustiveness = model.GetMatchExhaustiveness(match);
             var diagnostics = compilation.GetDiagnostics();
 
@@ -1314,7 +1398,7 @@ let result = match items {
         var restPattern = Assert.IsType<BoundDeclarationPattern>(collectionPattern.Elements[1]);
         var restDesignator = Assert.IsType<BoundSingleVariableDesignator>(restPattern.Designator);
         Assert.Equal("middle", restDesignator.Local.Name);
-        Assert.True(restDesignator.Local.Type is IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_Int32 });
+        Assert.True(restDesignator.Local.Type is ArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_Int32 });
     }
 
     [Fact]
@@ -1350,7 +1434,7 @@ let result = match items {
         var restPattern = Assert.IsType<BoundDeclarationPattern>(collectionPattern.Elements[1]);
         var restDesignator = Assert.IsType<BoundSingleVariableDesignator>(restPattern.Designator);
         Assert.Equal("middle", restDesignator.Local.Name);
-        Assert.Equal("System.Collections.Generic.List`1", ((INamedTypeSymbol)restDesignator.Local.Type).OriginalDefinition.ToFullyQualifiedMetadataName());
+        Assert.Equal("System.Collections.Generic.List`1", ((NamedTypeSymbol)restDesignator.Local.Type).OriginalDefinition.ToFullyQualifiedMetadataName());
     }
 
     [Fact]
@@ -1386,7 +1470,7 @@ let result = match items {
         var restPattern = Assert.IsType<BoundDeclarationPattern>(collectionPattern.Elements[1]);
         var restDesignator = Assert.IsType<BoundSingleVariableDesignator>(restPattern.Designator);
         Assert.Equal("middle", restDesignator.Local.Name);
-        Assert.Equal("System.Collections.Immutable.ImmutableList`1", ((INamedTypeSymbol)restDesignator.Local.Type).OriginalDefinition.ToFullyQualifiedMetadataName());
+        Assert.Equal("System.Collections.Immutable.ImmutableList`1", ((NamedTypeSymbol)restDesignator.Local.Type).OriginalDefinition.ToFullyQualifiedMetadataName());
     }
 
     [Fact]
@@ -1418,7 +1502,7 @@ let result = match items {
         var restPattern = Assert.IsType<BoundDeclarationPattern>(collectionPattern.Elements[2]);
         var restDesignator = Assert.IsType<BoundSingleVariableDesignator>(restPattern.Designator);
         Assert.Equal("rest", restDesignator.Local.Name);
-        Assert.True(restDesignator.Local.Type is IArrayTypeSymbol
+        Assert.True(restDesignator.Local.Type is ArrayTypeSymbol
         {
             ElementType.SpecialType: SpecialType.System_Int32,
             FixedLength: 2
@@ -1822,7 +1906,7 @@ let result = match value {
         var designator = Assert.IsType<BoundSingleVariableDesignator>(declarationPattern.Designator);
         Assert.Equal("numbers", designator.Local.Name);
 
-        var arrayType = Assert.IsAssignableFrom<IArrayTypeSymbol>(declarationPattern.Type);
+        var arrayType = Assert.IsAssignableFrom<ArrayTypeSymbol>(declarationPattern.Type);
         var intType = result.Compilation.GetSpecialType(SpecialType.System_Int32);
         Assert.True(SymbolEqualityComparer.Default.Equals(arrayType.ElementType, intType));
     }
@@ -2254,7 +2338,7 @@ func Describe(value: string?) -> string {
         var model = result.Compilation.GetSemanticModel(tree);
         var match = tree.GetRoot().DescendantNodes().OfType<MatchExpressionSyntax>().Single();
         var designation = tree.GetRoot().DescendantNodes().OfType<SingleVariableDesignationSyntax>().Single();
-        var local = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(designation));
+        var local = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(designation));
         var info = model.GetMatchExhaustiveness(match);
 
         Assert.Equal(SpecialType.System_String, local.Type.SpecialType);
@@ -2392,7 +2476,7 @@ func Describe(value: BaseClass?) -> string {
             .OfType<SingleVariableDesignationSyntax>()
             .ToArray();
         var locals = designations
-            .Select(designation => Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(designation)))
+            .Select(designation => Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(designation)))
             .ToArray();
         if (!diagnosticsFirst)
             diagnostics = compilation.GetDiagnostics();
@@ -3845,6 +3929,60 @@ func Describe(value: int) -> string {
         AssertMatchExhaustiveness(code, expectedExhaustive: true);
     }
 
+    [Theory]
+    [InlineData("long", "> 9223372036854775807L", "..=9223372036854775807")]
+    [InlineData("ulong", ">= ulong.MaxValue", "..=18446744073709551614")]
+    [InlineData("ulong", "< ulong.MaxValue", "18446744073709551615")]
+    public void NumericComparisonPreservesFull64BitDomain(string type, string pattern, string missing)
+    {
+        var code = $$"""
+            func Describe(value: {{type}}) -> string {
+                return match value {
+                    {{pattern}} => "matched"
+                }
+            }
+            """;
+        AssertMatchExhaustiveness(code, expectedExhaustive: false, expectedMissingCase: missing);
+    }
+
+    [Theory]
+    [InlineData("", false)]
+    [InlineData("0 => 2", true)]
+    public void NumericNotEqualPatternCoversAllValuesExceptItsOperand(string extraArm, bool exhaustive)
+    {
+        var source = $$"""
+            func Classify(value: int) -> int {
+                return match value {
+                    != 0 => 1
+                    {{extraArm}}
+                }
+            }
+            """;
+        AssertMatchExhaustiveness(source, exhaustive, expectedMissingCase: exhaustive ? null : "0");
+    }
+
+    [Fact]
+    public void ReportedClosedRangeCompletesTheOriginalMatch()
+    {
+        const string source = """
+            func Describe(value: int) -> string {
+                return match value {
+                    < -2 => "low"
+                    > 4 => "high"
+                    MISSING
+                }
+            }
+            """;
+        var incomplete = source.Replace("MISSING", "");
+        var tree = SyntaxTree.ParseText(incomplete);
+        var compilation = Compilation.Create("RangeSuggestion", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var match = tree.GetRoot().DescendantNodes().OfType<MatchExpressionSyntax>().Single();
+        var missing = Assert.Single(compilation.GetSemanticModel(tree).GetMatchExhaustiveness(match).MissingCases);
+        Assert.Equal("-2..=4", missing);
+        AssertMatchExhaustiveness(source.Replace("MISSING", missing + " => \"middle\""), expectedExhaustive: true);
+    }
+
     [Fact]
     public void MatchExpression_WithIncompleteNumericComparison_ReportsMissingRange()
     {
@@ -4095,7 +4233,7 @@ let result = match pair {
         var secondDesignator = Assert.IsType<BoundSingleVariableDesignator>(secondElement.Designator);
         Assert.Equal("second", secondDesignator.Local.Name);
 
-        var tupleType = Assert.IsAssignableFrom<ITupleTypeSymbol>(tuplePattern.Type);
+        var tupleType = Assert.IsAssignableFrom<TupleTypeSymbol>(tuplePattern.Type);
         Assert.Equal(2, tupleType.TupleElements.Length);
     }
 
@@ -4358,6 +4496,25 @@ let result = match pair {
     }
 
     [Fact]
+    [Trait("Target", "Shared")]
+    public void MatchExpression_WithTwoIncompatibleRangeEndpoints_ReportsEachOperand()
+    {
+        var tree = SyntaxTree.ParseText("""
+            func Test(value: int) -> int {
+                return match value {
+                    0.5..=2.5 => 1
+                    _ => 0
+                }
+            }
+            """);
+        var compilation = Compilation.Create("RangeEndpoints", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        var diagnostics = compilation.GetDiagnostics().Where(d => d.Id == "RAV1606")
+            .OrderBy(d => d.Location.SourceSpan.Start);
+        Assert.Equal(["0.5", "2.5"], diagnostics.Select(d => tree.GetText().ToString(d.Location.SourceSpan)));
+    }
+
+    [Fact]
     public void MatchExpression_WithRangePatternOfDifferentType_ReportsDiagnostic()
     {
         const string code = """
@@ -4378,6 +4535,21 @@ let result = match value {
 
         var diagnostics = compilation.GetDiagnostics();
         Assert.Contains(diagnostics, d => d.Id == "RAV1606");
+    }
+
+    [Fact]
+    public void MatchExpression_WithVariableRangeAndTrueGuardedCatchAll_IsExhaustive()
+    {
+        const string code = """
+            func IsEligible(year: int, lower: int, upper: int) -> bool {
+                return match year {
+                    lower..=upper => true
+                    _ when true => false
+                }
+            }
+            """;
+
+        AssertMatchExhaustiveness(code, expectedExhaustive: true);
     }
 
     [Fact]
@@ -4439,8 +4611,8 @@ class C {
         var tree = result.Compilation.SyntaxTrees.Single();
         var model = result.Compilation.GetSemanticModel(tree);
 
-        var first = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(tree.GetRoot().DescendantNodes().OfType<SingleVariableDesignationSyntax>().Single(d => d.Identifier.ValueText == "first")));
-        var whole = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(tree.GetRoot().DescendantNodes().OfType<SingleVariableDesignationSyntax>().Single(d => d.Identifier.ValueText == "whole")));
+        var first = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(tree.GetRoot().DescendantNodes().OfType<SingleVariableDesignationSyntax>().Single(d => d.Identifier.ValueText == "first")));
+        var whole = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(tree.GetRoot().DescendantNodes().OfType<SingleVariableDesignationSyntax>().Single(d => d.Identifier.ValueText == "whole")));
 
         Assert.Equal("string", first.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
         Assert.Equal("Some<(string, int)>", whole.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
@@ -4590,10 +4762,10 @@ func Evaluate(expr: Expr) -> int {
 
         Assert.Equal(2, designators.Length);
 
-        var exprType = Assert.IsAssignableFrom<INamedTypeSymbol>(result.Compilation.GetTypeByMetadataName("Expr"));
+        var exprType = Assert.IsAssignableFrom<NamedTypeSymbol>(result.Compilation.GetTypeByMetadataName("Expr"));
         foreach (var designator in designators)
         {
-            var symbol = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(designator));
+            var symbol = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(designator));
             Assert.True(SymbolEqualityComparer.Default.Equals(exprType, symbol.Type));
         }
     }

@@ -3,7 +3,7 @@ namespace Raven.CodeAnalysis;
 /// <summary>Selects the assembly and metadata name of the propagation interface.</summary>
 public sealed record RuntimePropagationContract(string AssemblyName, string InterfaceTypeName)
 {
-    internal bool Matches(INamedTypeSymbol candidate)
+    internal bool Matches(NamedTypeSymbol candidate)
     {
         if (candidate.ContainingAssembly?.Name != AssemblyName || candidate.ContainingType is not null)
             return false;

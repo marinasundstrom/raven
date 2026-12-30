@@ -1,5 +1,5 @@
 using System;
-using System.Linq;
+using System.Collections.Immutable;
 using System.Reflection;
 using System.Reflection.Emit;
 
@@ -11,14 +11,32 @@ namespace Raven.CodeAnalysis.CodeGen;
 // Builder caches remain on CodeGenerator, never on the semantic symbols.
 internal static class SubstitutedMemberCodeGenResolver
 {
+    private const BindingFlags MemberFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
+
+    private static Type[] GetParameterTypes(ImmutableArray<ParameterSymbol> parameters, CodeGenerator codeGen)
+    {
+        if (parameters.IsEmpty)
+            return Type.EmptyTypes;
+
+        var types = new Type[parameters.Length];
+        for (var index = 0; index < parameters.Length; index++)
+        {
+            var parameter = parameters[index];
+            var type = TypeSymbolExtensionsForCodeGen.GetClrType(parameter.Type, codeGen);
+            types[index] = RefKindFacts.IsByRef(parameter.RefKind) && !type.IsByRef
+                ? type.MakeByRefType()
+                : type;
+        }
+
+        return types;
+    }
+
     internal static ConstructorInfo GetConstructorInfo(SubstitutedMethodSymbol symbol, CodeGenerator codeGen)
     {
-        var original = symbol.OriginalDefinition!;
+        var original = symbol.OriginalDefinition ?? throw new InvalidOperationException("Missing constructor definition.");
         var constructed = (ConstructedNamedTypeSymbol)symbol.ContainingType!;
-        var cacheArguments = constructed.GetAllTypeArguments();
-
         if (original is SourceMethodSymbol cachedSource &&
-            codeGen.TryGetMemberBuilder(cachedSource, cacheArguments, out var cachedMember) &&
+            codeGen.TryGetMemberBuilder(cachedSource, constructed.GetAllTypeArguments(), out var cachedMember) &&
             cachedMember is ConstructorInfo cachedConstructor)
         {
             return cachedConstructor;
@@ -28,7 +46,7 @@ internal static class SubstitutedMemberCodeGenResolver
         {
             var baseCtor = MethodSymbolCodeGenResolver.GetClrConstructorInfo(peMethod, codeGen);
 
-            if (baseCtor.DeclaringType.IsGenericType)
+            if (baseCtor.DeclaringType is { IsGenericType: true })
             {
                 var constructedType = ConstructedTypeCodeGenResolver.GetTypeInfo(constructed, codeGen).AsType();
 
@@ -39,9 +57,7 @@ internal static class SubstitutedMemberCodeGenResolver
                         return constructedCtor;
                 }
 
-                var parameterTypes = symbol.Parameters
-                    .Select(parameter => TypeSymbolExtensionsForCodeGen.GetClrType(parameter.Type, codeGen))
-                    .ToArray();
+                var parameterTypes = GetParameterTypes(symbol.Parameters, codeGen);
 
                 var resolved = constructedType.GetConstructor(
                     BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
@@ -72,7 +88,7 @@ internal static class SubstitutedMemberCodeGenResolver
             return MethodSymbolCodeGenResolver.GetClrConstructorInfo(constructedMethod, codeGen);
 
         var unwrapped = original;
-        while (unwrapped.UnderlyingSymbol is IMethodSymbol underlying &&
+        while (unwrapped.UnderlyingSymbol is MethodSymbol underlying &&
                !ReferenceEquals(underlying, unwrapped))
         {
             unwrapped = underlying;
@@ -95,7 +111,7 @@ internal static class SubstitutedMemberCodeGenResolver
                 var constructedCtor = TypeBuilder.GetConstructor(constructedType, definitionCtor);
                 if (constructedCtor is not null)
                 {
-                    codeGen.AddMemberBuilder(sourceMethod, constructedCtor, cacheArguments);
+                    codeGen.AddMemberBuilder(sourceMethod, constructedCtor, constructed.GetAllTypeArguments());
                     return constructedCtor;
                 }
             }
@@ -108,12 +124,10 @@ internal static class SubstitutedMemberCodeGenResolver
 
     internal static MethodInfo GetMethodInfo(SubstitutedMethodSymbol symbol, CodeGenerator codeGen)
     {
-        var original = symbol.OriginalDefinition!;
+        var original = symbol.OriginalDefinition;
         var constructed = (ConstructedNamedTypeSymbol)symbol.ContainingType!;
-        var cacheArguments = constructed.GetAllTypeArguments();
-
         if (original is SourceMethodSymbol cachedSource &&
-            codeGen.TryGetMemberBuilder(cachedSource, cacheArguments, out var cachedMember) &&
+            codeGen.TryGetMemberBuilder(cachedSource, constructed.GetAllTypeArguments(), out var cachedMember) &&
             cachedMember is MethodInfo cachedMethod)
         {
             return cachedMethod;
@@ -123,80 +137,34 @@ internal static class SubstitutedMemberCodeGenResolver
         {
             var baseMethod = MethodSymbolCodeGenResolver.GetClrMethodInfo(peMethod, codeGen);
 
-            // Resolve the constructed runtime type
             var constructedType = ConstructedTypeCodeGenResolver.GetTypeInfo(constructed, codeGen).AsType();
-
-            if (constructedType.IsGenericType &&
-                baseMethod.DeclaringType is Type baseDeclaringTypeForInstantiation &&
-                baseDeclaringTypeForInstantiation.IsGenericTypeDefinition &&
-                ReferenceEquals(constructedType.GetGenericTypeDefinition(), baseDeclaringTypeForInstantiation))
+            var sameDefinition = constructedType.IsGenericType &&
+                baseMethod.DeclaringType is Type declaring && declaring.IsGenericTypeDefinition &&
+                ReferenceEquals(constructedType.GetGenericTypeDefinition(), declaring);
+            if (sameDefinition)
             {
                 try
                 {
-                    var instantiated = TypeBuilder.GetMethod(constructedType, baseMethod);
-                    if (instantiated is not null)
-                        return instantiated;
+                    if (TypeBuilder.GetMethod(constructedType, baseMethod) is MethodInfo mapped)
+                        return mapped;
                 }
                 catch (Exception ex) when (ex is NotSupportedException or ArgumentException)
                 {
+                    // Runtime types can require reflection lookup instead.
                 }
             }
 
-            // Use metadata name and parameter types to resolve the method on the constructed type
-            if (!IsSignaturePlaceholderType(constructedType))
-            {
-                var parameterTypes = symbol.Parameters
-                    .Select(x => TypeSymbolExtensionsForCodeGen.GetClrType(x.Type, codeGen))
-                    .ToArray();
-                var method = constructedType.GetMethod(
-                    baseMethod.Name,
-                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static,
-                    null,
-                    parameterTypes,
-                    null
-                );
-
-                if (method != null)
-                    return method;
-
-                // Fallback: metadata-token matching is more resilient for generic instantiations
-                // where reflected parameter types can differ from substituted symbol projections.
-                if (baseMethod.DeclaringType is Type baseDeclaringType &&
-                    constructedType.IsGenericType &&
-                    baseDeclaringType.IsGenericTypeDefinition &&
-                    ReferenceEquals(constructedType.GetGenericTypeDefinition(), baseDeclaringType))
-                {
-                    var candidates = constructedType.GetMethods(
-                        BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static);
-
-                    foreach (var candidate in candidates)
-                    {
-                        if (candidate.Name != baseMethod.Name)
-                            continue;
-
-                        if (candidate.GetParameters().Length != baseMethod.GetParameters().Length)
-                            continue;
-
-                        if (candidate.IsGenericMethod != baseMethod.IsGenericMethod)
-                            continue;
-
-                        try
-                        {
-                            if (candidate.MetadataToken == baseMethod.MetadataToken)
-                                return candidate;
-                        }
-                        catch
-                        {
-                            // Some reflected members (e.g. dynamic methods) can throw for MetadataToken;
-                            // skip and continue probing.
-                        }
-                    }
-                }
-            }
-            else
-            {
+            if (IsSignaturePlaceholderType(constructedType))
                 return baseMethod;
-            }
+
+            var parameterTypes = GetParameterTypes(symbol.Parameters, codeGen);
+            var method = constructedType.GetMethod(baseMethod.Name, MemberFlags, null, parameterTypes, null);
+            if (method is not null)
+                return method;
+
+            // Substituted parameter projections may differ from reflected signatures.
+            if (sameDefinition && FindByMetadataToken(constructedType, baseMethod) is MethodInfo fallback)
+                return fallback;
 
             throw new MissingMethodException($"Method '{baseMethod.Name}' with specified parameters not found on constructed type '{constructedType}'.");
         }
@@ -213,7 +181,7 @@ internal static class SubstitutedMemberCodeGenResolver
                 var constructedMethod = TypeBuilder.GetMethod(constructedType, definitionMethod);
                 if (constructedMethod is not null)
                 {
-                    codeGen.AddMemberBuilder(sourceMethod, constructedMethod, cacheArguments);
+                    codeGen.AddMemberBuilder(sourceMethod, constructedMethod, constructed.GetAllTypeArguments());
                     return constructedMethod;
                 }
             }
@@ -223,15 +191,12 @@ internal static class SubstitutedMemberCodeGenResolver
 
             if (!IsSignaturePlaceholderType(constructedType))
             {
-                var parameterTypes = sourceMethod.Parameters
-                    .Select(p => TypeSymbolExtensionsForCodeGen.GetClrType(p.Type, codeGen))
-                    .ToArray();
+                var parameterTypes = GetParameterTypes(sourceMethod.Parameters, codeGen);
 
-                var bindingFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
-                var resolved = constructedType.GetMethod(definitionMethod.Name, bindingFlags, null, parameterTypes, null);
+                var resolved = constructedType.GetMethod(definitionMethod.Name, MemberFlags, null, parameterTypes, null);
                 if (resolved is not null)
                 {
-                    codeGen.AddMemberBuilder(sourceMethod, resolved, cacheArguments);
+                    codeGen.AddMemberBuilder(sourceMethod, resolved, constructed.GetAllTypeArguments());
                     return resolved;
                 }
             }
@@ -244,6 +209,30 @@ internal static class SubstitutedMemberCodeGenResolver
         }
 
         throw new InvalidOperationException("Expected PE or source method symbol.");
+    }
+
+    private static MethodInfo? FindByMetadataToken(Type owner, MethodInfo definition)
+    {
+        var name = definition.Name;
+        var count = definition.GetParameters().Length;
+        var generic = definition.IsGenericMethod;
+        foreach (var candidate in owner.GetMethods(MemberFlags))
+        {
+            if (candidate.Name != name || candidate.IsGenericMethod != generic || candidate.GetParameters().Length != count)
+                continue;
+
+            try
+            {
+                if (candidate.MetadataToken == definition.MetadataToken)
+                    return candidate;
+            }
+            catch
+            {
+                // Dynamic members may not provide metadata tokens.
+            }
+        }
+
+        return null;
     }
 
     private static bool IsSignaturePlaceholderType(Type runtimeType)
@@ -263,10 +252,8 @@ internal static class SubstitutedMemberCodeGenResolver
     {
         var original = symbol.OriginalDefinition;
         var constructed = (ConstructedNamedTypeSymbol)symbol.ContainingType!;
-        var cacheArguments = constructed.GetAllTypeArguments();
-
         if (original is SourceFieldSymbol cachedSource &&
-            codeGen.TryGetMemberBuilder(cachedSource, cacheArguments, out var cachedMember) &&
+            codeGen.TryGetMemberBuilder(cachedSource, constructed.GetAllTypeArguments(), out var cachedMember) &&
             cachedMember is FieldInfo cachedField)
         {
             return cachedField;
@@ -275,42 +262,26 @@ internal static class SubstitutedMemberCodeGenResolver
         if (original is PEFieldSymbol peField)
         {
             var constructedType = ConstructedTypeCodeGenResolver.GetTypeInfo(constructed, codeGen).AsType();
-            var bindingFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
             var expectedType = TypeSymbolExtensionsForCodeGen.GetClrTypeTreatingUnitAsVoid(symbol.Type, codeGen);
 
-            FieldInfo[] fields;
-            try
+            var name = peField.MetadataName;
+            var isStatic = peField.IsStatic;
+            if (GetFields(constructedType) is not FieldInfo[] fields)
             {
-                fields = constructedType.GetFields(bindingFlags);
-            }
-            catch (NotSupportedException) when (constructedType.IsConstructedGenericType)
-            {
-                // A runtime generic containing an unbaked source type cannot enumerate
-                // members. Map the definition's field onto its emitted construction.
-                var definitionField = constructedType.GetGenericTypeDefinition()
-                    .GetField(peField.MetadataName, bindingFlags)
-                    ?? throw new MissingFieldException(constructedType.FullName, peField.MetadataName);
+                // A generic containing an unbaked source type cannot enumerate members.
+                var definitionField = constructedType.GetGenericTypeDefinition().GetField(name, MemberFlags)
+                    ?? throw new MissingFieldException(constructedType.FullName, name);
                 return TypeBuilder.GetField(constructedType, definitionField);
             }
 
             foreach (var candidate in fields)
             {
-                if (!string.Equals(candidate.Name, peField.MetadataName, StringComparison.Ordinal))
-                    continue;
-
-                if (candidate.IsStatic != peField.IsStatic)
-                    continue;
-
-                var candidateFieldType = candidate.FieldType;
-                if (candidateFieldType == expectedType ||
-                    (candidateFieldType.IsGenericTypeDefinition && expectedType.IsGenericType && candidateFieldType == expectedType.GetGenericTypeDefinition()) ||
-                    (candidateFieldType.IsGenericType && expectedType.IsGenericTypeDefinition && candidateFieldType.GetGenericTypeDefinition() == expectedType))
-                {
+                if (candidate.IsStatic == isStatic && string.Equals(candidate.Name, name, StringComparison.Ordinal) &&
+                    FieldSymbolCodeGenResolver.RuntimeFieldTypeMatches(candidate.FieldType, expectedType))
                     return candidate;
-                }
             }
 
-            throw new MissingFieldException(constructedType.FullName, peField.MetadataName);
+            throw new MissingFieldException(constructedType.FullName, name);
         }
 
         if (original is SourceFieldSymbol sourceField)
@@ -322,80 +293,14 @@ internal static class SubstitutedMemberCodeGenResolver
 
             if (!ReferenceEquals(constructedType, definitionField.DeclaringType) && constructedType.IsGenericType)
             {
-                if (constructed.TypeArguments.Any(static argument =>
-                        argument is ITypeParameterSymbol typeParameter &&
-                        typeParameter.OwnerKind == TypeParameterOwnerKind.Method))
-                {
-                    try
-                    {
-                        var genericDefinition = constructedType.IsGenericTypeDefinition
-                            ? constructedType
-                            : constructedType.GetGenericTypeDefinition();
-                        var projectedArguments = constructed.TypeArguments
-                            .Select(argument =>
-                            {
-                                if (argument is ITypeParameterSymbol typeParameter &&
-                                    typeParameter.OwnerKind == TypeParameterOwnerKind.Method &&
-                                    typeParameter.Ordinal >= 0)
-                                {
-                                    return System.Type.MakeGenericMethodParameter(typeParameter.Ordinal);
-                                }
-
-                                return TypeSymbolExtensionsForCodeGen.GetClrTypeTreatingUnitAsVoid(argument, codeGen);
-                            })
-                            .ToArray();
-
-                        if (genericDefinition.GetGenericArguments().Length == projectedArguments.Length)
-                            constructedType = genericDefinition.MakeGenericType(projectedArguments);
-                    }
-                    catch (NotSupportedException)
-                    {
-                    }
-                    catch (InvalidOperationException)
-                    {
-                    }
-                    catch (ArgumentException)
-                    {
-                    }
-                }
-
+                constructedType = ProjectFieldOwner(constructedType, constructed.TypeArguments, codeGen);
                 var constructedField = TypeBuilder.GetField(constructedType, definitionField);
                 if (constructedField is not null)
                 {
                     if (CodeGenFlags.PrintDebug)
-                    {
-                        static string GetOwner(Type argument)
-                        {
-                            if (!argument.IsGenericParameter)
-                                return "n/a";
+                        TraceField(sourceField, constructedType, constructedField);
 
-                            try
-                            {
-                                return argument.DeclaringMethod is null ? "type" : "method";
-                            }
-                            catch (NotSupportedException)
-                            {
-                                return "method";
-                            }
-                        }
-
-                        var fieldType = constructedField.FieldType;
-                        var owner = fieldType.IsGenericParameter
-                            ? GetOwner(fieldType)
-                            : "n/a";
-                        var containingArgs = constructedType.IsGenericType
-                            ? string.Join(
-                                ", ",
-                                constructedType.GetGenericArguments().Select(argument =>
-                                    argument.IsGenericParameter
-                                        ? $"{argument}[owner={GetOwner(argument)}]"
-                                        : argument.ToString()))
-                            : "<non-generic>";
-                        DebugUtils.PrintDebug(
-                            $"[CodeGen:Field] Constructed field {original.Name} on {constructedType} args=[{containingArgs}] -> {fieldType} (genericOwner={owner})");
-                    }
-
-                    codeGen.AddMemberBuilder(sourceField, constructedField, cacheArguments);
+                    codeGen.AddMemberBuilder(sourceField, constructedField, constructed.GetAllTypeArguments());
                     return constructedField;
                 }
             }
@@ -403,11 +308,10 @@ internal static class SubstitutedMemberCodeGenResolver
             if (ReferenceEquals(constructedType, definitionField.DeclaringType))
                 return definitionField;
 
-            var bindingFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
-            var resolved = constructedType.GetField(definitionField.Name, bindingFlags);
+            var resolved = constructedType.GetField(definitionField.Name, MemberFlags);
             if (resolved is not null)
             {
-                codeGen.AddMemberBuilder(sourceField, resolved, cacheArguments);
+                codeGen.AddMemberBuilder(sourceField, resolved, constructed.GetAllTypeArguments());
                 return resolved;
             }
 
@@ -415,5 +319,83 @@ internal static class SubstitutedMemberCodeGenResolver
         }
 
         throw new Exception("Not a supported field symbol.");
+    }
+
+    private static FieldInfo[]? GetFields(Type owner)
+    {
+        try
+        {
+            return owner.GetFields(MemberFlags);
+        }
+        catch (NotSupportedException) when (owner.IsConstructedGenericType)
+        {
+            return null;
+        }
+    }
+
+    private static Type ProjectFieldOwner(Type owner, ImmutableArray<TypeSymbol> arguments, CodeGenerator codeGen)
+    {
+        foreach (var argument in arguments)
+        {
+            if (argument is not TypeParameterSymbol { OwnerKind: TypeParameterOwnerKind.Method })
+                continue;
+
+            try
+            {
+                var definition = owner.IsGenericTypeDefinition ? owner : owner.GetGenericTypeDefinition();
+                if (definition.GetGenericArguments().Length != arguments.Length)
+                    return owner;
+
+                var projected = new Type[arguments.Length];
+                for (var index = 0; index < arguments.Length; index++)
+                {
+                    var item = arguments[index];
+                    projected[index] = item is TypeParameterSymbol { OwnerKind: TypeParameterOwnerKind.Method, Ordinal: >= 0 } parameter
+                        ? Type.MakeGenericMethodParameter(parameter.Ordinal)
+                        : TypeSymbolExtensionsForCodeGen.GetClrTypeTreatingUnitAsVoid(item, codeGen);
+                }
+
+                return definition.MakeGenericType(projected);
+            }
+            catch (Exception ex) when (ex is NotSupportedException or InvalidOperationException or ArgumentException)
+            {
+                return owner;
+            }
+        }
+
+        return owner;
+    }
+
+    private static string GetOwner(Type argument)
+    {
+        if (!argument.IsGenericParameter)
+            return "n/a";
+
+        try
+        {
+            return argument.DeclaringMethod is null ? "type" : "method";
+        }
+        catch (NotSupportedException)
+        {
+            return "method";
+        }
+    }
+
+    private static void TraceField(SourceFieldSymbol source, Type owner, FieldInfo field)
+    {
+        var fieldType = field.FieldType;
+        var arguments = owner.GetGenericArguments();
+        var names = new string[arguments.Length];
+        for (var index = 0; index < arguments.Length; index++)
+        {
+            var argument = arguments[index];
+            names[index] = argument.IsGenericParameter
+                ? $"{argument}[owner={GetOwner(argument)}]"
+                : argument.ToString();
+        }
+
+        var containingArgs = string.Join(", ", names);
+        DebugUtils.PrintDebug(
+            $"[CodeGen:Field] Constructed field {source.Name} on {owner} args=[{containingArgs}] -> {fieldType} (genericOwner={GetOwner(fieldType)})");
     }
 }

@@ -26,6 +26,14 @@ internal static class TargetDiagnostics
     internal static Diagnostic JumpSkipsResourceInitialization(Location location)
         => Diagnostic.Create(s_jumpSkipsResourceInitialization, location);
 
+    private static readonly DiagnosticDescriptor s_unsupportedLock = DiagnosticDescriptor.Create(
+        "RAVT008", "Unsupported lock statement", "", "",
+        "The target runtime does not provide the required lock acquisition and release methods.",
+        "compiler", DiagnosticSeverity.Error, true);
+
+    internal static Diagnostic UnsupportedLock(Location location)
+        => Diagnostic.Create(s_unsupportedLock, location);
+
     internal static Diagnostic? InvalidConfiguration(string? error)
         => error is null ? null : Diagnostic.Create(s_invalidTargetCore, Location.None, error);
 

@@ -1,0 +1,90 @@
+namespace Raven.CodeAnalysis.Documentation
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import System.Text.*
+import System.Xml.Linq.*
+
+internal static class XmlDocumentationTextExtractor {
+    static func RenderElementBody(element: XElement?) -> string {
+        let value: XElement = element else {
+            return string.Empty
+        }
+        return NormalizeWhitespace(RenderNodes(value.Nodes()))
+    }
+
+    private static func RenderNodes(nodes: IEnumerable<XNode>) -> string {
+        let builder = StringBuilder()
+        for node in nodes {
+            RenderNode(node, builder)
+        }
+        return builder.ToString()
+    }
+
+    private static func RenderNode(node: XNode, builder: StringBuilder) {
+        match node {
+            XText text => {
+                builder.Append(text.Value)
+            }
+            XElement element => {
+                RenderElement(element, builder)
+            }
+            _ => {
+            }
+        }
+    }
+
+    private static func RenderElement(element: XElement, builder: StringBuilder) {
+        match element.Name.LocalName {
+            "see" or "seealso" => {
+                let cref = NormalizeCref(element.Attribute(XName.Get("cref"))?.Value)
+                if !string.IsNullOrWhiteSpace(cref) {
+                    builder.Append(cref)
+                    return
+                }
+                let href = element.Attribute(XName.Get("href"))?.Value
+                if !string.IsNullOrWhiteSpace(href) {
+                    builder.Append(href)
+                    return
+                }
+                builder.Append(RenderNodes(element.Nodes()))
+                return
+            }
+            "paramref" or "typeparamref" => {
+                builder.Append(element.Attribute(XName.Get("name"))?.Value)
+                return
+            }
+            "c" or "code" or "para" => {
+                builder.Append(RenderNodes(element.Nodes()))
+                return
+            }
+            "br" => {
+                builder.AppendLine()
+                return
+            }
+            _ => {
+                builder.Append(RenderNodes(element.Nodes()))
+                return
+            }
+        }
+    }
+
+    private static func NormalizeWhitespace(text: string) -> string => string.Join(" ", text.Replace("\r\n", "\n", StringComparison.Ordinal).Split(['\n', '\r'], StringSplitOptions.RemoveEmptyEntries).Select(func(line) => line.Trim()).Where(func(line) => line.Length > 0))
+
+    private static func NormalizeCref(cref: string?) -> string {
+        let reference: string = cref else {
+            return string.Empty
+        }
+        if string.IsNullOrWhiteSpace(reference) {
+            return string.Empty
+        }
+        let value = reference.Trim()
+        let colon = value.IndexOf(':')
+        return if colon >= 0 && colon < value.Length - 1 {
+            value[(colon + 1)..]
+        } else {
+            value
+        }
+    }
+}

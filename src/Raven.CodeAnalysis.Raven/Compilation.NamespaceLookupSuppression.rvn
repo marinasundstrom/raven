@@ -1,0 +1,26 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Threading.*
+
+public open partial class Compilation {
+    private field _sourceNamespaceLookupDeclarationCompletionSuppression: int
+
+    internal val IsSourceNamespaceLookupDeclarationCompletionSuppressed: bool =>
+        Volatile.Read(ref _sourceNamespaceLookupDeclarationCompletionSuppression) > 0
+
+    internal func SuppressSourceNamespaceLookupDeclarationCompletion() -> IDisposable {
+        Interlocked.Increment(ref _sourceNamespaceLookupDeclarationCompletionSuppression)
+        return SourceNamespaceLookupDeclarationCompletionSuppression(self)
+    }
+
+    private class SourceNamespaceLookupDeclarationCompletionSuppression(compilation: Compilation) : IDisposable {
+        private field _compilation: Compilation? = compilation
+
+        func Dispose() {
+            if let owner: Compilation = Interlocked.Exchange(ref _compilation, null) {
+                Interlocked.Decrement(ref owner._sourceNamespaceLookupDeclarationCompletionSuppression)
+            }
+        }
+    }
+}

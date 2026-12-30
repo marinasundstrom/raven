@@ -1,0 +1,83 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : PositionalPatternServices, NominalPatternServices, PrimaryConstructorTypeResolver {
+    val NominalPatternServices.ErrorSymbol: Symbol => Compilation.ErrorSymbol
+
+    func NominalPatternServices.CanMatch(input: TypeSymbol, target: TypeSymbol) -> bool =>
+        CanPatternMatchInputType(input, target)
+
+    val DeconstructPatternServices.ErrorType: TypeSymbol => Compilation.ErrorTypeSymbol
+
+    func DeconstructPatternServices.AccessibleType(type: TypeSymbol, location: Location) -> TypeSymbol =>
+        EnsureTypeAccessible(type, location)
+
+    func DeconstructPatternServices.BindElement(element: PositionalPatternElementSyntax,
+        type: TypeSymbol?, keyword: SyntaxKind?, bindDesignation: bool) -> BoundPattern {
+        let syntax = element.Pattern
+        if let binding: SyntaxKind = keyword {
+            return BindPatternForAssignment(syntax, type ?? Compilation.ErrorTypeSymbol, syntax, binding)
+        }
+
+        let pattern = BindPositionalPatternElement(syntax, type)
+        return if bindDesignation then BindPositionalPatternElementDesignation(element, pattern) else pattern
+    }
+
+    func DeconstructPatternServices.BindDesignation(syntax: VariableDesignationSyntax?,
+        type: TypeSymbol) -> BoundDesignator? =>
+        BindWholePatternDesignation(syntax, type)
+
+    func PositionalPatternServices.FindMethod(input: TypeSymbol, count: int) -> MethodSymbol? =>
+        FindDeconstructMethod(input, count)
+
+    func PositionalPatternServices.GetElementTypes(input: TypeSymbol) -> ImmutableArray<TypeSymbol> {
+        let types = GetTupleElementTypes(input)
+        return if types.IsDefaultOrEmpty then GetPrimaryConstructorDeconstructionElementTypes(input) else types
+    }
+
+    private func GetPrimaryConstructorDeconstructionElementTypes(input: TypeSymbol) -> ImmutableArray<TypeSymbol> =>
+        PrimaryConstructorDeconstruction.GetElementTypes(self, input)
+
+    func PrimaryConstructorTypeResolver.ResolveParameterType(syntax: TypeSyntax?) -> TypeSymbol =>
+        if let annotation: TypeSyntax = syntax {
+            ResolveTypeSyntaxOrError(annotation)
+        } else {
+            Compilation.ErrorTypeSymbol
+        }
+
+    func PositionalPatternServices.CreateTuple(elements: (name: string?, type: TypeSymbol)[]) -> TypeSymbol =>
+        Compilation.CreateTupleTypeSymbol(elements)
+
+    func PositionalPatternServices.DisplayType(input: TypeSymbol) -> string => GetPatternTypeDisplay(input)
+
+    func PositionalPatternServices.BindArgument(syntax: PatternSyntax, expected: TypeSymbol?) -> BoundPattern =>
+        BindPattern(syntax, expected)
+
+    func PositionalPatternServices.BindVariable(syntax: VariableDesignationSyntax, expected: TypeSymbol?,
+        isMutable: bool, assignment: bool) -> BoundPattern =>
+        if assignment {
+            BindVariableDesignationForAssignment(syntax, expected ?? Compilation.ErrorTypeSymbol, isMutable)
+        } else {
+            BindVariableDesignation(syntax, isMutable, expected)
+        }
+
+    func DeconstructLookupServices.InstanceCandidates(input: TypeSymbol) -> IEnumerable<MethodSymbol> {
+        let members = if let named: NamedTypeSymbol = input {
+            EnumerateTypeAndBaseMembers(named, "Deconstruct")
+        } else {
+            input.GetMembers("Deconstruct")
+        }
+        return members.OfType<MethodSymbol>().Where(IsSymbolAccessible)
+    }
+
+    func DeconstructLookupServices.ExtensionCandidates(input: TypeSymbol) -> IEnumerable<MethodSymbol> =>
+        LookupExtensionMethods("Deconstruct", input)
+
+    func DeconstructLookupServices.AcceptsReceiver(receiver: TypeSymbol, input: TypeSymbol) -> bool =>
+        IsAssignable(receiver, input, out _)
+}

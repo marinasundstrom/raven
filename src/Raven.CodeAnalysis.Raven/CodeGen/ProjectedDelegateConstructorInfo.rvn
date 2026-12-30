@@ -1,0 +1,128 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Globalization.*
+import System.Reflection.*
+import System.Linq.*
+
+// Persisted Reflection.Emit does not recognize a builder parameter nested inside
+// an array when recovering the definition of a projected constructor. Retain the
+// definition explicitly instead of asking RuntimeType to match its emit wrapper.
+// Delegate constructor parameters are always object and IntPtr, so no parameter
+// substitution is required. The declaring type still encodes the actual arguments.
+internal class ProjectedDelegateConstructorInfo(declaringType: Type, definition: ConstructorInfo) : ConstructorInfo {
+    private readonly field _declaringType: Type = DeclaringTypeProjection(declaringType, definition)
+
+    override val DeclaringType: Type => _declaringType
+
+    override val ReflectedType: Type => _declaringType
+
+    override val Name: string => definition.Name
+
+    override val Module: Module => definition.Module
+
+    override val MetadataToken: int => definition.MetadataToken
+
+    override val Attributes: MethodAttributes => definition.Attributes
+
+    override val CallingConvention: CallingConventions => definition.CallingConvention
+
+    override val MethodHandle: RuntimeMethodHandle => definition.MethodHandle
+
+    override func GetMethodImplementationFlags() -> MethodImplAttributes => definition.GetMethodImplementationFlags()
+
+    override func GetParameters() -> ParameterInfo[] => definition.GetParameters()
+
+    override func GetCustomAttributes(inherit: bool) -> object[] => definition.GetCustomAttributes(inherit)
+
+    override func GetCustomAttributes(attributeType: Type, inherit: bool) -> object[] => definition.GetCustomAttributes(attributeType, inherit)
+
+    override func IsDefined(attributeType: Type, inherit: bool) -> bool => definition.IsDefined(attributeType, inherit)
+
+    override func Invoke(invokeAttr: BindingFlags, binder: System.Reflection.Binder?, parameters: object?[]?, culture: CultureInfo?) -> object => throw NotSupportedException()
+
+    override func Invoke(obj: object?, invokeAttr: BindingFlags, binder: System.Reflection.Binder?, parameters: object?[]?, culture: CultureInfo?) -> object? => throw NotSupportedException()
+
+    internal static func NormalizeInvoke(method: MethodInfo) -> MethodInfo {
+        if method.Name != "Invoke" || method.DeclaringType is not { IsConstructedGenericType: true } owner ||
+            owner.GetType().FullName != "System.Reflection.Emit.TypeBuilderInstantiation" ||
+            !owner.GetGenericArguments().Any(func(type) => type.HasElementType) ||
+            owner.GetGenericTypeDefinition().BaseType?.FullName != "System.MulticastDelegate" {
+            return method
+        }
+
+        let invokeDefinition = owner.GetGenericTypeDefinition().GetMethod("Invoke")!
+        return ProjectedInvokeMethodInfo(owner, invokeDefinition)
+    }
+
+    private class ProjectedInvokeMethodInfo(owner: Type, definition: MethodInfo) : MethodInfo {
+        override val DeclaringType: Type { get; } = DeclaringTypeProjection(owner, definition)
+
+        override val ReflectedType: Type => DeclaringType
+
+        override val Name: string => definition.Name
+
+        override val Module: Module => definition.Module
+
+        override val MetadataToken: int => definition.MetadataToken
+
+        override val Attributes: MethodAttributes => definition.Attributes
+
+        override val CallingConvention: CallingConventions => definition.CallingConvention
+
+        override val MethodHandle: RuntimeMethodHandle => definition.MethodHandle
+
+        override val ReturnType: Type => definition.ReturnType
+
+        override val ReturnParameter: ParameterInfo => definition.ReturnParameter
+
+        override val ReturnTypeCustomAttributes: ICustomAttributeProvider => definition.ReturnTypeCustomAttributes
+
+        override func GetBaseDefinition() -> MethodInfo => definition.GetBaseDefinition()
+
+        override func GetGenericArguments() -> Type[] => definition.GetGenericArguments()
+
+        override func GetMethodImplementationFlags() -> MethodImplAttributes => definition.GetMethodImplementationFlags()
+
+        override func GetParameters() -> ParameterInfo[] => definition.GetParameters()
+
+        override func GetCustomAttributes(inherit: bool) -> object[] => definition.GetCustomAttributes(inherit)
+
+        override func GetCustomAttributes(attributeType: Type, inherit: bool) -> object[] => definition.GetCustomAttributes(attributeType, inherit)
+
+        override func IsDefined(attributeType: Type, inherit: bool) -> bool => definition.IsDefined(attributeType, inherit)
+
+        override func Invoke(obj: object?, invokeAttr: BindingFlags, binder: System.Reflection.Binder?, parameters: object?[]?, culture: CultureInfo?) -> object? => throw NotSupportedException()
+    }
+
+    private class DeclaringTypeProjection(type: Type, constructor: MemberInfo) : TypeDelegator(type) {
+        override val IsGenericType: bool => true
+
+        override val IsGenericTypeDefinition: bool => false
+
+        override val IsConstructedGenericType: bool => true
+
+        override val ContainsGenericParameters: bool => type.ContainsGenericParameters
+
+        override func GetGenericArguments() -> Type[] => type.GetGenericArguments()
+
+        override func GetGenericTypeDefinition() -> Type => DefinitionProjection(type.GetGenericTypeDefinition(), constructor)
+    }
+
+    private class DefinitionProjection(type: Type, constructor: MemberInfo) : TypeDelegator(type) {
+        override val IsGenericType: bool => true
+
+        override val IsGenericTypeDefinition: bool => true
+
+        override func GetGenericArguments() -> Type[] => type.GetGenericArguments()
+
+        override func GetGenericTypeDefinition() -> Type => type
+
+        override func GetMemberWithSameMetadataDefinitionAs(member: MemberInfo) -> MemberInfo =>
+            if member is ProjectedDelegateConstructorInfo or ProjectedInvokeMethodInfo {
+                constructor
+            } else {
+                type.GetMemberWithSameMetadataDefinitionAs(member)
+            }
+    }
+}

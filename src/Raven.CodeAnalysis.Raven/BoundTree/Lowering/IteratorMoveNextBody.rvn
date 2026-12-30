@@ -1,0 +1,63 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal class AsyncProtectedRegionExitLabelSymbol(name: string, containingSymbol: Symbol,
+    containingType: NamedTypeSymbol?, containingNamespace: NamespaceSymbol?, locations: Location[],
+    declaringSyntaxReferences: SyntaxReference[])
+    : LabelSymbolImplementation(name, containingSymbol, containingType, containingNamespace, locations, declaringSyntaxReferences) {
+}
+
+internal class IteratorMoveNextBody(dispatch: IteratorStateDispatch, owner: MethodSymbol,
+    machine: NamedTypeSymbol, state: FieldSymbol, current: FieldSymbol, boolType: TypeSymbol, unitType: TypeSymbol) {
+    private val _start = dispatch.Allocate()
+
+    private val _result = SourceLocalSymbol("<>result", boolType, true, owner, machine, machine.ContainingNamespace, [Location.None], [])
+
+    private val _exit = AsyncProtectedRegionExitLabelSymbol("<>Return", owner, machine, machine.ContainingNamespace, [Location.None], [])
+
+    internal func Build(body: BoundBlockStatement) -> BoundBlockStatement {
+        let declarator = BoundVariableDeclarator(_result, Boolean(false))
+        let statements = List<BoundStatement>(dispatch.Count + 6)
+        statements.Add(BoundLocalDeclarationStatement(ImmutableArray.Create<BoundVariableDeclarator>(declarator)))
+        dispatch.AppendTo(statements)
+        statements.Add(Return(null))
+
+        let original = body.Statements.ToImmutableArray()
+        let entry = ImmutableArray.CreateBuilder<BoundStatement>(original.Length + 1)
+        entry.Add(SetState(-1))
+        entry.AddRange(original)
+        let block = BoundBlockStatement(entry.MoveToImmutable(), body.LocalsToDispose, body.IntroduceILScope)
+        statements.Add(BoundLabeledStatement(_start.Label, block))
+        statements.Add(SetState(-1))
+        statements.Add(Return(null))
+
+        let result = BoundReturnStatement(BoundLocalAccess(_result))
+        statements.Add(BoundLabeledStatement(_exit, BoundBlockStatement(ImmutableArray.Create<BoundStatement>(result))))
+        return BoundBlockStatement(statements)
+    }
+
+    internal func Suspend(resume: IteratorState, value: BoundExpression) -> BoundBlockStatement {
+        let store = BoundFieldAssignmentExpression(BoundSelfExpression(machine), current, value, unitType)
+        let reset = BoundBlockStatement(ImmutableArray.Create<BoundStatement>(SetState(-1)))
+        return BoundBlockStatement(ImmutableArray.Create<BoundStatement>(
+            BoundAssignmentStatement(store), SetState(resume.Value), Return(Boolean(true)),
+            BoundLabeledStatement(resume.Label, reset)))
+    }
+
+    internal func Return(expression: BoundExpression?) -> BoundBlockStatement {
+        let assignment = BoundLocalAssignmentExpression(_result, BoundLocalAccess(_result), expression ?? Boolean(false), unitType)
+        return BoundBlockStatement(ImmutableArray.Create<BoundStatement>(
+            BoundAssignmentStatement(assignment), BoundGotoStatement(_exit)))
+    }
+
+    private func SetState(value: int) -> BoundAssignmentStatement {
+        let literal = BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, value, state.Type)
+        return BoundAssignmentStatement(BoundFieldAssignmentExpression(BoundSelfExpression(machine), state, literal, unitType))
+    }
+
+    private func Boolean(value: bool) -> BoundLiteralExpression =>
+        BoundLiteralExpression(if value { BoundLiteralExpressionKind.TrueLiteral } else { BoundLiteralExpressionKind.FalseLiteral }, value, boolType)
+}

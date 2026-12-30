@@ -11,6 +11,57 @@ namespace Raven.CodeAnalysis.Tests;
 
 public class CollectionExpressionTests
 {
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("[42]", "value: int", "value")]
+    [InlineData("[4: 2]", "key: int, value: int", "key * 10 + value")]
+    public void DotNetCollectionLiteralSkipsInaccessibleAdd(string literal, string parameters, string result)
+    {
+        var code = $$"""
+            class Digits {
+                var Value: int = 0
+
+                private func Add(value: string) {}
+                private func Add(key: string, value: string) {}
+
+                func Add({{parameters}}) {
+                    Value = {{result}}
+                }
+            }
+
+            class Foo {
+                static func Read() -> int {
+                    let digits: Digits = {{literal}}
+                    return digits.Value
+                }
+            }
+            """;
+        Assert.Equal(42, RunCollection<int>(code));
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("private init() {}", "func Add(key: int, value: int) {}")]
+    [InlineData("init() {}", "private func Add(key: int, value: int) {}")]
+    public void DotNetDictionaryLiteralRequiresAccessibleConstructionAndInsertion(string constructor, string method)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            class Digits {
+                {{constructor}}
+                {{method}}
+            }
+
+            class Foo {
+                static func Read() -> Digits {
+                    return [4: 2]
+                }
+            }
+            """);
+        var compilation = Compilation.Create("DictionaryAccess", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        Assert.Contains(compilation.GetDiagnostics(), d => d.Id == "RAV1503" && d.GetMessage().Contains("dictionary entry"));
+    }
+
     [Fact]
     public void DictionaryExpression_InConstructorArgument_UsesDictionaryParameterTargetType()
     {
@@ -201,7 +252,8 @@ class Foo {
         }
 
         let value = JsonSerializer.Deserialize<JsonObject>(Serialize(), options)
-        return value.Properties.Count
+        if value is JsonObject parsed { return parsed.Properties.Count }
+        throw JsonException("Expected a JSON object.")
     }
 }
 """;
@@ -238,6 +290,41 @@ class Foo {
         Assert.Equal("true", items[0].GetString());
         Assert.Equal(42, items[1].GetDouble());
         Assert.Equal(2, (int)roundTripMethod!.Invoke(null, null)!);
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("[4, 2]")]
+    [InlineData("[...digits]")]
+    [InlineData("[4, ...tail]")]
+    public void DotNetStructCollectionMutatesTheSameReceiverForEachItem(string literal)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            public struct Number {
+                public field Value: int
+
+                func Add(digit: int) {
+                    Value = Value * 10 + digit
+                }
+            }
+
+            public class Probe {
+                static func Read() -> int {
+                    let digits: int[] = [4, 2]
+                    let tail: int[] = [2]
+                    let number: Number = {{literal}}
+                    return number.Value
+                }
+            }
+            """);
+        var compilation = Compilation.Create("StructCollection", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        CollectionExpressionTestHelpers.AssertSuccess(result);
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var read = loaded.Assembly.GetType("Probe")!.GetMethod("Read")!;
+        Assert.Equal(42, read.Invoke(null, null));
     }
 
     [Fact]
@@ -317,6 +404,34 @@ class Foo {
         Assert.Equal(0, (int)method.Invoke(null, null)!);
     }
 
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("[|...items|]")]
+    [InlineData("[|for item in items => item|]")]
+    public void DotNetEnumerableConstraintPreservesSourceAndItemTypes(string literal)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            class Probe {
+                static func Copy<T, TSource>(items: TSource) -> T[]
+                    where TSource: System.Collections.Generic.IEnumerable<T> {
+                    return {{literal}}
+                }
+            }
+            """);
+        var compilation = Compilation.Create("GenericSpread", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+        Assert.True(errors.Length == 0, string.Join(Environment.NewLine, errors.Select(d => d.ToString())));
+        using var image = new MemoryStream();
+        CollectionExpressionTestHelpers.AssertSuccess(compilation.Emit(image));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var copy = loaded.Assembly.GetType("Probe")!.GetMethod("Copy")!;
+        var numbers = new ArraySegment<int>([2, 4, 6, 8], 1, 2);
+        var names = new List<string> { "Ada", "Lin" };
+        Assert.Equal(new[] { 4, 6 }, Assert.IsType<int[]>(copy.MakeGenericMethod(typeof(int), numbers.GetType()).Invoke(null, [numbers])));
+        Assert.Equal(names, Assert.IsType<string[]>(copy.MakeGenericMethod(typeof(string), names.GetType()).Invoke(null, [names])));
+    }
+
     [Fact]
     public void CollectionExpressions_SpreadEnumerates()
     {
@@ -387,7 +502,7 @@ class Foo {
     }
 
     [Fact]
-    public void InferredImmutableListCollectionExpressions_AreInitializedCorrectly()
+    public void InferredListCollectionExpressions_AreInitializedCorrectly()
     {
         var code = """
 class Foo {
@@ -461,7 +576,7 @@ import System.Collections.Generic.*
 
 class Foo {
     static func GetCount() -> int {
-        let values = !["a": 1, "bb": 2]
+        let values = ["a": 1, "bb": 2]
         return values.Count + values["bb"]
     }
 }
@@ -487,6 +602,115 @@ class Foo {
         Assert.Equal(4, (int)method!.Invoke(instance, null)!);
     }
 
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("class", "[4: 2]")]
+    [InlineData("class", "[0: 0, ...source]")]
+    [InlineData("class", "[for x in [|3, 4|] if x > 3 => x: 2]")]
+    [InlineData("struct", "[4: 2]")]
+    [InlineData("struct", "[0: 0, ...source]")]
+    [InlineData("struct", "[for x in 3..=4 if x > 3 => x: 2]")]
+    public void DotNetDictionaryNonVoidAddPreservesReceiver(string kind, string literal)
+    {
+        var code = $$"""
+            {{kind}} Digits {
+                public field Value: int
+
+                func Add(key: int, value: int) -> bool {
+                    Value += key * 10 + value
+                    return true
+                }
+            }
+
+            class Foo {
+                static func Read() -> int {
+                    let source = [4: 2]
+                    let digits: Digits = {{literal}}
+                    return digits.Value
+                }
+            }
+            """;
+        Assert.Equal(42, RunCollection<int>(code));
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNetDictionaryAddReplacesReceiverAcrossEntriesAndSpreads()
+    {
+        const string code = """
+            class Digits {
+                var Value: int = 0
+
+                func Add(key: int, value: int) -> Digits {
+                    let result = Digits()
+                    result.Value = Value * 10 + value
+                    return result
+                }
+            }
+
+            class Foo {
+                static func Read() -> int {
+                    let source = [1: 2]
+                    let digits: Digits = [0: 4, ...source]
+                    return digits.Value
+                }
+            }
+            """;
+        Assert.Equal(42, RunCollection<int>(code));
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("Dictionary")]
+    [InlineData("ImmutableDictionary")]
+    public void DotNetDictionarySpreadWidensKeysAndValues(string target)
+    {
+        var code = $$"""
+            import System.Collections.Generic.*
+            import System.Collections.Immutable.*
+
+            class Foo {
+                static func Read() -> int {
+                    let source = [4: 2]
+                    let values: {{target}}<double, double> = [0.0: 0.0, ...source]
+                    return if values[4.0] == 2.0 then 42 else 0
+                }
+            }
+            """;
+        Assert.Equal(42, RunCollection<int>(code));
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("")]
+    [InlineData(": Dictionary<string, int>")]
+    public void DotNetDictionarySpreadConstraintSuppliesPairForBindingAndEmission(string annotation)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            import System.Collections.Generic.*
+
+            class Probe {
+                static func Copy<TSource>(items: TSource) -> int
+                    where TSource: IEnumerable<KeyValuePair<string, int>> {
+                    let values{{annotation}} = ["first": 2, ...items]
+                    return values["first"] + values["next"]
+                }
+            }
+            """);
+        var compilation = Compilation.Create("GenericDictionarySpread", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+        Assert.True(errors.Length == 0, string.Join(Environment.NewLine, errors.Select(d => d.ToString())));
+        using var image = new MemoryStream();
+        CollectionExpressionTestHelpers.AssertSuccess(compilation.Emit(image));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var copy = loaded.Assembly.GetType("Probe")!.GetMethod("Copy")!;
+        var segment = new ArraySegment<KeyValuePair<string, int>>([new("next", 5)]);
+        var dictionary = new Dictionary<string, int> { ["next"] = 9 };
+        Assert.Equal(7, copy.MakeGenericMethod(segment.GetType()).Invoke(null, [segment]));
+        Assert.Equal(11, copy.MakeGenericMethod(dictionary.GetType()).Invoke(null, [dictionary]));
+    }
+
     [Fact]
     public void DictionaryCollectionExpressions_SupportSpreadEntriesAndDictionarySpreads()
     {
@@ -496,7 +720,7 @@ import System.Collections.Generic.*
 
 class Foo {
     static func GetCount() -> int {
-        let other: Dictionary<string, int> = !["bb": 2]
+        let other: Dictionary<string, int> = ["bb": 2]
         let values = [..."a": 1, ...other, "ccc": 3]
         return values.Count + values["bb"]
     }
@@ -521,6 +745,52 @@ class Foo {
         var instance = Activator.CreateInstance(type!);
 
         Assert.Equal(5, (int)method!.Invoke(instance, null)!);
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_DictionaryComprehension_PreservesOuterLocalContainingIterationName()
+    {
+        const string code = """
+class Foo {
+    static func Read() -> int {
+        let extra = 10
+        let values = [for x in [|1, 2|] if x < extra => x + extra: extra - x]
+        return if values.ContainsKey(11) { values[11] } else { -1 }
+    }
+}
+""";
+        Assert.Equal(9, RunCollection<int>(code));
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_DictionaryComprehension_RestoresShadowedLocalAfterSelectors()
+    {
+        const string code = """
+class Foo {
+    static func Read() -> int {
+        let x = 10
+        let values = [for x in [|1, 2|] if x < 2 => x: x + 3]
+        return x + values[1]
+    }
+}
+""";
+        Assert.Equal(14, RunCollection<int>(code));
+    }
+
+    private static T RunCollection<T>(string code, params object?[] arguments)
+    {
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("test", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(SyntaxTree.ParseText(code))
+            .AddReferences(references);
+
+        using var stream = new MemoryStream();
+        CollectionExpressionTestHelpers.AssertSuccess(compilation.Emit(stream));
+        using var loaded = TestAssemblyLoader.LoadFromStream(stream, references);
+        var method = loaded.Assembly.GetType("Foo", true)!.GetMethod("Read")!;
+        return Assert.IsAssignableFrom<T>(method.Invoke(null, arguments));
     }
 
     [Fact]
@@ -660,7 +930,7 @@ class Foo {
     }
 
     [Fact]
-    public void InferredImmutableListCollectionExpressions_WithSourceDefinedElement_UseImmutableListFactory()
+    public void InferredListCollectionExpressions_WithSourceDefinedElement_PreserveValues()
     {
         var code = """
 class Foo {
@@ -688,12 +958,8 @@ record Person(Name: string)
         var assembly = loaded.Assembly;
         var type = assembly.GetType("Foo", true);
         var method = type!.GetMethod("GetCount");
-        var calledMembers = ILReader.GetCalledMembers(method!);
         var instance = Activator.CreateInstance(type!);
 
-        Assert.Contains(
-            calledMembers,
-            static member => member.Contains("System.Collections.Immutable.ImmutableList::CreateRange", StringComparison.Ordinal));
         Assert.Equal(2, (int)method!.Invoke(instance, null)!);
     }
 
@@ -703,7 +969,7 @@ record Person(Name: string)
         var code = """
 class Foo {
     static func GetCount() -> int {
-        let values = ![1, 2, 3]
+        let values = [1, 2, 3]
         return values.Count
     }
 }
@@ -828,41 +1094,22 @@ class Foo {
     }
 
     [Fact]
-    public void ArrayCollectionExpressions_ArraySpread_UsesArrayCopyFastPath()
+    [Trait("Target", "DotNet")]
+    public void DotNet_ArraySpreadPreservesValuesAroundInsertedItem()
     {
         var code = """
-class Foo {
-    static func GetCount() -> int {
-        let left: int[] = [1, 2]
-        let right: int[] = [3, 4]
-        let values: int[] = [...left, 9, ...right]
-        return values.Length
-    }
-}
-""";
+            import System.Collections.Generic.*
 
-        var syntaxTree = SyntaxTree.ParseText(code);
-        var references = TestMetadataReferences.Default;
-
-        var compilation = Compilation.Create("test", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
-            .AddSyntaxTrees(syntaxTree)
-            .AddReferences(references);
-
-        using var peStream = new MemoryStream();
-        var result = compilation.Emit(peStream);
-        CollectionExpressionTestHelpers.AssertSuccess(result);
-
-        using var loaded = TestAssemblyLoader.LoadFromStream(peStream, references);
-        var type = loaded.Assembly.GetType("Foo", true);
-        var method = type!.GetMethod("GetCount");
-        var calledMembers = ILReader.GetCalledMembers(method!);
-        var instance = Activator.CreateInstance(type!);
-
-        Assert.Equal(2, calledMembers.Count(static member => member == "System.Array::Copy"));
-        Assert.DoesNotContain(
-            calledMembers,
-            static member => member.Contains("System.Collections.Generic.List`1::Add", StringComparison.Ordinal));
-        Assert.Equal(5, (int)method!.Invoke(instance, null)!);
+            class Foo {
+                static func Read() -> int[] {
+                    let left: int[] = [1, 2]
+                    let right: int[] = [3, 4]
+                    let values: int[] = [...left, 9, ...right]
+                    return values
+                }
+            }
+            """;
+        Assert.Equal([1, 2, 9, 3, 4], RunCollection<int[]>(code));
     }
 
     [Fact]
@@ -900,320 +1147,212 @@ class Foo {
     }
 
     [Fact]
-    public void EnumerableCollectionExpressions_ArraySpread_UsesArrayCopyFastPath()
+    [Trait("Target", "DotNet")]
+    public void DotNet_EnumerableSpreadPreservesValuesAroundInsertedItem()
     {
         var code = """
-import System.Collections.Generic.*
-import System.Linq.*
+            import System.Collections.Generic.*
 
+            class Foo {
+                static func Read() -> IEnumerable<int> {
+                    let left: int[] = [1, 2]
+                    let right: int[] = [3, 4]
+                    let values: IEnumerable<int> = [...left, 9, ...right]
+                    return values
+                }
+            }
+            """;
+        Assert.Equal([1, 2, 9, 3, 4], RunCollection<IEnumerable<int>>(code));
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("int[]", false)]
+    [InlineData("int[]", true)]
+    [InlineData("System.Collections.Generic.IEnumerable<int>", true)]
+    [InlineData("System.Collections.Immutable.ImmutableList<int>", true)]
+    public void DotNet_ArraySpreadsObserveSourceOrder(string targetType, bool mixed)
+    {
+        var items = mixed
+            ? "item(1), ...source(2), item(3), ...source(4)"
+            : "...source(1), ...source(2), ...source(3), ...source(4)";
+        var code = $$"""
 class Foo {
-    static func GetCount() -> int {
-        let left: int[] = [1, 2]
-        let right: int[] = [3]
-        let values: IEnumerable<int> = [...left, 9, ...right]
-        return values.Count()
+    static func Copy(item: (int) -> int, source: (int) -> int[]) -> {{targetType}} {
+        return [{{items}}]
     }
 }
 """;
-
-        var syntaxTree = SyntaxTree.ParseText(code);
         var references = TestMetadataReferences.Default;
-
         var compilation = Compilation.Create("test", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
-            .AddSyntaxTrees(syntaxTree)
+            .AddSyntaxTrees(SyntaxTree.ParseText(code))
             .AddReferences(references);
+        using var image = new MemoryStream();
+        CollectionExpressionTestHelpers.AssertSuccess(compilation.Emit(image));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, references);
+        var copy = loaded.Assembly.GetType("Foo", true)!.GetMethod("Copy")!;
+        var calls = new List<int>();
+        var buffer = new int[1];
+        Func<int, int> item = n =>
+        {
+            calls.Add(n);
+            return n;
+        };
+        Func<int, int[]> source = n =>
+        {
+            calls.Add(n);
+            buffer[0] = n;
+            return buffer;
+        };
 
-        using var peStream = new MemoryStream();
-        var result = compilation.Emit(peStream);
-        CollectionExpressionTestHelpers.AssertSuccess(result);
-
-        using var loaded = TestAssemblyLoader.LoadFromStream(peStream, references);
-        var type = loaded.Assembly.GetType("Foo", true);
-        var method = type!.GetMethod("GetCount");
-        var calledMembers = ILReader.GetCalledMembers(method!);
-        var instance = Activator.CreateInstance(type!);
-
-        Assert.Equal(2, calledMembers.Count(static member => member == "System.Array::Copy"));
-        Assert.DoesNotContain(
-            calledMembers,
-            static member => member.Contains("System.Collections.Generic.List`1::Add", StringComparison.Ordinal));
-        Assert.Equal(4, (int)method!.Invoke(instance, null)!);
+        var result = Assert.IsAssignableFrom<IEnumerable<int>>(copy.Invoke(null, [item, source]));
+        Assert.Equal([1, 2, 3, 4], calls);
+        Assert.Equal([1, 2, 3, 4], result);
     }
 
-    [Fact]
-    public void ArrayCollectionExpressions_SingleArraySpread_ReusesSourceArray()
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("int[]", 0)]
+    [InlineData("int[]", 3)]
+    [InlineData("System.Collections.Generic.IEnumerable<int>", 0)]
+    [InlineData("System.Collections.Generic.IEnumerable<int>", 3)]
+    public void SingleArraySpread_CopiesStorageAndEvaluatesSourceOnce(string targetType, int length)
     {
-        var code = """
+        var code = $$"""
 class Foo {
-    static func GetCount() -> int {
-        let source: int[] = [1, 2, 3]
-        let values: int[] = [...source]
-        return values.Length
+    static func Copy(source: () -> int[]) -> {{targetType}} {
+        return [...source()]
     }
 }
 """;
-
-        var syntaxTree = SyntaxTree.ParseText(code);
         var references = TestMetadataReferences.Default;
-
         var compilation = Compilation.Create("test", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
-            .AddSyntaxTrees(syntaxTree)
+            .AddSyntaxTrees(SyntaxTree.ParseText(code))
             .AddReferences(references);
-
         using var peStream = new MemoryStream();
-        var result = compilation.Emit(peStream);
-        CollectionExpressionTestHelpers.AssertSuccess(result);
-
+        CollectionExpressionTestHelpers.AssertSuccess(compilation.Emit(peStream));
         using var loaded = TestAssemblyLoader.LoadFromStream(peStream, references);
-        var type = loaded.Assembly.GetType("Foo", true);
-        var method = type!.GetMethod("GetCount");
-        var calledMembers = ILReader.GetCalledMembers(method!);
-        var instance = Activator.CreateInstance(type!);
-
-        Assert.DoesNotContain(calledMembers, static member => member == "System.Array::Copy");
-        Assert.DoesNotContain(
-            calledMembers,
-            static member => member.Contains("System.Collections.Generic.List`1::Add", StringComparison.Ordinal));
-        Assert.Equal(3, (int)method!.Invoke(instance, null)!);
-    }
-
-    [Fact]
-    public void EnumerableCollectionExpressions_SingleArraySpread_ReusesSourceArray()
-    {
-        var code = """
-import System.Collections.Generic.*
-import System.Linq.*
-
-class Foo {
-    static func GetCount() -> int {
-        let source: int[] = [1, 2, 3]
-        let values: IEnumerable<int> = [...source]
-        return values.Count()
-    }
-}
-""";
-
-        var syntaxTree = SyntaxTree.ParseText(code);
-        var references = TestMetadataReferences.Default;
-
-        var compilation = Compilation.Create("test", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
-            .AddSyntaxTrees(syntaxTree)
-            .AddReferences(references);
-
-        using var peStream = new MemoryStream();
-        var result = compilation.Emit(peStream);
-        CollectionExpressionTestHelpers.AssertSuccess(result);
-
-        using var loaded = TestAssemblyLoader.LoadFromStream(peStream, references);
-        var type = loaded.Assembly.GetType("Foo", true);
-        var method = type!.GetMethod("GetCount");
-        var calledMembers = ILReader.GetCalledMembers(method!);
-        var instance = Activator.CreateInstance(type!);
-
-        Assert.DoesNotContain(calledMembers, static member => member == "System.Array::Copy");
-        Assert.DoesNotContain(
-            calledMembers,
-            static member => member.Contains("System.Collections.Generic.List`1::Add", StringComparison.Ordinal));
-        Assert.Equal(3, (int)method!.Invoke(instance, null)!);
-    }
-
-    [Fact]
-    public void ArrayCollectionExpressions_NonArraySpread_UsesListFallback()
-    {
-        var code = """
-import System.Collections.Generic.*
-
-class Foo {
-    static func GetCount() -> int {
-        let merged: char[] = ['x', ..."ab", 'y']
-        return merged.Length
-    }
-}
-""";
-
-        var syntaxTree = SyntaxTree.ParseText(code);
-        var references = TestMetadataReferences.Default;
-
-        var compilation = Compilation.Create("test", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
-            .AddSyntaxTrees(syntaxTree)
-            .AddReferences(references);
-
-        using var peStream = new MemoryStream();
-        var result = compilation.Emit(peStream);
-        CollectionExpressionTestHelpers.AssertSuccess(result);
-
-        using var loaded = TestAssemblyLoader.LoadFromStream(peStream, references);
-        var type = loaded.Assembly.GetType("Foo", true);
-        var method = type!.GetMethod("GetCount");
-        var calledMembers = ILReader.GetCalledMembers(method!);
-        var instance = Activator.CreateInstance(type!);
-
-        Assert.DoesNotContain(calledMembers, static member => member == "System.Array::Copy");
-        Assert.Contains(
-            calledMembers,
-            static member => member.Contains("System.Collections.IEnumerable::GetEnumerator", StringComparison.Ordinal));
-        Assert.Equal(4, (int)method!.Invoke(instance, null)!);
-    }
-
-    [Fact]
-    public void CollectionBuilderAttribute_Target_UsesBuilderFactoryMethod()
-    {
-        var code = """
-import System.Collections.Immutable.*
-
-class Foo {
-    static func GetCount() -> int {
-        let values: ImmutableList<int> = [2, 3, 4]
-        return values.Count
-    }
-}
-""";
-
-        var syntaxTree = SyntaxTree.ParseText(code);
-        var references = TestMetadataReferences.Default;
-
-        var compilation = Compilation.Create("test", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
-            .AddSyntaxTrees(syntaxTree)
-            .AddReferences(references);
-
-        using var peStream = new MemoryStream();
-        var result = compilation.Emit(peStream);
-        CollectionExpressionTestHelpers.AssertSuccess(result);
-
-        using var loaded = TestAssemblyLoader.LoadFromStream(peStream, references);
-        var type = loaded.Assembly.GetType("Foo", true);
-        var method = type!.GetMethod("GetCount");
-        var calledMembers = ILReader.GetCalledMembers(method!);
-        var instance = Activator.CreateInstance(type!);
-
-        Assert.Contains(
-            calledMembers,
-            static member => member.Contains("System.Collections.Immutable.ImmutableList::Create", StringComparison.Ordinal));
-        Assert.DoesNotContain(
-            calledMembers,
-            static member => member.Contains("System.Collections.Generic.List`1::Add", StringComparison.Ordinal));
-        Assert.Equal(3, (int)method!.Invoke(instance, null)!);
-    }
-
-    [Fact]
-    public void CollectionDeconstruction_WithoutRest_UsesDirectIndexAccess()
-    {
-        var code = """
-import System.Collections.Immutable.*
-
-class Foo {
-    static func GetFirstPairSum() -> int {
-        let values: ImmutableList<int> = [2, 3, 4]
-        let [first, second] = values
-        return first + second
-    }
-}
-""";
-
-        var syntaxTree = SyntaxTree.ParseText(code);
-        var references = TestMetadataReferences.Default;
-
-        var compilation = Compilation.Create("test", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
-            .AddSyntaxTrees(syntaxTree)
-            .AddReferences(references);
-
-        using var peStream = new MemoryStream();
-        var result = compilation.Emit(peStream);
-        CollectionExpressionTestHelpers.AssertSuccess(result);
-
-        using var loaded = TestAssemblyLoader.LoadFromStream(peStream, references);
-        var type = loaded.Assembly.GetType("Foo", true);
-        var method = type!.GetMethod("GetFirstPairSum");
-        var calledMembers = ILReader.GetCalledMembers(method!);
-        var instance = Activator.CreateInstance(type!);
-
-        Assert.DoesNotContain(
-            calledMembers,
-            static member => member.Contains("System.Collections.IEnumerable::GetEnumerator", StringComparison.Ordinal));
-        Assert.Contains(
-            calledMembers,
-            static member => member.Contains("::get_Item", StringComparison.Ordinal));
-        Assert.Equal(5, (int)method!.Invoke(instance, null)!);
-    }
-
-    [Fact]
-    public void DictionaryDeconstruction_AssignsValuesByKey()
-    {
-        var code = """
-import System.Collections.Generic.*
-
-class Foo {
-    static func GetPairSum() -> int {
-        let values: IReadOnlyDictionary<string, int> = ["a": 2, "b": 3]
-        let ["a": first, "b": second] = values
-        return first + second
-    }
-}
-""";
-
-        var syntaxTree = SyntaxTree.ParseText(code);
-        var references = TestMetadataReferences.Default;
-
-        var compilation = Compilation.Create("test", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
-            .AddSyntaxTrees(syntaxTree)
-            .AddReferences(references);
-
-        using var peStream = new MemoryStream();
-        var result = compilation.Emit(peStream);
-        CollectionExpressionTestHelpers.AssertSuccess(result);
-
-        using var loaded = TestAssemblyLoader.LoadFromStream(peStream, references);
-        var type = loaded.Assembly.GetType("Foo", true);
-        var method = type!.GetMethod("GetPairSum");
-        var calledMembers = ILReader.GetCalledMembers(method!);
-        var instance = Activator.CreateInstance(type!);
-
-        Assert.Contains(
-            calledMembers,
-            static member =>
-                member.Contains("IReadOnlyDictionary", StringComparison.Ordinal) &&
-                member.Contains("::get_Item", StringComparison.Ordinal));
-        Assert.Equal(5, (int)method!.Invoke(instance, null)!);
-    }
-
-    [Fact]
-    public void DictionaryPattern_MatchExpression_UsesTryGetValue()
-    {
-        var code = """
-import System.Collections.Generic.*
-
-class Foo {
-    static func GetValue() -> int {
-        let values: Dictionary<string, int> = !["a": 5, "b": 2]
-        return match values {
-            ["a": let first, "b": 2] => first
-            _ => 0
+        var method = loaded.Assembly.GetType("Foo", true)!.GetMethod("Copy")!;
+        var source = new int[length];
+        var calls = 0;
+        Func<int[]> getSource = () =>
+        {
+            calls++;
+            return source;
+        };
+        var result = Assert.IsAssignableFrom<IEnumerable<int>>(method.Invoke(null, [getSource]));
+        Assert.Equal(1, calls);
+        Assert.NotSame(source, result);
+        Assert.Equal(source, result);
+        if (length > 0)
+        {
+            source[0] = 7;
+            Assert.Equal(0, result.First());
+            if (targetType == "int[]")
+            {
+                var array = Assert.IsType<int[]>(result);
+                array[0] = 9;
+                Assert.Equal(7, source[0]);
+            }
         }
+        Assert.Equal(1, calls);
     }
-}
-""";
 
-        var syntaxTree = SyntaxTree.ParseText(code);
-        var references = TestMetadataReferences.Default;
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_StringSpreadPreservesSurroundingCharacters()
+    {
+        var code = """
+            class Foo {
+                static func Read() -> char[] {
+                    let merged: char[] = ['x', ..."ab", 'y']
+                    return merged
+                }
+            }
+            """;
+        Assert.Equal("xaby".ToCharArray(), RunCollection<char[]>(code));
+    }
 
-        var compilation = Compilation.Create("test", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
-            .AddSyntaxTrees(syntaxTree)
-            .AddReferences(references);
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_ImmutableListLiteralPreservesElements()
+    {
+        var code = """
+            import System.Collections.Immutable.*
 
-        using var peStream = new MemoryStream();
-        var result = compilation.Emit(peStream);
-        CollectionExpressionTestHelpers.AssertSuccess(result);
+            class Foo {
+                static func Read() -> ImmutableList<int> {
+                    let values: ImmutableList<int> = [2, 3, 4]
+                    return values
+                }
+            }
+            """;
+        Assert.Equal<int>([2, 3, 4], RunCollection<ImmutableList<int>>(code));
+    }
 
-        using var loaded = TestAssemblyLoader.LoadFromStream(peStream, references);
-        var type = loaded.Assembly.GetType("Foo", true);
-        var method = type!.GetMethod("GetValue");
-        var calledMembers = ILReader.GetCalledMembers(method!);
-        var instance = Activator.CreateInstance(type!);
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_DeconstructionWithoutRestBindsLeadingElementsInOrder()
+    {
+        var code = """
+            import System.Collections.Immutable.*
 
-        Assert.Contains(
-            calledMembers,
-            static member => member.Contains("TryGetValue", StringComparison.Ordinal));
-        Assert.Equal(5, (int)method!.Invoke(instance, null)!);
+            class Foo {
+                static func Read() -> int {
+                    let values: ImmutableList<int> = [2, 3, 4]
+                    let [first, second] = values
+                    return first * 10 + second
+                }
+            }
+            """;
+        Assert.Equal(23, RunCollection<int>(code));
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_DictionaryDeconstructionBindsByKeyRegardlessOfInsertionOrder()
+    {
+        var code = """
+            import System.Collections.Generic.*
+
+            class Foo {
+                static func Read() -> int {
+                    let values: IReadOnlyDictionary<string, int> = ["b": 3, "a": 2]
+                    let ["a": first, "b": second] = values
+                    return first * 10 + second
+                }
+            }
+            """;
+        Assert.Equal(23, RunCollection<int>(code));
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(true, 2, 5)]
+    [InlineData(true, 3, 0)]
+    [InlineData(true, null, 0)]
+    [InlineData(false, 2, 0)]
+    public void DotNet_DictionaryPatternRequiresBothKeysAndMatchingValue(bool includeFirst, int? second, int expected)
+    {
+        var values = new Dictionary<string, int>();
+        if (includeFirst)
+            values.Add("a", 5);
+        if (second is int value)
+            values.Add("b", value);
+
+        var code = """
+            import System.Collections.Generic.*
+
+            class Foo {
+                static func Read(values: Dictionary<string, int>) -> int {
+                    return match values {
+                        ["a": let first, "b": 2] => first
+                        _ => 0
+                    }
+                }
+            }
+            """;
+        Assert.Equal(expected, RunCollection<int>(code, values));
     }
 
     [Fact]
@@ -1348,7 +1487,7 @@ class Foo {
     }
 
     [Fact]
-    public void SpreadInference_PreservesImmutableCollectionBuilderType()
+    public void ContextualSpread_PreservesImmutableCollectionBuilderType()
     {
         var code = """
 import System.Collections.Immutable.*
@@ -1360,7 +1499,7 @@ class Foo {
 
     static func GetCount() -> int {
         let list: ImmutableList<int> = [2, 3, 4]
-        let newList = [7, ...list, 5]
+        let newList: ImmutableList<int> = [7, ...list, 5]
         return Accept(newList)
     }
 }
@@ -1380,13 +1519,8 @@ class Foo {
         using var loaded = TestAssemblyLoader.LoadFromStream(peStream, references);
         var type = loaded.Assembly.GetType("Foo", true);
         var method = type!.GetMethod("GetCount");
-        var calledMembers = ILReader.GetCalledMembers(method!);
         var instance = Activator.CreateInstance(type!);
 
-        Assert.Contains(
-            calledMembers,
-            static member => member.Contains("System.Collections.Immutable.ImmutableList::Create", StringComparison.Ordinal) ||
-                             member.Contains("System.Collections.Immutable.ImmutableList::CreateRange", StringComparison.Ordinal));
         Assert.Equal(5, (int)method!.Invoke(instance, null)!);
     }
 

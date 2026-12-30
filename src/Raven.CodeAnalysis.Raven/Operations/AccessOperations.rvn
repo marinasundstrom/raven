@@ -1,0 +1,132 @@
+namespace Raven.CodeAnalysis.Operations
+
+import System.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal class DelegateCreationOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundDelegateCreationExpression,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.DelegateCreation, syntax, bound.Type, isImplicit), DelegateCreationOperation {
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        OperationUtilities.CreateChildOperations(SemanticModel, Syntax)
+}
+
+internal class AddressOfOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundAddressOfExpression,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.AddressOf, syntax, bound.Type, isImplicit), AddressOfOperation {
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        OperationUtilities.CreateChildOperations(SemanticModel, Syntax)
+}
+
+internal class TypeOfOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundTypeOfExpression,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.TypeOf, syntax, bound.Type, isImplicit), TypeOfOperation {
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        OperationUtilities.CreateChildOperations(SemanticModel, Syntax)
+}
+
+internal class StackAllocOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundStackAllocExpression,
+    syntax: StackAllocExpressionSyntax,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.StackAlloc, syntax, bound.Type, isImplicit), StackAllocOperation {
+    val ElementType: TypeSymbol { get; } = bound.ElementType
+
+    val Count: Operation => ChildOperations[0]
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> {
+        let count = SemanticModel.GetOperation(syntax.Count)
+            ?? throw InvalidOperationException("Stack allocation count operation is unavailable.")
+        return ImmutableArray.Create<Operation>(count)
+    }
+}
+
+internal class IndexOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundIndexExpression,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.Index, syntax, bound.Type, isImplicit), IndexOperation {
+    val IsFromEnd: bool { get; } = bound.IsFromEnd
+
+    val Value: Operation? => OperationUtilities.FirstChild(ChildOperations)
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        OperationUtilities.ExpressionChild(SemanticModel, (Syntax as IndexExpressionSyntax)?.Expression)
+}
+
+internal class RangeOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundRangeExpression,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : BinaryOperandsOperationBase(semanticModel, OperationKind.Range, syntax, bound.Type, isImplicit), RangeOperation {
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        if let range: RangeExpressionSyntax = Syntax {
+            BindOperands(range.LeftExpression, range.RightExpression)
+        } else {
+            ImmutableArray<Operation>.Empty
+        }
+}
+
+internal class ElementAccessOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundExpression,
+    kind: OperationKind,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, kind, syntax, bound.Type, isImplicit), ElementAccessOperation {
+    private field _instance: Operation? = null
+
+    val Instance: Operation? {
+        get {
+            _ = ChildOperations
+            return _instance
+        }
+    }
+
+    private field _arguments: ImmutableArray<Operation> = ImmutableArray<Operation>.Empty
+
+    val Arguments: ImmutableArray<Operation> {
+        get {
+            _ = ChildOperations
+            return _arguments
+        }
+    }
+
+    val Indexer: PropertySymbol? => (bound as BoundIndexerAccessExpression)?.Indexer
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> {
+        if let access: ElementAccessExpressionSyntax = Syntax {
+            _instance = SemanticModel.GetOperation(access.Expression)
+            _arguments = OperationUtilities.CreateChildOperations(SemanticModel, access.ArgumentList.Arguments)
+        } else {
+            let receiver: BoundExpression? = bound match {
+                BoundArrayAccessExpression array => array.Receiver
+                BoundIndexerAccessExpression indexer => indexer.Receiver
+                _ => null
+            }
+            if let value: BoundExpression = receiver {
+                if let source: SyntaxNode = SemanticModel.GetSyntax(value) {
+                    _instance = SemanticModel.GetOperation(source)
+                }
+            }
+        }
+
+        let instance: Operation = _instance else {
+            return _arguments
+        }
+
+        return _arguments.Insert(0, instance)
+    }
+}

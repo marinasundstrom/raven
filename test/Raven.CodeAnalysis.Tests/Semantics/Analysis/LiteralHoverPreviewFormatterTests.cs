@@ -8,8 +8,35 @@ using Xunit;
 
 namespace Raven.CodeAnalysis.Tests.Semantics.Analysis;
 
+[Trait("Target", "Shared")]
 public sealed class LiteralHoverPreviewFormatterTests
 {
+    [Theory]
+    [InlineData("123", "123: int")]
+    [InlineData("true", "true: bool")]
+    [InlineData("1.50", "1.50: double = 1.5")]
+    [InlineData("'\\n'", "'\\n': char")]
+    [InlineData("\"a\\\"b\\t\"", "\"a\\\"b\\t\": string")]
+    public void LiteralPreviewPreservesSourceAndSpan(string literal, string expected)
+    {
+        var (model, token) = CreateModelAndSingleLiteralToken("let value = " + literal);
+        Assert.True(LiteralHoverPreviewFormatter.TryCreatePreview(model, token, out var preview, out var span));
+        Assert.Equal(expected, preview);
+        Assert.Equal(token.Span, span);
+    }
+
+    [Fact]
+    public void NonLiteralClearsBothOutputs()
+    {
+        var tree = SyntaxTree.ParseText("let value = 42");
+        var compilation = Compilation.Create("test", [tree], TestMetadataReferences.Default);
+        var token = tree.GetRoot().FindToken(4);
+        Assert.Equal("value", token.Text);
+        Assert.False(LiteralHoverPreviewFormatter.TryCreatePreview(compilation.GetSemanticModel(tree), token, out var preview, out var span));
+        Assert.Empty(preview);
+        Assert.Equal(default, span);
+    }
+
     [Fact]
     public void TryCreatePreview_BinaryLiteral_ShowsEvaluatedValue()
     {

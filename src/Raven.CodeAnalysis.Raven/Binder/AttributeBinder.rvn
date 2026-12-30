@@ -1,0 +1,371 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal class AttributeBinder(owner: Symbol, parent: Binder) : BlockBinder(owner, parent) {
+    override val ContainingSymbol: Symbol { get; } = owner
+
+    override func GetOrBind(node: SyntaxNode) -> BoundNode {
+        if let attribute: AttributeSyntax = node {
+            return BindAttribute(attribute)
+        }
+
+        return base.GetOrBind(node)
+    }
+
+    override func BindSymbol(node: SyntaxNode) -> SymbolInfo {
+        if let attribute: AttributeSyntax = node {
+            return BindAttribute(attribute).GetSymbolInfo()
+        }
+
+        return base.BindSymbol(node)
+    }
+
+    internal func BindAttribute(attribute: AttributeSyntax) -> BoundExpression {
+        // Source-core constructors and constants may still be provisional.
+        let canCache = Compilation.Options.MetadataImportOptions?.UseSourceCore != true ||
+            Compilation.SourceDeclarationsComplete
+        if canCache && TryGetCachedBoundNode(attribute) is BoundExpression cached {
+            return cached
+        }
+
+        let bound = BindAttributeCore(attribute)
+        if canCache {
+            CacheBoundNode(attribute, bound)
+        }
+
+        return bound
+    }
+
+    private func BindAttributeCore(attribute: AttributeSyntax) -> BoundExpression {
+        if attribute.Name.DescendantTokens().Any(static func(token) => token.IsMissing) {
+            return ErrorExpression(reason: BoundExpressionReason.NotFound)
+        }
+
+        let attributeType: NamedTypeSymbol = BindAttributeType(attribute.Name) else {
+            return ErrorExpression(reason: BoundExpressionReason.NotFound)
+        }
+
+        if attributeType.TypeKind != TypeKind.Error {
+            let validated = EnsureTypeAccessible(attributeType, attribute.Name.GetLocation())
+            if validated.TypeKind == TypeKind.Error {
+                return BoundErrorExpression(attributeType, null, BoundExpressionReason.Inaccessible)
+            }
+        }
+
+        let syntaxes = attribute.ArgumentList?.Arguments ?? SeparatedSyntaxList<ArgumentSyntax>.Empty
+        let buffer = BoundArgument[](syntaxes.Count)
+        var count = 0
+        var position = 0
+        var assignments: ImmutableArray<BoundObjectInitializerEntry>.Builder? = null
+        var hasErrors = false
+        for argument in syntaxes {
+            let name = argument.NameColon?.Name.Identifier.ValueText
+            let expression = argument.Expression
+            if name is string memberName && memberName.Length > 0 {
+                if let assignment: BoundObjectInitializerAssignmentEntry =
+                    BindNamedArgument(attributeType, memberName, expression, ref hasErrors) {
+                    assignments ??= ImmutableArray.CreateBuilder<BoundObjectInitializerEntry>()
+                    assignments?.Add(assignment)
+                    continue
+                }
+            }
+
+            // Only positional arguments advance the target parameter index.
+            let index = if argument.NameColon is null then position else -1
+            if index >= 0 {
+                position += 1
+            }
+
+            let (target, enumTarget) = AttributeArgumentTargets.Resolve(attributeType, index)
+            var value = BindEnumConstant(expression, enumTarget) ?? BindImportedEnumConstant(expression) ??
+                BindArgumentValue(expression, target)
+            if value is BoundErrorExpression || value.Type?.ContainsErrorType() == true {
+                hasErrors = true
+            } else if !AttributeDataFactory.TryCreateTypedConstant(value, out _) {
+                value = ReportNonConstant(value, expression)
+                hasErrors = true
+            }
+
+            let argumentName: string? = if string.IsNullOrEmpty(name) then null else name
+            let spread = argument.DotDotDotToken.Kind == SyntaxKind.DotDotDotToken
+            buffer[count] = BoundArgument(value, RefKind.None, argumentName, argument, spread)
+            count += 1
+        }
+
+        if hasErrors {
+            return BoundErrorExpression(attributeType, null, BoundExpressionReason.ArgumentBindingFailed)
+        }
+
+        let arguments = if count == buffer.Length then buffer else buffer.Take(count).ToArray()
+        let resolution = OverloadResolver.ResolveOverload(attributeType.Constructors, arguments, Compilation,
+            binder: self, callSyntax: attribute)
+        if resolution.Success && resolution.Method is MethodSymbol constructor {
+            if !EnsureMemberAccessible(constructor, attribute.Name.GetLocation(), "constructor") {
+                return BoundErrorExpression(attributeType, constructor, BoundExpressionReason.Inaccessible)
+            }
+
+            let converted = ConvertArguments(constructor.Parameters, arguments, attribute)
+            let initializer: BoundObjectInitializer? = if let entries: ImmutableArray<BoundObjectInitializerEntry>.Builder = assignments {
+                BoundObjectInitializer(entries.ToImmutable())
+            } else {
+                null
+            }
+
+            return BoundObjectCreationExpression(constructor, converted, initializer: initializer)
+        }
+
+        if resolution.IsAmbiguous {
+            DiagnosticBagExtensions.ReportCallIsAmbiguous(_diagnostics, attributeType.Name, resolution.AmbiguousCandidates, attribute.GetLocation())
+            let candidates = resolution.AmbiguousCandidates.Cast<Symbol>().ToImmutableArray()
+            return BoundErrorExpression(attributeType, null, BoundExpressionReason.Ambiguous, candidates)
+        }
+
+        DiagnosticBagExtensions.ReportNoOverloadForMethod(_diagnostics, "constructor for type", attributeType.Name,
+            arguments.Length, attribute.GetLocation())
+        return BoundErrorExpression(attributeType, null, BoundExpressionReason.OverloadResolutionFailed)
+    }
+
+    private func BindArgumentValue(expression: ExpressionSyntax, target: TypeSymbol?) -> BoundExpression {
+        let typeSymbol: TypeSymbol = target else {
+            return BindExpression(expression)
+        }
+
+        use scope = PushTargetType(typeSymbol, expression)
+        return BindExpression(expression)
+    }
+
+    private func ReportNonConstant(value: BoundExpression, expression: ExpressionSyntax) -> BoundExpression {
+        DiagnosticBagExtensions.ReportAttributeArgumentMustBeConstant(_diagnostics, expression.GetLocation())
+        return BoundErrorExpression(value.Type ?? Compilation.ErrorTypeSymbol, null, BoundExpressionReason.ConstantExpected)
+    }
+
+    private func BindEnumConstant(expression: ExpressionSyntax, target: TypeSymbol?) -> BoundExpression? {
+        let typeSymbol: TypeSymbol = target else {
+            return null
+        }
+
+        let enumType: NamedTypeSymbol = typeSymbol.UnwrapLiteralType() ?? typeSymbol else {
+            return null
+        }
+
+        if enumType.TypeKind != TypeKind.Enum {
+            return null
+        }
+
+        let name: string? = expression match {
+            IdentifierNameSyntax identifier => identifier.Identifier.ValueText
+            MemberBindingExpressionSyntax binding => binding.Name.Identifier.ValueText
+            _ => null
+        }
+
+        let memberName: string = name else {
+            return null
+        }
+
+        if memberName.Length == 0 {
+            return null
+        }
+
+        let member: FieldSymbol = enumType.GetMembers(memberName).OfType<FieldSymbol>().FirstOrDefault() ??
+            enumType.GetMembers().OfType<FieldSymbol>().FirstOrDefault(func(candidate) => candidate.Name == memberName) ??
+            SymbolQuery(memberName, enumType, IsStatic: true).Lookup(self).OfType<FieldSymbol>().FirstOrDefault() else {
+            return null
+        }
+
+        return BoundMemberAccessExpression(BoundTypeExpression(enumType), member)
+    }
+
+    private func BindImportedEnumConstant(expression: ExpressionSyntax) -> BoundExpression? {
+        let identifier: IdentifierNameSyntax = expression else {
+            return null
+        }
+
+        let name = identifier.Identifier.ValueText
+        if string.IsNullOrEmpty(name) {
+            return null
+        }
+
+        for candidate in LookupSymbols(name) {
+            if candidate is FieldSymbol member && member.ContainingType is NamedTypeSymbol { TypeKind: TypeKind.Enum } enumType {
+                return BoundMemberAccessExpression(BoundTypeExpression(enumType), member)
+            }
+        }
+
+        return null
+    }
+
+    private func BindNamedArgument(attributeType: NamedTypeSymbol, name: string, expression: ExpressionSyntax,
+        ref hasErrors: bool) -> BoundObjectInitializerAssignmentEntry? {
+        let member: Symbol = FindAttributeNamedMember(attributeType, name) else {
+            return null
+        }
+
+        let kind = if member is PropertySymbol then "property" else "field"
+        if !EnsureMemberAccessible(member, expression.GetLocation(), kind) {
+            hasErrors = true
+        }
+
+        var value = BindExpression(expression)
+        if value is BoundErrorExpression {
+            hasErrors = true
+        } else if !AttributeDataFactory.TryCreateTypedConstant(value, out _) {
+            value = ReportNonConstant(value, expression)
+            hasErrors = true
+        }
+
+        return BoundObjectInitializerAssignmentEntry(member, value)
+    }
+
+    private static func FindAttributeNamedMember(attributeType: NamedTypeSymbol, name: string) -> Symbol? {
+        var current: NamedTypeSymbol? = attributeType
+        while let scope: NamedTypeSymbol = current {
+            var fallback: FieldSymbol? = null
+            for member in scope.GetMembers(name) {
+                if member.IsStatic {
+                    continue
+                }
+
+                if member is PropertySymbol { SetMethod: not null } {
+                    return member
+                }
+
+                if let candidate: FieldSymbol = member {
+                    fallback ??= candidate
+                }
+            }
+
+            if fallback is not null {
+                return fallback
+            }
+
+            current = scope.BaseType as NamedTypeSymbol
+        }
+
+        return null
+    }
+
+    private func BindAttributeType(name: TypeSyntax) -> NamedTypeSymbol? {
+        let hasSuffix = HasAttributeSuffix(name)
+        if !hasSuffix && TryAppendAttributeSuffix(name) is TypeSyntax suffixed &&
+            TryBindNamedTypeFromTypeSyntax(suffixed, out let resolved, reportDiagnostics: false) {
+            return resolved
+        }
+
+        if TryBindNamedTypeFromTypeSyntax(name, out let exact, reportDiagnostics: false) {
+            return exact
+        }
+
+        if !hasSuffix && TryLookupAttributeType(name, true) is NamedTypeSymbol appended {
+            return appended
+        }
+
+        if let direct: NamedTypeSymbol = TryLookupAttributeType(name, false) {
+            return direct
+        }
+
+        let expression: BoundTypeExpression = BindTypeSyntaxAsExpression(name) else {
+            return null
+        }
+
+        return expression.Type as NamedTypeSymbol
+    }
+
+    private static func TryAppendAttributeSuffix(syntax: TypeSyntax) -> TypeSyntax? => syntax match {
+        IdentifierNameSyntax identifier => SyntaxFactory.IdentifierName(
+            SyntaxFactory.Identifier(AppendAttributeSuffix(identifier.Identifier.ValueText)))
+        GenericNameSyntax generic => SyntaxFactory.GenericName(
+            SyntaxFactory.Identifier(AppendAttributeSuffix(generic.Identifier.ValueText)), generic.TypeArgumentList)
+        QualifiedNameSyntax qualified => if let right: UnqualifiedNameSyntax = TryAppendAttributeSuffix(qualified.Right) {
+            SyntaxFactory.QualifiedName(qualified.Left, qualified.DotToken, right)
+        } else {
+            null
+        }
+        AliasQualifiedNameSyntax aliasName => if let simple: SimpleNameSyntax = TryAppendAttributeSuffix(aliasName.Name) {
+            SyntaxFactory.AliasQualifiedName(aliasName.Alias, aliasName.ColonColonToken, simple)
+        } else {
+            null
+        }
+        _ => null
+    }
+
+    private func TryLookupAttributeType(syntax: TypeSyntax, append: bool) -> NamedTypeSymbol? {
+        match syntax {
+            IdentifierNameSyntax identifier => return FindAccessibleNamedType(AppendAttributeSuffix(identifier.Identifier.ValueText, append), 0)
+            GenericNameSyntax generic => return FindAccessibleNamedType(AppendAttributeSuffix(generic.Identifier.ValueText, append), TypeNameSyntaxFacts.Arity(generic))
+            QualifiedNameSyntax qualified => return LookupAttributeIn(TryLookupNamespaceOrType(qualified.Left), qualified.Right, append)
+            AliasQualifiedNameSyntax aliasName => return LookupAttributeIn(TryLookupAliasTarget(aliasName.Alias), aliasName.Name, append)
+            _ => return null
+        }
+    }
+
+    private static func LookupAttributeIn(container: NamespaceOrTypeSymbol?, syntax: TypeSyntax, append: bool) -> NamedTypeSymbol? {
+        let scope: NamespaceOrTypeSymbol = container else {
+            return null
+        }
+
+        return syntax match {
+            IdentifierNameSyntax identifier => TryLookupNestedNamedType(scope, AppendAttributeSuffix(identifier.Identifier.ValueText, append), 0)
+            GenericNameSyntax generic => TryLookupNestedNamedType(scope, AppendAttributeSuffix(generic.Identifier.ValueText, append), TypeNameSyntaxFacts.Arity(generic))
+            _ => null
+        }
+    }
+
+    private func TryLookupNamespaceOrType(syntax: TypeSyntax) -> NamespaceOrTypeSymbol? {
+        match syntax {
+            IdentifierNameSyntax identifier => {
+                let name = identifier.Identifier.ValueText
+                if let ns: NamespaceSymbol = LookupNamespace(name) {
+                    return ns
+                }
+
+                if let named: NamedTypeSymbol = FindAccessibleNamedType(name, 0) {
+                    return named
+                }
+
+                return LookupType(name) as NamespaceOrTypeSymbol
+            }
+            AliasQualifiedNameSyntax aliasName => return TryLookupAliasTarget(aliasName.Alias)
+            QualifiedNameSyntax qualified when qualified.Right is IdentifierNameSyntax right => {
+                let left: NamespaceOrTypeSymbol = TryLookupNamespaceOrType(qualified.Left) else {
+                    return null
+                }
+
+                let name = right.Identifier.ValueText
+                if left is NamespaceSymbol ns && ns.LookupNamespace(name) is NamespaceSymbol nested {
+                    return nested
+                }
+
+                return TryLookupNestedNamedType(left, name, 0)
+            }
+            _ => return null
+        }
+    }
+
+    private func TryLookupAliasTarget(aliasName: IdentifierNameSyntax) -> NamespaceOrTypeSymbol? =>
+        LookupSymbol(aliasName.Identifier.ValueText) match {
+            NamespaceSymbol ns => ns
+            NamedTypeSymbol named => named
+            _ => null
+        }
+
+    private static func TryLookupNestedNamedType(container: NamespaceOrTypeSymbol, name: string, arity: int) -> NamedTypeSymbol? =>
+        TypeLookupUtilities.SelectBestNamedTypeByArity(
+            container.GetTypeMembers(name, arity).Select(static func(named) => NormalizeDefinition(named)), arity)
+
+    private static func AppendAttributeSuffix(name: string, append: bool = true) -> string =>
+        if !append || name.EndsWith("Attribute", StringComparison.Ordinal) then name else string.Concat(name, "Attribute")
+
+    private static func HasAttributeSuffix(syntax: TypeSyntax) -> bool => syntax match {
+        IdentifierNameSyntax identifier => identifier.Identifier.ValueText.EndsWith("Attribute", StringComparison.Ordinal)
+        GenericNameSyntax generic => generic.Identifier.ValueText.EndsWith("Attribute", StringComparison.Ordinal)
+        QualifiedNameSyntax qualified => HasAttributeSuffix(qualified.Right)
+        AliasQualifiedNameSyntax aliasName => HasAttributeSuffix(aliasName.Name)
+        _ => false
+    }
+}

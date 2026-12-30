@@ -11,6 +11,31 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class AsyncMethodTests : CompilationTestBase
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("async func Make() -> Task<int> => 1", "function 'Make'")]
+    [InlineData("async func Make() -> Task<int> { return 1 }", "function 'Make'")]
+    [InlineData("class Data { public static async func Make() -> Task<int> => 1 }", "method 'Make'")]
+    [InlineData("class Data { func Run() { async func Make() -> Task<int> => 1 } }", "local function 'Make'")]
+    [InlineData("class Data { func Run() { async func Make() -> Task<int> { return 1 } } }", "local function 'Make'")]
+    [InlineData("class Data { val Value: Task<int> { async get => 1 } }", "getter for 'Value'")]
+    [InlineData("class Data { val Value: Task<int> { async get { return 1 } } }", "getter for 'Value'")]
+    [InlineData("class Data { var Value: int { get => 1; async set { } } }", "setter for 'Value'")]
+    [InlineData("class Data { var self[i: int]: Task<int> { async get => i } }", "indexer getter")]
+    [InlineData("class Data { func Run() { let f: Func<Task<int>> = async () => 1 } }", "lambda expression")]
+    public void MissingAwaitNamesSourceMemberAndHighlightsKeyword(string declaration, string description)
+    {
+        var source = "import System.*\nimport System.Threading.Tasks.*\n" + declaration;
+        var (compilation, tree) = CreateCompilation(source);
+        var diagnostics = compilation.GetDiagnostics();
+        Assert.DoesNotContain(diagnostics, d => d.Severity == DiagnosticSeverity.Error);
+        var warning = Assert.Single(diagnostics.Where(d => d.Id == "RAV2706"));
+        Assert.Equal(DiagnosticSeverity.Warning, warning.Severity);
+        Assert.Same(tree, warning.Location.SourceTree);
+        Assert.Equal(source.IndexOf("async", StringComparison.Ordinal), warning.Location.SourceSpan.Start);
+        Assert.Equal("async".Length, warning.Location.SourceSpan.Length);
+        Assert.Contains($"This async {description} has no 'await'", warning.GetMessage());
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -28,10 +53,10 @@ public class AsyncMethodTests : CompilationTestBase
         var compilation = CreateCompilation(reverse ? [types, function] : [function, types]);
         Assert.DoesNotContain(compilation.GetDiagnostics(), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
         var declaration = function.GetRoot().DescendantNodes().OfType<FunctionStatementSyntax>().Single();
-        var method = Assert.IsAssignableFrom<IMethodSymbol>(compilation.GetSemanticModel(function).GetDeclaredSymbol(declaration));
-        var task = Assert.IsAssignableFrom<INamedTypeSymbol>(method.ReturnType);
+        var method = Assert.IsAssignableFrom<MethodSymbol>(compilation.GetSemanticModel(function).GetDeclaredSymbol(declaration));
+        var task = Assert.IsAssignableFrom<NamedTypeSymbol>(method.ReturnType);
         Assert.Equal(SpecialType.System_Threading_Tasks_Task_T, task.OriginalDefinition.SpecialType);
-        var result = Assert.IsAssignableFrom<INamedTypeSymbol>(Assert.Single(task.TypeArguments));
+        var result = Assert.IsAssignableFrom<NamedTypeSymbol>(Assert.Single(task.TypeArguments));
         Assert.Equal("MappingError", result.TypeArguments[1].Name);
     }
 
@@ -73,7 +98,7 @@ class C {
         var compilation = CreateCompilation(tree);
         var model = compilation.GetSemanticModel(tree);
         var method = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
-        var symbol = (IMethodSymbol)model.GetDeclaredSymbol(method)!;
+        var symbol = (MethodSymbol)model.GetDeclaredSymbol(method)!;
         Assert.True(symbol.IsAsync);
         Assert.Equal(SpecialType.System_Threading_Tasks_Task, symbol.ReturnType.SpecialType);
     }
@@ -93,7 +118,7 @@ class C {
         compilation.EnsureSetup();
         var model = compilation.GetSemanticModel(tree);
         var method = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
-        var symbol = (IMethodSymbol)model.GetDeclaredSymbol(method)!;
+        var symbol = (MethodSymbol)model.GetDeclaredSymbol(method)!;
 
         Assert.True(symbol.IsAsync);
         Assert.Equal(SpecialType.System_Threading_Tasks_Task, symbol.ReturnType.SpecialType);
@@ -166,7 +191,7 @@ class C {
         compilation.EnsureSetup();
         var model = compilation.GetSemanticModel(tree);
         var method = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
-        var symbol = (IMethodSymbol)model.GetDeclaredSymbol(method)!;
+        var symbol = (MethodSymbol)model.GetDeclaredSymbol(method)!;
 
         Assert.Equal(SpecialType.System_Threading_Tasks_Task_T, symbol.ReturnType.SpecialType);
         Assert.DoesNotContain(compilation.GetDiagnostics(), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
@@ -336,9 +361,9 @@ return await Task.FromResult(1)
         var asyncMain = GetSynthesizedProgramMethod(program, "MainAsync");
 
         Assert.Equal(SpecialType.System_Int32, main.ReturnType.SpecialType);
-        var asyncReturn = Assert.IsAssignableFrom<INamedTypeSymbol>(asyncMain.ReturnType);
+        var asyncReturn = Assert.IsAssignableFrom<NamedTypeSymbol>(asyncMain.ReturnType);
         Assert.Equal("Task`1", asyncReturn.MetadataName);
-        var containingNamespace = Assert.IsAssignableFrom<INamespaceSymbol>(asyncReturn.ContainingNamespace);
+        var containingNamespace = Assert.IsAssignableFrom<NamespaceSymbol>(asyncReturn.ContainingNamespace);
         Assert.EndsWith("Tasks", containingNamespace.ToDisplayString(), StringComparison.Ordinal);
         Assert.Single(asyncReturn.TypeArguments);
         Assert.Equal(SpecialType.System_Int32, asyncReturn.TypeArguments[0].SpecialType);
@@ -523,6 +548,7 @@ class C {
 
         var accessorSymbol = Assert.IsType<SourceMethodSymbol>(model.GetDeclaredSymbol(accessorSyntax));
         Assert.True(accessorSymbol.IsAsync);
+        Assert.Empty(compilation.GetDiagnostics(tree));
         Assert.Empty(compilation.GetDiagnostics());
     }
 
@@ -568,17 +594,17 @@ class SyncOnly : IDisposable {
             body.LocalsToDispose.Select(local => local.Name));
     }
 
-    private static INamedTypeSymbol GetSynthesizedProgram(Compilation compilation)
+    private static NamedTypeSymbol GetSynthesizedProgram(Compilation compilation)
     {
-        return Assert.IsAssignableFrom<INamedTypeSymbol>(
+        return Assert.IsAssignableFrom<NamedTypeSymbol>(
             compilation.SourceGlobalNamespace
                 .GetMembers("Program")
                 .First(symbol => symbol.Locations.Any(static location => location.IsInSource)));
     }
 
-    private static IMethodSymbol GetSynthesizedProgramMethod(INamedTypeSymbol program, string methodName)
+    private static MethodSymbol GetSynthesizedProgramMethod(NamedTypeSymbol program, string methodName)
     {
-        return Assert.IsAssignableFrom<IMethodSymbol>(
+        return Assert.IsAssignableFrom<MethodSymbol>(
             program.GetMembers(methodName)
                 .First(symbol => symbol.Locations.Any(static location => location.IsInSource)));
     }

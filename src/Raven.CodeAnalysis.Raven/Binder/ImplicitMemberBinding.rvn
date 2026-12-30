@@ -1,0 +1,139 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface ImplicitMemberServices : InvocationCalleeServices {
+    func Expected(syntax: SyntaxNode) -> TypeSymbol?
+
+    func ReturnTarget(method: MethodSymbol) -> TypeSymbol
+
+    func ValueTarget(type: TypeSymbol) -> TypeSymbol
+
+    func CarrierTarget(type: TypeSymbol) -> TypeSymbol
+
+    func AccessibleType(type: TypeSymbol, location: Location) -> TypeSymbol
+
+    func CheckMember(member: Symbol, location: Location) -> bool
+
+    func UseMember(member: Symbol, location: Location) -> ()
+
+    func MethodGroup(type: TypeSymbol, methods: ImmutableArray<MethodSymbol>, location: Location) -> BoundExpression
+
+    func VisibleProperties(properties: ImmutableArray<PropertySymbol>, location: Location) -> ImmutableArray<PropertySymbol>
+}
+
+internal static class ImplicitMemberBinding {
+    internal static func Bind(host: ImplicitMemberServices, binding: MemberBindingExpressionSyntax,
+        allowEventAccess: bool) -> BoundExpression {
+        var target = host.Expected(binding)
+        if target == null && binding.Parent is InvocationExpressionSyntax invocation {
+            target = host.CallTarget(invocation)
+            if target == null && invocation.Parent is ReturnStatementSyntax &&
+                host.Scope.ContainingSymbol is MethodSymbol method {
+                target = host.ReturnTarget(method)
+            }
+        }
+
+        if target is TypeSymbol expected && expected.TypeKind != TypeKind.Error {
+            return Resolve(host, binding.Name.Identifier, binding.Name, expected, allowEventAccess)
+        }
+
+        host.Scope.Diagnostics.ReportMemberAccessRequiresTargetType(binding.Name.Identifier.ValueText, binding.GetLocation())
+        return BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.MissingType)
+    }
+
+    internal static func Resolve(host: ImplicitMemberServices, identifier: SyntaxToken, syntax: SimpleNameSyntax?,
+        expected: TypeSymbol, allowEventAccess: bool) -> BoundExpression {
+        let type = host.ValueTarget(expected)
+        let name = identifier.ValueText
+        let location = syntax?.GetLocation() ?? identifier.GetLocation()
+        var types: ImmutableArray<TypeSymbol> = default
+        if let generic: GenericNameSyntax = syntax {
+            types = MethodCandidates.TypeArguments(host, generic)
+            if types.IsDefault {
+                return BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.TypeMismatch)
+            }
+        }
+
+        // A declared value such as an enum field hides inherited methods.
+        let members = SymbolQuery(name, type, IsStatic: true).Lookup(host.Scope).ToImmutableArray()
+        let first: Symbol? = if members.IsEmpty then null else members[0]
+        if first is null or MethodSymbol || syntax is GenericNameSyntax {
+            var methods = if first == null {
+                host.Scope.LookupExtensionStaticMethods(name, type).ToImmutableArray()
+            } else {
+                members.OfType<MethodSymbol>().ToImmutableArray()
+            }
+
+            if !methods.IsDefaultOrEmpty && syntax is GenericNameSyntax generic {
+                let binding = generic.Parent as MemberBindingExpressionSyntax
+                let call = binding?.Parent as InvocationExpressionSyntax
+                let infer = call is InvocationExpressionSyntax invocation && object.ReferenceEquals(invocation.Expression, binding)
+                methods = MethodCandidates.Instantiate(host.Scope, methods, types, generic, infer, out let failed)
+                if methods.IsDefaultOrEmpty && (failed || infer) {
+                    if !failed && call is InvocationExpressionSyntax site {
+                        host.Scope.Diagnostics.ReportNoOverloadForMethod("method", name, site.ArgumentList.Arguments.Count, site.GetLocation())
+                    }
+                    return BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.OverloadResolutionFailed)
+                }
+            }
+            if !methods.IsDefaultOrEmpty {
+                return host.MethodGroup(type, methods, location)
+            }
+        }
+
+        let member: Symbol = first else {
+            let properties = host.Scope.LookupExtensionStaticProperties(name, type).ToImmutableArray()
+            if !properties.IsDefaultOrEmpty {
+                return Property(host, type, name, properties, location)
+            }
+
+            if let value: BoundExpression = UnionCaseValueBinding.Lookup(host, type, name, location) {
+                return value
+            }
+
+            host.Scope.Diagnostics.ReportTheNameDoesNotExistInTheCurrentContext(name, location)
+            return BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.NotFound)
+        }
+
+        if !host.CheckMember(member, location) {
+            return BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.Inaccessible)
+        }
+
+        if let nested: TypeSymbol = member {
+            return UnionCaseValueBinding.Lookup(host, type, name, location)
+                ?? UnionCaseValueBinding.FromType(nested, type as NamedTypeSymbol)
+                ?? BoundTypeExpression(nested)
+        }
+
+        if member is EventSymbol evt && !allowEventAccess {
+            return InvocationCalleeBinding.ReadEvent(host, evt, null, location)
+        }
+
+        host.UseMember(member, location)
+        return BoundMemberAccessExpression(BoundTypeExpression(type), member)
+    }
+
+    private static func Property(host: ImplicitMemberServices, type: TypeSymbol, name: string,
+        properties: ImmutableArray<PropertySymbol>, location: Location) -> BoundExpression {
+        let visible = host.VisibleProperties(properties, location)
+        if visible.IsDefaultOrEmpty {
+            return BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.Inaccessible)
+        }
+        if visible.Length == 1 {
+            host.UseMember(visible[0], location)
+            return BoundMemberAccessExpression(BoundTypeExpression(type), visible[0])
+        }
+
+        let accessors = visible.Select(func(p) => p.GetMethod ?? p.SetMethod).OfType<MethodSymbol>().ToImmutableArray()
+        if !accessors.IsDefaultOrEmpty {
+            DiagnosticBagExtensions.ReportCallIsAmbiguous(host.Scope.Diagnostics, name, accessors, location)
+        }
+        return BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.Ambiguous,
+            ImmutableArray<Symbol>.CastUp<MethodSymbol>(accessors))
+    }
+}

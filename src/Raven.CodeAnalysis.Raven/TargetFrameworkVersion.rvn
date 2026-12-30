@@ -1,0 +1,9 @@
+namespace Raven.CodeAnalysis
+
+public record TargetFrameworkVersion(val Moniker: TargetFrameworkMoniker) {
+    func ToFrameworkString() -> string => Moniker.ToFrameworkString()
+
+    func ToTfm() -> string => Moniker.ToTfm()
+
+    func GetDisplayName() -> string => Moniker.GetDisplayName()
+}

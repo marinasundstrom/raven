@@ -1,0 +1,172 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.*
+import System.Linq.*
+import System.Text.*
+import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public class BinderReentryInstrumentation {
+    readonly record struct Snapshot(
+        TotalInvocations: long,
+        TotalRepeatedNodeInvocations: long,
+        TotalCacheHits: long,
+        TotalBindExecutions: long)
+
+    private readonly field _isEnabled: bool
+
+    private field _totalInvocations: long = default
+
+    private field _totalRepeatedNodeInvocations: long = default
+
+    private field _totalCacheHits: long = default
+
+    private field _totalBindExecutions: long = default
+
+    private readonly field _nodeInvocationCounts: ConcurrentDictionary<SyntaxNodeInstrumentationKey, int> = ConcurrentDictionary<SyntaxNodeInstrumentationKey, int>()
+
+    private readonly field _nodeBindExecutionCounts: ConcurrentDictionary<SyntaxNodeInstrumentationKey, int> = ConcurrentDictionary<SyntaxNodeInstrumentationKey, int>()
+
+    private readonly field _invocationsByKind: ConcurrentDictionary<SyntaxKind, long> = ConcurrentDictionary<SyntaxKind, long>()
+
+    private readonly field _cacheHitsByKind: ConcurrentDictionary<SyntaxKind, long> = ConcurrentDictionary<SyntaxKind, long>()
+
+    private readonly field _bindExecutionsByKind: ConcurrentDictionary<SyntaxKind, long> = ConcurrentDictionary<SyntaxKind, long>()
+
+    internal init(isEnabled: bool) {
+        _isEnabled = isEnabled
+    }
+
+    val TotalInvocations: long => Volatile.Read(ref _totalInvocations)
+
+    val TotalRepeatedNodeInvocations: long => Volatile.Read(ref _totalRepeatedNodeInvocations)
+
+    val TotalCacheHits: long => Volatile.Read(ref _totalCacheHits)
+
+    val TotalBindExecutions: long => Volatile.Read(ref _totalBindExecutions)
+
+    func CaptureSnapshot() -> Snapshot => Snapshot(
+        TotalInvocations,
+        TotalRepeatedNodeInvocations,
+        TotalCacheHits,
+        TotalBindExecutions)
+
+    static func Subtract(end: Snapshot, start: Snapshot) -> Snapshot => Snapshot(
+        end.TotalInvocations - start.TotalInvocations,
+        end.TotalRepeatedNodeInvocations - start.TotalRepeatedNodeInvocations,
+        end.TotalCacheHits - start.TotalCacheHits,
+        end.TotalBindExecutions - start.TotalBindExecutions)
+
+    static func FormatDelta(delta: Snapshot) -> string => "invocations=${delta.TotalInvocations}, " +
+        "repeated=${delta.TotalRepeatedNodeInvocations}, " +
+        "cacheHits=${delta.TotalCacheHits}, " +
+        "bindExecutions=${delta.TotalBindExecutions}"
+
+    func GetBindExecutionCount(node: SyntaxNode) -> int =>(if _nodeBindExecutionCounts.TryGetValue(SyntaxNodeInstrumentationKey.Create(node), out let count) {
+        count
+    } else {
+        0
+    })
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    func Reset() {
+        if !_isEnabled {
+            return
+        }
+        Interlocked.Exchange(ref _totalInvocations, 0)
+        Interlocked.Exchange(ref _totalRepeatedNodeInvocations, 0)
+        Interlocked.Exchange(ref _totalCacheHits, 0)
+        Interlocked.Exchange(ref _totalBindExecutions, 0)
+        _nodeInvocationCounts.Clear()
+        _nodeBindExecutionCounts.Clear()
+        _invocationsByKind.Clear()
+        _cacheHitsByKind.Clear()
+        _bindExecutionsByKind.Clear()
+    }
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordInvocation(node: SyntaxNode) {
+        if !_isEnabled {
+            return
+        }
+        Interlocked.Increment(ref _totalInvocations)
+        _invocationsByKind.AddOrUpdate(node.Kind, 1, func(_, current) => current + 1)
+        let key = SyntaxNodeInstrumentationKey.Create(node)
+        let count = _nodeInvocationCounts.AddOrUpdate(key, 1, func(_, current) => current + 1)
+        if count > 1 {
+            Interlocked.Increment(ref _totalRepeatedNodeInvocations)
+        }
+    }
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordCacheHit(node: SyntaxNode) {
+        if !_isEnabled {
+            return
+        }
+        Interlocked.Increment(ref _totalCacheHits)
+        _cacheHitsByKind.AddOrUpdate(node.Kind, 1, func(_, current) => current + 1)
+    }
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordBindExecution(node: SyntaxNode) {
+        if !_isEnabled {
+            return
+        }
+        Interlocked.Increment(ref _totalBindExecutions)
+        _nodeBindExecutionCounts.AddOrUpdate(SyntaxNodeInstrumentationKey.Create(node), 1, func(_, current) => current + 1)
+        _bindExecutionsByKind.AddOrUpdate(node.Kind, 1, func(_, current) => current + 1)
+    }
+
+    func GetSummary(topNodeCount: int = 20, topKindCount: int = 20) -> string {
+        let builder = StringBuilder()
+        builder.AppendLine("# Binder re-entry")
+        builder.AppendLine("Total invocations: ${TotalInvocations}")
+        builder.AppendLine("Repeated-node invocations: ${TotalRepeatedNodeInvocations}")
+        builder.AppendLine("Cache hits: ${TotalCacheHits}")
+        builder.AppendLine("Bind executions: ${TotalBindExecutions}")
+        builder.AppendLine()
+        builder.AppendLine("Top syntax kinds:")
+        for entry in _invocationsByKind.OrderByDescending(func(pair) => pair.Value).ThenBy(func(pair) => pair.Key.ToString(), StringComparer.Ordinal).Take(topKindCount) {
+            let cacheHits =(if _cacheHitsByKind.TryGetValue(entry.Key, out let kindCacheHits) {
+                kindCacheHits
+            } else {
+                0
+            })
+            let bindExecutions =(if _bindExecutionsByKind.TryGetValue(entry.Key, out let kindBindExecutions) {
+                kindBindExecutions
+            } else {
+                0
+            })
+            builder.AppendLine("  - ${entry.Key}: invocations=${entry.Value}, cacheHits=${cacheHits}, bindExecutions=${bindExecutions}")
+        }
+        builder.AppendLine()
+        builder.AppendLine("Top repeated syntax nodes:")
+        for entry in _nodeInvocationCounts.Where(func(pair) => pair.Value > 1).OrderByDescending(func(pair) => pair.Value).ThenBy(func(pair) => pair.Key.Kind.ToString(), StringComparer.Ordinal).Take(topNodeCount) {
+            let key = entry.Key
+            builder.AppendLine("  - ${key.Kind}: count=${entry.Value} @ ${key.FilePath}[${key.Span.Start}..${key.Span.End})")
+        }
+        builder.AppendLine()
+        builder.AppendLine("Top bind-executed syntax kinds:")
+        for entry in _bindExecutionsByKind.OrderByDescending(func(pair) => pair.Value).ThenBy(func(pair) => pair.Key.ToString(), StringComparer.Ordinal).Take(topKindCount) {
+            builder.AppendLine("  - ${entry.Key}: bindExecutions=${entry.Value}")
+        }
+        builder.AppendLine()
+        builder.AppendLine("Top repeatedly bind-executed syntax nodes:")
+        for entry in _nodeBindExecutionCounts.Where(func(pair) => pair.Value > 1).OrderByDescending(func(pair) => pair.Value).ThenBy(func(pair) => pair.Key.Kind.ToString(), StringComparer.Ordinal).Take(topNodeCount) {
+            let key = entry.Key
+            builder.AppendLine("  - ${key.Kind}: bindExecutions=${entry.Value} @ ${key.FilePath}[${key.Span.Start}..${key.Span.End})")
+        }
+        return builder.ToString()
+    }
+
+    private readonly record struct SyntaxNodeInstrumentationKey(Kind: SyntaxKind, FilePath: string, Span: TextSpan, FullSpan: TextSpan) {
+        static func Create(node: SyntaxNode) -> SyntaxNodeInstrumentationKey {
+            return SyntaxNodeInstrumentationKey(node.Kind, node.SyntaxTree?.FilePath ?? string.Empty, node.Span, node.FullSpan)
+        }
+    }
+}

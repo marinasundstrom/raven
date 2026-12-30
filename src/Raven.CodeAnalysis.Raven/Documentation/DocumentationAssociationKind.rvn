@@ -1,0 +1,18 @@
+namespace Raven.CodeAnalysis.Documentation
+
+public enum DocumentationAssociationKind {
+    /// A generic type parameter.
+    TypeParameter,
+
+    /// A callable or indexer parameter.
+    Parameter,
+
+    /// An error or exceptional outcome.
+    Error,
+
+    /// A directly referenced symbol or resource.
+    Link,
+
+    /// A related symbol or resource.
+    RelatedLink
+}

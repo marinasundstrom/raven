@@ -8,7 +8,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Tests.Workspaces;
 
-public sealed class MsBuildProjectSystemServiceTests
+public sealed partial class MsBuildProjectSystemServiceTests
 {
     [Theory]
     [InlineData("NeoCLR")]
@@ -21,7 +21,7 @@ public sealed class MsBuildProjectSystemServiceTests
             var path = Path.Combine(root, "App.rvnproj");
             File.WriteAllText(path, $"<Project><PropertyGroup><RavenTargetPlatform>{platform}</RavenTargetPlatform></PropertyGroup></Project>");
             var service = new MsBuildProjectSystemService(RavenProjectConventions.Default, resolvePackageReferences: false);
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework, projectSystemService: service);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default, projectSystemService: service);
             var id = workspace.OpenProject(path);
             var project = workspace.CurrentSolution.GetProject(id)!;
             Assert.Empty(project.MetadataReferences);
@@ -46,62 +46,6 @@ public sealed class MsBuildProjectSystemServiceTests
             Assert.Equal(preset.AllowNullableValueTypes, options.AllowNullableValueTypes);
             Assert.False(evaluation.UseHostFrameworkReferences);
             Assert.False(evaluation.ParseOptions.EnableCharKeyword);
-        }
-        finally { DeleteDirectoryIfExists(root); }
-    }
-
-    [Fact]
-    public void Evaluate_ExplicitlyClearedTypeOfMappingDisablesPresetContract()
-    {
-        MsBuildLocatorRegistration.EnsureRegistered();
-        var root = CreateTempDirectory();
-        try
-        {
-            var path = Path.Combine(root, "App.rvnproj");
-            File.WriteAllText(path, """
-                <Project><PropertyGroup>
-                  <RavenTargetPlatform>NeoCLR</RavenTargetPlatform>
-                  <RavenTypeOfAssemblyName></RavenTypeOfAssemblyName>
-                  <RavenTypeOfInfoType></RavenTypeOfInfoType>
-                  <RavenTypeOfContextType></RavenTypeOfContextType>
-                </PropertyGroup></Project>
-                """);
-            var options = MsBuildProjectEvaluator.Evaluate(path, RavenProjectConventions.Default).CompilationOptions;
-            Assert.Null(options.RuntimeTypeOfContract);
-            Assert.Equal(TargetPlatform.NeoCLR, options.TargetPlatform);
-            Assert.Equal(CompilationOptions.NeoCLR.RuntimeUnitContract, options.RuntimeUnitContract);
-        }
-        finally { DeleteDirectoryIfExists(root); }
-    }
-
-    [Fact]
-    public void Evaluate_NeoClrExplicitOverridesPreserveOtherProfileDefaults()
-    {
-        MsBuildLocatorRegistration.EnsureRegistered();
-        var root = CreateTempDirectory();
-        try
-        {
-            var path = Path.Combine(root, "App.rvnproj");
-            File.WriteAllText(path, """
-                <Project><PropertyGroup>
-                  <RavenTargetPlatform>NeoCLR</RavenTargetPlatform>
-                  <RavenHeapAsyncStateMachines>false</RavenHeapAsyncStateMachines>
-                  <RavenIterationAcquisitionMethod>Open</RavenIterationAcquisitionMethod>
-                  <RavenTypeOfContextType>Custom.Context</RavenTypeOfContextType>
-                  <RavenMetadataCoreAssemblyName>Other.Core</RavenMetadataCoreAssemblyName>
-                </PropertyGroup></Project>
-                """);
-            var options = MsBuildProjectEvaluator.Evaluate(path, RavenProjectConventions.Default).CompilationOptions;
-            Assert.False(options.UseHeapAsyncStateMachines);
-            Assert.True(options.UseGraphemeChar);
-            Assert.Equal("NeoCLR.CoreProbe", options.RuntimeIterationContract!.AssemblyName);
-            Assert.Equal("Open", options.RuntimeIterationContract.AcquisitionMethod);
-            Assert.Equal("System.Array`1", options.RuntimeIterationContract.ArrayShapeTypeName);
-            Assert.Equal("Custom.Context", options.RuntimeTypeOfContract!.ContextTypeName);
-            Assert.Equal("NeoCLR.CoreProbe", options.RuntimeTypeOfContract.AssemblyName);
-            Assert.Equal("Other.Core", options.MetadataImportOptions!.CoreAssemblyName);
-            var compilation = Compilation.Create("InvalidMix", [], [], options);
-            Assert.Equal("RAVT003", Assert.Single(compilation.GetDiagnostics()).Id);
         }
         finally { DeleteDirectoryIfExists(root); }
     }
@@ -131,7 +75,7 @@ public sealed class MsBuildProjectSystemServiceTests
                 </Project>
                 """);
             var service = new MsBuildProjectSystemService(RavenProjectConventions.Default, resolvePackageReferences: false);
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework, projectSystemService: service);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default, projectSystemService: service);
             var id = workspace.OpenProject(path);
             var options = workspace.CurrentSolution.GetProject(id)!.CompilationOptions!;
             Assert.Equal(TargetPlatform.DotNet, options.TargetPlatform);
@@ -150,28 +94,6 @@ public sealed class MsBuildProjectSystemServiceTests
     }
 
     [Theory]
-    [InlineData("UnknownPlatform")]
-    [InlineData("Typo")]
-    [InlineData("0")]
-    [InlineData("123")]
-    [InlineData("DotNet, DotNet")]
-    public void Evaluate_UnsupportedPlatformReportsPropertyAndValue(string platform)
-    {
-        MsBuildLocatorRegistration.EnsureRegistered();
-        var root = CreateTempDirectory();
-        try
-        {
-            var path = Path.Combine(root, "App.rvnproj");
-            File.WriteAllText(path, $"<Project><PropertyGroup><RavenTargetPlatform>{platform}</RavenTargetPlatform></PropertyGroup></Project>");
-            var exception = Assert.Throws<InvalidDataException>(
-                () => MsBuildProjectEvaluator.Evaluate(path, RavenProjectConventions.Default));
-            Assert.Contains($"RavenTargetPlatform '{platform}'", exception.Message);
-            Assert.Contains("Supported values: DotNet, NeoCLR", exception.Message);
-        }
-        finally { DeleteDirectoryIfExists(root); }
-    }
-
-    [Theory]
     [InlineData("", false, true, false)]
     [InlineData("<RavenHeapAsyncStateMachines>true</RavenHeapAsyncStateMachines><RavenCaptureAsyncExceptions>false</RavenCaptureAsyncExceptions><RavenPropagateAsyncCancellation>true</RavenPropagateAsyncCancellation>", true, false, true)]
     public void OpenProject_ProvisionalAsyncPolicy(string properties, bool heap, bool capture, bool cancellation)
@@ -182,7 +104,7 @@ public sealed class MsBuildProjectSystemServiceTests
             var path = Path.Combine(root, "App.rvnproj");
             File.WriteAllText(path, $"<Project><PropertyGroup>{properties}</PropertyGroup></Project>");
             var service = new MsBuildProjectSystemService(RavenProjectConventions.Default, resolvePackageReferences: false);
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework, projectSystemService: service);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default, projectSystemService: service);
             var id = workspace.OpenProject(path);
             var options = workspace.CurrentSolution.GetProject(id)!.CompilationOptions!;
             Assert.Equal(heap, options.UseHeapAsyncStateMachines);
@@ -204,7 +126,7 @@ public sealed class MsBuildProjectSystemServiceTests
             var path = Path.Combine(root, "App.rvnproj");
             File.WriteAllText(path, $"<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework>{properties}</PropertyGroup></Project>");
             var service = new MsBuildProjectSystemService(RavenProjectConventions.Default, resolvePackageReferences: false);
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework, projectSystemService: service);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default, projectSystemService: service);
             var id = workspace.OpenProject(path);
             var contract = workspace.CurrentSolution.GetProject(id)!.CompilationOptions!.RuntimeUnitContract;
             Assert.Equal(expectedType, contract?.TypeName);
@@ -226,7 +148,7 @@ public sealed class MsBuildProjectSystemServiceTests
             var path = Path.Combine(root, "App.rvnproj");
             File.WriteAllText(path, $"<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework>{property}</PropertyGroup></Project>");
             var service = new MsBuildProjectSystemService(RavenProjectConventions.Default, resolvePackageReferences: false);
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework, projectSystemService: service);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default, projectSystemService: service);
             var id = workspace.OpenProject(path);
             Assert.Equal(expected, workspace.CurrentSolution.GetProject(id)!.CompilationOptions!.AllowArrayCovariance);
         }
@@ -245,7 +167,7 @@ public sealed class MsBuildProjectSystemServiceTests
             var path = Path.Combine(root, "App.rvnproj");
             File.WriteAllText(path, $"<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework><RavenMetadataCoreAssemblyName>Target</RavenMetadataCoreAssemblyName>{properties}</PropertyGroup></Project>");
             var service = new MsBuildProjectSystemService(RavenProjectConventions.Default, resolvePackageReferences: false);
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework, projectSystemService: service);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default, projectSystemService: service);
             var id = workspace.OpenProject(path);
             var contract = workspace.CurrentSolution.GetProject(id)!.CompilationOptions!.RuntimePropagationContract;
             if (assembly is null) { Assert.Null(contract); return; }
@@ -277,7 +199,7 @@ public sealed class MsBuildProjectSystemServiceTests
             var service = new MsBuildProjectSystemService(RavenProjectConventions.Default, resolvePackageReferences: false,
                 requestedConfiguration: null, requestedTargetFramework: null, useHostFrameworkReferences: true,
                 compilerSupportReferencePaths: [typeof(Compilation).Assembly.Location]);
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework, projectSystemService: service);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default, projectSystemService: service);
             var projectId = workspace.OpenProject(projectPath);
             var project = workspace.CurrentSolution.GetProject(projectId)!;
             Assert.Equal("Target.Core", project.CompilationOptions!.MetadataImportOptions!.CoreAssemblyName);
@@ -306,7 +228,7 @@ public sealed class MsBuildProjectSystemServiceTests
             var path = Path.Combine(root, "App.rvnproj");
             File.WriteAllText(path, $"<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework><RavenMetadataCoreAssemblyName>Target.Core</RavenMetadataCoreAssemblyName>{properties}</PropertyGroup></Project>");
             var service = new MsBuildProjectSystemService(RavenProjectConventions.Default, resolvePackageReferences: false);
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework, projectSystemService: service);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default, projectSystemService: service);
             var id = workspace.OpenProject(path);
             var contract = workspace.CurrentSolution.GetProject(id)!.CompilationOptions!.RuntimeIterationContract;
             if (acquisition is null) { Assert.Null(contract); return; }
@@ -333,151 +255,6 @@ public sealed class MsBuildProjectSystemServiceTests
     }
 
     [Fact]
-    public void Evaluate_DoesNotExposeSdkImplicitCoreFrameworkReference()
-    {
-        var root = CreateTempDirectory();
-        try
-        {
-            var projectPath = Path.Combine(root, "App.rvnproj");
-            File.WriteAllText(projectPath, """
-                <Project Sdk="Microsoft.NET.Sdk">
-                  <PropertyGroup>
-                    <TargetFramework>net10.0</TargetFramework>
-                  </PropertyGroup>
-                </Project>
-                """);
-
-            MsBuildLocatorRegistration.EnsureRegistered();
-            var evaluation = MsBuildProjectEvaluator.Evaluate(
-                projectPath,
-                RavenProjectConventions.Default);
-
-            Assert.DoesNotContain(
-                evaluation.FrameworkReferences,
-                reference => string.Equals(
-                    reference.Name,
-                    "Microsoft.NETCore.App",
-                    StringComparison.OrdinalIgnoreCase));
-        }
-        finally
-        {
-            DeleteDirectoryIfExists(root);
-        }
-    }
-
-    [Fact]
-    public void Evaluate_UsesRequestedConfigurationAndTargetFramework()
-    {
-        var root = CreateTempDirectory();
-        try
-        {
-            var releasePath = Path.Combine(root, "release.rvn");
-            var debugPath = Path.Combine(root, "debug.rvn");
-            File.WriteAllText(releasePath, "class ReleaseSource { }");
-            File.WriteAllText(debugPath, "class DebugSource { }");
-
-            var projectPath = Path.Combine(root, "App.rvnproj");
-            File.WriteAllText(projectPath, """
-                <Project Sdk="Microsoft.NET.Sdk">
-                  <PropertyGroup>
-                    <TargetFrameworks>net9.0;net10.0</TargetFrameworks>
-                    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
-                  </PropertyGroup>
-                  <ItemGroup>
-                    <Compile Include="release.rvn" Condition="'$(Configuration)' == 'Release' and '$(TargetFramework)' == 'net10.0'" />
-                    <Compile Include="debug.rvn" Condition="'$(Configuration)' == 'Debug'" />
-                  </ItemGroup>
-                </Project>
-                """);
-
-            MsBuildLocatorRegistration.EnsureRegistered();
-            var evaluation = MsBuildProjectEvaluator.Evaluate(
-                projectPath,
-                RavenProjectConventions.Default,
-                requestedTargetFramework: "net10.0",
-                requestedConfiguration: "Release");
-
-            Assert.Equal("Release", evaluation.Configuration);
-            Assert.Equal("net10.0", evaluation.TargetFramework);
-            Assert.Contains(evaluation.Documents, document => PathsEqual(document.FilePath, releasePath));
-            Assert.DoesNotContain(evaluation.Documents, document => PathsEqual(document.FilePath, debugPath));
-            Assert.Equal(
-                Path.Combine(root, "obj", "Release", "net10.0", "raven", "generated"),
-                evaluation.GeneratedSourceDirectory);
-        }
-        finally
-        {
-            DeleteDirectoryIfExists(root);
-        }
-    }
-
-    [Fact]
-    public void Evaluate_ProjectsMacroOptionsIntoParseOptions()
-    {
-        var root = CreateTempDirectory();
-        try
-        {
-            var projectPath = Path.Combine(root, "App.rvnproj");
-            File.WriteAllText(projectPath, """
-                <Project Sdk="Microsoft.NET.Sdk">
-                  <PropertyGroup>
-                    <TargetFramework>net10.0</TargetFramework>
-                  </PropertyGroup>
-                  <ItemGroup>
-                    <MacroOption Include="sample.theme" Value="light" />
-                    <MacroOption Include="sample.theme" Value="dark" />
-                    <MacroOption Include="sample.scope" Value="b-sample" />
-                  </ItemGroup>
-                </Project>
-                """);
-
-            MsBuildLocatorRegistration.EnsureRegistered();
-            var evaluation = MsBuildProjectEvaluator.Evaluate(
-                projectPath,
-                RavenProjectConventions.Default);
-
-            Assert.Equal("dark", evaluation.ParseOptions.Features["sample.theme"]);
-            Assert.Equal("b-sample", evaluation.ParseOptions.Features["sample.scope"]);
-        }
-        finally
-        {
-            DeleteDirectoryIfExists(root);
-        }
-    }
-
-    [Fact]
-    public void Evaluate_RavenMacroProjectItem_ReportsProjectReferenceMigration()
-    {
-        var root = CreateTempDirectory();
-        try
-        {
-            MsBuildLocatorRegistration.EnsureRegistered();
-            var projectPath = Path.Combine(root, "App.rvnproj");
-            File.WriteAllText(projectPath, """
-                <Project Sdk="Microsoft.NET.Sdk">
-                  <PropertyGroup>
-                    <TargetFramework>net10.0</TargetFramework>
-                  </PropertyGroup>
-                  <ItemGroup>
-                    <RavenMacro Include="Macros.rvnproj" />
-                  </ItemGroup>
-                </Project>
-                """);
-
-            var exception = Assert.Throws<InvalidDataException>(
-                () => MsBuildProjectEvaluator.Evaluate(projectPath, RavenProjectConventions.Default));
-
-            Assert.Contains("no longer supported", exception.Message, StringComparison.Ordinal);
-            Assert.Contains("ProjectReference", exception.Message, StringComparison.Ordinal);
-            Assert.Contains("RavenCompilerPlugin", exception.Message, StringComparison.Ordinal);
-        }
-        finally
-        {
-            DeleteDirectoryIfExists(root);
-        }
-    }
-
-    [Fact]
     public void EvaluationCache_ProjectGraphLoad_EvaluatesEachProjectOncePerLifecycle()
     {
         var root = CreateTempDirectory();
@@ -492,27 +269,27 @@ public sealed class MsBuildProjectSystemServiceTests
 
             Assert.Single(service.GetProjectReferencePaths(appProjectPath));
             var firstWorkspace = RavenWorkspace.Create(
-                targetFramework: TestMetadataReferences.TargetFramework,
+                targetFramework: TestTargetFramework.Default,
                 projectSystemService: service);
             firstWorkspace.OpenProject(appProjectPath);
 
             var cold = instrumentation.CaptureSnapshot();
-            Assert.Equal(4, cold.EvaluationRequests);
+            Assert.Equal(3, cold.EvaluationRequests);
             Assert.Equal(2, cold.Evaluations);
-            Assert.Equal(2, cold.EvaluationCacheHits);
+            Assert.Equal(1, cold.EvaluationCacheHits);
             Assert.Equal(0, cold.EvaluationCacheInvalidations);
             Assert.Equal(0, cold.EvaluationFailures);
 
             Assert.Single(service.GetProjectReferencePaths(appProjectPath));
             var secondWorkspace = RavenWorkspace.Create(
-                targetFramework: TestMetadataReferences.TargetFramework,
+                targetFramework: TestTargetFramework.Default,
                 projectSystemService: service);
             secondWorkspace.OpenProject(appProjectPath);
 
             var warm = instrumentation.CaptureSnapshot();
-            Assert.Equal(8, warm.EvaluationRequests);
+            Assert.Equal(6, warm.EvaluationRequests);
             Assert.Equal(4, warm.Evaluations);
-            Assert.Equal(4, warm.EvaluationCacheHits);
+            Assert.Equal(2, warm.EvaluationCacheHits);
         }
         finally
         {
@@ -659,7 +436,7 @@ public sealed class MsBuildProjectSystemServiceTests
             var service = new MsBuildProjectSystemService(RavenProjectConventions.Default, resolvePackageReferences: false);
             Assert.Empty(service.GetProjectReferencePaths(projectPath));
             var firstWorkspace = RavenWorkspace.Create(
-                targetFramework: TestMetadataReferences.TargetFramework,
+                targetFramework: TestTargetFramework.Default,
                 projectSystemService: service);
 
             File.WriteAllText(sourcePath, "class AfterX { }");
@@ -751,7 +528,7 @@ public sealed class MsBuildProjectSystemServiceTests
                                           </Project>
                                           """);
 
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var projectId = workspace.OpenProject(projectPath);
             var project = workspace.CurrentSolution.GetProject(projectId)!;
 
@@ -820,7 +597,7 @@ public sealed class MsBuildProjectSystemServiceTests
                 </Project>
                 """);
 
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var projectId = workspace.OpenProject(projectPath);
             var project = workspace.CurrentSolution.GetProject(projectId)!;
 
@@ -862,7 +639,7 @@ public sealed class MsBuildProjectSystemServiceTests
                 Path.Combine(root, "obj", "Debug", "net10.0", "raven", "generated"),
                 evaluation.GeneratedSourceDirectory);
 
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var projectId = workspace.OpenProject(projectPath);
             var options = workspace.CurrentSolution.GetProject(projectId)!.CompilationOptions!;
 
@@ -917,7 +694,7 @@ public sealed class MsBuildProjectSystemServiceTests
                 """);
 
             Environment.SetEnvironmentVariable("NUGET_PACKAGES", globalPackages);
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var projectId = workspace.OpenProject(projectPath);
             var project = workspace.CurrentSolution.GetProject(projectId)!;
 
@@ -957,7 +734,7 @@ public sealed class MsBuildProjectSystemServiceTests
                   </PropertyGroup>
                 </Project>
                 """);
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var projectId = workspace.OpenProject(projectPath);
             var project = workspace.CurrentSolution.GetProject(projectId)!;
             Assert.Equal(emit ? Path.Combine(root, outputPath ?? "obj/Debug/net10.0/generated") : null,
@@ -1012,7 +789,7 @@ public sealed class MsBuildProjectSystemServiceTests
             Assert.Contains(extensionAssemblyPath, evaluation.AnalyzerReferencePaths);
             Assert.Contains(extensionAssemblyPath, evaluation.GeneratorReferencePaths);
 
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var projectId = workspace.OpenProject(projectPath);
             var project = workspace.CurrentSolution.GetProject(projectId)!;
 
@@ -1049,7 +826,7 @@ public sealed class MsBuildProjectSystemServiceTests
                                           </Project>
                                           """);
 
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var projectId = workspace.OpenProject(projectPath);
             var project = workspace.CurrentSolution.GetProject(projectId)!;
 
@@ -1095,7 +872,7 @@ public sealed class MsBuildProjectSystemServiceTests
                                           </Project>
                                           """);
 
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var projectId = workspace.OpenProject(projectPath);
             var project = workspace.CurrentSolution.GetProject(projectId)!;
 
@@ -1137,7 +914,7 @@ public sealed class MsBuildProjectSystemServiceTests
                                           </Project>
                                           """);
 
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var projectId = workspace.OpenProject(projectPath);
             var project = workspace.CurrentSolution.GetProject(projectId)!;
 
@@ -1173,7 +950,7 @@ public sealed class MsBuildProjectSystemServiceTests
                                           </Project>
                                           """);
 
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var projectId = workspace.OpenProject(projectPath);
             var project = workspace.CurrentSolution.GetProject(projectId)!;
 
@@ -1211,7 +988,7 @@ public sealed class MsBuildProjectSystemServiceTests
                                           </Project>
                                           """);
 
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var projectId = workspace.OpenProject(projectPath);
             var project = workspace.CurrentSolution.GetProject(projectId)!;
 
@@ -1265,7 +1042,7 @@ public sealed class MsBuildProjectSystemServiceTests
                                              </Project>
                                              """);
 
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var libProjectId = workspace.OpenProject(libProjectPath);
             var appProjectId = workspace.OpenProject(appProjectPath);
 
@@ -1332,7 +1109,7 @@ func Main() {
                                              </Project>
                                              """);
 
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var appProjectId = workspace.OpenProject(appProjectPath);
 
             var appProject = workspace.CurrentSolution.GetProject(appProjectId)!;
@@ -1410,7 +1187,7 @@ func Main() {
                                              </Project>
                                              """);
 
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var libProjectId = workspace.OpenProject(libProjectPath);
             var appProjectId = workspace.OpenProject(appProjectPath);
             var appProject = workspace.CurrentSolution.GetProject(appProjectId)!;
@@ -1486,7 +1263,7 @@ func Main() {
                 </Project>
                 """);
 
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var projectId = workspace.OpenProject(projectPath);
             var project = workspace.CurrentSolution.GetProject(projectId)!;
             var sourcePath = Path.Combine(root, "main.rvn");
@@ -1617,7 +1394,7 @@ func Main() {
                 </Project>
                 """);
 
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var projectId = workspace.OpenProject(appProjectPath);
             var compilation = workspace.GetCompilation(projectId);
             var project = workspace.CurrentSolution.GetProject(projectId)!;
@@ -1723,7 +1500,7 @@ func Main() {
                 </Project>
                 """);
 
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var projectId = workspace.OpenProject(appProjectPath);
             var project = workspace.CurrentSolution.GetProject(projectId)!;
             var compilation = workspace.GetCompilation(projectId);
@@ -1867,7 +1644,7 @@ func Main() {
                 </Project>
                 """);
 
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var projectId = workspace.OpenProject(appProjectPath);
             var compilation = workspace.GetCompilation(projectId);
             var project = workspace.CurrentSolution.GetProject(projectId)!;
@@ -1878,7 +1655,7 @@ func Main() {
             var emitResult = compilation.Emit(peStream);
             Assert.True(emitResult.Success, string.Join(Environment.NewLine, emitResult.Diagnostics));
 
-            using var loaded = TestAssemblyLoader.LoadFromStream(peStream, TestMetadataReferences.Default);
+            using var loaded = TestAssemblyLoader.LoadFromStream(peStream, compilation.References);
             var method = loaded.Assembly.GetType("Harness", throwOnError: true)!
                 .GetMethod("Run", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
 
@@ -1976,7 +1753,7 @@ func Main() {
                 </Project>
                 """);
 
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var projectId = workspace.OpenProject(appProjectPath);
             var compilation = workspace.GetCompilation(projectId);
             var project = workspace.CurrentSolution.GetProject(projectId)!;
@@ -2019,11 +1796,9 @@ func Main() {
                 </Project>
                 """);
 
-            var outputPath = MsBuildProjectSystemService.GetCompilerPluginOutputPath(
-                projectPath,
-                configuration: "Debug",
-                targetFramework: "net11.0",
-                assemblyName: "ObservableMacros");
+            MsBuildLocatorRegistration.EnsureRegistered();
+            var evaluation = MsBuildProjectEvaluator.Evaluate(projectPath, RavenProjectConventions.Default, "net11.0", "Debug");
+            var outputPath = MsBuildCompilerPluginBuilder.GetOutputPath(projectPath, evaluation, "net11.0");
 
             Assert.Equal(
                 Path.Combine(macrosDirectory, "bin", "Debug", "net11.0", "ObservableMacros.dll"),
@@ -2038,6 +1813,7 @@ func Main() {
     [Fact]
     public void GetCompilerPluginRebuildInputs_IncludeReferencedProjectOutputs()
     {
+        MsBuildLocatorRegistration.EnsureRegistered();
         var root = CreateTempDirectory();
         try
         {
@@ -2071,7 +1847,7 @@ func Main() {
                 """);
 
             var evaluation = MsBuildProjectEvaluator.Evaluate(macroProjectPath, RavenProjectConventions.Default);
-            var rebuildInputs = MsBuildProjectSystemService.GetCompilerPluginRebuildInputs(evaluation).ToArray();
+            var rebuildInputs = MsBuildMetadataProjectGraph.GetCompilerPluginRebuildInputs(evaluation).ToArray();
             var helperOutputPath = MsBuildProjectEvaluator.TryResolveReferencedProjectOutputPath(
                 Path.Combine(helperDirectory, "Helper.csproj"),
                 evaluation.Configuration,
@@ -2108,19 +1884,12 @@ func Main() {
             Directory.CreateDirectory(outputDirectory);
             File.WriteAllBytes(outputPath, []);
 
-            Assert.True(MsBuildProjectSystemService.NeedsRebuild(projectPath, outputPath, [sourcePath]));
+            Assert.True(MsBuildCompilerPluginBuilder.NeedsRebuild(projectPath, outputPath, [sourcePath]));
         }
         finally
         {
             DeleteDirectoryIfExists(root);
         }
-    }
-
-    private static string CreateTempDirectory()
-    {
-        var directory = Path.Combine(Path.GetTempPath(), "raven-msbuild-project-system-tests", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
-        return directory;
     }
 
     private static (string AppProjectPath, string LibraryProjectPath) WriteProjectGraph(string root)
@@ -2150,22 +1919,4 @@ func Main() {
         return (appProjectPath, libraryProjectPath);
     }
 
-    private static void DeleteDirectoryIfExists(string path)
-    {
-        if (!Directory.Exists(path))
-            return;
-
-        Directory.Delete(path, recursive: true);
-    }
-
-    private static bool PathsEqual(string? left, string? right)
-    {
-        if (string.IsNullOrWhiteSpace(left) || string.IsNullOrWhiteSpace(right))
-            return false;
-
-        return string.Equals(
-            left.Replace('\\', '/'),
-            right.Replace('\\', '/'),
-            StringComparison.OrdinalIgnoreCase);
-    }
 }

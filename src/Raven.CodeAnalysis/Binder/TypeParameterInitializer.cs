@@ -1,172 +1,125 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Linq;
 
 using Raven.CodeAnalysis.Symbols;
+using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
 internal static class TypeParameterInitializer
 {
-    public static void InitializeLambdaTypeParameters(
-        SourceLambdaSymbol lambdaSymbol,
-        INamedTypeSymbol containingType,
-        TypeParameterListSyntax? typeParameterList,
-        SyntaxList<TypeParameterConstraintClauseSyntax> constraintClauses,
-        SyntaxTree syntaxTree,
-        DiagnosticBag? diagnostics = null)
+    internal static void InitializeTypeParameters(SourceNamedTypeSymbol typeSymbol, TypeParameterListSyntax? typeParameterList,
+        SyntaxList<TypeParameterConstraintClauseSyntax> constraintClauses)
     {
-        ReportUnknownConstraintClauseTypeParameters(typeParameterList, constraintClauses, diagnostics);
-
-        if (typeParameterList is null || typeParameterList.Parameters.Count == 0)
+        if (typeParameterList is null && typeSymbol.TypeKind == TypeKind.Interface &&
+            AssociatedTypeBinding.DirectRequirements(typeSymbol) is { IsEmpty: false } requirements &&
+            typeSymbol.ContainingAssembly is SourceAssemblySymbol { Compilation.Options.TargetPlatform: TargetPlatform.NeoCLR })
+        {
+            typeSymbol.SetTypeParameters([.. requirements.Select((requirement, index) => new SourceTypeParameterSymbol("__Associated_" + requirement.Identifier.ValueText,
+                typeSymbol, typeSymbol, typeSymbol.ContainingNamespace, [requirement.GetLocation()], [requirement.GetReference()],
+                index, TypeParameterConstraintKind.None, [], VarianceKind.None))]);
             return;
-
-        Dictionary<string, List<TypeParameterConstraintClauseSyntax>>? clausesByName = null;
-        if (constraintClauses.Count > 0)
-        {
-            clausesByName = new(StringComparer.Ordinal);
-
-            foreach (var clause in constraintClauses)
-            {
-                var name = clause.TypeParameter.Identifier.ValueText;
-
-                if (!clausesByName.TryGetValue(name, out var list))
-                    clausesByName[name] = list = new List<TypeParameterConstraintClauseSyntax>();
-
-                list.Add(clause);
-            }
         }
 
-        var builder = ImmutableArray.CreateBuilder<ITypeParameterSymbol>(typeParameterList.Parameters.Count);
-        int ordinal = 0;
-
-        foreach (var parameter in typeParameterList.Parameters)
-        {
-            var identifier = parameter.Identifier;
-            var location = syntaxTree.GetLocation(identifier.Span);
-            var reference = parameter.GetReference();
-
-            var (inlineKind, inlineRefs) = TypeParameterConstraintAnalyzer.AnalyzeInline(parameter);
-
-            var clauseKind = TypeParameterConstraintKind.None;
-            var clauseRefsBuilder = ImmutableArray.CreateBuilder<SyntaxReference>();
-
-            if (clausesByName is not null &&
-                clausesByName.TryGetValue(identifier.ValueText, out var matchingClauses))
-            {
-                foreach (var clause in matchingClauses)
-                {
-                    var (k, refs) = TypeParameterConstraintAnalyzer.AnalyzeClause(clause);
-                    clauseKind |= k;
-                    clauseRefsBuilder.AddRange(refs);
-                }
-            }
-
-            var mergedKind = inlineKind | clauseKind;
-            var mergedRefs = inlineRefs.AddRange(clauseRefsBuilder.ToImmutable());
-            var variance = GetDeclaredVariance(parameter);
-
-            builder.Add(new SourceTypeParameterSymbol(
-                identifier.ValueText,
-                lambdaSymbol,
-                containingType,
-                lambdaSymbol.ContainingNamespace,
-                [location],
-                [reference],
-                ordinal++,
-                mergedKind,
-                mergedRefs,
-                variance));
-        }
-
-        lambdaSymbol.SetTypeParameters(builder);
+        if (typeParameterList is { Parameters.Count: > 0 })
+            typeSymbol.SetTypeParameters(Create(typeSymbol, typeSymbol, typeParameterList, constraintClauses, null));
     }
 
-    public static void InitializeMethodTypeParameters(
-        SourceMethodSymbol methodSymbol,
-        INamedTypeSymbol containingType, // container used as "declaring type context" in your symbols
-        TypeParameterListSyntax? typeParameterList,
-        SyntaxList<TypeParameterConstraintClauseSyntax> constraintClauses,
-        SyntaxTree syntaxTree,
-        DiagnosticBag? diagnostics = null)
+    public static void InitializeLambdaTypeParameters(SourceLambdaSymbol lambdaSymbol, NamedTypeSymbol containingType,
+        TypeParameterListSyntax? typeParameterList, SyntaxList<TypeParameterConstraintClauseSyntax> constraintClauses,
+        SyntaxTree? syntaxTree, DiagnosticBag? diagnostics = null)
     {
         ReportUnknownConstraintClauseTypeParameters(typeParameterList, constraintClauses, diagnostics);
+        if (typeParameterList is { Parameters.Count: > 0 })
+            lambdaSymbol.SetTypeParameters(Create(lambdaSymbol, containingType, typeParameterList, constraintClauses, syntaxTree));
+    }
 
-        if (typeParameterList is null || typeParameterList.Parameters.Count == 0)
-            return;
+    public static void InitializeMethodTypeParameters(SourceMethodSymbol methodSymbol, NamedTypeSymbol containingType,
+        TypeParameterListSyntax? typeParameterList, SyntaxList<TypeParameterConstraintClauseSyntax> constraintClauses,
+        SyntaxTree? syntaxTree, DiagnosticBag? diagnostics = null, ImmutableArray<TypeParameterSymbol> receiverParameters = default)
+    {
+        ReportUnknownConstraintClauseTypeParameters(typeParameterList, constraintClauses, diagnostics);
+        if (typeParameterList is { Parameters.Count: > 0 } || !receiverParameters.IsDefaultOrEmpty)
+            methodSymbol.SetTypeParameters(Create(methodSymbol, containingType, typeParameterList, constraintClauses, syntaxTree, receiverParameters));
+    }
 
-        Dictionary<string, List<TypeParameterConstraintClauseSyntax>>? clausesByName = null;
-        if (constraintClauses.Count > 0)
+    public static void InitializeMacroTypeParameters(SourceMacroSymbol macroSymbol, TypeParameterListSyntax? typeParameterList,
+        SyntaxList<TypeParameterConstraintClauseSyntax> constraintClauses, SyntaxTree? syntaxTree, DiagnosticBag? diagnostics = null)
+    {
+        ReportUnknownConstraintClauseTypeParameters(typeParameterList, constraintClauses, diagnostics);
+        if (typeParameterList is { Parameters.Count: > 0 })
+            macroSymbol.SetTypeParameters(Create(macroSymbol.DefinitionType, macroSymbol.DefinitionType, typeParameterList, constraintClauses, syntaxTree));
+    }
+
+    internal static ImmutableArray<TypeParameterSymbol> CreateReceiverParameters(SourceMethodSymbol owner, NamedTypeSymbol containingType)
+        => Create(owner, containingType, null, default, null, containingType.TypeParameters);
+
+    private static ImmutableArray<TypeParameterSymbol> Create(Symbol owner, NamedTypeSymbol containingType,
+        TypeParameterListSyntax? list, SyntaxList<TypeParameterConstraintClauseSyntax> clauses, SyntaxTree? syntaxTree,
+        ImmutableArray<TypeParameterSymbol> receiverParameters = default)
+    {
+        var parameters = list?.Parameters ?? default;
+        var prefix = receiverParameters.IsDefaultOrEmpty ? 0 : receiverParameters.Length;
+        var builder = ImmutableArray.CreateBuilder<TypeParameterSymbol>(prefix + parameters.Count);
+        for (var i = 0; i < prefix; i++)
         {
-            clausesByName = new(StringComparer.Ordinal);
+            if (receiverParameters[i] is not SourceTypeParameterSymbol source)
+                continue;
 
-            foreach (var clause in constraintClauses)
-            {
-                var name = clause.TypeParameter.Identifier.ValueText;
-
-                if (!clausesByName.TryGetValue(name, out var list))
-                    clausesByName[name] = list = new List<TypeParameterConstraintClauseSyntax>();
-
-                list.Add(clause);
-            }
+            var clone = new SourceTypeParameterSymbol(source.Name, owner, containingType, owner.ContainingNamespace,
+                source.Locations.ToArray(), source.DeclaringSyntaxReferences.ToArray(), builder.Count,
+                source.ConstraintKind, source.ConstraintTypeReferences, source.Variance);
+            if (source.HasResolvedConstraintTypes)
+                clone.SetConstraintTypes(source.ConstraintTypes);
+            builder.Add(clone);
         }
 
-        var builder = ImmutableArray.CreateBuilder<ITypeParameterSymbol>(typeParameterList.Parameters.Count);
-        int ordinal = 0;
+        // Index only when both sides have multiple entries. Most declarations need no map.
+        var index = clauses.Count > 1 && parameters.Count > 1
+            ? clauses.ToLookup(static clause => clause.TypeParameter.Identifier.ValueText, StringComparer.Ordinal)
+            : null;
 
-        foreach (var parameter in typeParameterList.Parameters)
+        foreach (var parameter in parameters)
         {
             var identifier = parameter.Identifier;
-            var location = syntaxTree.GetLocation(identifier.Span);
-            var reference = parameter.GetReference();
-
-            var (inlineKind, inlineRefs) = TypeParameterConstraintAnalyzer.AnalyzeInline(parameter);
-
-            var clauseKind = TypeParameterConstraintKind.None;
-            var clauseRefsBuilder = ImmutableArray.CreateBuilder<SyntaxReference>();
-
-            if (clausesByName is not null &&
-                clausesByName.TryGetValue(identifier.ValueText, out var matchingClauses))
+            var name = identifier.ValueText;
+            var (kind, references) = TypeParameterConstraintAnalyzer.AnalyzeInline(parameter);
+            if (clauses.Count > 0)
             {
-                foreach (var clause in matchingClauses)
+                IEnumerable<TypeParameterConstraintClauseSyntax> matches = index is null ? clauses : index[name];
+                foreach (var clause in matches)
                 {
-                    var (k, refs) = TypeParameterConstraintAnalyzer.AnalyzeClause(clause);
-                    clauseKind |= k;
-                    clauseRefsBuilder.AddRange(refs);
+                    if (index is null && clause.TypeParameter.Identifier.ValueText != name)
+                        continue;
+
+                    var (additional, constraints) = TypeParameterConstraintAnalyzer.AnalyzeClause(clause);
+                    kind |= additional;
+                    references = references.AddRange(constraints);
                 }
             }
 
-            var mergedKind = inlineKind | clauseKind;
-            var mergedRefs = inlineRefs.AddRange(clauseRefsBuilder.ToImmutable());
-
-            var variance = GetDeclaredVariance(parameter);
-
-            builder.Add(new SourceTypeParameterSymbol(
-                identifier.ValueText,
-                methodSymbol,
-                containingType,
-                methodSymbol.ContainingNamespace,
-                [location],
-                [reference],
-                ordinal++,
-                mergedKind,
-                mergedRefs,
-                variance));
+            var variance = parameter.VarianceKeyword.Kind switch
+            {
+                SyntaxKind.OutKeyword => VarianceKind.Out,
+                SyntaxKind.InKeyword => VarianceKind.In,
+                _ => VarianceKind.None
+            };
+            var location = syntaxTree?.GetLocation(identifier.Span) ?? parameter.GetLocation();
+            builder.Add(new SourceTypeParameterSymbol(name, owner, containingType, owner.ContainingNamespace,
+                [location], [parameter.GetReference()], builder.Count, kind, references, variance));
         }
 
-        if (typeParameterList.Parent is FunctionStatementSyntax
-            && methodSymbol.ContainingAssembly is SourceAssemblySymbol assembly && assembly.Compilation.HasNativeSelfContract)
-        {
+        if (owner is SourceMethodSymbol && list?.Parent is FunctionStatementSyntax &&
+            owner.ContainingAssembly is SourceAssemblySymbol assembly && assembly.Compilation.HasNativeSelfContract)
             foreach (var receiver in builder.OfType<SourceTypeParameterSymbol>().ToArray())
                 AddAssociatedBounds(receiver, builder, assembly.Compilation);
-        }
-
-        methodSymbol.SetTypeParameters(builder);
+        return builder.DrainToImmutable();
     }
 
-    // Only the native interface encodes Self independently of its associated slot.
     private static void AddAssociatedBounds(SourceTypeParameterSymbol receiver,
-        ImmutableArray<ITypeParameterSymbol>.Builder parameters, Compilation compilation)
+        ImmutableArray<TypeParameterSymbol>.Builder parameters, Compilation compilation)
     {
         foreach (var reference in receiver.ConstraintTypeReferences)
         {
@@ -175,10 +128,10 @@ internal static class TypeParameterInitializer
                 continue;
             var metadataName = string.Concat(name.DescendantTokens().Select(t => t.ValueText));
             var owners = compilation.ReferencedAssemblySymbols.Prepend(compilation.Assembly).SelectMany(a => new[] { a.GetTypeByMetadataName(metadataName + "`1"), a.GetTypeByMetadataName(metadataName + "`2") })
-                .OfType<INamedTypeSymbol>().Where(t => t.TypeKind == TypeKind.Interface && !AssociatedTypeBinding.DeclarationNames(t).IsEmpty).Take(2).ToArray();
+                .OfType<NamedTypeSymbol>().Where(t => t.TypeKind == TypeKind.Interface && !AssociatedTypeBinding.DeclarationNames(t).IsEmpty).Take(2).ToArray();
             if (owners is not [var owner])
                 continue;
-            var witnesses = new List<ITypeSymbol>();
+            var witnesses = new List<TypeSymbol>();
             foreach (var member in AssociatedTypeBinding.DeclarationNames(owner))
             {
                 var witnessName = $"__{receiver.Name}_{parameters.Count}_{member}";
@@ -191,90 +144,20 @@ internal static class TypeParameterInitializer
                 witnesses.Add(witness);
             }
             var view = owner.Construct(witnesses.ToArray());
-            receiver.AssociatedBounds = receiver.AssociatedBounds.Add(reference, (INamedTypeSymbol)view);
+            receiver.AssociatedBounds = receiver.AssociatedBounds.Add(reference, (NamedTypeSymbol)view);
         }
     }
 
-    public static void InitializeMacroTypeParameters(
-        SourceMacroSymbol macroSymbol,
-        TypeParameterListSyntax? typeParameterList,
-        SyntaxList<TypeParameterConstraintClauseSyntax> constraintClauses,
-        SyntaxTree syntaxTree,
-        DiagnosticBag? diagnostics = null)
-    {
-        ReportUnknownConstraintClauseTypeParameters(typeParameterList, constraintClauses, diagnostics);
-
-        if (typeParameterList is null || typeParameterList.Parameters.Count == 0)
-            return;
-
-        Dictionary<string, List<TypeParameterConstraintClauseSyntax>>? clausesByName = null;
-        if (constraintClauses.Count > 0)
-        {
-            clausesByName = new(StringComparer.Ordinal);
-
-            foreach (var clause in constraintClauses)
-            {
-                var name = clause.TypeParameter.Identifier.ValueText;
-
-                if (!clausesByName.TryGetValue(name, out var list))
-                    clausesByName[name] = list = new List<TypeParameterConstraintClauseSyntax>();
-
-                list.Add(clause);
-            }
-        }
-
-        var builder = ImmutableArray.CreateBuilder<ITypeParameterSymbol>(typeParameterList.Parameters.Count);
-        var ordinal = 0;
-
-        foreach (var parameter in typeParameterList.Parameters)
-        {
-            var identifier = parameter.Identifier;
-            var location = syntaxTree.GetLocation(identifier.Span);
-            var reference = parameter.GetReference();
-            var (inlineKind, inlineRefs) = TypeParameterConstraintAnalyzer.AnalyzeInline(parameter);
-            var clauseKind = TypeParameterConstraintKind.None;
-            var clauseRefsBuilder = ImmutableArray.CreateBuilder<SyntaxReference>();
-
-            if (clausesByName is not null &&
-                clausesByName.TryGetValue(identifier.ValueText, out var matchingClauses))
-            {
-                foreach (var clause in matchingClauses)
-                {
-                    var (kind, references) = TypeParameterConstraintAnalyzer.AnalyzeClause(clause);
-                    clauseKind |= kind;
-                    clauseRefsBuilder.AddRange(references);
-                }
-            }
-
-            builder.Add(new SourceTypeParameterSymbol(
-                identifier.ValueText,
-                macroSymbol.DefinitionType,
-                macroSymbol.DefinitionType,
-                macroSymbol.ContainingNamespace,
-                [location],
-                [reference],
-                ordinal++,
-                inlineKind | clauseKind,
-                inlineRefs.AddRange(clauseRefsBuilder.ToImmutable()),
-                GetDeclaredVariance(parameter)));
-        }
-
-        macroSymbol.SetTypeParameters(builder.ToImmutable());
-    }
-
-    internal static void ReportUnknownConstraintClauseTypeParameters(
-        TypeParameterListSyntax? typeParameterList,
-        SyntaxList<TypeParameterConstraintClauseSyntax> constraintClauses,
-        DiagnosticBag? diagnostics)
+    internal static void ReportUnknownConstraintClauseTypeParameters(TypeParameterListSyntax? typeParameterList,
+        SyntaxList<TypeParameterConstraintClauseSyntax> constraintClauses, DiagnosticBag? diagnostics)
     {
         if (diagnostics is null || constraintClauses.Count == 0)
             return;
 
-        var declared = typeParameterList is null
-            ? new HashSet<string>(StringComparer.Ordinal)
-            : new HashSet<string>(
-                typeParameterList.Parameters.Select(static parameter => parameter.Identifier.ValueText),
-                StringComparer.Ordinal);
+        var declared = new HashSet<string>(StringComparer.Ordinal);
+        if (typeParameterList is not null)
+            foreach (var parameter in typeParameterList.Parameters)
+                declared.Add(parameter.Identifier.ValueText);
 
         foreach (var clause in constraintClauses)
         {
@@ -283,12 +166,4 @@ internal static class TypeParameterInitializer
                 diagnostics.ReportUnknownTypeParameterInConstraintClause(name, clause.TypeParameter.GetLocation());
         }
     }
-
-    private static VarianceKind GetDeclaredVariance(TypeParameterSyntax parameter)
-        => parameter.VarianceKeyword.Kind switch
-        {
-            SyntaxKind.OutKeyword => VarianceKind.Out,
-            SyntaxKind.InKeyword => VarianceKind.In,
-            _ => VarianceKind.None,
-        };
 }

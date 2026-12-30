@@ -27,7 +27,7 @@ public sealed class PortableVirtualFunctionBindingTests
         var syntax = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>()
             .Single(m => m.Identifier.ValueText == "Make");
         var model = compilation.GetSemanticModel(tree);
-        var method = (IMethodSymbol)model.GetDeclaredSymbol(syntax)!;
+        var method = (MethodSymbol)model.GetDeclaredSymbol(syntax)!;
         var capabilities = new EmissionCapabilities(Enum.GetValues<EmissionPrimitiveType>(),
             Enum.GetValues<LinearInstructionKind>(), Enum.GetValues<EmissionDeclarationKind>(),
             Enum.GetValues<Accessibility>(), allowsFunctionValues: true,

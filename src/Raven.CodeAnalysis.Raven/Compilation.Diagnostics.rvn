@@ -1,0 +1,248 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.Diagnostics.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface CompilationDiagnosticServices : DiagnosticSetupServices, AsyncReturnTypeServices, TypeInferenceServices {
+    func GetTargetDiagnostic() -> Diagnostic?
+
+    val RegistryDiagnostics: ImmutableArray<Diagnostic> { get; }
+
+    func GetEntryPointDiagnostics(cancellationToken: CancellationToken) -> ImmutableArray<Diagnostic>
+
+    func HasEntryPoint(cancellationToken: CancellationToken) -> bool
+
+    func GetModelDiagnostics(tree: SyntaxTree, cancellationToken: CancellationToken) -> IImmutableList<Diagnostic>
+
+    func GetBindableGlobalStatements(root: CompilationUnitSyntax) -> IReadOnlyList<GlobalStatementSyntax>
+
+    func GetAsyncBody(tree: SyntaxTree, body: SyntaxNode, accessor: AccessorDeclarationSyntax?,
+        out accessorReturnType: TypeSymbol?) -> BoundNode?
+}
+
+public open partial class Compilation : CompilationDiagnosticServices {
+    func CompilationDiagnosticServices.GetTargetDiagnostic() -> Diagnostic? => GetTargetCoreConfigurationDiagnostic()
+
+    val CompilationDiagnosticServices.RegistryDiagnostics: ImmutableArray<Diagnostic> => GetMacroRegistry().Diagnostics
+
+    func CompilationDiagnosticServices.GetEntryPointDiagnostics(cancellationToken: CancellationToken) -> ImmutableArray<Diagnostic> =>
+        GetEntryPointDiagnostics(cancellationToken)
+
+    func CompilationDiagnosticServices.HasEntryPoint(cancellationToken: CancellationToken) -> bool =>
+        GetEntryPoint(cancellationToken) is not null
+
+    func CompilationDiagnosticServices.GetModelDiagnostics(tree: SyntaxTree, cancellationToken: CancellationToken) -> IImmutableList<Diagnostic> =>
+        GetSemanticModel(tree).GetDiagnostics(cancellationToken)
+
+    func CompilationDiagnosticServices.GetBindableGlobalStatements(root: CompilationUnitSyntax) -> IReadOnlyList<GlobalStatementSyntax> =>
+        GetBindableGlobalStatements(root)
+
+    func CompilationDiagnosticServices.GetAsyncBody(tree: SyntaxTree, body: SyntaxNode,
+        accessor: AccessorDeclarationSyntax?, out accessorReturnType: TypeSymbol?) -> BoundNode? {
+        let model = GetSemanticModel(tree)
+        let bound = model.GetBoundNode(body)
+        accessorReturnType = if bound is BoundBlockStatement && accessor is {} declaration {
+            (model.GetDeclaredSymbol(declaration) as MethodSymbol)?.ReturnType
+        } else {
+            null
+        }
+        return bound
+    }
+
+    func GetDiagnostics(analyzerOptions: CompilationWithAnalyzersOptions? = null,
+        cancellationToken: CancellationToken = default) -> ImmutableArray<Diagnostic> =>
+        CollectCompilationDiagnostics(self, null, analyzerOptions, cancellationToken)
+
+    func GetDiagnostics(syntaxTree: SyntaxTree, analyzerOptions: CompilationWithAnalyzersOptions? = null,
+        cancellationToken: CancellationToken = default) -> ImmutableArray<Diagnostic> {
+        ArgumentNullException.ThrowIfNull(syntaxTree, nameof(syntaxTree))
+        return CollectCompilationDiagnostics(self, syntaxTree, analyzerOptions, cancellationToken)
+    }
+
+    internal func CollectCompilationDiagnostics(services: CompilationDiagnosticServices, syntaxTree: SyntaxTree?,
+        analyzerOptions: CompilationWithAnalyzersOptions? = null,
+        cancellationToken: CancellationToken = default) -> ImmutableArray<Diagnostic> {
+        var isMacroTree = false
+        if let requested: SyntaxTree = syntaxTree {
+            isMacroTree = MacroSyntaxTrees.Contains(requested)
+            if !isMacroTree && !SyntaxTrees.Contains(requested) {
+                throw ArgumentException("Syntax tree is not part of compilation", nameof(syntaxTree))
+            }
+        }
+
+        cancellationToken.ThrowIfCancellationRequested()
+        if let failure: Diagnostic = services.GetSetupDiagnostic() {
+            return [failure]
+        }
+
+        let diagnostics = List<Diagnostic>()
+        let reportSuppressed = analyzerOptions?.ReportSuppressedDiagnostics ?? false
+
+        func Add(diagnostic: Diagnostic) {
+            cancellationToken.ThrowIfCancellationRequested()
+            if let mapped: Diagnostic = ApplyCompilationOptions(diagnostic, reportSuppressed, cancellationToken) {
+                diagnostics.Add(mapped)
+            }
+        }
+
+        func AddMatching(candidates: ImmutableArray<Diagnostic>) {
+            for candidate in candidates {
+                cancellationToken.ThrowIfCancellationRequested()
+                if syntaxTree is { } requested && !BelongsToTree(candidate, requested) {
+                    continue
+                }
+                Add(candidate)
+            }
+        }
+
+        func AddTree(tree: SyntaxTree) {
+            cancellationToken.ThrowIfCancellationRequested()
+            for diagnostic in tree.GetDiagnostics(cancellationToken) {
+                Add(diagnostic)
+            }
+            for diagnostic in services.GetModelDiagnostics(tree, cancellationToken) {
+                Add(diagnostic)
+            }
+        }
+
+        func AddFileScopeDiagnostics() {
+            // Defer the first diagnostic until another file contains executable code.
+            var first: GlobalStatementSyntax? = null
+            var reportedFirst = false
+            for tree in SyntaxTrees {
+                cancellationToken.ThrowIfCancellationRequested()
+                let globals = services.GetBindableGlobalStatements(tree.GetRoot(cancellationToken))
+                for globalStatement in globals {
+                    if globalStatement.Statement is FunctionStatementSyntax {
+                        continue
+                    }
+
+                    if let previous: GlobalStatementSyntax = first {
+                        if !reportedFirst {
+                            Add(Diagnostic.Create(CompilerDiagnostics.FileScopedCodeMultipleFiles, previous.GetLocation()))
+                            reportedFirst = true
+                        }
+                        Add(Diagnostic.Create(CompilerDiagnostics.FileScopedCodeMultipleFiles, globalStatement.GetLocation()))
+                    } else {
+                        first = globalStatement
+                    }
+                    break
+                }
+            }
+        }
+
+        if syntaxTree is null {
+            if let targetDiagnostic: Diagnostic = services.GetTargetDiagnostic() {
+                Add(targetDiagnostic)
+            }
+            for diagnostic in GeneratorDiagnostics {
+                Add(diagnostic)
+            }
+        }
+
+        AddMatching(_callableDiagnostics)
+
+        if syntaxTree is null || isMacroTree {
+            AddMatching(services.MacroPartitionDiagnostics)
+        }
+
+        if !isMacroTree {
+            if let requested: SyntaxTree = syntaxTree {
+                AddTree(requested)
+            } else {
+                for tree in SyntaxTrees {
+                    AddTree(tree)
+                }
+                AddFileScopeDiagnostics()
+            }
+
+            cancellationToken.ThrowIfCancellationRequested()
+            AddMatching(services.RegistryDiagnostics)
+            cancellationToken.ThrowIfCancellationRequested()
+            let entryPoints = services.GetEntryPointDiagnostics(cancellationToken)
+            AddMatching(entryPoints)
+            diagnostics.RemoveAll(func(d) => ShouldSuppressAsyncLacksAwait(services, d, syntaxTree, cancellationToken))
+
+            if syntaxTree is null {
+                if !IsSubmission && Options.OutputKind == OutputKind.ConsoleApplication &&
+                    entryPoints.IsDefaultOrEmpty && !services.HasEntryPoint(cancellationToken) {
+                    Add(Diagnostic.Create(CompilerDiagnostics.ConsoleApplicationRequiresEntryPoint, Location.None))
+                }
+                if Options.AllowUnsafe {
+                    Add(Diagnostic.Create(CompilerDiagnostics.UnsafeModeEnabled, Location.None))
+                }
+            }
+        }
+
+        return diagnostics.OrderBy(static func(diagnostic) => diagnostic, DiagnosticComparer.Instance).ToImmutableArray()
+    }
+
+    private static func ShouldSuppressAsyncLacksAwait(services: CompilationDiagnosticServices, diagnostic: Diagnostic,
+        requestedTree: SyntaxTree?, cancellationToken: CancellationToken) -> bool {
+        if diagnostic.Id != CompilerDiagnostics.AsyncLacksAwait.Id {
+            return false
+        }
+        let tree: SyntaxTree = diagnostic.Location.SourceTree else {
+            return false
+        }
+        if requestedTree is not null && !ReferenceEquals(tree, requestedTree) {
+            return false
+        }
+
+        let node = tree.GetRoot(cancellationToken).FindNode(diagnostic.Location.SourceSpan, getInnermostNodeForTie: true)
+        let declaration: SyntaxNode = node.AncestorsAndSelf().FirstOrDefault(static func(n) =>
+            n is FunctionStatementSyntax or MethodDeclarationSyntax or AccessorDeclarationSyntax) else {
+            return false
+        }
+        let body: SyntaxNode? = declaration match {
+            FunctionStatementSyntax function => function.Body ?? function.ExpressionBody?.Expression
+            MethodDeclarationSyntax method => method.Body ?? method.ExpressionBody?.Expression
+            AccessorDeclarationSyntax accessor => accessor.Body ?? accessor.ExpressionBody?.Expression
+            _ => null
+        }
+        let syntax: SyntaxNode = body else {
+            return false
+        }
+        if ContainsAwaitExpressionOutsideNestedFunctions(syntax) {
+            return true
+        }
+
+        let bound: BoundNode = services.GetAsyncBody(tree, syntax, declaration as AccessorDeclarationSyntax, out let result) else {
+            return false
+        }
+        if bound is BoundBlockStatement block && result is { TypeKind: not TypeKind.Error } returnType &&
+            AsyncReturnTypeUtilities.ExtractAsyncResultType(services, returnType) is { SpecialType: SpecialType.System_Unit or SpecialType.System_Void } {
+            for statement in block.Statements {
+                if statement is BoundReturnStatement { Expression: { Type: { TypeKind: not TypeKind.Error } expressionType } } &&
+                    services.ClassifyConversion(expressionType, returnType, includeUserDefined: true).Exists {
+                    return true
+                }
+            }
+        }
+
+        return BoundAwaitAnalysis.ContainsAwait(bound)
+    }
+
+    private readonly field _sourceDiagnosticSuppressionMaps: ConcurrentDictionary<SyntaxTree, SourceDiagnosticSuppressionMap> =
+        ConcurrentDictionary<SyntaxTree, SourceDiagnosticSuppressionMap>()
+
+    func GetSyntaxDiagnostics(syntaxTree: SyntaxTree, analyzerOptions: CompilationWithAnalyzersOptions? = null,
+        cancellationToken: CancellationToken = default) -> ImmutableArray<Diagnostic> {
+        ArgumentNullException.ThrowIfNull(syntaxTree, nameof(syntaxTree))
+        if !SyntaxTrees.Contains(syntaxTree) {
+            throw ArgumentException("Syntax tree is not part of compilation", nameof(syntaxTree))
+        }
+
+        return DiagnosticPolicy.CollectSyntax(syntaxTree, Options, analyzerOptions, cancellationToken, _sourceDiagnosticSuppressionMaps)
+    }
+
+    internal func ApplyCompilationOptions(diagnostic: Diagnostic, reportSuppressedDiagnostics: bool = false,
+        cancellationToken: CancellationToken = default) -> Diagnostic? =>
+        DiagnosticPolicy.Apply(diagnostic, Options, reportSuppressedDiagnostics, _sourceDiagnosticSuppressionMaps)
+}

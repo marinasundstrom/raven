@@ -1,0 +1,43 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+
+internal static class EnumeratorLowering {
+    internal static func Acquire(method: MethodSymbol, collection: BoundExpression) -> BoundInvocationExpression =>
+        if method.IsExtensionMethod {
+            BoundInvocationExpression(method, [collection], extensionReceiver: collection)
+        } else {
+            BoundInvocationExpression(method, [], receiver: collection)
+        }
+
+    internal static func Call(method: MethodSymbol, receiver: BoundExpression) -> BoundInvocationExpression =>
+        BoundInvocationExpression(method, [], receiver, requiresReceiverAddress: receiver.Type!.IsValueType)
+
+    internal static func Cleanup(services: UseLoweringServices, receiver: BoundExpression) -> BoundBlockStatement? {
+        let type = receiver.Type!
+        var target = receiver
+        if !UseDisposalUtilities.TryResolveUseDisposeMethod(services, type, false, out var method, out _) {
+            // An open .NET enumerator can implement IDisposable at runtime.
+            if services.DisposalContract is not null || type.IsValueType || type is NamedTypeSymbol { IsClosed: true } {
+                return null
+            }
+            let disposable: NamedTypeSymbol = services.GetDisposalType("System.IDisposable") else {
+                return null
+            }
+            if !UseDisposalUtilities.TryResolveUseDisposeMethod(services, disposable, false, out method, out _) {
+                return null
+            }
+
+            target = BoundAsExpression(receiver, disposable, Conversion(isReference: true))
+        }
+
+        let call = BoundExpressionStatement(Call(method!, target))
+        let cleanup = BoundBlockStatement(ImmutableArray.Create<BoundStatement>(call))
+        if type.IsValueType {
+            return cleanup
+        }
+
+        let guard = BoundIfStatement(UseDeclarationLowering.HasResource(services, target), cleanup)
+        return BoundBlockStatement(ImmutableArray.Create<BoundStatement>(guard))
+    }
+}

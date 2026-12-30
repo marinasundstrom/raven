@@ -8,24 +8,21 @@ public partial class Compilation
         "RAVT004", "Target initialization failed", "", "",
         "Cannot initialize compilation target: {0}", "compiler", DiagnosticSeverity.Error, true);
 
-    private bool TryEnsureSetup(out Diagnostic? diagnostic)
+    private Diagnostic? GetSetupDiagnostic(CompilationEmissionServices services)
     {
-        diagnostic = GetTargetOptionsDiagnostic();
-        if (diagnostic is not null)
-            return false;
+        if (services.GetTargetOptionsDiagnostic(this) is { } diagnostic)
+            return diagnostic;
 
         try
         {
-            EnsureSetup();
-            diagnostic = null;
-            return true;
+            services.EnsureSetup(this);
+            return null;
         }
         catch (TargetInitializationException exception)
         {
             // Failed setup is not marked complete or shared with another snapshot.
             // Do not suppress/downgrade this fatal error and continue with partial state.
-            diagnostic = Diagnostic.Create(s_targetInitializationFailed, Location.None, exception.Message);
-            return false;
+            return Diagnostic.Create(s_targetInitializationFailed, Location.None, exception.Message);
         }
     }
 }

@@ -22,11 +22,11 @@ internal sealed class DocumentationSourceLinks
     private readonly DocumentationSourceRepository? repository;
     private readonly Dictionary<string, List<string>> declarations = new(StringComparer.Ordinal);
 
-    private readonly Dictionary<IAssemblySymbol, DocumentationDeclarationMap> maps = new(SymbolEqualityComparer.Default);
+    private readonly Dictionary<AssemblySymbol, DocumentationDeclarationMap> maps = new(SymbolEqualityComparer.Default);
     private readonly Dictionary<string, HashSet<string>> filesByName = new(StringComparer.Ordinal);
-    private readonly Dictionary<IAssemblySymbol, Dictionary<string, List<(string File, string? Url)>>> portable = new(SymbolEqualityComparer.Default);
+    private readonly Dictionary<AssemblySymbol, Dictionary<string, List<(string File, string? Url)>>> portable = new(SymbolEqualityComparer.Default);
 
-    public void AddPortableAssembly(Compilation compilation, IAssemblySymbol assembly, string path)
+    public void AddPortableAssembly(Compilation compilation, AssemblySymbol assembly, string path)
     {
         if (PortableDeclarationLinks.Read(compilation, assembly.Name, path, filesByName, repository) is { Count: > 0 } links)
             portable[assembly] = links;
@@ -37,7 +37,7 @@ internal sealed class DocumentationSourceLinks
     public void AddAssembly(Compilation compilation, MetadataReference reference, string path)
     {
         if (repository is not null && DocumentationDeclarationMap.Read(path) is { } map &&
-            compilation.GetAssemblyOrModuleSymbol(reference) is IAssemblySymbol assembly)
+            compilation.GetAssemblyOrModuleSymbol(reference) is AssemblySymbol assembly)
             maps[assembly] = map;
     }
 
@@ -122,14 +122,14 @@ internal sealed class DocumentationSourceLinks
         return type.Identifier.ValueText + (arity > 0 ? "`" + arity : "");
     }
 
-    private static string TypeName(INamedTypeSymbol type)
+    private static string TypeName(NamedTypeSymbol type)
     {
         var prefix = type.ContainingType is { } parent ? TypeName(parent)
             : type.ContainingNamespace is { IsGlobalNamespace: false } ns ? NamespaceName(ns) : "";
         return (prefix.Length > 0 ? prefix + "." : "") + type.MetadataName;
     }
 
-    private static string NamespaceName(INamespaceSymbol ns)
+    private static string NamespaceName(NamespaceSymbol ns)
     {
         var parts = new Stack<string>();
         for (var current = ns; current is { IsGlobalNamespace: false }; current = current.ContainingNamespace)
@@ -152,7 +152,7 @@ internal sealed class DocumentationSourceLinks
             (line is { } number ? "#L" + number : "");
     }
 
-    public IReadOnlyList<(string File, string? Url)> GetLinks(ISymbol symbol)
+    public IReadOnlyList<(string File, string? Url)> GetLinks(Symbol symbol)
     {
         var source = symbol.Locations.Where(location => location.IsInSource &&
             !string.IsNullOrWhiteSpace(location.SourceTree?.FilePath)).ToArray();
@@ -180,7 +180,7 @@ internal sealed class DocumentationSourceLinks
             return declarationsForSymbol;
 
         // Metadata members point to their declaring type's files, without claiming an exact member line.
-        var type = symbol as INamedTypeSymbol ?? symbol.ContainingType;
+        var type = symbol as NamedTypeSymbol ?? symbol.ContainingType;
         if (type is null || !declarations.TryGetValue(TypeName(type), out var files)) return [];
         return files.Select(file => (Path.GetFileName(file), Url(file))).ToArray();
     }

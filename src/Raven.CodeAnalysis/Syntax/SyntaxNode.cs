@@ -51,7 +51,8 @@ public abstract partial class SyntaxNode : IEquatable<SyntaxNode>
     {
         get
         {
-            var start = Position + GetLeadingTrivia().Width;
+            // Green widths include missing boundary tokens and avoid creating red children.
+            var start = Position + Green.GetLeadingTriviaWidth();
             return new TextSpan(start, Width);
         }
     }
@@ -93,13 +94,13 @@ public abstract partial class SyntaxNode : IEquatable<SyntaxNode>
 
     public SyntaxTriviaList GetLeadingTrivia()
     {
-        var firstToken = GetFirstToken();
+        var firstToken = GetFirstToken(includeZeroWidth: true);
         return firstToken == default(SyntaxToken) ? SyntaxTriviaList.Empty : firstToken.LeadingTrivia;
     }
 
     public SyntaxTriviaList GetTrailingTrivia()
     {
-        var lastToken = GetLastToken();
+        var lastToken = GetLastToken(includeZeroWidth: true);
         return lastToken == default(SyntaxToken) ? SyntaxTriviaList.Empty : lastToken.TrailingTrivia;
     }
 
@@ -266,12 +267,12 @@ public abstract partial class SyntaxNode : IEquatable<SyntaxNode>
 
     public IEnumerable<Diagnostic> GetDiagnostics(bool traverse = true)
     {
-        if (!traverse)
-        {
-            return Enumerable.Empty<Diagnostic>();
-        }
+        var tree = SyntaxTree;
+        if (traverse && tree is not null)
+            return tree.GetDiagnostics(FullSpan);
 
-        return SyntaxTree?.GetDiagnostics(FullSpan) ?? Enumerable.Empty<Diagnostic>();
+        var diagnostics = traverse ? Green.GetDiagnosticsRecursive() : Green.GetDiagnostics();
+        return diagnostics.Select(d => d.ToDiagnostic(tree));
     }
 
     public IEnumerable<SyntaxAnnotation> GetAnnotations(IEnumerable<string> annotationKinds)

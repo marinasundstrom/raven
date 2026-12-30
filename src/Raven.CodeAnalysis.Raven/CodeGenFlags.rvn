@@ -1,0 +1,14 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+
+public static class CodeGenFlags {
+    static var PrintDebug: bool { get; set; } = IsEnabled("RAVEN_CODEGEN_DEBUG") || IsEnabled("RAVEN_DEBUG_CONSTRUCTED_METHOD")
+
+    static var PrintEmittedBoundNodes: bool { get; set; } = true
+
+    private static func IsEnabled(variableName: string) -> bool {
+        let value = Environment.GetEnvironmentVariable(variableName)
+        return string.Equals(value, "1", StringComparison.Ordinal) || string.Equals(value, "true", StringComparison.OrdinalIgnoreCase)
+    }
+}

@@ -1,0 +1,24 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Reflection.*
+
+public class GeneratorReference {
+    private readonly field _factory: () -> IEnumerable<ISourceGenerator>
+
+    init(generator: ISourceGenerator) {
+        ArgumentNullException.ThrowIfNull(generator, nameof(generator))
+        _factory = func() => [generator]
+    }
+
+    init(generatorType: Type) {
+        _factory = ExtensionCatalog.FromType<ISourceGenerator>(generatorType, nameof(generatorType))
+    }
+
+    init(assembly: Assembly) {
+        _factory = ExtensionCatalog(assembly).Create<ISourceGenerator>
+    }
+
+    internal func GetGenerators() -> IEnumerable<ISourceGenerator> => _factory()
+}

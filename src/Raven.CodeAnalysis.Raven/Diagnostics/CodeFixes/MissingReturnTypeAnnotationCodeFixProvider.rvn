@@ -1,0 +1,57 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public class MissingReturnTypeAnnotationCodeFixProvider : CodeFixProvider {
+    private static readonly field FixableIds: ImmutableArray<string> =
+        ImmutableArray.Create<string>(MissingReturnTypeAnnotationAnalyzer.DiagnosticId)
+
+    override val FixableDiagnosticIds: IEnumerable<string> => FixableIds
+
+    override func GetFixAllProvider() -> FixAllProvider => WellKnownFixAllProviders.BatchFixer
+
+    override func RegisterCodeFixes(context: CodeFixContext) {
+        let diagnostic = context.Diagnostic
+        if !string.Equals(diagnostic.Id, MissingReturnTypeAnnotationAnalyzer.DiagnosticId, StringComparison.OrdinalIgnoreCase) ||
+            !diagnostic.Location.IsInSource {
+            return
+        }
+
+        let args = diagnostic.GetMessageArgs()
+        if args.Length < 2 {
+            return
+        }
+        let returnType: string = args[1] else {
+            return
+        }
+        let root: SyntaxNode = context.Document.SyntaxTree?.GetRoot(context.CancellationToken) else {
+            return
+        }
+        let span = diagnostic.Location.SourceSpan
+        if span.End > root.FullSpan.End || string.IsNullOrWhiteSpace(returnType) {
+            return
+        }
+
+        // RAV9001 points at the declaration's identifier, even inside another method.
+        let token = root.FindToken(span.Start)
+        let parameters: ParameterListSyntax? = match token.Parent {
+            MethodDeclarationSyntax method when method.ReturnType is null && method.Identifier.Span == span => method.ParameterList
+            FunctionStatementSyntax function when function.ReturnType is null && function.Identifier.Span == span => function.ParameterList
+            _ => null
+        }
+        let list: ParameterListSyntax = parameters else {
+            return
+        }
+        if list.CloseParenToken.IsMissing {
+            return
+        }
+        let change = TextChange(TextSpan(list.Span.End, 0), " -> ${returnType}")
+        context.RegisterCodeFix(CodeAction.CreateTextChange(
+            "Add return type annotation '-> ${returnType}'", context.Document.Id, change, nameof(MissingReturnTypeAnnotationCodeFixProvider)))
+    }
+}

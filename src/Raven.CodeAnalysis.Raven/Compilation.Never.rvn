@@ -1,0 +1,17 @@
+namespace Raven.CodeAnalysis
+
+public open partial class Compilation {
+    internal val NeverType: NamedTypeSymbol {
+        get {
+            let runtime = _target.RuntimeContract
+            let name = runtime.GetSpecialTypeMetadataName(SpecialType.Never)
+            let owner = runtime.NeverAssemblyName
+            let marker = if AssemblyName == owner {
+                GetTypeByMetadataName(name)
+            } else {
+                GetTypeByMetadataName(name, owner)
+            }
+            return marker ?? (NamedTypeSymbol)ErrorTypeSymbol
+        }
+    }
+}

@@ -1,0 +1,186 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal partial class ControlFlowWalker(
+    private val _semanticModel: SemanticModel,
+    private val _region: ControlFlowRegion? = null,
+    private val _analyzeJumpPoints: bool = true) : SyntaxWalker {
+    private readonly field _returnStatements = List<SyntaxNode>()
+
+    private readonly field _unreachableStatements = List<StatementSyntax>()
+
+    private readonly field _entryPoints = List<SyntaxNode>()
+
+    private readonly field _exitPoints = List<SyntaxNode>()
+
+    private field _forwardTargets: HashSet<int>?
+
+    private field _startPointIsReachable = true
+
+    private field _endPointIsReachable = true
+
+    private readonly field _loopContexts = Stack<LoopContext>()
+
+    func Analyze(statement: StatementSyntax) {
+        _endPointIsReachable = AnalyzeStatement(statement, true)
+    }
+
+    func Analyze(block: BlockSyntax) {
+        _endPointIsReachable = AnalyzeBlockStatements(block.Statements, true)
+    }
+
+    private func AnalyzeStatement(statement: StatementSyntax, isReachable: bool) -> bool {
+        // A local function has its own flow, even after a return.
+        if statement is FunctionStatementSyntax {
+            return isReachable
+        }
+
+        if !isReachable && !(statement is LabeledStatementSyntax && _forwardTargets?.Contains(statement.Position) == true) {
+            MarkUnreachable(statement)
+            return false
+        }
+
+        match statement {
+            BlockStatementSyntax block => return AnalyzeBlockStatements(block.Statements, true)
+            IfStatementSyntax conditional =>
+                return AnalyzeIf(conditional.Condition, conditional.ThenStatement, conditional.ElseClause?.Statement)
+            IfPatternStatementSyntax pattern =>
+                return AnalyzeIf(pattern.Expression, pattern.ThenStatement, pattern.ElseClause?.Statement)
+            WhileStatementSyntax whileLoop => {
+                let before = AnalyzeRequiredExpression(whileLoop.Condition, true)
+                let hasBreak = AnalyzeLoopBody(whileLoop, whileLoop.Statement, before)
+                return before && (!IsConstantTrue(whileLoop.Condition) || hasBreak)
+            }
+            WhilePatternStatementSyntax patternLoop => {
+                let before = AnalyzeRequiredExpression(patternLoop.Expression, true)
+                AnalyzeLoopBody(patternLoop, patternLoop.Statement, before)
+                return before
+            }
+            ForStatementSyntax forLoop => {
+                let before = AnalyzeRequiredExpression(forLoop.Expression, true)
+                AnalyzeLoopBody(forLoop, forLoop.Body, before)
+                return before
+            }
+            LoopStatementSyntax infinite => return AnalyzeLoopBody(infinite, infinite.Statement, true)
+            MatchStatementSyntax selection => return AnalyzeMatchStatement(selection, true)
+            LockStatementSyntax locked => {
+                let before = AnalyzeRequiredExpression(locked.Expression, true)
+                return AnalyzeStatement(locked.Statement, before)
+            }
+            CheckedStatementSyntax checkedStatement => return AnalyzeStatement(checkedStatement.Block, true)
+            UnsafeStatementSyntax unsafeStatement => return AnalyzeStatement(unsafeStatement.Block, true)
+            TryStatementSyntax attempt => return AnalyzeTryStatement(attempt, true)
+            UseDeclarationStatementSyntax { InBlockClause.Block: { } inBlock } resource => {
+                Visit(resource.Declaration)
+                return AnalyzeStatement(inBlock, true)
+            }
+            LabeledStatementSyntax label => {
+                VisitLabeledStatement(label)
+                return AnalyzeStatement(label.Statement, true)
+            }
+            GotoStatementSyntax jump => {
+                VisitJump(jump, true)
+                return false
+            }
+            BreakStatementSyntax stop => {
+                base.VisitBreakStatement(stop)
+                MarkReachableBreak(stop.Identifier, stop)
+                return false
+            }
+            ContinueStatementSyntax next => {
+                base.VisitContinueStatement(next)
+                return false
+            }
+            ReturnStatementSyntax result => {
+                VisitReturnStatement(result)
+                _returnStatements.Add(result)
+                return false
+            }
+            MacroExpansionStatementSyntax { Keyword.ValueText: "expand" } expansion => {
+                Visit(expansion.Expression)
+                _returnStatements.Add(expansion)
+                return false
+            }
+            ThrowStatementSyntax failure => {
+                base.VisitThrowStatement(failure)
+                return false
+            }
+            ExpressionStatementSyntax expressionStatement => {
+                let expression = expressionStatement.Expression
+                if expression is IfExpressionSyntax or IfPatternExpressionSyntax {
+                    return AnalyzeBranchExpression(expression, null, true)
+                }
+
+                base.VisitExpressionStatement(expressionStatement)
+                CollectReturnExpressions(expression)
+                // A trailing expression can be cached under its contextual return type.
+                // Inspect the bound statement before looking up the expression itself.
+                let bound = (_semanticModel.TryGetCachedBoundNode(expressionStatement) as BoundExpressionStatement)?.Expression ??
+                    (_semanticModel.TryGetCachedBoundNode(expression) as BoundExpression)
+                return !BoundNodeFacts.IsAbruptExpression(bound)
+            }
+            LocalDeclarationStatementSyntax local => {
+                base.VisitLocalDeclarationStatement(local)
+                CollectReturnExpressions(local.Declaration)
+                if let declaration: BoundLocalDeclarationStatement = _semanticModel.TryGetCachedBoundNode(local) {
+                    for declarator in declaration.Declarators {
+                        if BoundNodeFacts.IsAbruptExpression(declarator.Initializer) {
+                            return false
+                        }
+                    }
+                }
+
+                return true
+            }
+            _ => {
+                base.Visit(statement)
+                return true
+            }
+        }
+    }
+
+    private func AnalyzeIf(condition: ExpressionSyntax, thenStatement: StatementSyntax, elseStatement: StatementSyntax?) -> bool {
+        let before = AnalyzeRequiredExpression(condition, true)
+        let thenReachable = AnalyzeStatement(thenStatement, before)
+        let elseReachable = if let alternative: StatementSyntax = elseStatement {
+            AnalyzeStatement(alternative, before)
+        } else {
+            before
+        }
+        return thenReachable || elseReachable
+    }
+
+    private func AnalyzeBlockStatements(statements: IEnumerable<StatementSyntax>, isReachable: bool) -> bool {
+        var reachable = isReachable
+        for statement in statements {
+            reachable = AnalyzeStatement(statement, reachable)
+        }
+
+        return reachable
+    }
+
+    func ToResult() -> ControlFlowAnalysis =>
+        ControlFlowAnalysis() {
+            StartPointIsReachable = _startPointIsReachable,
+            EndPointIsReachable = _endPointIsReachable,
+            ReturnStatements = _returnStatements.ToImmutableArray(),
+            EntryPoints = _entryPoints.ToImmutableArray(),
+            ExitPoints = _exitPoints.ToImmutableArray(),
+            UnreachableStatements = _unreachableStatements.ToImmutableArray(),
+            Succeeded = true
+        }
+
+    private func MarkUnreachable(statement: StatementSyntax) {
+        if _region is ControlFlowRegion region && !region.Contains(statement) {
+            return
+        }
+
+        if !_unreachableStatements.Contains(statement) {
+            _unreachableStatements.Add(statement)
+        }
+    }
+}

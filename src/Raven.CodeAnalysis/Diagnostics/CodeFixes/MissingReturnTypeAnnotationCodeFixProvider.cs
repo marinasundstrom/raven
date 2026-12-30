@@ -31,62 +31,24 @@ public sealed class MissingReturnTypeAnnotationCodeFixProvider : CodeFixProvider
         if (args.Length < 2 || args[1] is not string returnType || string.IsNullOrWhiteSpace(returnType))
             return;
 
-        var syntaxTree = context.Document.GetSyntaxTreeAsync(context.CancellationToken).GetAwaiter().GetResult();
-        var root = syntaxTree?.GetRoot(context.CancellationToken);
-        if (root is null)
+        var root = context.Document.SyntaxTree?.GetRoot(context.CancellationToken);
+        var span = diagnostic.Location.SourceSpan;
+        if (root is null || span.End > root.FullSpan.End)
             return;
 
-        var declarationNode = FindDeclarationNode(root, diagnostic.Location.SourceSpan);
-        if (declarationNode is null)
+        // RAV9001 points at the declaration's identifier, even inside another method.
+        var token = root.FindToken(span.Start);
+        var parameters = token.Parent switch
+        {
+            MethodDeclarationSyntax { ReturnType: null } method when method.Identifier.Span == span => method.ParameterList,
+            FunctionStatementSyntax { ReturnType: null } function when function.Identifier.Span == span => function.ParameterList,
+            _ => null
+        };
+        if (parameters is null || parameters.CloseParenToken.IsMissing)
             return;
 
-        var insertionPosition = declarationNode.ParameterList.Span.End;
-        var change = new TextChange(new TextSpan(insertionPosition, 0), $" -> {returnType}");
-
-        context.RegisterCodeFix(
-            CodeAction.CreateTextChange(
-                $"Add return type annotation '-> {returnType}'",
-                context.Document.Id,
-                change,
-                EquivalenceKey));
-    }
-
-    private static IBaseMethodOrFunctionDeclarationSyntax? FindDeclarationNode(SyntaxNode root, TextSpan diagnosticSpan)
-    {
-        var token = root.FindToken(diagnosticSpan.Start);
-        if (token.Parent is null)
-            return null;
-
-        var method = token.Parent.FirstAncestorOrSelf<MethodDeclarationSyntax>();
-        if (method is not null && method.ReturnType is null)
-            return new BaseMethodOrFunctionDeclarationSyntaxAdapter(method);
-
-        var function = token.Parent.FirstAncestorOrSelf<FunctionStatementSyntax>();
-        if (function is not null && function.ReturnType is null)
-            return new BaseMethodOrFunctionDeclarationSyntaxAdapter(function);
-
-        return null;
-    }
-
-    private interface IBaseMethodOrFunctionDeclarationSyntax
-    {
-        ParameterListSyntax ParameterList { get; }
-    }
-
-    private readonly struct BaseMethodOrFunctionDeclarationSyntaxAdapter : IBaseMethodOrFunctionDeclarationSyntax
-    {
-        private readonly ParameterListSyntax _parameterList;
-
-        public BaseMethodOrFunctionDeclarationSyntaxAdapter(MethodDeclarationSyntax method)
-        {
-            _parameterList = method.ParameterList;
-        }
-
-        public BaseMethodOrFunctionDeclarationSyntaxAdapter(FunctionStatementSyntax function)
-        {
-            _parameterList = function.ParameterList;
-        }
-
-        public ParameterListSyntax ParameterList => _parameterList;
+        var change = new TextChange(new TextSpan(parameters.Span.End, 0), $" -> {returnType}");
+        context.RegisterCodeFix(CodeAction.CreateTextChange(
+            $"Add return type annotation '-> {returnType}'", context.Document.Id, change, EquivalenceKey));
     }
 }

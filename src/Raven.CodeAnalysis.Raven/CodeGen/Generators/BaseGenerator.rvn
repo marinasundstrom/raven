@@ -1,0 +1,5 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+internal class BaseGenerator(methodBodyGenerator: MethodBodyGenerator) : Generator(null) {
+    override val MethodBodyGenerator: MethodBodyGenerator => methodBodyGenerator
+}

@@ -1,0 +1,126 @@
+namespace Raven.CodeAnalysis
+
+import System.Linq.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class TypeMemberBinder {
+    override func BindDeclaredSymbol(node: SyntaxNode) -> Symbol? {
+        return node match {
+            MethodDeclarationSyntax method => BindMethodSymbol(method)
+            ConstructorDeclarationSyntax ctor => BindConstructorSymbol(ctor)
+            ParameterlessConstructorDeclarationSyntax initializer => BindConstructorSymbol(initializer)
+            InitializerBlockDeclarationSyntax block => BindInitBlockSymbol(block)
+            FinallyDeclarationSyntax => FindDeclared<MethodSymbol>(node, "Finalize", MethodKind.Destructor)
+            OperatorDeclarationSyntax op => if OperatorFacts.TryGetUserDefinedOperatorInfo(op, out let info) {
+                FindDeclared<MethodSymbol>(op, info.MetadataName, MethodKind.UserDefinedOperator)
+            } else {
+                null
+            }
+            ConversionOperatorDeclarationSyntax conversion => if OperatorFacts.TryGetConversionOperatorMetadataName(conversion, out let name) {
+                FindDeclared<MethodSymbol>(conversion, name, MethodKind.Conversion)
+            } else {
+                null
+            }
+            PropertyDeclarationSyntax property => FindDeclared<PropertySymbol>(property,
+                ResolveExplicitInterfaceIdentifier(property.Identifier, property.ExplicitInterfaceSpecifier).ValueText)
+            EventDeclarationSyntax evt => FindDeclared<EventSymbol>(evt,
+                ResolveExplicitInterfaceIdentifier(evt.Identifier, evt.ExplicitInterfaceSpecifier).ValueText)
+            IndexerDeclarationSyntax => FindDeclared<PropertySymbol>(node, "Item")
+            AccessorDeclarationSyntax accessor => BindAccessorSymbol(accessor)
+            VariableDeclaratorSyntax variable => FindDeclared<FieldSymbol>(variable, variable.Identifier.ValueText)
+            DelegateDeclarationSyntax del => FindDeclared<NamedTypeSymbol>(del, del.Identifier.ValueText)
+            _ => base.BindDeclaredSymbol(node)
+        }
+    }
+
+    private func FindDeclared<TSymbol>(declaration: SyntaxNode, name: string, methodKind: MethodKind? = null)
+        -> TSymbol? where TSymbol: class, Symbol {
+        for member in _containingType.GetMembers(name) {
+            let candidate: TSymbol = member else {
+                continue
+            }
+
+            if methodKind is MethodKind kind && member is MethodSymbol method && method.MethodKind != kind {
+                continue
+            }
+            if member is PropertySymbol property && property.IsIndexer != (declaration is IndexerDeclarationSyntax) {
+                continue
+            }
+            if member is NamedTypeSymbol type && type.TypeKind != TypeKind.Delegate {
+                continue
+            }
+            if Declares(candidate, declaration) {
+                return candidate
+            }
+        }
+
+        return null
+    }
+
+    private static func Declares(symbol: Symbol?, declaration: SyntaxNode) -> bool {
+        let candidate: Symbol = symbol else {
+            return false
+        }
+
+        for reference in candidate.DeclaringSyntaxReferences {
+            if reference.GetSyntax() == declaration {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private func BindMethodSymbol(method: MethodDeclarationSyntax) -> MethodSymbol? {
+        let identifier = ResolveExplicitInterfaceIdentifier(method.Identifier, method.ExplicitInterfaceSpecifier)
+        let name = if identifier.Kind == SyntaxKind.SelfKeyword then "Invoke" else identifier.ValueText
+        return FindDeclared<MethodSymbol>(method, name)
+    }
+
+    private func BindConstructorSymbol(declaration: MemberDeclarationSyntax) -> MethodSymbol? {
+        return if declaration.Modifiers.Any(static func(modifier) => modifier.Kind == SyntaxKind.StaticKeyword) {
+            FindDeclared<MethodSymbol>(declaration, ".cctor", MethodKind.StaticConstructor)
+        } else {
+            FindDeclared<MethodSymbol>(declaration, ".ctor", MethodKind.Constructor)
+        }
+    }
+
+    private func BindInitBlockSymbol(block: InitializerBlockDeclarationSyntax) -> MethodSymbol? {
+        var fallback: MethodSymbol? = null
+        for member in _containingType.GetMembers(".ctor") {
+            if member is not MethodSymbol { MethodKind: MethodKind.Constructor } constructor {
+                continue
+            }
+
+            for reference in constructor.DeclaringSyntaxReferences {
+                let syntax = reference.GetSyntax()
+                if syntax is TypeDeclarationSyntax { ParameterList: not null } {
+                    return constructor
+                }
+                if syntax == block {
+                    fallback ??= constructor
+                }
+            }
+        }
+
+        return fallback
+    }
+
+    private func BindAccessorSymbol(accessor: AccessorDeclarationSyntax) -> MethodSymbol? {
+        let owner: MemberDeclarationSyntax = accessor.Parent?.Parent else {
+            return null
+        }
+
+        if owner is not (BasePropertyDeclarationSyntax or EventDeclarationSyntax) {
+            return null
+        }
+
+        return BindDeclaredSymbol(owner) match {
+            PropertySymbol property when Declares(property.GetMethod, accessor) => property.GetMethod
+            PropertySymbol property when Declares(property.SetMethod, accessor) => property.SetMethod
+            EventSymbol evt when Declares(evt.AddMethod, accessor) => evt.AddMethod
+            EventSymbol evt when Declares(evt.RemoveMethod, accessor) => evt.RemoveMethod
+            _ => null
+        }
+    }
+}

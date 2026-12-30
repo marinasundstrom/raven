@@ -1,0 +1,179 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Immutable.*
+import System.Reflection.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+// Match runtime members against semantic symbols within the current .NET emission.
+internal static class RuntimeMemberSignature {
+    internal static func MatchesMethod(candidate: MethodInfo, symbol: MethodSymbol, codeGen: CodeGenerator) -> bool {
+        if !MatchesMember(candidate, symbol, codeGen) ||
+            candidate.IsGenericMethod != symbol.IsGenericMethod ||
+            candidate.IsGenericMethod && candidate.GetGenericArguments().Length != symbol.TypeParameters.Length {
+            return false
+        }
+
+        // A PE method can expose substituted symbol parameters while its metadata
+        // signature still names the slots on the generic definition.
+        if symbol is PEMethodSymbol imported && imported.ReflectionMethodBase is MethodInfo metadata {
+            return RuntimeMethodSignature.Matches(candidate, metadata)
+        }
+
+        return ParametersMatch(candidate.GetParameters(), symbol.Parameters, codeGen) &&
+            ReturnTypesMatch(candidate.ReturnType, symbol.ReturnType, codeGen)
+    }
+
+    internal static func MatchesConstructor(candidate: ConstructorInfo, symbol: MethodSymbol, codeGen: CodeGenerator) -> bool =>
+        MatchesMember(candidate, symbol, codeGen) && ParametersMatch(candidate.GetParameters(), symbol.Parameters, codeGen)
+
+    private static func MatchesMember(candidate: MethodBase, symbol: MethodSymbol, codeGen: CodeGenerator) -> bool {
+        if candidate.Name != symbol.MetadataName || candidate.IsStatic != symbol.IsStatic {
+            return false
+        }
+        let runtime: Type = candidate.DeclaringType else {
+            return false
+        }
+        let owner: NamedTypeSymbol = symbol.ContainingType else {
+            return false
+        }
+
+        let expected = TypeSymbolExtensionsForCodeGen.GetClrTypeTreatingUnitAsVoid(owner, codeGen)
+        return runtime == expected ||
+            runtime.IsGenericTypeDefinition && expected.IsGenericType && runtime == expected.GetGenericTypeDefinition() ||
+            runtime.IsGenericType && expected.IsGenericTypeDefinition && runtime.GetGenericTypeDefinition() == expected
+    }
+
+    private static func ParametersMatch(parameters: ParameterInfo[], symbols: ImmutableArray<ParameterSymbol>, codeGen: CodeGenerator) -> bool {
+        if parameters.Length != symbols.Length {
+            return false
+        }
+
+        for i in 0..parameters.Length {
+            let parameter = parameters[i]
+            let symbol = symbols[i]
+            var runtime = parameter.ParameterType
+            var expected = symbol.Type
+            if RefKindFacts.IsByRef(symbol.RefKind) {
+                if !runtime.IsByRef || symbol.RefKind == RefKind.Out && !parameter.IsOut {
+                    return false
+                }
+
+                runtime = runtime.GetElementType() ?? runtime
+                expected = symbol.GetByRefElementType()
+            }
+
+            if !TypesEquivalent(runtime, expected, codeGen) {
+                return false
+            }
+        }
+
+        return true
+    }
+
+    internal static func ReturnTypesMatch(runtime: Type, symbol: TypeSymbol, codeGen: CodeGenerator) -> bool {
+        return if symbol.SpecialType == SpecialType.System_Void {
+            runtime == typeof(System.Void)
+        } else {
+            TypesEquivalent(runtime, symbol, codeGen)
+        }
+    }
+
+    internal static func TypesEquivalent(runtime: Type, symbol: TypeSymbol, codeGen: CodeGenerator) -> bool {
+        if symbol is TypeParameterSymbol {
+            return RuntimeMethodSignature.MatchesSymbol(runtime, symbol)
+        }
+
+        if symbol.SpecialType == SpecialType.System_Unit {
+            return runtime == typeof(System.Void) || codeGen.UnitType is Type unitType && SameRuntimeType(runtime, unitType)
+        }
+
+        if let named: NamedTypeSymbol = symbol {
+            let elements = named.TupleElements
+            if !elements.IsDefaultOrEmpty {
+                return MatchesTuple(runtime, elements, codeGen)
+            }
+        }
+
+        return SameRuntimeType(runtime, TypeSymbolExtensionsForCodeGen.GetClrType(symbol, codeGen))
+    }
+
+    private static func SameRuntimeType(left: Type, right: Type) -> bool {
+        if left == right {
+            return true
+        }
+
+        if left.IsByRef || right.IsByRef || left.IsPointer || right.IsPointer || left.IsArray || right.IsArray {
+            if left.IsByRef != right.IsByRef || left.IsPointer != right.IsPointer ||
+                (left.IsArray || right.IsArray) && !RuntimeMethodSignature.SameArrayShape(left, right) {
+                return false
+            }
+
+            return left.GetElementType() is Type first && right.GetElementType() is Type second &&
+                SameRuntimeType(first, second)
+        }
+
+        if left.IsGenericParameter || right.IsGenericParameter {
+            return RuntimeMethodSignature.MatchesType(left, right)
+        }
+
+        // Compare definitions before considering arguments. Closing an unrelated
+        // definition can throw on its arity or constraints during overload lookup.
+        if !left.IsGenericType || !right.IsGenericType || left.GetGenericTypeDefinition() != right.GetGenericTypeDefinition() {
+            return false
+        }
+        if left.IsGenericTypeDefinition || right.IsGenericTypeDefinition {
+            return true
+        }
+
+        let arguments = left.GetGenericArguments()
+        let expected = right.GetGenericArguments()
+        if arguments.Length != expected.Length {
+            return false
+        }
+        for i in 0..arguments.Length {
+            if !SameRuntimeType(arguments[i], expected[i]) {
+                return false
+            }
+        }
+
+        return true
+    }
+
+    private static func MatchesTuple(runtime: Type, elements: ImmutableArray<FieldSymbol>, codeGen: CodeGenerator) -> bool {
+        // Each eight-argument ValueTuple carries its remaining elements in Rest.
+        var index = 0
+        var current = runtime
+        while current.IsGenericType {
+            let definition = current.GetGenericTypeDefinition()
+            let name = definition.FullName ?? definition.Name
+            if !name.StartsWith("System.ValueTuple`", StringComparison.Ordinal) {
+                return false
+            }
+
+            let arguments = current.GetGenericArguments()
+            let count = if arguments.Length == 8 {
+                7
+            } else {
+                arguments.Length
+            }
+            if count > 7 || count > elements.Length - index {
+                return false
+            }
+            for i in 0..count {
+                if !TypesEquivalent(arguments[i], elements[index].Type, codeGen) {
+                    return false
+                }
+                index += 1
+            }
+
+            if arguments.Length != 8 {
+                return index == elements.Length
+            }
+            current = arguments[7]
+        }
+
+        return false
+    }
+}

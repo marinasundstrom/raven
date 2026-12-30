@@ -1,0 +1,88 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Threading.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class Compilation {
+    private func GetMacroInvocationModel(syntax: SyntaxNode, parameterName: string) -> SemanticModel {
+        ArgumentNullException.ThrowIfNull(syntax, parameterName)
+        let tree: SyntaxTree = syntax.SyntaxTree else {
+            throw ArgumentException("Macro invocation is not attached to a syntax tree.", parameterName)
+        }
+        return GetSemanticModel(tree)
+    }
+
+    func GetMacroSignatureHelp(syntaxTree: SyntaxTree, position: int) -> MacroSignatureHelp? {
+        ArgumentNullException.ThrowIfNull(syntaxTree, nameof(syntaxTree))
+        return GetSemanticModel(syntaxTree).GetMacroSignatureHelp(position)
+    }
+
+    func GetMacroFragmentRegions(expression: FreestandingMacroExpressionSyntax,
+        cancellationToken: CancellationToken = default) -> ImmutableArray<MacroFragmentRegion> =>
+        GetMacroInvocationModel(expression, nameof(expression)).GetMacroFragmentRegions(expression, cancellationToken)
+
+    func GetMacroFragmentRegions(declaration: FreestandingMacroDeclarationSyntax,
+        cancellationToken: CancellationToken = default) -> ImmutableArray<MacroFragmentRegion> =>
+        GetMacroInvocationModel(declaration, nameof(declaration)).GetMacroFragmentRegions(declaration, cancellationToken)
+
+    func GetMacroFragmentRegions(member: FreestandingMacroMemberDeclarationSyntax,
+        cancellationToken: CancellationToken = default) -> ImmutableArray<MacroFragmentRegion> =>
+        GetMacroInvocationModel(member, nameof(member)).GetMacroFragmentRegions(member, cancellationToken)
+
+    func GetMacroTokens(expression: FreestandingMacroExpressionSyntax,
+        cancellationToken: CancellationToken = default) -> ImmutableArray<MacroTokenInfo> =>
+        GetMacroInvocationModel(expression, nameof(expression)).GetMacroTokens(expression, cancellationToken)
+
+    func GetMacroTokens(declaration: FreestandingMacroDeclarationSyntax,
+        cancellationToken: CancellationToken = default) -> ImmutableArray<MacroTokenInfo> =>
+        GetMacroInvocationModel(declaration, nameof(declaration)).GetMacroTokens(declaration, cancellationToken)
+
+    func GetMacroTokens(member: FreestandingMacroMemberDeclarationSyntax,
+        cancellationToken: CancellationToken = default) -> ImmutableArray<MacroTokenInfo> =>
+        GetMacroInvocationModel(member, nameof(member)).GetMacroTokens(member, cancellationToken)
+
+    func GetMacroInputSnapshot(expression: FreestandingMacroExpressionSyntax,
+        cancellationToken: CancellationToken = default) -> MacroInputSnapshot =>
+        GetMacroInvocationModel(expression, nameof(expression)).GetMacroInputSnapshot(expression, cancellationToken)
+
+    func GetMacroInputSnapshot(declaration: FreestandingMacroDeclarationSyntax,
+        cancellationToken: CancellationToken = default) -> MacroInputSnapshot =>
+        GetMacroInvocationModel(declaration, nameof(declaration)).GetMacroInputSnapshot(declaration, cancellationToken)
+
+    func GetMacroInputSnapshot(member: FreestandingMacroMemberDeclarationSyntax,
+        cancellationToken: CancellationToken = default) -> MacroInputSnapshot =>
+        GetMacroInvocationModel(member, nameof(member)).GetMacroInputSnapshot(member, cancellationToken)
+
+    func GetMacroEmbeddedLanguageProjection(expression: FreestandingMacroExpressionSyntax,
+        cancellationToken: CancellationToken = default) -> MacroEmbeddedLanguageProjection? =>
+        GetMacroInvocationModel(expression, nameof(expression)).GetMacroEmbeddedLanguageProjection(expression, cancellationToken)
+
+    func GetMacroEmbeddedLanguageProjection(declaration: FreestandingMacroDeclarationSyntax,
+        cancellationToken: CancellationToken = default) -> MacroEmbeddedLanguageProjection? =>
+        GetMacroInvocationModel(declaration, nameof(declaration)).GetMacroEmbeddedLanguageProjection(declaration, cancellationToken)
+
+    func GetMacroEmbeddedLanguageProjection(member: FreestandingMacroMemberDeclarationSyntax,
+        cancellationToken: CancellationToken = default) -> MacroEmbeddedLanguageProjection? =>
+        GetMacroInvocationModel(member, nameof(member)).GetMacroEmbeddedLanguageProjection(member, cancellationToken)
+
+    func GetMacroFragmentSemanticInfo(expression: FreestandingMacroExpressionSyntax, position: int,
+        cancellationToken: CancellationToken = default) -> MacroFragmentSemanticInfo? =>
+        GetMacroInvocationModel(expression, nameof(expression)).GetMacroFragmentSemanticInfo(expression, position, cancellationToken)
+
+    func GetMacroFragmentSemanticInfo(declaration: FreestandingMacroDeclarationSyntax, position: int,
+        cancellationToken: CancellationToken = default) -> MacroFragmentSemanticInfo? =>
+        GetMacroInvocationModel(declaration, nameof(declaration)).GetMacroFragmentSemanticInfo(declaration, position, cancellationToken)
+
+    func GetMacroFragmentSemanticInfo(member: FreestandingMacroMemberDeclarationSyntax, position: int,
+        cancellationToken: CancellationToken = default) -> MacroFragmentSemanticInfo? =>
+        GetMacroInvocationModel(member, nameof(member)).GetMacroFragmentSemanticInfo(member, position, cancellationToken)
+
+    func GetMacroEmbeddedLanguageProjection(syntaxTree: SyntaxTree, position: int,
+        cancellationToken: CancellationToken = default) -> MacroEmbeddedLanguageProjection? {
+        ArgumentNullException.ThrowIfNull(syntaxTree, nameof(syntaxTree))
+        return GetSemanticModel(syntaxTree).GetMacroEmbeddedLanguageProjection(position, cancellationToken)
+    }
+}

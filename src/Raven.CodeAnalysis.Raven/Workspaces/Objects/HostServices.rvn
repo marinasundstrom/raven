@@ -1,0 +1,27 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+
+/// Application-wide services for workspaces and solutions.
+public open class HostServices {
+    init(syntaxTreeProvider: SyntaxTreeProvider,
+        persistenceService: PersistenceService? = null,
+        projectSystemService: IProjectSystemService? = null,
+        workspaceEventSink: IWorkspaceEventSink? = null) {
+        ArgumentNullException.ThrowIfNull(syntaxTreeProvider, nameof(syntaxTreeProvider))
+        SyntaxTreeProvider = syntaxTreeProvider
+        PersistenceService = persistenceService
+        ProjectSystemService = projectSystemService
+        WorkspaceEventSink = workspaceEventSink
+    }
+
+    val SyntaxTreeProvider: SyntaxTreeProvider { get; }
+
+    val PersistenceService: PersistenceService? { get; }
+
+    val ProjectSystemService: IProjectSystemService? { get; }
+
+    val WorkspaceEventSink: IWorkspaceEventSink? { get; }
+
+    static val Default: HostServices { get; } = HostServices(Raven.CodeAnalysis.SyntaxTreeProvider())
+}

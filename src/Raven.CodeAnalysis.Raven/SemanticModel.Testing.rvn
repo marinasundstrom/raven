@@ -1,0 +1,38 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    internal func HasCachedBoundNodeForTesting(node: SyntaxNode) -> bool => TryGetCachedBoundNode(node) is not null
+
+    internal func IsCachedBoundNodeNonReportingForTesting(node: SyntaxNode) -> bool => _boundNodes.IsNonReporting(node)
+
+    internal func GetIncrementalSemanticQueryBinderForTesting(node: SyntaxNode) -> Binder {
+        EnsureDeclarations()
+        EnsureMemberSignaturesDeclared()
+        return GetBinderForIncrementalSemanticQuery(node)
+    }
+
+    internal func GetNodeInterestSymbolDescriptorForTesting(node: SyntaxNode) -> NodeInterestSymbolDescriptor? =>
+        if Compilation.TryGetNodeInterestSymbolDescriptor(node, out let descriptor) then descriptor else null
+
+    internal func IsExecutableOwnerMarkedChangedForTesting(node: SyntaxNode) -> bool {
+        let owner = if TryGetExecutableOwner(node, out let resolved) then resolved else node
+        return Compilation.IsChangedExecutableOwner(owner)
+    }
+
+    internal func GetMatchedExecutableOwnerForTesting(node: SyntaxNode) -> Compilation.MatchedExecutableOwner? =>
+        Compilation.GetMatchedExecutableOwnerForTesting(node)
+
+    internal func GetBinderLifecycleSnapshotForTesting(binder: Binder) -> BinderLifecycleSnapshot {
+        if _binderLifecycleSnapshots.TryGetValue(binder, out let snapshot) {
+            return snapshot
+        }
+
+        throw InvalidOperationException("The binder has not been cached by this semantic model.")
+    }
+
+    internal func GetBinderLifecycleSnapshotForTesting(node: SyntaxNode) -> BinderLifecycleSnapshot =>
+        GetBinderLifecycleSnapshotForTesting(GetIncrementalSemanticQueryBinderForTesting(node))
+}

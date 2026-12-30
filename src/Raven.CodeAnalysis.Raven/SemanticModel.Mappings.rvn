@@ -1,0 +1,103 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Concurrent.*
+import System.Diagnostics.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public open partial class SemanticModel {
+    private readonly field _semanticInfo: SemanticInfoCache = SemanticInfoCache()
+
+    private readonly record struct SyntaxNodeMapKey(SyntaxTree: SyntaxTree?, Span: TextSpan, Kind: SyntaxKind)
+
+    private static func GetSyntaxNodeMapKey(node: SyntaxNode) -> SyntaxNodeMapKey =>
+        SyntaxNodeMapKey(node.SyntaxTree, node.Span, node.Kind)
+
+    internal class SemanticInfoCache {
+        private readonly record struct SymbolEntry(Info: SymbolInfo, NonReporting: bool)
+
+        private readonly record struct TypeEntry(Info: TypeInfo, NonReporting: bool)
+
+        private readonly field _symbols: ConcurrentDictionary<SyntaxNode, SymbolEntry> = ConcurrentDictionary<SyntaxNode, SymbolEntry>()
+
+        private readonly field _types: ConcurrentDictionary<SyntaxNode, TypeEntry> = ConcurrentDictionary<SyntaxNode, TypeEntry>()
+
+        private readonly field _typesByKey: ConcurrentDictionary<SyntaxNodeMapKey, TypeEntry> = ConcurrentDictionary<SyntaxNodeMapKey, TypeEntry>()
+
+        internal func IsSymbolNonReporting(node: SyntaxNode) -> bool =>
+            _symbols.TryGetValue(node, out let entry) && entry.NonReporting
+
+        internal func TryGetSymbol(node: SyntaxNode, collectingDiagnostics: bool, out info: SymbolInfo) -> bool {
+            if _symbols.TryGetValue(node, out let entry) && !(collectingDiagnostics && entry.NonReporting) {
+                info = entry.Info
+                return true
+            }
+
+            info = default
+            return false
+        }
+
+        internal func TryGetType(node: SyntaxNode, collectingDiagnostics: bool, [NotNullWhen(true)] out info: TypeInfo?) -> bool {
+            if (_types.TryGetValue(node, out var entry) || _typesByKey.TryGetValue(GetSyntaxNodeMapKey(node), out entry)) &&
+                !(collectingDiagnostics && entry.NonReporting) {
+                info = entry.Info
+                return true
+            }
+
+            info = null
+            return false
+        }
+
+        internal func StoreSymbol(node: SyntaxNode, info: SymbolInfo, nonReporting: bool) {
+            _symbols[node] = SymbolEntry(info, nonReporting)
+        }
+
+        internal func StoreType(node: SyntaxNode, info: TypeInfo, nonReporting: bool) {
+            let entry = TypeEntry(info, nonReporting)
+            _types[node] = entry
+            _typesByKey[GetSyntaxNodeMapKey(node)] = entry
+        }
+
+        internal func Remove(node: SyntaxNode) {
+            _symbols.TryRemove(node, out _)
+            _types.TryRemove(node, out _)
+            _typesByKey.TryRemove(GetSyntaxNodeMapKey(node), out _)
+        }
+    }
+
+    private func TryGetSymbolMapping(node: SyntaxNode, out info: SymbolInfo) -> bool =>
+        _semanticInfo.TryGetSymbol(node, _isCollectingDiagnostics, out info)
+
+    private func TryGetCachedTypeInfo(node: SyntaxNode, [NotNullWhen(true)] out info: TypeInfo?) -> bool =>
+        _semanticInfo.TryGetType(node, _isCollectingDiagnostics, out info)
+
+    private func StoreSymbolMapping(node: SyntaxNode, info: SymbolInfo, nonReporting: bool = false) {
+        _semanticInfo.StoreSymbol(node, info, nonReporting || !IsCollectingDiagnostics)
+    }
+
+    private func StoreTypeMapping(node: SyntaxNode, info: TypeInfo, nonReporting: bool = false) {
+        _semanticInfo.StoreType(node, info, nonReporting || !IsCollectingDiagnostics)
+    }
+
+    private func RemoveCachedSymbolMapping(node: SyntaxNode) {
+        _semanticInfo.Remove(node)
+    }
+
+    internal func CacheBoundNodeCore(node: SyntaxNode, bound: BoundNode, targetType: TypeSymbol?, nonReporting: bool) -> BoundNode {
+        let selected = _boundNodes.Store(node, bound, targetType, nonReporting)
+        let info: SymbolInfo = selected.Bound match {
+            BoundExpression expression => expression.GetSymbolInfo()
+            BoundStatement statement => statement.GetSymbolInfo()
+            _ => default
+        }
+
+        if info.Symbol is not null || !info.CandidateSymbols.IsDefaultOrEmpty {
+            _semanticInfo.StoreSymbol(node, info, selected.NonReporting)
+        }
+
+        return selected.Bound
+    }
+
+    internal func IsCachedSymbolMappingNonReportingForTesting(node: SyntaxNode) -> bool =>
+        _semanticInfo.IsSymbolNonReporting(node)
+}

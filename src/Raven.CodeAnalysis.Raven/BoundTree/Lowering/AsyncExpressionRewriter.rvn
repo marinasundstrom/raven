@@ -1,0 +1,67 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal open class AsyncExpressionRewriter(machine: SynthesizedAsyncStateMachineTypeSymbol) : AsyncStorageRewriter(machine) {
+    protected val Substituter: AsyncMethodExpressionSubstituter { get; } = AsyncMethodExpressionSubstituter(machine)
+
+    // Suspension points must be registered before dispatch is built. A lazy
+    // visitor would also lower the same await again on a second enumeration.
+    override func VisitList<T>(nodes: IEnumerable<T>) -> IEnumerable<T> where T: BoundNode {
+        let items: IReadOnlyList<T> = nodes else {
+            let owned = nodes.ToArray()
+            for i in 0..owned.Length {
+                owned[i] = (T)(Visit(owned[i]) ?? owned[i])
+            }
+            return owned
+        }
+
+        var changes: T[]? = null
+        for i in 0..items.Count {
+            let item = items[i]
+            let result = Visit(item) ?? item
+            if !Object.ReferenceEquals(item, result) {
+                let output = changes ?? items.ToArray()
+                output[i] = (T)result
+                changes = output
+            }
+        }
+        return changes ?? nodes
+    }
+
+    // Nested callables have their own builder, storage and suspension points.
+    override func VisitFunctionExpression(node: BoundFunctionExpression) -> BoundNode => node
+
+    override func VisitFunctionStatement(node: BoundFunctionStatement) -> BoundNode => node
+
+    override func VisitBinaryExpression(node: BoundBinaryExpression) -> BoundNode =>
+        Substituter.Substitute((BoundBinaryExpression)base.VisitBinaryExpression(node)!)
+
+    override func VisitUnaryExpression(node: BoundUnaryExpression) -> BoundNode =>
+        Substituter.Substitute((BoundUnaryExpression)base.VisitUnaryExpression(node)!)
+
+    override func VisitInvocationExpression(node: BoundInvocationExpression) -> BoundNode =>
+        Substituter.Substitute(AsyncMethodExpressionSubstituter.RewriteInvocation(self, node))
+
+    override func VisitObjectCreationExpression(node: BoundObjectCreationExpression) -> BoundNode {
+        let receiver = VisitExpression(node.Receiver) ?? node.Receiver
+        let arguments = VisitList(node.Arguments)
+        let initializer: BoundObjectInitializer? = if let original: BoundObjectInitializer = node.Initializer {
+            original.Update(VisitList(original.Entries))
+        } else {
+            null
+        }
+        return node.Update(node.Constructor, arguments, receiver, initializer)
+    }
+
+    override func VisitDictionaryExpression(node: BoundDictionaryExpression) -> BoundNode =>
+        DictionaryLowering(self).Lower(node, visitSymbols: false)
+
+    override func VisitBlockExpression(node: BoundBlockExpression) -> BoundNode =>
+        node.Update(VisitList(node.Statements), node.UnitType, node.LocalsToDispose, node.IntroduceILScope)
+
+    override func DefaultVisit(node: BoundNode) -> BoundNode => node
+}

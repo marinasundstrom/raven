@@ -11,6 +11,18 @@ let page = values[10..20]
 let normalized = input |> Trim() |> Normalize()
 ```
 
+## Reference identity comparisons
+
+After applicable overloaded operators are considered, `==` and `!=` compare
+reference identity when the operand types have an identity or standard reference
+conversion in either direction. Nullable reference annotations do not change this
+rule. Thus an `object?` can be compared with `DBNull.Value`; unrelated sealed
+classes without such a conversion remain invalid. Two interfaces may be compared
+when an explicit reference conversion exists. Boxing and user-defined conversions
+alone do not make the built-in reference operator applicable.
+
+This follows the [C# reference equality rules](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/language-specification/expressions).
+
 ## Precedence
 
 Precedence determines which parts of an expression are grouped together when
@@ -28,7 +40,7 @@ From lowest to highest precedence:
 7. Bitwise XOR and AND: `^  &`
 8. Equality and relational: `==  !=  <  >  <=  >=`
 9. Type tests: `is  as`
-10. Range and shifts: `..  ..=  <<  >>`
+10. Range and shifts: `..  ..=  <<  >>  >>>`
 11. Additive: `+  -`
 12. Multiplicative: `*  /  %`
 13. Cast: `(T)expression`
@@ -46,6 +58,33 @@ Assignments associate from right to left. Other binary operators associate from
 left to right unless their feature article states otherwise. Use parentheses
 when they make the intended grouping clearer to a reader.
 
+## Nullable value equality
+
+When an applicable `==` or `!=` overload explicitly accepts nullable
+value operands, it receives those operands, including nulls. Otherwise,
+Raven can lift an operator declared on the underlying value types.
+Both operands are evaluated once, left to right. When both values are
+present the lifted comparison calls the corresponding operator. Two
+absent values compare equal, and one absent value compares unequal,
+without calling the underlying operator.
+
+## Nullable numeric comparisons
+
+With .NET nullable value types, `<`, `>`, `<=`, and `>=` produce `bool`, including
+when just one operand is nullable. The result is `false` if either operand is
+null. Otherwise, Raven compares the values using the ordinary numeric promotion
+rules. Both operands are evaluated once, left to right, even when the first is
+null. Floating-point comparisons with NaN remain false, including `<=` and `>=`.
+
+```raven
+let count: int? = null
+let hasItems = count > 0 // false
+let withinLimit = count <= 10 // false, not true
+```
+
+This describes nullable numeric values; it does not unwrap `Optional` or `Result`
+carriers. See [nullable types](type-system.md#nullable-types) for target availability.
+
 ## From-end indexes
 
 Prefix an integer expression with `^` to create a `System.Index` that counts
@@ -62,7 +101,8 @@ The operand must be implicitly convertible to `int`. The result retains its
 When an array is indexed from the end, Raven computes the position from the
 array's length. The receiver and index operand are each evaluated exactly once.
 
-The prefix is adjacent: `^1` is valid, while `^ 1` is not.
+The prefix is adjacent: `^1` is valid, while `^ 1` is not. Syntax normalization
+preserves this adjacency, including in range endpoints.
 
 ## Ranges
 
@@ -88,7 +128,7 @@ Ordinary boundaries use `Index.FromStart`; `^` boundaries use
 `Index.FromEnd`. Omitting a boundary produces the corresponding
 `Range.StartAt`, `Range.EndAt`, or `Range.All` shape.
 
-A one-dimensional array accepts one range argument:
+A vector (`T[]`) accepts one range argument:
 
 ```raven
 let middle = values[2..5]
@@ -99,8 +139,39 @@ On neoCLR, it produces a ref-like `System.Span<T>` view that borrows the array
 storage. This runtime distinction affects aliasing and lifetime; the slice is
 not an array copy on neoCLR.
 
+Strings also accept a single range and return the selected substring. Bounds count
+UTF-16 code units, just like ordinary string indexing; slicing does not expand or
+validate surrogate pairs. Empty selections return an empty string. Reversed or
+out-of-bounds selections throw `ArgumentOutOfRangeException` on .NET. A slice is a
+value, not writable storage. The receiver is evaluated once before the range.
+
+```raven
+let tail = "compiler"[3..]
+let middle = "compiler"[1..=3]
+```
+
+String slicing is currently implemented on .NET. Native neoCLR string slicing
+remains an implementation gap, not permanent language exclusivity.
+
 Other receivers resolve `[]` through their indexers, so overloads accepting
-`Index` and `Range` can coexist.
+`Index` and `Range` can coexist. Applicable ordinary indexer overloads take
+priority. An ambiguous lookup reports RAV0121 and stops. It cannot fall
+back to implicit indexing. If no overload accepts a single `Index` argument,
+a receiver with an accessible
+integer indexer and readable instance `int Length` or `int Count` property can
+use implicit indexing. `Length` takes precedence over `Count`.
+
+```raven
+let last = values[^1]       // also works for List<T>
+values[^1] += 1
+```
+
+The receiver and index are evaluated once, followed by the length getter and
+`Index.GetOffset(length)`. A compound assignment reuses that offset for its
+getter and setter, evaluating the right operand between those calls. Mutable
+value-type receivers retain their original storage. These rules also apply to
+an `Index` value held in a variable or passed as a parameter. They do not add
+implicit range slicing to arbitrary indexers.
 
 Inside a collection expression or `for` source, a numeric range is enumerated
 instead of being stored as a `Range` value. See [Collection
@@ -114,12 +185,13 @@ using checked arithmetic. Inclusive `^0` and negative distances are invalid;
 ## Bitwise operators
 
 Raven supports bitwise complement `~`, bitwise `&`, `|`, and `^`, and shifts
-`<<` and `>>`.
+`<<`, `>>`, and `>>>`.
 
 * `~` is defined for `int` and `long`.
 * `&`, `|`, and `^` are defined for `int`, `long`, `bool`, and matching enum
   operands.
-* `<<` and `>>` accept an `int` or `long` left operand and an `int` shift count.
+* After promotion, `<<`, `>>`, and `>>>` accept an `int`, `uint`, `long`, or
+  `ulong` left operand and an `int` shift count.
 
 Smaller integral operands are promoted to `int` before applying a numeric
 bitwise operator. Convert the result explicitly when a byte-sized value is

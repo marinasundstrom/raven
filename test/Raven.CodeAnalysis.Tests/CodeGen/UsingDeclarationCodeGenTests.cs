@@ -129,4 +129,50 @@ class Foo : IDisposable {
 
         Assert.Equal(new[] { "Before", "2", "Dispose", "After" }, output);
     }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(true, "first")]
+    [InlineData(false, "secondfirst")]
+    public void DotNet_GroupedUseCleansUpEarlierResourcesAfterFailure(bool failDuringAcquisition, string expected)
+    {
+        const string code = """
+            import System.*
+            import System.Text.*
+
+            class Resource(log: StringBuilder, name: string) : IDisposable {
+                static func Run(log: StringBuilder, fail: bool) -> unit {
+                    use first = Resource(log, "first"), second = Acquire(log, fail)
+                }
+
+                static func Acquire(log: StringBuilder, fail: bool) -> Resource {
+                    if fail {
+                        throw InvalidOperationException("acquire")
+                    }
+                    return Resource(log, "second")
+                }
+
+                func Dispose() -> unit {
+                    log.Append(name)
+                    if name == "second" {
+                        throw InvalidOperationException("dispose")
+                    }
+                }
+            }
+            """;
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("grouped_use", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(SyntaxTree.ParseText(code))
+            .AddReferences(references);
+        using var stream = new MemoryStream();
+        var result = compilation.Emit(stream);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        using var loaded = TestAssemblyLoader.LoadFromStream(stream, references);
+        var run = loaded.Assembly.GetType("Resource", throwOnError: true)!.GetMethod("Run")!;
+        var log = new System.Text.StringBuilder();
+        var thrown = Assert.Throws<TargetInvocationException>(() => run.Invoke(null, [log, failDuringAcquisition]));
+        Assert.Equal(failDuringAcquisition ? "acquire" : "dispose", Assert.IsType<InvalidOperationException>(thrown.InnerException).Message);
+        Assert.Equal(expected, log.ToString());
+    }
 }

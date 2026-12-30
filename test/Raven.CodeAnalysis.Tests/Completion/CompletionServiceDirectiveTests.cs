@@ -14,6 +14,49 @@ namespace Raven.CodeAnalysis.Tests.Completion;
 
 public class CompletionServiceDirectiveTests
 {
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData("import Library.Ch|aff", "Choice", 5)]
+    [InlineData("import Library.|Chaff", "Choice", 5)]
+    [InlineData("import\tLibrary.|", "__import_wildcard", 0)]
+    public void ImportAndSemanticPathsAgreeOnEdits(string source, string name, int length)
+    {
+        var position = source.IndexOf('|');
+        var tree = SyntaxTree.ParseText(source.Remove(position, 1));
+        var declaration = SyntaxTree.ParseText("namespace Library\npublic class Choice {}\npublic class __import_wildcard {}");
+        var compilation = Compilation.Create("test", [tree, declaration],
+            [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)],
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        var service = new CompletionService();
+        Assert.True(service.TryGetImportDirectiveCompletionsWithMetrics(compilation, tree, position, out var result));
+        var quick = Assert.Single(result.Items, candidate => candidate.DisplayText == name);
+        var semantic = Assert.Single(service.GetCompletions(compilation, tree, position), candidate => candidate.DisplayText == name);
+        Assert.Equal(new TextSpan(source.IndexOf('.') + 1, length), quick.ReplacementSpan);
+        Assert.Equal(quick.ReplacementSpan, semantic.ReplacementSpan);
+        Assert.Equal(quick.InsertionText, semantic.InsertionText);
+    }
+
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData(true, "@char")]
+    [InlineData(false, "char")]
+    public void ImportCompletionRespectsTheImportingTreesCharKeywordOption(bool enabled, string expected)
+    {
+        const string code = "import Library.ch";
+        var tree = SyntaxTree.ParseText(code, new ParseOptions { EnableCharKeyword = enabled });
+        var declaration = SyntaxTree.ParseText("namespace Library\npublic class @char {}");
+        var compilation = Compilation.Create("test", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(tree, declaration)
+            .AddReferences(MetadataReference.CreateFromFile(typeof(object).Assembly.Location));
+
+        var service = new CompletionService();
+        Assert.True(service.TryGetImportDirectiveCompletionsWithMetrics(compilation, tree, code.Length, out var result));
+        var item = Assert.Single(result.Items, candidate => candidate.Symbol?.Name == "char");
+        Assert.Equal(expected, item.DisplayText);
+        Assert.Equal(expected, item.InsertionText);
+    }
+
     [Fact]
     public void GetCompletions_InImportDirective_ReturnsWildcardNamespacesAndTypesOnly()
     {
@@ -199,6 +242,23 @@ namespace App {
         Assert.Equal(new TextSpan(position, 0), items[0].ReplacementSpan);
         Assert.Contains(items, i => i.DisplayText == "List<T>");
         Assert.All(items, item => Assert.Equal(new TextSpan(position, 0), item.ReplacementSpan));
+    }
+
+    [Fact]
+    [Trait("Target", "Shared")]
+    public void AliasUsesPrefixBeforeCaret()
+    {
+        const string code = "alias Area = System.Math.Abwrong";
+        var tree = SyntaxTree.ParseText(code);
+        var compilation = Compilation.Create("test", [tree],
+            [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)],
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var position = code.IndexOf("wrong", StringComparison.Ordinal);
+        var result = new CompletionService().GetCompletionsWithMetrics(compilation, tree, position);
+
+        Assert.False(result.UsedFallback, result.FailureType);
+        var item = Assert.Single(result.Items, candidate => candidate.DisplayText == "Abs");
+        Assert.Equal(new TextSpan(position - 2, "Abwrong".Length), item.ReplacementSpan);
     }
 
     [Fact]

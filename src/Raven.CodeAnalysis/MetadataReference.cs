@@ -41,39 +41,18 @@ public abstract class MetadataReference : IEquatable<MetadataReference>
     }
 }
 
-public sealed class CompilationReference : MetadataReference
-{
-    public Compilation Compilation { get; }
-
-    internal CompilationReference(Compilation compilation)
-    {
-        Compilation = compilation;
-    }
-
-    public override bool Equals(object? obj)
-    {
-        return Equals(obj as MetadataReference);
-    }
-
-    public override bool Equals(MetadataReference? other)
-    {
-        return other is CompilationReference cr &&
-               Equals(Compilation, cr.Compilation);
-    }
-
-    public override int GetHashCode()
-    {
-        return Compilation?.GetHashCode() ?? 0;
-    }
-}
-
 public sealed class PortableExecutableReference : MetadataReference
 {
     public string FilePath { get; }
 
-    internal PortableExecutableReference(string filePath)
+    internal bool IsRuntimeDiscovery { get; }
+
+    internal PortableExecutableReference(string filePath) : this(filePath, false) { }
+
+    internal PortableExecutableReference(string filePath, bool isRuntimeDiscovery)
     {
         FilePath = filePath;
+        IsRuntimeDiscovery = isRuntimeDiscovery;
     }
 
     public override bool Equals(object? obj)

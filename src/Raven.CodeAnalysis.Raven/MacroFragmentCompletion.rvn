@@ -1,0 +1,116 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal static class MacroFragmentCompletion {
+    private const MaxNestingDepth: int = 16
+
+    static func TryGetToken(token: SyntaxToken, semanticModel: SemanticModel, position: int,
+        cancellationToken: CancellationToken, out fragmentToken: SyntaxToken, out invocation: SyntaxNode?,
+        out resolutionContext: SyntaxNode?, out fragmentLocals: ImmutableArray<MacroFragmentLocal>) -> bool {
+        fragmentToken = default(SyntaxToken)
+        fragmentLocals = ImmutableArray<MacroFragmentLocal>.Empty
+        resolutionContext = null
+        invocation = FindInvocation(token)
+        let carrier: SyntaxNode = invocation else {
+            return false
+        }
+        resolutionContext = carrier
+
+        let region: MacroFragmentRegion = semanticModel.GetMacroInputSnapshotCore(carrier, cancellationToken)
+            .FindFragmentRegion(position) else {
+            return false
+        }
+        fragmentLocals = region.Locals
+
+        let context = carrier match {
+            FreestandingMacroExpressionSyntax expression => TokenTreeMacroContext(semanticModel.Compilation, semanticModel, expression, cancellationToken)
+            FreestandingMacroDeclarationSyntax declaration => TokenTreeMacroContext(semanticModel.Compilation, semanticModel, declaration, cancellationToken)
+            FreestandingMacroMemberDeclarationSyntax member => TokenTreeMacroContext(semanticModel.Compilation, semanticModel, member, cancellationToken)
+            _ => throw InvalidOperationException("Unsupported macro fragment carrier.")
+        }
+        var fragment = ParseMacroFragment(context, region)
+        var nestingDepth = 0
+        loop {
+            cancellationToken.ThrowIfCancellationRequested()
+            let span = fragment.FullSpan
+            let nestedSearchPosition = Math.Clamp(position - 1, span.Start, span.End)
+            fragmentToken = fragment.FindToken(nestedSearchPosition)
+            if nestingDepth == MaxNestingDepth {
+                break
+            }
+
+            let nestedInvocation: FreestandingMacroExpressionSyntax = FindNestedInvocation(fragmentToken, nestedSearchPosition) else {
+                break
+            }
+            let nestedRegion: MacroFragmentRegion = MacroInputSnapshot.FindFragmentRegion(
+                MacroFragmentRegionService.GetFragmentRegions(SemanticModelMacroToolingServices(semanticModel),
+                    nestedInvocation, carrier, cancellationToken), position) else {
+                fragmentToken = default(SyntaxToken)
+                invocation = nestedInvocation
+                return false
+            }
+
+            if fragmentLocals.IsEmpty {
+                fragmentLocals = nestedRegion.Locals
+            } else if !nestedRegion.Locals.IsEmpty {
+                fragmentLocals = fragmentLocals
+                    .Concat(nestedRegion.Locals)
+                    .GroupBy(static func(local) => local.Name, StringComparer.Ordinal)
+                    .Select(static func(group) => group.Last())
+                    .ToImmutableArray()
+            }
+
+            let nestedContext = TokenTreeMacroContext(semanticModel.Compilation, semanticModel, nestedInvocation, cancellationToken)
+            fragment = ParseMacroFragment(nestedContext, nestedRegion)
+            nestingDepth++
+        }
+
+        if fragmentToken.Kind == SyntaxKind.None {
+            fragmentToken = fragment.GetFirstToken(includeZeroWidth: true)
+        }
+
+        return true
+    }
+
+    private static func FindInvocation(token: SyntaxToken) -> SyntaxNode? {
+        var current = token.Parent
+        while let node: SyntaxNode = current {
+            if node is FreestandingMacroExpressionSyntax { TokenTree: not null } or
+                FreestandingMacroDeclarationSyntax { TokenTree: not null } or
+                FreestandingMacroMemberDeclarationSyntax { TokenTree: not null } {
+                return node
+            }
+            current = node.Parent
+        }
+        return null
+    }
+
+    private static func FindNestedInvocation(token: SyntaxToken, position: int) -> FreestandingMacroExpressionSyntax? {
+        var current = token.Parent
+        while let node: SyntaxNode = current {
+            if node is FreestandingMacroExpressionSyntax candidate && candidate.TokenTree?.Span.Contains(position) == true {
+                return candidate
+            }
+            current = node.Parent
+        }
+        return null
+    }
+
+    private static func ParseMacroFragment(context: TokenTreeMacroContext, region: MacroFragmentRegion) -> SyntaxNode =>
+        region.Kind match {
+            MacroFragmentKind.Expression => context.ParseExpression(region.BodyRelativeSpan)
+            MacroFragmentKind.Statement => context.ParseStatement(region.BodyRelativeSpan)
+            MacroFragmentKind.Type => context.ParseType(region.BodyRelativeSpan)
+            MacroFragmentKind.Pattern => context.ParsePattern(region.BodyRelativeSpan)
+            MacroFragmentKind.MemberDeclaration => context.ParseMemberDeclaration(region.BodyRelativeSpan)
+            MacroFragmentKind.Block => context.ParseBlock(region.BodyRelativeSpan)
+            _ => throw InvalidOperationException("Unsupported macro fragment kind '${region.Kind}'.")
+        }
+}

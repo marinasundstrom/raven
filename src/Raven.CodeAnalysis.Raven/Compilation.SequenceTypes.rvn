@@ -1,0 +1,30 @@
+namespace Raven.CodeAnalysis
+
+public open partial class Compilation : SequenceTypeServices {
+    val SequenceTypeServices.CharacterType: TypeSymbol => GetSpecialType(SpecialType.System_Char)
+
+    func SequenceTypeServices.GetSequenceDefinition(asynchronous: bool) -> NamedTypeSymbol? {
+        if let contract: RuntimeIterationContract = Options.RuntimeIterationContract {
+            let candidate = if asynchronous then contract.Async?.IterableTypeName else contract.IterableTypeName
+            let name: string = candidate else {
+                return null
+            }
+            if string.IsNullOrWhiteSpace(name) {
+                return null
+            }
+
+            let selected: NamedTypeSymbol = GetTypeByMetadataName(name) else {
+                return null
+            }
+            return if selected is { TypeKind: TypeKind.Interface, Arity: 1 } &&
+                selected.ContainingAssembly?.Name == contract.AssemblyName then selected else null
+        }
+
+        let definition = if asynchronous {
+            GetTypeByMetadataName("System.Collections.Generic.IAsyncEnumerable`1")
+        } else {
+            GetSpecialType(SpecialType.System_Collections_Generic_IEnumerable_T)
+        }
+        return if definition is { TypeKind: TypeKind.Interface, Arity: 1 } then definition else null
+    }
+}

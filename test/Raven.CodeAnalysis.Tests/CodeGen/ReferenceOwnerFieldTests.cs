@@ -96,4 +96,56 @@ public class Program {
         Assert.Equal(7, target.GetType().GetField("Value")!.GetValue(target));
     }
 
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(true, OptimizationLevel.Debug)]
+    [InlineData(false, OptimizationLevel.Debug)]
+    [InlineData(true, OptimizationLevel.Release)]
+    [InlineData(false, OptimizationLevel.Release)]
+    public void DotNet_NestedStructFieldCapturesStorageBeforeRightHandSide(bool exitEarly, OptimizationLevel optimization)
+    {
+        var tree = SyntaxTree.ParseText("""
+            struct Cell {
+                public field Value: int
+            }
+
+            class Holder {
+                public field Item: Cell
+            }
+
+            class Probe {
+                static field Trace: int
+                static field Target: Holder = Holder()
+
+                static func Receiver() -> Holder {
+                    Trace = Trace * 10 + 1
+                    return Target
+                }
+
+                static func Run(exitEarly: bool) -> int {
+                    let original = Target
+                    Receiver().Item.Value = {
+                        Trace = Trace * 10 + 2
+                        Target = Holder()
+                        if exitEarly {
+                            return 7
+                        }
+                        42
+                    }
+                    return original.Item.Value
+                }
+            }
+            """);
+        var compilation = Compilation.Create("NestedFieldOrder", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithOptimizationLevel(optimization));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var probe = loaded.Assembly.GetType("Probe")!;
+        var value = probe.GetMethod("Run")!.Invoke(null, [exitEarly]);
+        Assert.Equal(12, probe.GetField("Trace")!.GetValue(null));
+        Assert.Equal(exitEarly ? 7 : 42, value);
+    }
 }

@@ -1,0 +1,31 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+
+internal static class UnaryExpressionEmission {
+    internal static func Emit(host: ExpressionGenerator, node: BoundUnaryExpression) {
+        let il = host.ILGenerator
+        host.EmitPreservedValue(node.Operand)
+        match node.Operator.OperatorKind {
+            BoundUnaryOperatorKind.CheckedUnaryMinus => {
+                // Multiplying by -1 checks signed overflow without stacking a zero before the operand.
+                if node.Operator.ResultType.SpecialType == SpecialType.System_Int64 {
+                    il.Emit(OpCodes.Ldc_I8, -1L)
+                } else {
+                    il.Emit(OpCodes.Ldc_I4_M1)
+                }
+                il.Emit(OpCodes.Mul_Ovf)
+            }
+            BoundUnaryOperatorKind.UnaryMinus => il.Emit(OpCodes.Neg)
+            BoundUnaryOperatorKind.UnaryPlus => { }
+            BoundUnaryOperatorKind.LogicalNot => {
+                il.Emit(OpCodes.Ldc_I4_0)
+                il.Emit(OpCodes.Ceq)
+            }
+            BoundUnaryOperatorKind.BitwiseNot => il.Emit(OpCodes.Not)
+            _ => throw NotSupportedException("Unsupported unary operator '${node.Operator.OperatorKind}'.")
+        }
+    }
+}

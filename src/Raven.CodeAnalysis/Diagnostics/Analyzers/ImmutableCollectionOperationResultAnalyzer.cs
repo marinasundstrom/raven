@@ -42,30 +42,24 @@ public sealed class ImmutableCollectionOperationResultAnalyzer : DiagnosticAnaly
 
     private static void AnalyzeExpressionStatement(OperationAnalysisContext context)
     {
-        if (context.Operation is not IExpressionStatementOperation
+        if (context.Operation is not ExpressionStatementOperation
             {
                 Syntax: ExpressionStatementSyntax expressionStatement,
-                Operation: IInvocationOperation invocationOperation
+                Operation: InvocationOperation invocationOperation
             })
         {
             return;
         }
 
-        if (IsImplicitValueReturnTarget(expressionStatement, context.SemanticModel))
-            return;
-
         var method = invocationOperation.TargetMethod;
-
-        if (!IsImmutableCollectionType(method.ReturnType))
-            return;
-
-        if (!HasImmutableCollectionReceiver(method))
+        if (!IsImmutableCollectionType(method.ReturnType) || !HasImmutableCollectionReceiver(method) ||
+            UnusedExpressionResultAnalyzer.IsImplicitValueReturnTarget(expressionStatement, context.SemanticModel))
             return;
 
         context.ReportDiagnostic(Diagnostic.Create(Descriptor, invocationOperation.Syntax.GetLocation(), method.Name));
     }
 
-    private static bool HasImmutableCollectionReceiver(IMethodSymbol method)
+    private static bool HasImmutableCollectionReceiver(MethodSymbol method)
     {
         if (!method.IsStatic)
             return IsImmutableCollectionType(method.ContainingType);
@@ -75,74 +69,14 @@ public sealed class ImmutableCollectionOperationResultAnalyzer : DiagnosticAnaly
                IsImmutableCollectionType(method.Parameters[0].Type);
     }
 
-    private static bool IsImmutableCollectionType(ITypeSymbol? type)
+    private static bool IsImmutableCollectionType(TypeSymbol? type)
     {
-        if (type is not INamedTypeSymbol namedType)
+        if (type is not NamedTypeSymbol namedType)
             return false;
 
-        var definition = namedType.OriginalDefinition as INamedTypeSymbol ?? namedType;
-        var ns = definition.ContainingNamespace?.ToMetadataName();
-        return string.Equals(ns, "System.Collections.Immutable", StringComparison.Ordinal) &&
-               ImmutableCollectionTypeNames.Contains(definition.Name);
+        var definition = namedType.OriginalDefinition as NamedTypeSymbol ?? namedType;
+        return ImmutableCollectionTypeNames.Contains(definition.Name) &&
+               definition.ContainingNamespace?.ToMetadataName() == "System.Collections.Immutable";
     }
 
-    private static bool IsImplicitValueReturnTarget(ExpressionStatementSyntax expressionStatement, SemanticModel semanticModel)
-    {
-        SyntaxNode? blockNode = expressionStatement.Parent;
-        SyntaxList<StatementSyntax> statements;
-
-        switch (blockNode)
-        {
-            case BlockStatementSyntax blockStatement:
-                statements = blockStatement.Statements;
-                break;
-            case BlockSyntax blockExpression:
-                statements = blockExpression.Statements;
-                break;
-            default:
-                return false;
-        }
-
-        if (statements.Count == 0)
-            return false;
-
-        var trailingStatement = statements[^1];
-        if (trailingStatement.SyntaxTree != expressionStatement.SyntaxTree ||
-            trailingStatement.Span != expressionStatement.Span)
-        {
-            return false;
-        }
-
-        return blockNode.Parent switch
-        {
-            BaseMethodDeclarationSyntax method => ReturnsValue(semanticModel.GetDeclaredSymbol(method) as IMethodSymbol),
-            FunctionStatementSyntax function => ReturnsValue(semanticModel.GetDeclaredSymbol(function) as IMethodSymbol),
-            AccessorDeclarationSyntax accessor => AccessorReturnsValue(accessor, semanticModel),
-            FunctionExpressionSyntax functionExpression => LambdaReturnsValue(functionExpression, semanticModel),
-            _ => false,
-        };
-    }
-
-    private static bool AccessorReturnsValue(AccessorDeclarationSyntax accessor, SemanticModel semanticModel)
-    {
-        if (!string.Equals(accessor.Keyword.Text, "get", StringComparison.Ordinal))
-            return false;
-
-        return accessor.Parent?.Parent is PropertyDeclarationSyntax property &&
-               semanticModel.GetDeclaredSymbol(property) is IPropertySymbol propertySymbol &&
-               ReturnsValue(propertySymbol.Type);
-    }
-
-    private static bool LambdaReturnsValue(FunctionExpressionSyntax functionExpression, SemanticModel semanticModel)
-    {
-        var typeInfo = semanticModel.GetTypeInfo(functionExpression);
-        var delegateType = typeInfo.ConvertedType as INamedTypeSymbol ?? typeInfo.Type as INamedTypeSymbol;
-        return ReturnsValue(delegateType?.GetDelegateInvokeMethod()?.ReturnType);
-    }
-
-    private static bool ReturnsValue(IMethodSymbol? method)
-        => ReturnsValue(method?.ReturnType);
-
-    private static bool ReturnsValue(ITypeSymbol? type)
-        => type is not null && type.SpecialType != SpecialType.System_Unit;
 }

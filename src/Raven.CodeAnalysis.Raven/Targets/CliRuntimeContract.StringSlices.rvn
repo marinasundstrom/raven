@@ -1,0 +1,14 @@
+namespace Raven.CodeAnalysis.Targets
+
+import System.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Metadata.*
+
+internal abstract partial class CliRuntimeContract {
+    internal virtual func ResolveSpanSliceMembers(compilation: RuntimeContractServices, receiverType: TypeSymbol, rangeType: TypeSymbol) -> RuntimeRangeSliceMembers? => null
+
+    // Native string representation and slicing support must supply their own contract.
+
+    internal  virtual func ResolveStringSliceMembers(compilation: RuntimeContractServices, rangeType: TypeSymbol) -> RuntimeRangeSliceMembers? => null
+}

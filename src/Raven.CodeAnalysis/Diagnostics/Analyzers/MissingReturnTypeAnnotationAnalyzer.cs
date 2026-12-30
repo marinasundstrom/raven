@@ -1,7 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
-
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 
@@ -27,73 +23,42 @@ public sealed class MissingReturnTypeAnnotationAnalyzer : DiagnosticAnalyzer
         category: "Typing",
         defaultSeverity: DiagnosticSeverity.Info);
 
-    public override void Initialize(AnalysisContext context)
-    {
-        context.RegisterSyntaxNodeAction(
-            AnalyzeNode,
-            SyntaxKind.MethodDeclaration,
-            SyntaxKind.FunctionStatement);
-    }
+    public override void Initialize(AnalysisContext context) =>
+        context.RegisterSyntaxNodeAction(AnalyzeNode, SyntaxKind.MethodDeclaration, SyntaxKind.FunctionStatement);
 
     private static void AnalyzeNode(SyntaxNodeAnalysisContext context)
     {
         switch (context.Node)
         {
-            case MethodDeclarationSyntax method:
-                AnalyzeDeclaration(
-                    context,
-                    method,
-                    method.Identifier,
-                    method.ReturnType,
-                    method.Body ?? (SyntaxNode?)method.ExpressionBody);
+            case MethodDeclarationSyntax { ReturnType: null } method:
+                AnalyzeDeclaration(context, method.Identifier, method.Body ?? (SyntaxNode?)method.ExpressionBody);
                 break;
-
-            case FunctionStatementSyntax function:
-                AnalyzeDeclaration(
-                    context,
-                    function,
-                    function.Identifier,
-                    function.ReturnType,
-                    function.Body ?? (SyntaxNode?)function.ExpressionBody);
+            case FunctionStatementSyntax { ReturnType: null } function:
+                AnalyzeDeclaration(context, function.Identifier, function.Body ?? (SyntaxNode?)function.ExpressionBody);
                 break;
         }
     }
 
-    private static void AnalyzeDeclaration(
-        SyntaxNodeAnalysisContext context,
-        SyntaxNode node,
-        SyntaxToken identifier,
-        SyntaxNode? returnType,
-        SyntaxNode? body)
+    private static void AnalyzeDeclaration(SyntaxNodeAnalysisContext context, SyntaxToken identifier, SyntaxNode? body)
     {
-        if (returnType is not null || body is null)
+        if (body is null || context.SemanticModel.GetDeclaredSymbol(context.Node) is not MethodSymbol symbol)
             return;
 
-        var symbol = context.SemanticModel.GetDeclaredSymbol(node) as IMethodSymbol;
-        if (symbol is null)
-            return;
-
-        if (symbol.ReturnType.SpecialType is SpecialType.System_Unit or SpecialType.System_Void &&
+        var returnType = symbol.ReturnType;
+        if (returnType.SpecialType is SpecialType.System_Unit or SpecialType.System_Void &&
             (symbol.IsOverride || !symbol.ExplicitInterfaceImplementations.IsDefaultOrEmpty))
             return;
 
-        if (symbol.ReturnType is ErrorTypeSymbol)
+        if (returnType is ErrorTypeSymbolImplementation)
             return;
 
         var boundBody = context.SemanticModel.GetBoundNode(body);
         var inferred = ReturnTypeCollector.Infer(boundBody);
-
-        if (inferred is null ||
+        if (inferred is null or ErrorTypeSymbolImplementation ||
             inferred.SpecialType is SpecialType.System_Unit or SpecialType.System_Void)
             return;
 
-        if (inferred is ErrorTypeSymbol)
-            return;
-
-        var typeDisplay = inferred.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
-        var location = identifier.GetLocation();
-        var diagnostic = Diagnostic.Create(Descriptor, location, symbol.Name, typeDisplay);
-        context.ReportDiagnostic(diagnostic);
+        var display = inferred.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
+        context.ReportDiagnostic(Diagnostic.Create(Descriptor, identifier.GetLocation(), symbol.Name, display));
     }
-
 }

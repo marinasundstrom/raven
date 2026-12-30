@@ -52,11 +52,15 @@ public sealed class RefLikeStorageDiagnosticsTests : DiagnosticTestBase
         verifier.Verify();
     }
 
-    [Fact]
-    public void RefLikeType_CannotBeUsedAsArrayElement()
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("System.Span<int>[]")]
+    [InlineData("System.Span<int>[]?")]
+    [InlineData("System.Collections.Generic.List<System.Span<int>[]>")]
+    [InlineData("System.Span<int>[][]")]
+    public void RefLikeType_CannotBeUsedAsArrayElement(string type)
     {
-        const string code = """
-        func Consume(values: System.Span<int>[]) -> unit {}
+        var code = $$"""
+        func Consume(values: {{type}}) -> unit {}
         """;
 
         var verifier = CreateVerifier(code, [
@@ -128,6 +132,28 @@ public sealed class RefLikeStorageDiagnosticsTests : DiagnosticTestBase
         ]);
 
         verifier.Verify();
+    }
+
+    [Fact]
+    public void RefLikeLocal_CannotRemainInScopeAcrossAsyncIteration()
+    {
+        const string code = """
+        import System.Collections.Generic.*
+        import System.Threading.Tasks.*
+
+        unsafe async func Run(items: IAsyncEnumerable<int>) -> Task {
+            let values: System.Span<int> = stackalloc int[1]
+            await for item in items {
+                _ = item
+            }
+        }
+        """;
+
+        CreateVerifier(code, [
+            new DiagnosticResult(CompilerDiagnostics.RefLikeVariableCannotCrossAwait.Id)
+                .WithAnySpan()
+                .WithArguments("values", "Span<int>"),
+        ]).Verify();
     }
 
     [Fact]

@@ -1,0 +1,166 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Immutable.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class RuntimeMemberLookup {
+    internal static func TryResolveMethod(symbol: MethodSymbol, owner: Type, codeGen: CodeGenerator) -> MethodInfo? =>
+        TryResolve(symbol, owner, codeGen, false) as MethodInfo
+
+    internal static func TryResolveConstructor(symbol: MethodSymbol, owner: Type, codeGen: CodeGenerator) -> ConstructorInfo? =>
+        TryResolve(symbol, owner, codeGen, true) as ConstructorInfo
+
+    private static func TryResolve(symbol: MethodSymbol, owner: Type, codeGen: CodeGenerator, constructor: bool) -> MethodBase? {
+        try {
+            // Match the declaration before substitution can collapse distinct overloads.
+            if owner.IsConstructedGenericType {
+                let definition = owner.GetGenericTypeDefinition()
+                let original = symbol.OriginalDefinition ?? symbol
+                let member = Find(original, definition, codeGen, constructor)
+                if let method: MethodInfo = member {
+                    return RuntimeMemberMapping.TryMapMethod(owner, method)
+                }
+
+                if let ctor: ConstructorInfo = member {
+                    return RuntimeMemberMapping.TryMapConstructor(owner, ctor)
+                }
+            }
+
+            // Some wrappers only expose their substituted signature.
+            return Find(symbol, owner, codeGen, constructor)
+        } catch (NotSupportedException) {
+            // An unfinished type may require the registered source builder instead.
+            return null
+        } catch (ArgumentException) {
+            return null
+        } catch (InvalidOperationException) {
+            return null
+        }
+    }
+
+    private static func Find(symbol: MethodSymbol, owner: Type, codeGen: CodeGenerator, constructor: bool) -> MethodBase? {
+        let scope = if symbol.IsStatic {
+            BindingFlags.Static
+        } else {
+            BindingFlags.Instance
+        }
+        let flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly | scope
+        if constructor {
+            for candidate in owner.GetConstructors(flags) {
+                if RuntimeMemberSignature.MatchesConstructor(candidate, symbol, codeGen) {
+                    return candidate
+                }
+            }
+        } else {
+            for member in owner.GetMember(symbol.MetadataName, MemberTypes.Method, flags) {
+                if member is MethodInfo candidate && RuntimeMemberSignature.MatchesMethod(candidate, symbol, codeGen) {
+                    return candidate
+                }
+            }
+        }
+
+        return null
+    }
+
+    internal static func GetConstructedConstructor(symbol: ConstructedMethodSymbol, codeGen: CodeGenerator) -> ConstructorInfo {
+        let original = MethodSymbolCodeGenResolver.GetClrConstructorInfo(symbol.Definition, codeGen)
+        // Constructors have no method arguments. Their substitutions belong to the owner.
+        let containing: ConstructedNamedTypeSymbol = symbol.ContainingType else {
+            return original
+        }
+
+        let owner = codeGen.RuntimeSymbolResolver.GetType(containing, true, RuntimeTypeUsage.MethodBody)
+        return RuntimeMemberMapping.TryMapConstructor(owner, original) ??
+            TryResolveConstructor(symbol, owner, codeGen) ?? original
+    }
+
+    internal static func EnsureClosedConstructor(symbol: MethodSymbol, resolved: ConstructorInfo, codeGen: CodeGenerator) -> ConstructorInfo {
+        let containing: NamedTypeSymbol = symbol.ContainingType else {
+            return resolved
+        }
+
+        if !RuntimeGenericScope.NeedsClosureFix(resolved) {
+            return resolved
+        }
+
+        try {
+            let owner = codeGen.RuntimeSymbolResolver.GetType(containing, true, RuntimeTypeUsage.MethodBody)
+            if resolved.DeclaringType == owner {
+                return resolved
+            }
+
+            var original = resolved
+            if resolved.DeclaringType is Type declaring && declaring.IsConstructedGenericType &&
+                declaring.GetGenericTypeDefinition() is TypeBuilder builder && !builder.IsCreated() {
+                // Generated carriers cannot enumerate their constructors before completion.
+                let source: SourceMethodSymbol = symbol.OriginalDefinition else {
+                    return resolved
+                }
+                if !codeGen.TryGetMemberBuilder(source, out let member) {
+                    return resolved
+                }
+                let sourceConstructor: ConstructorInfo = member else {
+                    return resolved
+                }
+
+                original = sourceConstructor
+            }
+
+            if let mapped: ConstructorInfo = RuntimeMemberMapping.TryMapConstructor(owner, original) {
+                return mapped
+            }
+
+            return FindConstructorByParameters(symbol, owner, codeGen) ?? resolved
+        } catch (NotSupportedException) {
+            return resolved
+        } catch (ArgumentException) {
+            return resolved
+        } catch (InvalidOperationException) {
+            return resolved
+        }
+    }
+
+    internal static func FindConstructorByParameters(symbol: MethodSymbol, owner: Type, codeGen: CodeGenerator) -> ConstructorInfo? {
+        try {
+            let parameters = symbol.Parameters
+            let types = if parameters.IsEmpty {
+                Type.EmptyTypes
+            } else {
+                Type[](parameters.Length)
+            }
+            for i in 0..parameters.Length {
+                types[i] = ConstructorParameterType(parameters[i], codeGen)
+            }
+
+            let flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic
+            return owner.GetConstructor(flags, null, types, null)
+        } catch (NotSupportedException) {
+            return null
+        }
+    }
+
+    internal static func ConstructorParameterType(parameter: ParameterSymbol, codeGen: CodeGenerator) -> Type {
+        let byRef = RefKindFacts.IsByRef(parameter.RefKind)
+        let element = if byRef {
+            parameter.GetByRefElementType()
+        } else {
+            parameter.Type
+        }
+        let runtime = if element is TypeParameterSymbol slot &&
+            codeGen.TryResolveRuntimeTypeParameter(slot, RuntimeTypeUsage.MethodBody, out let active) && active is Type current {
+            current
+        } else {
+            TypeSymbolExtensionsForCodeGen.GetClrTypeTreatingUnitAsVoid(element, codeGen)
+        }
+
+        return if byRef {
+            runtime.MakeByRefType()
+        } else {
+            runtime
+        }
+    }
+}

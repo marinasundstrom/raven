@@ -11,17 +11,17 @@ internal static class RuntimeUnitProjection
     {
         if (contract is null)
             return;
-        var scope = module.AssemblyReferences.FirstOrDefault(reference => reference.FullName == core.FullName);
+        AssemblyNameReference? scope = module.AssemblyReferences.FirstOrDefault(reference => reference.FullName == core.FullName);
         if (scope is null)
         {
             scope = core;
-            module.AssemblyReferences.Add(scope);
+            module.AssemblyReferences.Add(core);
         }
         var separator = contract.TypeName.LastIndexOf('.');
         var target = new TypeReference(separator < 0 ? "" : contract.TypeName[..separator],
             contract.TypeName[(separator + 1)..], module, scope, true);
-        var unit = module.GetType("System.Unit");
-        if (unit is not null && (!unit.IsValueType || unit.Fields.Any(field => !field.IsStatic)
+        TypeDefinition? unit = module.GetType("System.Unit");
+        if (unit is not null && (!unit.IsValueType || unit.Fields.Any(fieldInfo => !fieldInfo.IsStatic)
             || unit.Methods.Any(method => method.IsConstructor && method.IsStatic)))
             throw new InvalidOperationException("The compiler Unit representation must be an empty value.");
 
@@ -33,8 +33,10 @@ internal static class RuntimeUnitProjection
         {
             // Signature proxies may carry the semantic target name with the source
             // unit symbol's provisional scope. It must resolve to the selected core.
-            if (IsUnit(type) || storage && type.MetadataType == MetadataType.Void
-                || type.FullName == contract.TypeName && IsLocalScope(type) && module.GetType(contract.TypeName) is null)
+            // Wrappers can share the element's full name (for example pinned types).
+            // Project the element below without discarding the wrapper's semantics.
+            if (type is not TypeSpecification && (IsUnit(type) || storage && type.MetadataType == MetadataType.Void
+                || type.FullName == contract.TypeName && IsLocalScope(type) && module.GetType(contract.TypeName) is null))
                 return target;
             if (type is GenericInstanceType generic)
             {
@@ -85,10 +87,12 @@ internal static class RuntimeUnitProjection
             if (type.BaseType is not null) type.BaseType = Map(type.BaseType, false);
             foreach (var implementation in type.Interfaces)
                 implementation.InterfaceType = Map(implementation.InterfaceType, false);
-            foreach (var field in type.Fields)
-                field.FieldType = Map(field.FieldType);
+            foreach (var fieldInfo in type.Fields)
+                fieldInfo.FieldType = Map(fieldInfo.FieldType);
             foreach (var property in type.Properties)
                 property.PropertyType = Map(property.PropertyType);
+            foreach (var eventInfo in type.Events)
+                eventInfo.EventType = Map(eventInfo.EventType);
             foreach (var method in type.Methods)
             {
                 MapMethod(method);
@@ -122,7 +126,7 @@ internal static class RuntimeUnitProjection
                     if (instruction.Operand is FieldReference literal && IsUnit(literal.DeclaringType))
                     {
                         if (instruction.OpCode != OpCodes.Ldsfld || literal.Name != "Value"
-                            || unit is null || !unit.Fields.Any(field => field.Name == "Value" && field.IsStatic && field.IsInitOnly))
+                            || unit?.Fields.Any(fieldInfo => fieldInfo.Name == "Value" && fieldInfo.IsStatic && fieldInfo.IsInitOnly) != true)
                             throw new InvalidOperationException("Unsupported use of the compiler Unit representation.");
                         var local = new VariableDefinition(target);
                         body.Variables.Add(local);
@@ -137,10 +141,10 @@ internal static class RuntimeUnitProjection
                     }
                     else if (instruction.Operand is MethodReference called)
                         MapMethod(called);
-                    else if (instruction.Operand is FieldReference field)
+                    else if (instruction.Operand is FieldReference fieldInfo)
                     {
-                        field.DeclaringType = Map(field.DeclaringType, false);
-                        field.FieldType = Map(field.FieldType);
+                        fieldInfo.DeclaringType = Map(fieldInfo.DeclaringType, false);
+                        fieldInfo.FieldType = Map(fieldInfo.FieldType);
                     }
                     else if (instruction.Operand is TypeReference operand)
                         instruction.Operand = Map(operand);

@@ -1,0 +1,10 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface LinearBranchEmitter {
+    func BranchValue(expression: BoundExpression, atStatementBoundary: bool) -> bool
+
+    func BranchPattern(test: BoundIsPatternExpression, fail: int, syntax: SyntaxNode, atStatementBoundary: bool) -> bool
+}

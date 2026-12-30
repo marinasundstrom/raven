@@ -47,84 +47,72 @@ public partial class SemanticModel
 
         using var semanticAccess = EnterSemanticAccess(CancellationToken.None);
 
-        if (firstStatement.Parent != lastStatement.Parent || firstStatement.Parent is not BlockStatementSyntax block)
+        if (!ControlFlowRegion.IsValidRange(firstStatement, lastStatement))
             return new DataFlowAnalysis { Succeeded = false };
 
-        var startIndex = block.Statements.IndexOf(firstStatement);
-        var endIndex = block.Statements.IndexOf(lastStatement);
-
-        if (startIndex == -1 || endIndex == -1 || startIndex > endIndex)
-            return new DataFlowAnalysis { Succeeded = false };
-
-        var assignedBeforeRegion = new HashSet<ISymbol>();
-        for (int i = 0; i < startIndex; i++)
+        var block = firstStatement.Parent!;
+        var statements = block is BlockStatementSyntax body ? body.Statements : ((BlockSyntax)block).Statements;
+        var prefix = new AssignmentCollector(this);
+        CollectEarlierGlobals(block.AncestorsAndSelf().OfType<GlobalStatementSyntax>().FirstOrDefault(), prefix);
+        var collector = new DataFlowWalker(this);
+        foreach (var statement in statements)
         {
-            var stmt = block.Statements[i];
-            var preCollector = new AssignmentCollector(this);
-            preCollector.Visit(stmt);
-            assignedBeforeRegion.UnionWith(preCollector.Written);
+            if (statement.Position < firstStatement.Position)
+            {
+                prefix.Visit(statement);
+                continue;
+            }
+
+            if (statement.Position == firstStatement.Position)
+                collector.SetInitialAssigned(prefix.Written);
+
+            collector.Visit(statement);
+            if (statement.Position == lastStatement.Position)
+                return collector.ToResult();
         }
 
-        var collector = new DataFlowWalker(this);
-
-        var globalAssigned = GetAssignedBeforeGlobalStatement(block);
-        if (globalAssigned is not null)
-            assignedBeforeRegion.UnionWith(globalAssigned);
-
-        collector.SetInitialAssigned(assignedBeforeRegion);
-
-        for (int i = startIndex; i <= endIndex; i++)
-            collector.Visit(block.Statements[i]);
-
-        return collector.ToResult();
+        return new DataFlowAnalysis { Succeeded = false };
     }
 
-    private HashSet<ISymbol>? GetAssignedBeforeGlobalStatement(SyntaxNode node)
+    private HashSet<Symbol>? GetAssignedBeforeGlobalStatement(SyntaxNode node)
     {
-        var globalStatement = node.AncestorsAndSelf().OfType<GlobalStatementSyntax>().FirstOrDefault();
-        if (globalStatement is null)
+        if (node.AncestorsAndSelf().OfType<GlobalStatementSyntax>().FirstOrDefault() is not { } global)
             return null;
 
-        if (globalStatement.Parent is not CompilationUnitSyntax compilationUnit)
-            return null;
+        var prefix = new AssignmentCollector(this);
+        CollectEarlierGlobals(global, prefix);
+        return prefix.Written;
+    }
 
-        var globalStatements = compilationUnit.Members.OfType<GlobalStatementSyntax>().ToList();
-        var index = globalStatements.IndexOf(globalStatement);
-        if (index <= 0)
-            return new HashSet<ISymbol>();
+    private static void CollectEarlierGlobals(GlobalStatementSyntax? global, AssignmentCollector prefix)
+    {
+        if (global?.Parent is not CompilationUnitSyntax unit)
+            return;
 
-        var assignedBefore = new HashSet<ISymbol>();
-        for (var i = 0; i < index; i++)
+        foreach (var member in unit.Members)
         {
-            var statement = globalStatements[i].Statement;
-            var collector = new AssignmentCollector(this);
-            collector.Visit(statement);
-            assignedBefore.UnionWith(collector.Written);
-        }
+            if (member.Position >= global.Position)
+                break;
 
-        return assignedBefore;
+            if (member is GlobalStatementSyntax earlier)
+                prefix.Visit(earlier.Statement);
+        }
     }
 }
 
-internal sealed class AssignmentCollector : SyntaxWalker
+internal sealed class AssignmentCollector(SemanticModel semanticModel) : SyntaxWalker
 {
-    private readonly SemanticModel _semanticModel;
-    public readonly HashSet<ISymbol> Written = new();
-
-    public AssignmentCollector(SemanticModel semanticModel)
-    {
-        _semanticModel = semanticModel;
-    }
+    public HashSet<Symbol> Written { get; } = new(SymbolEqualityComparer.Default);
 
     public override void VisitAssignmentStatement(AssignmentStatementSyntax node)
     {
-        if (_semanticModel.GetBoundNode(node) is BoundAssignmentStatement bound)
+        if (semanticModel.GetBoundNode(node) is BoundAssignmentStatement bound)
         {
             CollectAssignedLocals(bound.Expression);
         }
         else
         {
-            foreach (var local in DataFlowAnalysisHelpers.GetAssignedLocals(_semanticModel, node.Left))
+            foreach (var local in DataFlowAnalysisHelpers.GetAssignedLocals(semanticModel, node.Left))
                 Written.Add(local);
         }
 
@@ -133,145 +121,90 @@ internal sealed class AssignmentCollector : SyntaxWalker
 
     public override void VisitAssignmentExpression(AssignmentExpressionSyntax node)
     {
-        if (_semanticModel.GetBoundNode(node) is BoundAssignmentExpression bound)
+        if (semanticModel.GetBoundNode(node) is BoundAssignmentExpression bound)
         {
             CollectAssignedLocals(bound);
         }
         else
         {
-            foreach (var local in DataFlowAnalysisHelpers.GetAssignedLocals(_semanticModel, node.Left))
+            foreach (var local in DataFlowAnalysisHelpers.GetAssignedLocals(semanticModel, node.Left))
                 Written.Add(local);
         }
 
         base.VisitAssignmentExpression(node);
     }
 
-    public override void VisitVariableDeclarator(VariableDeclaratorSyntax node)
-    {
-        var bound = _semanticModel.GetBoundNode(node) as BoundLocalAccess;
-        if (bound?.Symbol is ILocalSymbol local)
-            Written.Add(local);
-
-        if (node.Initializer is not null)
-            Visit(node.Initializer.Value);
-
-        base.VisitVariableDeclarator(node);
-    }
-
     public override void VisitLocalDeclarationStatement(LocalDeclarationStatementSyntax node)
     {
         foreach (var declarator in node.Declaration.Declarators)
         {
-            if (_semanticModel.GetDeclaredSymbol(declarator) is ILocalSymbol local)
+            if (declarator.Initializer is not null && semanticModel.GetDeclaredSymbol(declarator) is LocalSymbol local)
                 Written.Add(local);
         }
-
-        base.VisitLocalDeclarationStatement(node);
     }
 
     private void CollectAssignedLocals(BoundAssignmentExpression? assignment)
     {
         switch (assignment)
         {
-            case null:
-                return;
-            case BoundLocalAssignmentExpression localAssignment:
-                Written.Add(localAssignment.Local);
+            case BoundLocalAssignmentExpression local:
+                Written.Add(local.Local);
                 break;
-            case BoundPatternAssignmentExpression patternAssignment:
-                CollectAssignedLocals(patternAssignment.Pattern);
-                break;
-        }
-    }
-
-    private void CollectAssignedLocals(BoundPattern pattern)
-    {
-        switch (pattern)
-        {
-            case BoundDeclarationPattern declaration when declaration.Designator is BoundSingleVariableDesignator single:
-                Written.Add(single.Local);
-                break;
-            case BoundPositionalPattern tuple:
-                foreach (var element in tuple.Elements)
-                    CollectAssignedLocals(element);
-                break;
-            case BoundDictionaryPattern dictionary:
-                foreach (var entry in dictionary.Entries)
-                    CollectAssignedLocals(entry.Pattern);
-                break;
-            case BoundBinaryPattern binary:
-                CollectAssignedLocals(binary.Left);
-                CollectAssignedLocals(binary.Right);
-                break;
-            case BoundUnaryPattern unary:
-                CollectAssignedLocals(unary.Pattern);
-                break;
-            default:
-                foreach (var designator in pattern.GetDesignators())
-                {
-                    if (designator is BoundSingleVariableDesignator nested)
-                        Written.Add(nested.Local);
-                }
+            case BoundPatternAssignmentExpression pattern:
+                Written.UnionWith(DataFlowAnalysisHelpers.GetPatternLocals(pattern.Pattern));
                 break;
         }
     }
 }
 
-internal sealed class DataFlowWalker : SyntaxWalker
+internal sealed class DataFlowWalker(SemanticModel semanticModel) : SyntaxWalker
 {
-    private readonly SemanticModel _semanticModel;
+    private readonly HashSet<Symbol> _variablesDeclared = new(SymbolEqualityComparer.Default);
+    private readonly HashSet<Symbol> _readInside = new(SymbolEqualityComparer.Default);
+    private readonly HashSet<Symbol> _readOutside = new(SymbolEqualityComparer.Default);
+    private readonly HashSet<Symbol> _writtenOutside = new(SymbolEqualityComparer.Default);
+    private readonly HashSet<Symbol> _dataFlowsOut = new(SymbolEqualityComparer.Default);
+    private readonly HashSet<Symbol> _captured = new(SymbolEqualityComparer.Default);
 
-    private readonly HashSet<ISymbol> _variablesDeclared = new(SymbolEqualityComparer.Default);
-    private readonly HashSet<ISymbol> _readInside = new(SymbolEqualityComparer.Default);
-    private readonly HashSet<ISymbol> _readOutside = new(SymbolEqualityComparer.Default);
-    private readonly HashSet<ISymbol> _writtenOutside = new(SymbolEqualityComparer.Default);
-    private readonly HashSet<ISymbol> _dataFlowsOut = new(SymbolEqualityComparer.Default);
-    private readonly HashSet<ISymbol> _captured = new(SymbolEqualityComparer.Default);
+    private HashSet<Symbol> _writtenInside = new(SymbolEqualityComparer.Default);
+    private readonly HashSet<Symbol> _dataFlowsIn = new(SymbolEqualityComparer.Default);
+    private HashSet<Symbol> _definitelyAssignedOnEntry = new(SymbolEqualityComparer.Default);
+    private HashSet<Symbol> _assignedOnEntry = new(SymbolEqualityComparer.Default);
 
-    private HashSet<ISymbol> _writtenInside = new(SymbolEqualityComparer.Default);
-    private readonly HashSet<ISymbol> _dataFlowsIn = new(SymbolEqualityComparer.Default);
-    private HashSet<ISymbol> _definitelyAssignedOnEntry = new(SymbolEqualityComparer.Default);
-    private HashSet<ISymbol> _definitelyAssignedOnExit = new(SymbolEqualityComparer.Default);
-    private HashSet<ISymbol> _assignedOnEntry = new(SymbolEqualityComparer.Default);
-
-    public Compilation Compilation => _semanticModel.Compilation;
-
-    public DataFlowWalker(SemanticModel semanticModel)
-    {
-        _semanticModel = semanticModel;
-    }
+    public Compilation Compilation => semanticModel.Compilation;
 
     public override void VisitBlock(BlockSyntax node)
     {
-        _definitelyAssignedOnEntry = _writtenInside.Union(_assignedOnEntry).ToHashSet(SymbolEqualityComparer.Default);
-
         foreach (var statement in node.Statements)
             Visit(statement);
-
-        _definitelyAssignedOnExit = _writtenInside.ToHashSet(SymbolEqualityComparer.Default);
     }
 
     public override void VisitBlockStatement(BlockStatementSyntax node)
     {
-        _definitelyAssignedOnEntry = _writtenInside.Union(_assignedOnEntry).ToHashSet(SymbolEqualityComparer.Default);
-
         foreach (var statement in node.Statements)
             Visit(statement);
+    }
 
-        _definitelyAssignedOnExit = _writtenInside.ToHashSet(SymbolEqualityComparer.Default);
+    public override void VisitLocalDeclarationStatement(LocalDeclarationStatementSyntax node)
+    {
+        foreach (var declarator in node.Declaration.Declarators)
+            Visit(declarator);
     }
 
     public override void VisitVariableDeclarator(VariableDeclaratorSyntax node)
     {
-        if (_semanticModel.GetDeclaredSymbol(node) is ILocalSymbol symbol)
+        Visit(node.Initializer?.Value);
+        if (semanticModel.GetDeclaredSymbol(node) is LocalSymbol symbol)
+        {
             _variablesDeclared.Add(symbol);
-
-        base.VisitVariableDeclarator(node);
+            if (node.Initializer is not null)
+                _writtenInside.Add(symbol);
+        }
     }
 
     public override void VisitSingleVariableDesignation(SingleVariableDesignationSyntax node)
     {
-        if (_semanticModel.GetDeclaredSymbol(node) is ILocalSymbol symbol)
+        if (semanticModel.GetDeclaredSymbol(node) is LocalSymbol symbol)
             _variablesDeclared.Add(symbol);
 
         base.VisitSingleVariableDesignation(node);
@@ -286,30 +219,22 @@ internal sealed class DataFlowWalker : SyntaxWalker
 
     public override void VisitMemberAccessExpression(MemberAccessExpressionSyntax node)
     {
-        var bound = _semanticModel.GetBoundNode(node);
+        var bound = semanticModel.GetBoundNode(node);
         var symbol = bound?.GetSymbolInfo().Symbol;
 
-        if (symbol is ILocalSymbol local)
-        {
-            _readInside.Add(local);
-            if (!_writtenInside.Contains(local) && !_assignedOnEntry.Contains(local))
-                _dataFlowsIn.Add(local);
-        }
+        if (symbol is LocalSymbol local)
+            RecordRead(local);
 
         base.VisitMemberAccessExpression(node);
     }
 
     public override void VisitMemberBindingExpression(MemberBindingExpressionSyntax node)
     {
-        var bound = _semanticModel.GetBoundNode(node);
+        var bound = semanticModel.GetBoundNode(node);
         var symbol = bound?.GetSymbolInfo().Symbol;
 
-        if (symbol is ILocalSymbol local)
-        {
-            _readInside.Add(local);
-            if (!_writtenInside.Contains(local) && !_assignedOnEntry.Contains(local))
-                _dataFlowsIn.Add(local);
-        }
+        if (symbol is LocalSymbol local)
+            RecordRead(local);
 
         base.VisitMemberBindingExpression(node);
     }
@@ -326,38 +251,27 @@ internal sealed class DataFlowWalker : SyntaxWalker
 
     public override void VisitIdentifierName(IdentifierNameSyntax node)
     {
-        var bound = _semanticModel.GetBoundNode(node);
+        var bound = semanticModel.GetBoundNode(node);
         var symbol = bound?.GetSymbolInfo().Symbol;
 
-        if (symbol is ILocalSymbol local)
-        {
-            _readInside.Add(local);
-            if (!_writtenInside.Contains(local) && !_assignedOnEntry.Contains(local))
-                _dataFlowsIn.Add(local);
-        }
-        else if (symbol is IParameterSymbol param)
-        {
-            _readInside.Add(param);
-            if (!_writtenInside.Contains(param) && !_assignedOnEntry.Contains(param))
-                _dataFlowsIn.Add(param);
-        }
+        if (symbol is LocalSymbol local)
+            RecordRead(local);
+        else if (symbol is ParameterSymbol param)
+            RecordRead(param);
 
         base.VisitIdentifierName(node);
     }
 
     public override void VisitAssignmentExpression(AssignmentExpressionSyntax node)
     {
-        if (_semanticModel.GetBoundNode(node) is BoundAssignmentExpression bound)
+        if (semanticModel.GetBoundNode(node) is BoundAssignmentExpression bound)
         {
             MarkAssigned(bound);
         }
         else
         {
-            foreach (var local in DataFlowAnalysisHelpers.GetAssignedLocals(_semanticModel, node.Left))
-            {
-                _writtenInside.Add(local);
-                _dataFlowsOut.Add(local);
-            }
+            foreach (var local in DataFlowAnalysisHelpers.GetAssignedLocals(semanticModel, node.Left))
+                RecordWrite(local);
         }
 
         Visit(node.Right);
@@ -365,17 +279,14 @@ internal sealed class DataFlowWalker : SyntaxWalker
 
     public override void VisitAssignmentStatement(AssignmentStatementSyntax node)
     {
-        if (_semanticModel.GetBoundNode(node) is BoundAssignmentStatement bound)
+        if (semanticModel.GetBoundNode(node) is BoundAssignmentStatement bound)
         {
             MarkAssigned(bound.Expression);
         }
         else
         {
-            foreach (var local in DataFlowAnalysisHelpers.GetAssignedLocals(_semanticModel, node.Left))
-            {
-                _writtenInside.Add(local);
-                _dataFlowsOut.Add(local);
-            }
+            foreach (var local in DataFlowAnalysisHelpers.GetAssignedLocals(semanticModel, node.Left))
+                RecordWrite(local);
         }
 
         Visit(node.Right);
@@ -384,122 +295,117 @@ internal sealed class DataFlowWalker : SyntaxWalker
     public override void VisitIfExpression(IfExpressionSyntax node)
     {
         Visit(node.Condition);
-
-        var writtenBefore = _writtenInside.ToHashSet(SymbolEqualityComparer.Default);
-        Visit(node.Expression);
-        var writtenAfterThen = _writtenInside.ToHashSet(SymbolEqualityComparer.Default);
-
-        _writtenInside.Clear();
-        foreach (var sym in writtenBefore)
-            _writtenInside.Add(sym);
-
-        if (node.ElseClause is not null)
-            Visit(node.ElseClause);
-
-        _writtenInside.IntersectWith(writtenAfterThen);
+        VisitBranches(node.Expression, node.ElseClause);
     }
 
     public override void VisitIfPatternExpression(IfPatternExpressionSyntax node)
     {
         Visit(node.Value);
-
-        var writtenBefore = _writtenInside.ToHashSet(SymbolEqualityComparer.Default);
-        Visit(node.Expression);
-        var writtenAfterThen = _writtenInside.ToHashSet(SymbolEqualityComparer.Default);
-
-        _writtenInside.Clear();
-        foreach (var sym in writtenBefore)
-            _writtenInside.Add(sym);
-
-        if (node.ElseClause is not null)
-            Visit(node.ElseClause);
-
-        _writtenInside.IntersectWith(writtenAfterThen);
+        VisitBranches(node.Expression, node.ElseClause);
     }
 
     public override void VisitIfPatternStatement(IfPatternStatementSyntax node)
     {
         Visit(node.Expression);
+        VisitBranches(node.ThenStatement, node.ElseClause?.Statement);
+    }
 
-        var writtenBefore = _writtenInside.ToHashSet(SymbolEqualityComparer.Default);
-        Visit(node.ThenStatement);
-        var writtenAfterThen = _writtenInside.ToHashSet(SymbolEqualityComparer.Default);
-
-        _writtenInside.Clear();
-        foreach (var sym in writtenBefore)
-            _writtenInside.Add(sym);
-
-        if (node.ElseClause is not null)
-            Visit(node.ElseClause.Statement);
-
-        _writtenInside.IntersectWith(writtenAfterThen);
+    private void VisitBranches(SyntaxNode thenBranch, SyntaxNode? elseBranch)
+    {
+        var before = _writtenInside;
+        _writtenInside = new HashSet<Symbol>(before, SymbolEqualityComparer.Default);
+        Visit(thenBranch);
+        var afterThen = _writtenInside;
+        _writtenInside = before;
+        Visit(elseBranch);
+        _writtenInside.IntersectWith(afterThen);
     }
 
     public override void VisitWhilePatternStatement(WhilePatternStatementSyntax node)
     {
         Visit(node.Expression);
-        var assignedBefore = _writtenInside.Union(_assignedOnEntry).ToHashSet(SymbolEqualityComparer.Default);
-
-        _assignedOnEntry = assignedBefore;
-        _writtenInside = assignedBefore.ToHashSet(SymbolEqualityComparer.Default);
-
-        Visit(node.Statement);
+        VisitLoopBody(node.Statement);
     }
 
     public override void VisitWhileStatement(WhileStatementSyntax node)
     {
         Visit(node.Condition);
-        var assignedBefore = _writtenInside.Union(_assignedOnEntry).ToHashSet(SymbolEqualityComparer.Default);
-
-        _assignedOnEntry = assignedBefore;
-        _writtenInside = assignedBefore.ToHashSet(SymbolEqualityComparer.Default);
-
-        Visit(node.Statement);
+        VisitLoopBody(node.Statement);
     }
 
     public override void VisitForStatement(ForStatementSyntax node)
     {
-        if (node.Target is not null)
-            Visit(node.Target);
-
+        Visit(node.Target);
         Visit(node.Expression);
-        if (node.StepExpression is not null)
-            Visit(node.StepExpression);
-
-        var assignedBefore = _writtenInside.Union(_assignedOnEntry).ToHashSet(SymbolEqualityComparer.Default);
-
-        _assignedOnEntry = assignedBefore;
-        _writtenInside = assignedBefore.ToHashSet(SymbolEqualityComparer.Default);
-
-        Visit(node.Body);
+        Visit(node.StepExpression);
+        VisitLoopBody(node.Body);
     }
 
-    public void SetInitialAssigned(HashSet<ISymbol> assigned)
+    private void VisitLoopBody(SyntaxNode body)
     {
+        _assignedOnEntry = _writtenInside.Union(_assignedOnEntry).ToHashSet(SymbolEqualityComparer.Default);
+        _writtenInside = new HashSet<Symbol>(_assignedOnEntry, SymbolEqualityComparer.Default);
+        Visit(body);
+    }
+
+    public void SetInitialAssigned(HashSet<Symbol> assigned)
+    {
+        _definitelyAssignedOnEntry = assigned;
         _assignedOnEntry = assigned;
+    }
+
+    private void RecordRead(Symbol symbol)
+    {
+        _readInside.Add(symbol);
+        if (!_writtenInside.Contains(symbol) && !_assignedOnEntry.Contains(symbol))
+            _dataFlowsIn.Add(symbol);
     }
 
     private void MarkAssigned(BoundAssignmentExpression? assignment)
     {
         switch (assignment)
         {
-            case null:
-                return;
-            case BoundLocalAssignmentExpression localAssignment:
-                _writtenInside.Add(localAssignment.Local);
-                _dataFlowsOut.Add(localAssignment.Local);
+            case BoundLocalAssignmentExpression local:
+                RecordWrite(local.Local);
                 break;
-            case BoundPatternAssignmentExpression patternAssignment:
-                foreach (var local in GetPatternLocals(patternAssignment.Pattern))
-                {
-                    _writtenInside.Add(local);
-                    _dataFlowsOut.Add(local);
-                }
+            case BoundPatternAssignmentExpression pattern:
+                foreach (var symbol in DataFlowAnalysisHelpers.GetPatternLocals(pattern.Pattern))
+                    RecordWrite(symbol);
                 break;
         }
     }
 
-    private static IEnumerable<ILocalSymbol> GetPatternLocals(BoundPattern pattern)
+    private void RecordWrite(LocalSymbol local)
+    {
+        _writtenInside.Add(local);
+        _dataFlowsOut.Add(local);
+    }
+
+    public DataFlowAnalysis ToResult()
+    {
+        return new DataFlowAnalysis
+        {
+            AlwaysAssigned = ImmutableArray<Symbol>.Empty,
+            Captured = _captured.ToImmutableArray(),
+            CapturedInside = ImmutableArray<Symbol>.Empty,
+            CapturedOutside = ImmutableArray<Symbol>.Empty,
+            DataFlowsIn = _dataFlowsIn.ToImmutableArray(),
+            DataFlowsOut = _dataFlowsOut.ToImmutableArray(),
+            DefinitelyAssignedOnEntry = _definitelyAssignedOnEntry.ToImmutableArray(),
+            DefinitelyAssignedOnExit = _definitelyAssignedOnEntry.Union(_writtenInside, SymbolEqualityComparer.Default).ToImmutableArray(),
+            ReadInside = _readInside.ToImmutableArray(),
+            ReadOutside = _readOutside.ToImmutableArray(),
+            VariablesDeclared = _variablesDeclared.ToImmutableArray(),
+            WrittenInside = _writtenInside.ToImmutableArray(),
+            WrittenOutside = _writtenOutside.ToImmutableArray(),
+            Succeeded = true
+        };
+    }
+}
+
+internal static class DataFlowAnalysisHelpers
+{
+    public static IEnumerable<LocalSymbol> GetPatternLocals(BoundPattern pattern)
     {
         switch (pattern)
         {
@@ -539,47 +445,43 @@ internal sealed class DataFlowWalker : SyntaxWalker
         }
     }
 
-    public DataFlowAnalysis ToResult()
+    public static IEnumerable<LocalSymbol> GetAssignedLocals(SemanticModel semanticModel, ExpressionOrPatternSyntax left)
     {
-        return new DataFlowAnalysis
+        // Existing-target deconstruction stages values in a block before its stores.
+        // Report source locals from those stores, not synthesized capture locals.
+        var bound = left.Parent is AssignmentStatementSyntax or AssignmentExpressionSyntax
+            ? semanticModel.GetBoundNode(left.Parent)
+            : null;
+        var block = bound switch
         {
-            AlwaysAssigned = ImmutableArray<ISymbol>.Empty,
-            Captured = _captured.ToImmutableArray(),
-            CapturedInside = ImmutableArray<ISymbol>.Empty,
-            CapturedOutside = ImmutableArray<ISymbol>.Empty,
-            DataFlowsIn = _dataFlowsIn.ToImmutableArray(),
-            DataFlowsOut = _dataFlowsOut.ToImmutableArray(),
-            DefinitelyAssignedOnEntry = _definitelyAssignedOnEntry.ToImmutableArray(),
-            DefinitelyAssignedOnExit = _definitelyAssignedOnExit.ToImmutableArray(),
-            ReadInside = _readInside.ToImmutableArray(),
-            ReadOutside = _readOutside.ToImmutableArray(),
-            VariablesDeclared = _variablesDeclared.ToImmutableArray(),
-            WrittenInside = _writtenInside.ToImmutableArray(),
-            WrittenOutside = _writtenOutside.ToImmutableArray(),
-            Succeeded = true
+            BoundExpressionStatement { Expression: BoundBlockExpression expression } => expression,
+            BoundBlockExpression expression => expression,
+            _ => null
         };
-    }
-}
+        if (block is not null)
+        {
+            return block.Statements.OfType<BoundAssignmentStatement>()
+                .Select(statement => statement.Expression)
+                .OfType<BoundLocalAssignmentExpression>()
+                .Select(assignment => assignment.Local)
+                .Where(local => !local.IsImplicitlyDeclared);
+        }
 
-static class DataFlowAnalysisHelpers
-{
-    public static IEnumerable<ILocalSymbol> GetAssignedLocals(SemanticModel semanticModel, ExpressionOrPatternSyntax left)
-    {
         return left switch
         {
             PatternSyntax pattern => GetAssignedLocals(semanticModel, pattern),
             ExpressionSyntax expression => GetAssignedLocals(semanticModel, expression),
-            _ => Enumerable.Empty<ILocalSymbol>()
+            _ => Enumerable.Empty<LocalSymbol>()
         };
     }
 
-    private static IEnumerable<ILocalSymbol> GetAssignedLocals(SemanticModel semanticModel, PatternSyntax pattern)
+    private static IEnumerable<LocalSymbol> GetAssignedLocals(SemanticModel semanticModel, PatternSyntax pattern)
     {
-        var seen = new HashSet<ILocalSymbol>(SymbolEqualityComparer.Default);
+        var seen = new HashSet<LocalSymbol>(SymbolEqualityComparer.Default);
 
         foreach (var identifier in pattern.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>())
         {
-            if (semanticModel.GetSymbolInfo(identifier).Symbol is ILocalSymbol local &&
+            if (semanticModel.GetSymbolInfo(identifier).Symbol is LocalSymbol local &&
                 !string.IsNullOrEmpty(local.Name) &&
                 seen.Add(local))
             {
@@ -597,7 +499,7 @@ static class DataFlowAnalysisHelpers
                 continue;
             }
 
-            if (semanticModel.GetDeclaredSymbol(designation) is ILocalSymbol declaredLocal &&
+            if (semanticModel.GetDeclaredSymbol(designation) is LocalSymbol declaredLocal &&
                 !string.IsNullOrEmpty(declaredLocal.Name) &&
                 seen.Add(declaredLocal))
             {
@@ -606,7 +508,7 @@ static class DataFlowAnalysisHelpers
             }
 
             if (designation.Parent is VariablePatternSyntax variablePattern &&
-                semanticModel.GetSymbolInfo(variablePattern).Symbol is ILocalSymbol referencedLocal &&
+                semanticModel.GetSymbolInfo(variablePattern).Symbol is LocalSymbol referencedLocal &&
                 !string.IsNullOrEmpty(referencedLocal.Name) &&
                 seen.Add(referencedLocal))
             {
@@ -615,7 +517,7 @@ static class DataFlowAnalysisHelpers
             }
 
             if (!designation.Identifier.IsMissing &&
-                semanticModel.GetBinder(designation).LookupSymbol(designation.Identifier.ValueText) is ILocalSymbol lookedUpLocal &&
+                semanticModel.GetBinder(designation).LookupSymbol(designation.Identifier.ValueText) is LocalSymbol lookedUpLocal &&
                 !string.IsNullOrEmpty(lookedUpLocal.Name) &&
                 seen.Add(lookedUpLocal))
             {
@@ -623,7 +525,7 @@ static class DataFlowAnalysisHelpers
                 continue;
             }
 
-            if (semanticModel.GetSymbolInfo(designation).Symbol is ILocalSymbol designationLocal &&
+            if (semanticModel.GetSymbolInfo(designation).Symbol is LocalSymbol designationLocal &&
                 !string.IsNullOrEmpty(designationLocal.Name) &&
                 seen.Add(designationLocal))
             {
@@ -632,9 +534,9 @@ static class DataFlowAnalysisHelpers
         }
     }
 
-    private static IEnumerable<ILocalSymbol> GetAssignedLocals(SemanticModel semanticModel, ExpressionSyntax expression)
+    private static IEnumerable<LocalSymbol> GetAssignedLocals(SemanticModel semanticModel, ExpressionSyntax expression)
     {
-        var seen = new HashSet<ILocalSymbol>(SymbolEqualityComparer.Default);
+        var seen = new HashSet<LocalSymbol>(SymbolEqualityComparer.Default);
 
         foreach (var local in GetAssignedLocalsCore(semanticModel, expression))
         {
@@ -643,11 +545,11 @@ static class DataFlowAnalysisHelpers
         }
     }
 
-    private static IEnumerable<ILocalSymbol> GetAssignedLocalsCore(SemanticModel semanticModel, ExpressionSyntax expression)
+    private static IEnumerable<LocalSymbol> GetAssignedLocalsCore(SemanticModel semanticModel, ExpressionSyntax expression)
     {
         switch (expression)
         {
-            case IdentifierNameSyntax identifier when semanticModel.GetSymbolInfo(identifier).Symbol is ILocalSymbol local && !string.IsNullOrEmpty(local.Name):
+            case IdentifierNameSyntax identifier when semanticModel.GetSymbolInfo(identifier).Symbol is LocalSymbol local && !string.IsNullOrEmpty(local.Name):
                 yield return local;
                 yield break;
             case TupleExpressionSyntax tuple:
@@ -667,18 +569,18 @@ static class DataFlowAnalysisHelpers
 
 public sealed class DataFlowAnalysis
 {
-    public ImmutableArray<ISymbol> AlwaysAssigned { get; init; }
-    public ImmutableArray<ISymbol> Captured { get; init; }
-    public ImmutableArray<ISymbol> CapturedInside { get; init; }
-    public ImmutableArray<ISymbol> CapturedOutside { get; init; }
-    public ImmutableArray<ISymbol> DataFlowsIn { get; init; }
-    public ImmutableArray<ISymbol> DataFlowsOut { get; init; }
-    public ImmutableArray<ISymbol> DefinitelyAssignedOnEntry { get; init; }
-    public ImmutableArray<ISymbol> DefinitelyAssignedOnExit { get; init; }
-    public ImmutableArray<ISymbol> ReadInside { get; init; }
-    public ImmutableArray<ISymbol> ReadOutside { get; init; }
-    public ImmutableArray<ISymbol> VariablesDeclared { get; init; }
-    public ImmutableArray<ISymbol> WrittenInside { get; init; }
-    public ImmutableArray<ISymbol> WrittenOutside { get; init; }
+    public ImmutableArray<Symbol> AlwaysAssigned { get; init; }
+    public ImmutableArray<Symbol> Captured { get; init; }
+    public ImmutableArray<Symbol> CapturedInside { get; init; }
+    public ImmutableArray<Symbol> CapturedOutside { get; init; }
+    public ImmutableArray<Symbol> DataFlowsIn { get; init; }
+    public ImmutableArray<Symbol> DataFlowsOut { get; init; }
+    public ImmutableArray<Symbol> DefinitelyAssignedOnEntry { get; init; }
+    public ImmutableArray<Symbol> DefinitelyAssignedOnExit { get; init; }
+    public ImmutableArray<Symbol> ReadInside { get; init; }
+    public ImmutableArray<Symbol> ReadOutside { get; init; }
+    public ImmutableArray<Symbol> VariablesDeclared { get; init; }
+    public ImmutableArray<Symbol> WrittenInside { get; init; }
+    public ImmutableArray<Symbol> WrittenOutside { get; init; }
     public bool Succeeded { get; init; }
 }

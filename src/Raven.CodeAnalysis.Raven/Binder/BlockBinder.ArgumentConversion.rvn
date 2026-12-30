@@ -1,0 +1,112 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : ArgumentConversionServices {
+    protected func ConvertArguments(parameters: ImmutableArray<ParameterSymbol>, arguments: IReadOnlyList<BoundArgument>,
+        callSyntax: SyntaxNode? = null, receiverParameter: ParameterSymbol? = null, receiverSyntax: SyntaxNode? = null) -> BoundExpression[] =>
+        ArgumentConversion.Convert(self, _diagnostics, parameters, arguments, callSyntax, receiverParameter, receiverSyntax)
+
+    private func ReportStructUnionArgumentMayBeDefault(parameter: ParameterSymbol, parameterType: TypeSymbol,
+        expression: BoundExpression, syntaxNode: SyntaxNode?) -> bool {
+        let syntax: SyntaxNode = syntaxNode else {
+            return false
+        }
+
+        if parameterType.TryGetUnion() is not { TypeKind: TypeKind.Struct } {
+            return false
+        }
+
+        if expression.Type?.TryGetUnion() is not { TypeKind: TypeKind.Struct } {
+            return false
+        }
+
+        if !StructUnionDefaultStateFlow.ExpressionMayBeDefault(expression, syntax, TryGetCachedBoundNode) {
+            return false
+        }
+
+        let parameterName = if string.IsNullOrEmpty(parameter.Name) then "<unnamed>" else parameter.Name
+        let unionType = parameterType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+        _diagnostics.ReportStructUnionArgumentMayBeDefault(parameterName, unionType, syntax.GetLocation())
+        return true
+    }
+
+    private func ConvertInvocationArguments(method: MethodSymbol, invocationArguments: BoundArgument[],
+        extensionReceiver: BoundExpression?, receiverSyntax: SyntaxNode, callSyntax: SyntaxNode,
+        out convertedExtensionReceiver: BoundExpression?) -> BoundExpression[] {
+        convertedExtensionReceiver = null
+
+        if method.IsExtensionMethod && OverloadArgumentMapper.IsExtensionReceiver(extensionReceiver) {
+            let parameters = method.Parameters
+            convertedExtensionReceiver = ConvertSingleArgument(extensionReceiver!, parameters[0], receiverSyntax)
+            if parameters.Length == 1 {
+                return Array.Empty<BoundExpression>()
+            }
+
+            return ConvertArguments(parameters.RemoveAt(0), invocationArguments, callSyntax, parameters[0], receiverSyntax)
+        }
+
+        return ConvertArguments(method.Parameters, invocationArguments, callSyntax)
+    }
+
+    private func ConvertSingleArgument(argument: BoundExpression, parameter: ParameterSymbol, syntax: SyntaxNode) -> BoundExpression =>
+        ArgumentConversion.Single(self, _diagnostics, argument, parameter, syntax, ordinary: false)
+
+    protected static func SupportsArgumentCount(parameters: ImmutableArray<ParameterSymbol>, providedCount: int) -> bool =>
+        OverloadArgumentMapper.SupportsArgumentCount(parameters, providedCount)
+
+    func ArgumentConversionServices.Optional(parameter: ParameterSymbol, callSyntax: SyntaxNode?) -> BoundExpression =>
+        CreateOptionalArgument(parameter, callSyntax)
+
+    func ArgumentConversionServices.Interpolate(syntax: InterpolatedStringExpressionSyntax, value: BoundExpression,
+        parameters: ImmutableArray<ParameterSymbol>, converted: BoundExpression[], index: int, out handler: bool) -> BoundExpression {
+        let parameter = parameters[index]
+        let type = parameter.Type
+        handler = Compilation.IsInterpolationHandler(type)
+        if handler {
+            return InterpolationHandlerBinding.Bind(self, (NamedTypeSymbol)parameter.GetByRefElementType(), syntax,
+                parameters, converted, index)
+        }
+
+        let result = if Compilation.IsFormattableInterpolationTarget(type) && !Compilation.IsFormattableInterpolationTarget(value.Type) {
+            InterpolationCaptureBinding.Formattable(self, syntax)
+        } else {
+            value
+        }
+
+        return if Compilation.IsInterpolationCapture(type) && !SymbolEqualityComparer.IgnoringNullability.Equals(type, result.Type) {
+            BindExpressionWithTargetType(syntax, type)
+        } else {
+            result
+        }
+    }
+
+    func ArgumentConversionServices.DeclareOut(syntax: ArgumentSyntax, type: TypeSymbol) -> BoundExpression =>
+        InvocationOperandBinding.DeclareOut(self, _diagnostics, syntax, type, RefKind.Out)
+
+    func ArgumentConversionServices.Discard(type: TypeSymbol, syntax: SyntaxNode?) -> LocalSymbol =>
+        CreateTempLocal("outDiscard", type, syntax ?? RequiredSemanticModel.SyntaxTree.GetRoot())
+
+    func ArgumentConversionServices.BindLambda(lambda: BoundFunctionExpression, type: TypeSymbol) -> BoundExpression {
+        let bound = BindLambdaToDelegateIfNeeded(lambda, type)
+        if object.ReferenceEquals(bound, lambda) {
+            ReportSelectedLambdaReturnDiagnostics(lambda, type)
+        }
+        return bound
+    }
+
+    func ArgumentConversionServices.Replay(lambda: BoundFunctionExpression, type: NamedTypeSymbol) -> BoundFunctionExpression? =>
+        Lambdas.Replay(lambda, type)
+
+    func ArgumentConversionServices.HasLambdaErrors(lambda: BoundFunctionExpression) -> bool => HasExpressionErrors(lambda)
+
+    func ArgumentConversionServices.Classify(type: TypeSymbol, value: BoundExpression, out target: TypeSymbol,
+        out conversion: Conversion) -> bool => TryClassifyParameterArgument(type, value, out target, out conversion)
+
+    func ArgumentConversionServices.RememberDelegate(syntax: SyntaxNode, value: BoundDelegateCreationExpression) =>
+        CacheBoundNode(syntax, value)
+}

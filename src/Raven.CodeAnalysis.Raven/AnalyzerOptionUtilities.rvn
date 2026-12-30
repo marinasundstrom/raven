@@ -1,0 +1,33 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+
+internal static partial class AnalyzerOptionUtilities {
+    static func IsAnalyzerDisabled(analyzerType: Type, disabledAnalyzers: ImmutableHashSet<string>) -> bool
+        => !disabledAnalyzers.IsEmpty && MatchesAnalyzerName(analyzerType, disabledAnalyzers)
+
+    static func IsAnalyzerEnabled(
+        analyzerType: Type,
+        enabledAnalyzers: ImmutableHashSet<string>,
+        category: string? = null) -> bool {
+        if enabledAnalyzers.IsEmpty {
+            return false
+        }
+
+        return enabledAnalyzers.Contains("*") ||
+            enabledAnalyzers.Contains("all") ||
+            MatchesAnalyzerName(analyzerType, enabledAnalyzers) ||
+            (category is not null && enabledAnalyzers.Contains("category:${category}"))
+    }
+
+    private static func MatchesAnalyzerName(analyzerType: Type, names: ImmutableHashSet<string>) -> bool {
+        let name = analyzerType.Name
+        if names.Contains(name) || names.Contains(analyzerType.FullName ?? string.Empty) {
+            return true
+        }
+
+        return name is "UnusedLocalAnalyzer" or "UnusedParameterAnalyzer" &&
+            names.Contains("UnusedVariableAnalyzer")
+    }
+}

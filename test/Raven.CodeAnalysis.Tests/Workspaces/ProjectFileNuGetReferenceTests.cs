@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 
@@ -12,34 +11,8 @@ using Xunit;
 
 namespace Raven.CodeAnalysis.Tests;
 
-public sealed class ProjectFileNuGetReferenceTests
+public sealed partial class ProjectFileNuGetReferenceTests
 {
-    [Fact]
-    public void ClearInheritedMsBuildEnvironment_RemovesPinnedSdkPaths()
-    {
-        var startInfo = new ProcessStartInfo();
-        var pinnedVariables = new[]
-        {
-            "MSBUILD_EXE_PATH",
-            "MSBuildExtensionsPath",
-            "MSBuildExtensionsPath32",
-            "MSBuildExtensionsPath64",
-            "MSBuildSDKsPath",
-            "DOTNET_MSBUILD_SDK_RESOLVER_CLI_DIR",
-            "DOTNET_MSBUILD_SDK_RESOLVER_SDKS_DIR",
-            "DOTNET_MSBUILD_SDK_RESOLVER_SDKS_VER"
-        };
-        foreach (var variable in pinnedVariables)
-            startInfo.Environment[variable] = Path.Combine("pinned", variable);
-        startInfo.Environment["NUGET_PACKAGES"] = "packages";
-
-        NuGetPackageResolver.ClearInheritedMsBuildEnvironment(startInfo);
-
-        foreach (var variable in pinnedVariables)
-            Assert.False(startInfo.Environment.ContainsKey(variable));
-        Assert.Equal("packages", startInfo.Environment["NUGET_PACKAGES"]);
-    }
-
     [Fact]
     public void OpenProject_PackageReference_ResolvesFromGlobalCache()
     {
@@ -399,257 +372,6 @@ public sealed class ProjectFileNuGetReferenceTests
     }
 
     [Fact]
-    public void ResolveReferencesFromAssets_TransitiveRuntimeDependencyIsPrivateToMacro()
-    {
-        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
-        var globalPackages = Path.Combine(root, "packages");
-        var macroPackageRoot = Path.Combine(globalPackages, "fake.macro", "1.0.0");
-        var dependencyPackageRoot = Path.Combine(
-            globalPackages,
-            "fake.macro.dependency",
-            "1.0.0");
-        var referenceAssemblyPath = Path.Combine(
-            macroPackageRoot,
-            "ref",
-            TestMetadataReferences.TargetFramework,
-            "Fake.Macro.dll");
-        var implementationAssemblyPath = Path.Combine(
-            macroPackageRoot,
-            "lib",
-            TestMetadataReferences.TargetFramework,
-            "Fake.Macro.dll");
-        var dependencyAssemblyPath = Path.Combine(
-            dependencyPackageRoot,
-            "lib",
-            TestMetadataReferences.TargetFramework,
-            "Fake.Macro.Dependency.dll");
-        var assetsPath = Path.Combine(root, "project.assets.json");
-
-        Directory.CreateDirectory(Path.GetDirectoryName(referenceAssemblyPath)!);
-        Directory.CreateDirectory(Path.GetDirectoryName(implementationAssemblyPath)!);
-        Directory.CreateDirectory(Path.GetDirectoryName(dependencyAssemblyPath)!);
-        File.WriteAllBytes(referenceAssemblyPath, EmitPackageReferenceAssembly("Fake.Macro"));
-        File.WriteAllBytes(
-            dependencyAssemblyPath,
-            EmitPackageMacroDependencyAssembly());
-        File.WriteAllBytes(
-            implementationAssemblyPath,
-            EmitPackageMacroAssembly(
-                "Fake.Macro",
-                "PackageMacroDependency.GetExpressionText()",
-                MetadataReference.CreateFromFile(dependencyAssemblyPath)));
-        File.WriteAllText(
-            assetsPath,
-            $$"""
-            {
-              "targets": {
-                "{{TestMetadataReferences.TargetFramework}}": {
-                  "Fake.Macro/1.0.0": {
-                    "type": "package",
-                    "dependencies": {
-                      "Fake.Macro.Dependency": "1.0.0"
-                    },
-                    "compile": {
-                      "ref/{{TestMetadataReferences.TargetFramework}}/Fake.Macro.dll": {}
-                    },
-                    "runtime": {
-                      "lib/{{TestMetadataReferences.TargetFramework}}/Fake.Macro.dll": {}
-                    }
-                  },
-                  "Fake.Macro.Dependency/1.0.0": {
-                    "type": "package",
-                    "compile": {
-                      "_._": {}
-                    },
-                    "runtime": {
-                      "lib/{{TestMetadataReferences.TargetFramework}}/Fake.Macro.Dependency.dll": {}
-                    }
-                  }
-                }
-              },
-              "libraries": {
-                "Fake.Macro/1.0.0": {
-                  "type": "package",
-                  "path": "fake.macro/1.0.0"
-                },
-                "Fake.Macro.Dependency/1.0.0": {
-                  "type": "package",
-                  "path": "fake.macro.dependency/1.0.0"
-                }
-              },
-              "project": {
-                "frameworks": {
-                  "{{TestMetadataReferences.TargetFramework}}": {}
-                }
-              }
-            }
-            """);
-
-        try
-        {
-            var resolution = NuGetPackageResolver.ResolveReferencesFromAssets(
-                assetsPath,
-                globalPackages,
-                TestMetadataReferences.TargetFramework);
-
-            var metadataReference = Assert.Single(
-                resolution.MetadataReferences.OfType<PortableExecutableReference>());
-            Assert.Equal(
-                Path.GetFullPath(referenceAssemblyPath),
-                metadataReference.FilePath);
-            var macroReference = Assert.Single(resolution.MacroReferences);
-            Assert.Equal(
-                Path.GetFullPath(implementationAssemblyPath),
-                macroReference.Display);
-
-            var compilation = Compilation.Create(
-                    "Consumer",
-                    new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
-                .AddSyntaxTrees(SyntaxTree.ParseText(
-                    "func Main() -> int => packageAnswer!{ }"))
-                .AddReferences(TestMetadataReferences.Default)
-                .AddReferences(resolution.MetadataReferences.ToArray())
-                .AddMacroReferences(resolution.MacroReferences.ToArray());
-
-            Assert.DoesNotContain(
-                compilation.GetDiagnostics(),
-                static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
-        }
-        finally
-        {
-            Directory.Delete(root, recursive: true);
-        }
-    }
-
-    [Fact]
-    public void ResolveReferencesFromAssets_ExposesNuGetAnalyzerAssets()
-    {
-        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
-        var globalPackages = Path.Combine(root, "packages");
-        var analyzerAssemblyPath = Path.Combine(
-            globalPackages,
-            "fake.analyzers",
-            "1.0.0",
-            "analyzers",
-            "dotnet",
-            "Fake.Analyzers.dll");
-        var assetsPath = Path.Combine(root, "project.assets.json");
-
-        Directory.CreateDirectory(Path.GetDirectoryName(analyzerAssemblyPath)!);
-        File.Copy(typeof(object).Assembly.Location, analyzerAssemblyPath);
-        File.WriteAllText(
-            assetsPath,
-            $$"""
-            {
-              "targets": {
-                "{{TestMetadataReferences.TargetFramework}}": {
-                  "Fake.Analyzers/1.0.0": {
-                    "type": "package"
-                  }
-                }
-              },
-              "libraries": {
-                "Fake.Analyzers/1.0.0": {
-                  "type": "package",
-                  "path": "fake.analyzers/1.0.0",
-                  "files": [
-                    "analyzers/dotnet/Fake.Analyzers.dll",
-                    "analyzers/dotnet/Fake.Analyzers.pdb"
-                  ]
-                }
-              },
-              "project": {
-                "frameworks": {
-                  "{{TestMetadataReferences.TargetFramework}}": {
-                    "dependencies": {
-                      "Fake.Analyzers": {
-                        "target": "Package",
-                        "version": "[1.0.0, )"
-                      }
-                    }
-                  }
-                }
-              }
-            }
-            """);
-
-        try
-        {
-            var resolution = NuGetPackageResolver.ResolveReferencesFromAssets(
-                assetsPath,
-                globalPackages,
-                TestMetadataReferences.TargetFramework);
-
-            Assert.Equal(
-                Path.GetFullPath(analyzerAssemblyPath),
-                Assert.Single(resolution.AnalyzerReferencePaths));
-        }
-        finally
-        {
-            Directory.Delete(root, recursive: true);
-        }
-    }
-
-    [Fact]
-    public void ResolveReferencesFromAssets_NanoFrameworkAcceptsCanonicalFrameworkName()
-    {
-        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
-        var globalPackages = Path.Combine(root, "packages");
-        var packageAssemblyPath = Path.Combine(
-            globalPackages,
-            "fake.nanoframework.corelibrary",
-            "1.0.0",
-            "lib",
-            "netnano1.0",
-            "mscorlib.dll");
-        var assetsPath = Path.Combine(root, "project.assets.json");
-
-        Directory.CreateDirectory(Path.GetDirectoryName(packageAssemblyPath)!);
-        File.Copy(typeof(object).Assembly.Location, packageAssemblyPath);
-        File.WriteAllText(assetsPath, """
-            {
-              "targets": {
-                ".NETnanoFramework,Version=v1.0": {
-                  "Fake.nanoFramework.CoreLibrary/1.0.0": {
-                    "type": "package",
-                    "compile": {
-                      "lib/netnano1.0/mscorlib.dll": {}
-                    }
-                  }
-                }
-              },
-              "libraries": {
-                "Fake.nanoFramework.CoreLibrary/1.0.0": {
-                  "type": "package",
-                  "path": "fake.nanoframework.corelibrary/1.0.0"
-                }
-              },
-              "project": {
-                "frameworks": {
-                  "netnano1.0": {}
-                }
-              }
-            }
-            """);
-
-        try
-        {
-            var resolution = NuGetPackageResolver.ResolveReferencesFromAssets(
-                assetsPath,
-                globalPackages,
-                "netnano1.0");
-
-            var reference = Assert.Single(
-                resolution.MetadataReferences.OfType<PortableExecutableReference>());
-            Assert.Equal(Path.GetFullPath(packageAssemblyPath), reference.FilePath);
-        }
-        finally
-        {
-            Directory.Delete(root, recursive: true);
-        }
-    }
-
-    [Fact]
     public void OpenProject_FrameworkReference_ResolvesFromInstalledPacks()
     {
         var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
@@ -976,7 +698,7 @@ public sealed class ProjectFileNuGetReferenceTests
 
         var after = instrumentation.SemanticQuery.CaptureSnapshot();
         var delta = SemanticQueryInstrumentation.Subtract(after, before);
-        var method = Assert.IsAssignableFrom<IMethodSymbol>(info.Symbol);
+        var method = Assert.IsAssignableFrom<MethodSymbol>(info.Symbol);
         Assert.Equal("MapGet", method.Name);
         Assert.Equal("Delegate", method.Parameters.Last().Type.Name);
         Assert.Equal(0, delta.SymbolInfoBinderFallbacks);
@@ -1021,7 +743,7 @@ public sealed class ProjectFileNuGetReferenceTests
         Assert.True(model.TryGetAvailableInvocationCandidates(useNpgsql, out var npgsqlCandidates));
         Assert.Contains(npgsqlCandidates, static method => method.Name == "UseNpgsql");
         Assert.True(model.TryGetInvocationTargetSymbolInfo(useNpgsql, out var npgsqlInfo));
-        var useNpgsqlMethod = Assert.IsAssignableFrom<IMethodSymbol>(npgsqlInfo.Symbol);
+        var useNpgsqlMethod = Assert.IsAssignableFrom<MethodSymbol>(npgsqlInfo.Symbol);
         Assert.Equal("UseNpgsql", useNpgsqlMethod.Name);
         Assert.Contains(
             useNpgsqlMethod.Parameters,
@@ -1034,7 +756,7 @@ public sealed class ProjectFileNuGetReferenceTests
 
         before = instrumentation.SemanticQuery.CaptureSnapshot();
         Assert.True(model.TryGetInvocationTargetSymbolInfo(getRequiredService, out var getRequiredServiceInfo));
-        var getRequiredServiceMethod = Assert.IsAssignableFrom<IMethodSymbol>(getRequiredServiceInfo.Symbol);
+        var getRequiredServiceMethod = Assert.IsAssignableFrom<MethodSymbol>(getRequiredServiceInfo.Symbol);
         Assert.Equal("GetRequiredService", getRequiredServiceMethod.Name);
         Assert.Equal("VehicleDbContext", getRequiredServiceMethod.ReturnType.GetNonNullableType().Name);
 
@@ -1092,7 +814,7 @@ public sealed class ProjectFileNuGetReferenceTests
         var after = instrumentation.SemanticQuery.CaptureSnapshot();
         var setupDelta = CompilerSetupInstrumentation.Subtract(instrumentation.Setup.CaptureSnapshot(), setupBefore);
         var delta = SemanticQueryInstrumentation.Subtract(after, before);
-        var method = Assert.IsAssignableFrom<IMethodSymbol>(orderByInfo.Symbol);
+        var method = Assert.IsAssignableFrom<MethodSymbol>(orderByInfo.Symbol);
         Assert.Equal("OrderBy", method.Name);
         Assert.Contains("IOrderedQueryable<User>", method.ReturnType.ToDisplayString());
         Assert.Equal(0, setupDelta.EnsureSourceDeclarationsCompleteCalls);
@@ -1136,7 +858,7 @@ public sealed class ProjectFileNuGetReferenceTests
 
         var after = instrumentation.SemanticQuery.CaptureSnapshot();
         var delta = SemanticQueryInstrumentation.Subtract(after, before);
-        var method = Assert.IsAssignableFrom<IMethodSymbol>(info.Symbol);
+        var method = Assert.IsAssignableFrom<MethodSymbol>(info.Symbol);
         Assert.Equal("Include", method.Name);
         Assert.Equal("Expression", method.Parameters[1].Type.GetNonNullableType().Name);
         Assert.NotEqual("String", method.Parameters[1].Type.GetNonNullableType().Name);
@@ -1269,7 +991,7 @@ public sealed class ProjectFileNuGetReferenceTests
             return result;
         }
 
-        IParameterSymbol? QueryParameterFromBinderOwnedState(
+        ParameterSymbol? QueryParameterFromBinderOwnedState(
             string label,
             ParameterSyntax parameter)
         {
@@ -1388,7 +1110,7 @@ public sealed class ProjectFileNuGetReferenceTests
             Assert.Equal("User", fastParameter.Type.Name);
         }
 
-        var parameter = Assert.IsAssignableFrom<IParameterSymbol>(model.GetFunctionExpressionParameterSymbol(lambda.Parameter));
+        var parameter = Assert.IsAssignableFrom<ParameterSymbol>(model.GetFunctionExpressionParameterSymbol(lambda.Parameter));
         Assert.Equal("User", parameter.Type.Name);
     }
 
@@ -1422,7 +1144,7 @@ public sealed class ProjectFileNuGetReferenceTests
         var select = AssertPipeMethod(model, invocations, "Select", "Queryable");
         Assert.Contains("IQueryable", select.ReturnType.ToDisplayString());
 
-        static IMethodSymbol AssertPipeMethod(
+        static MethodSymbol AssertPipeMethod(
             SemanticModel model,
             InvocationExpressionSyntax[] invocations,
             string methodName,
@@ -1431,12 +1153,12 @@ public sealed class ProjectFileNuGetReferenceTests
             var invocation = invocations.Single(node =>
                 node.Expression is IdentifierNameSyntax { Identifier.ValueText: var name } &&
                 string.Equals(name, methodName, StringComparison.Ordinal));
-            var method = Assert.IsAssignableFrom<IMethodSymbol>(model.GetSymbolInfo(invocation).Symbol);
+            var method = Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(invocation).Symbol);
             Assert.Equal(methodName, method.Name);
             Assert.Equal(containingTypeName, method.ContainingType?.Name);
 
             var identifier = (IdentifierNameSyntax)invocation.Expression;
-            var identifierMethod = Assert.IsAssignableFrom<IMethodSymbol>(model.GetSymbolInfo(identifier).Symbol);
+            var identifierMethod = Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(identifier).Symbol);
             Assert.True(SymbolEqualityComparer.Default.Equals(method, identifierMethod));
 
             return method;
@@ -1641,7 +1363,7 @@ public sealed class ProjectFileNuGetReferenceTests
         after = instrumentation.SemanticQuery.CaptureSnapshot();
         delta = SemanticQueryInstrumentation.Subtract(after, before);
         AssertSymbolInfoContains(coldVehiclesInfo, "vehicles");
-        var coldVehiclesLocal = Assert.IsAssignableFrom<ILocalSymbol>(coldVehiclesInfo.Symbol ?? coldVehiclesInfo.CandidateSymbols.FirstOrDefault());
+        var coldVehiclesLocal = Assert.IsAssignableFrom<LocalSymbol>(coldVehiclesInfo.Symbol ?? coldVehiclesInfo.CandidateSymbols.FirstOrDefault());
         Assert.Equal("List", coldVehiclesLocal.Type.Name);
         Assert.Contains("VehicleEntity", coldVehiclesLocal.Type.ToDisplayString());
         Assert.True(
@@ -1826,7 +1548,7 @@ public sealed class ProjectFileNuGetReferenceTests
         Assert.Single(patternDesignations);
 
         foreach (var designation in patternDesignations)
-            Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(designation));
+            Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(designation));
 
         ReplayPresentationSemanticQueries(model, root);
 
@@ -1863,8 +1585,8 @@ public sealed class ProjectFileNuGetReferenceTests
             .OfType<FunctionStatementSyntax>()
             .Single(static function => function.Identifier.ValueText == "Describe");
 
-        var readerError = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetSymbolInfo(readerErrorSyntax).Symbol);
-        var describe = Assert.IsAssignableFrom<IMethodSymbol>(model.GetDeclaredSymbol(describeSyntax));
+        var readerError = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetSymbolInfo(readerErrorSyntax).Symbol);
+        var describe = Assert.IsAssignableFrom<MethodSymbol>(model.GetDeclaredSymbol(describeSyntax));
         Assert.True(readerError.IsUnion);
         Assert.Equal("ReaderError", readerError.Name);
         Assert.Same(readerError, Assert.Single(describe.Parameters).Type);
@@ -2001,7 +1723,7 @@ public sealed class ProjectFileNuGetReferenceTests
             .OfType<IdentifierNameSyntax>()
             .First(identifier => string.Equals(identifier.Identifier.ValueText, name, StringComparison.Ordinal));
 
-    private static void AssertSymbolName(ISymbol? symbol, string expectedName)
+    private static void AssertSymbolName(Symbol? symbol, string expectedName)
     {
         Assert.NotNull(symbol);
         Assert.Equal(expectedName, symbol!.Name);
@@ -2055,7 +1777,7 @@ public sealed class ProjectFileNuGetReferenceTests
             _ => []
         };
 
-    private static ISymbol? QuerySymbolAt(
+    private static Symbol? QuerySymbolAt(
         SemanticModel model,
         SyntaxNode root,
         string sourceText,
@@ -2063,7 +1785,7 @@ public sealed class ProjectFileNuGetReferenceTests
         int character)
         => QuerySymbolAtPosition(model, root, GetPosition(sourceText, line, character));
 
-    private static ISymbol? QuerySymbolAtMarker(
+    private static Symbol? QuerySymbolAtMarker(
         SemanticModel model,
         SyntaxNode root,
         string sourceText,
@@ -2078,7 +1800,7 @@ public sealed class ProjectFileNuGetReferenceTests
         return QuerySymbolAtPosition(model, root, markerPosition + tokenOffset);
     }
 
-    private static ISymbol? QuerySymbolAtPosition(
+    private static Symbol? QuerySymbolAtPosition(
         SemanticModel model,
         SyntaxNode root,
         int position)
@@ -2405,75 +2127,4 @@ public sealed class ProjectFileNuGetReferenceTests
         Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
         Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id == CompilerDiagnostics.EnumeratorCancellationAttributeMissing.Id);
     }
-
-    private static byte[] EmitPackageMacroAssembly(
-        string? assemblyName = null,
-        string expressionText = "\"42\"",
-        MetadataReference? additionalReference = null)
-    {
-        var macroTree = SyntaxTree.ParseText($$"""
-            import Raven.CodeAnalysis.Macros.*
-
-            [assembly: RavenCompilerPlugin(typeof(PackageAnswerMacro))]
-
-            class PackageAnswerMacro : IMacroDefinition {
-                val Name: string => "packageAnswer"
-                val Kind: MacroKind => MacroKind.Freestanding
-
-                func Expand(context: TokenTreeMacroContext) -> FreestandingMacroExpansionResult
-                    => FreestandingMacroExpansionResult.FromExpression(
-                        Raven.CodeAnalysis.Syntax.SyntaxFactory.ParseExpression({{expressionText}}))
-            }
-            """);
-        var codeAnalysisReference = MetadataReference.CreateFromFile(typeof(IMacroDefinition).Assembly.Location);
-        MetadataReference[] references = additionalReference is null
-            ? [.. TestMetadataReferences.Default, codeAnalysisReference]
-            : new[] { additionalReference }
-                .Concat(TestMetadataReferences.Default)
-                .Append(codeAnalysisReference)
-                .ToArray();
-        var macroCompilation = Compilation.Create(
-                assemblyName ?? $"PackageMacros_{Guid.NewGuid():N}",
-                new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
-            .AddSyntaxTrees(macroTree)
-            .AddReferences(references);
-
-        using var image = new MemoryStream();
-        var emitResult = macroCompilation.Emit(image);
-        Assert.True(emitResult.Success, string.Join(Environment.NewLine, emitResult.Diagnostics));
-        return image.ToArray();
-    }
-
-    private static byte[] EmitPackageMacroDependencyAssembly()
-    {
-        var compilation = Compilation.Create(
-                "Fake.Macro.Dependency",
-                new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
-            .AddSyntaxTrees(SyntaxTree.ParseText("""
-                public class PackageMacroDependency {
-                    public static func GetExpressionText() -> string => "42"
-                }
-                """))
-            .AddReferences(TestMetadataReferences.Default);
-
-        using var image = new MemoryStream();
-        var emitResult = compilation.Emit(image);
-        Assert.True(emitResult.Success, string.Join(Environment.NewLine, emitResult.Diagnostics));
-        return image.ToArray();
-    }
-
-    private static byte[] EmitPackageReferenceAssembly(string assemblyName)
-    {
-        var compilation = Compilation.Create(
-                assemblyName,
-                new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
-            .AddSyntaxTrees(SyntaxTree.ParseText("class PackageReferenceMarker {}"))
-            .AddReferences(TestMetadataReferences.Default);
-
-        using var image = new MemoryStream();
-        var emitResult = compilation.Emit(image);
-        Assert.True(emitResult.Success, string.Join(Environment.NewLine, emitResult.Diagnostics));
-        return image.ToArray();
-    }
-
 }

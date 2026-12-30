@@ -1,0 +1,36 @@
+import System.*
+import System.Collections.*
+import System.Console.*
+
+class Values : Sequence<int> {
+    private readonly field data: Sequence<int>
+
+    init(items: Sequence<int>) {
+        data = items
+    }
+
+    val Count: int => data.Count
+
+    val self[index: int]: int {
+        get {
+            WriteLine(index)
+            return data[index]
+        }
+    }
+
+    func GetIterator() -> Iterator<int> => data.GetIterator()
+}
+
+func Check(values: Sequence<int>) -> int {
+    if values is [1, _, ...let middle, 5] {
+        if middle is [3, 4] {
+            return 42
+        }
+    }
+    return 0
+}
+
+func Main() {
+    let values: int[] = [1, 2, 3, 4, 5]
+    WriteLine(Check(Values(values)))
+}

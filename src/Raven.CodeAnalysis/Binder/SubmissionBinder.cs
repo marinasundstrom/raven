@@ -1,8 +1,6 @@
 using System.Collections.Generic;
 using System.Collections.Immutable;
 
-using Raven.CodeAnalysis.Symbols;
-
 namespace Raven.CodeAnalysis;
 
 /// <summary>
@@ -14,25 +12,20 @@ namespace Raven.CodeAnalysis;
 /// current top-level method. Their runtime representation is supplied by submission
 /// lowering rather than by the lexical local scope.
 /// </remarks>
-internal sealed class SubmissionBinder : Binder
+internal sealed class SubmissionBinder(Binder parent, ImmutableArray<Symbol> declarations) : Binder(parent)
 {
-    private readonly ImmutableArray<ISymbol> _declarations;
-
     internal SubmissionBinder(Binder parent, Compilation compilation)
-        : base(parent)
-    {
-        _declarations = compilation.GetPreviousSubmissionDeclarations();
-    }
+        : this(parent, compilation.GetPreviousSubmissionDeclarations()) { }
 
-    internal IEnumerable<ISymbol> LookupSubmissionSymbols(string name)
+    internal IEnumerable<Symbol> LookupSubmissionSymbols(string name)
     {
-        foreach (var declaration in _declarations)
+        foreach (var declaration in declarations)
         {
             if (declaration.Name == name)
                 yield return declaration;
         }
     }
 
-    internal ImmutableArray<ISymbol> GetSubmissionSymbols()
-        => _declarations;
+    internal ImmutableArray<Symbol> GetSubmissionSymbols()
+        => declarations;
 }

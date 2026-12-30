@@ -1,0 +1,323 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Targets.*
+
+internal interface AsyncProtectedRegionServices : BinaryOperatorServices, AsyncReturnTypeServices { }
+
+// CLR handlers cannot resume at a state dispatch branch. Move suspending
+// bodies outside the handler and replay pending transfers after cleanup.
+internal class AsyncProtectedRegionLowerer(
+    owner: Symbol,
+    operators: BinaryOperatorServices,
+    types: AsyncReturnTypeServices
+) : BoundTreeRewriter {
+    private var _localOrdinal: int = 0
+
+    private var _labelOrdinal: int = 0
+
+    private var _needsFinalThrow: bool = false
+
+    private var _dispatch: DotNetExceptionDispatch? = null
+
+    internal static func Rewrite(services: AsyncProtectedRegionServices, owner: Symbol, body: BoundBlockStatement) -> BoundBlockStatement {
+        return AsyncProtectedRegionLowerer(owner, services, services).RewriteBody(body)
+    }
+
+    private func RewriteBody(body: BoundBlockStatement) -> BoundBlockStatement {
+        let rewritten = RewriteBlock(body)
+        if !_needsFinalThrow {
+            return rewritten
+        }
+
+        let statements = rewritten.Statements.ToList()
+        if let method: MethodSymbol = owner {
+            let result = AsyncReturnTypeUtilities.ExtractAsyncResultType(types, method.ReturnType)
+            if result is { SpecialType: SpecialType.System_Unit or SpecialType.System_Void } {
+                // Complete a falling-through Task before the verifier sentinel.
+                statements.Add(BoundReturnStatement(null))
+            }
+        }
+
+        statements.Add(BoundThrowStatement(BoundDefaultValueExpression(types.GetSpecialType(SpecialType.System_Exception))))
+        return BoundBlockStatement(statements, rewritten.LocalsToDispose, rewritten.IntroduceILScope)
+    }
+
+    private func RewriteBlock(block: BoundBlockStatement) -> BoundBlockStatement {
+        return (VisitBlockStatement(block) as BoundBlockStatement) ?? throw InvalidOperationException("Expected a protected block.")
+    }
+
+    override func VisitFunctionExpression(node: BoundFunctionExpression) -> BoundNode? => node
+
+    override func VisitFunctionStatement(node: BoundFunctionStatement) -> BoundNode? => node
+
+    override func VisitTryStatement(node: BoundTryStatement) -> BoundNode? {
+        let tryBlock = RewriteBlock(node.TryBlock)
+        var catches = node.CatchClauses
+        if !catches.IsDefaultOrEmpty {
+            let builder = ImmutableArray.CreateBuilder<BoundCatchClause>(catches.Length)
+            for clause in catches {
+                let block = RewriteBlock(clause.Block)
+                builder.Add(BoundCatchClause(clause.ExceptionType, clause.Local, clause.Pattern, clause.Guard, block))
+            }
+            catches = builder.MoveToImmutable()
+        }
+
+        let cleanup = if let original: BoundBlockStatement = node.FinallyBlock {
+            RewriteBlock(original)
+        } else {
+            null
+        }
+        let protectedBody = RewriteSuspendingCatches(tryBlock, catches, node.Kind)
+        let finallyBlock: BoundBlockStatement = cleanup else {
+            return protectedBody
+        }
+        if !BoundAwaitAnalysis.ContainsAwait(finallyBlock) {
+            let block = (protectedBody as BoundBlockStatement) ?? BoundBlockStatement([protectedBody])
+            return BoundTryStatement(block, ImmutableArray<BoundCatchClause>.Empty, finallyBlock, node.Kind)
+        }
+        return RewriteSuspendingFinally(protectedBody, finallyBlock, node.Kind)
+    }
+
+    private func RewriteSuspendingCatches(tryBlock: BoundBlockStatement, catches: ImmutableArray<BoundCatchClause>,
+        kind: BoundTryStatementKind) -> BoundStatement {
+        if catches.IsDefaultOrEmpty {
+            return tryBlock
+        }
+
+        var firstSuspending = 0
+        while firstSuspending < catches.Length && !BoundAwaitAnalysis.ContainsAwait(catches[firstSuspending].Block) {
+            firstSuspending += 1
+        }
+        if firstSuspending == catches.Length {
+            return BoundTryStatement(tryBlock, catches, null, kind)
+        }
+
+        _needsFinalThrow = true
+        let catchId = CreateLocal("asyncCatch", types.GetSpecialType(SpecialType.System_Int32))
+        let declarations = List<BoundVariableDeclarator>()
+        declarations.Add(BoundVariableDeclarator(catchId, CreateIntLiteral(0)))
+        let rewrittenCatches = ImmutableArray.CreateBuilder<BoundCatchClause>(catches.Length)
+        let dispatches = List<BoundStatement>()
+        var nextCatchId = 1
+
+        var index = 0
+        while index < catches.Length {
+            let clause = catches[index]
+            let suspends = index == firstSuspending || (index > firstSuspending && BoundAwaitAnalysis.ContainsAwait(clause.Block))
+            index += 1
+            if !suspends {
+                rewrittenCatches.Add(clause)
+                continue
+            }
+
+            let handlerMap = Dictionary<LocalSymbol, LocalSymbol>(ReferenceEqualityComparer.Instance)
+            let storageMap = Dictionary<LocalSymbol, LocalSymbol>(ReferenceEqualityComparer.Instance)
+
+            func AddLocal(local: LocalSymbol) {
+                let handlerLocal = CreateLocal("asyncCatchHandler", local.Type)
+                let storageLocal = CreateLocal("asyncCatchValue", local.Type)
+                handlerMap.Add(local, handlerLocal)
+                storageMap.Add(local, storageLocal)
+                declarations.Add(BoundVariableDeclarator(storageLocal, BoundDefaultValueExpression(local.Type)))
+            }
+
+            if let exception: LocalSymbol = clause.Local {
+                AddLocal(exception)
+            }
+            if let pattern: BoundPattern = clause.Pattern {
+                for designator in pattern.GetDesignators() {
+                    let single: BoundSingleVariableDesignator = designator else {
+                        continue
+                    }
+                    if !handlerMap.ContainsKey(single.Local) {
+                        AddLocal(single.Local)
+                    }
+                }
+            }
+
+            let handlerStatements = List<BoundStatement>()
+            var handlerException: LocalSymbol? = if let local: LocalSymbol = clause.Local {
+                handlerMap[local]
+            } else {
+                null
+            }
+            var dispatchInfo: LocalSymbol? = null
+            var captureDispatch: BoundStatement? = null
+            if AsyncRethrowRewriter.ContainsRethrow(clause.Block) {
+                let exception = handlerException ?? CreateLocal("asyncRethrowException", clause.ExceptionType)
+                handlerException = exception
+                let dispatch = GetExceptionDispatch()
+                let info = CreateLocal("asyncRethrowDispatch", dispatch.Type)
+                dispatchInfo = info
+                declarations.Add(BoundVariableDeclarator(info, BoundDefaultValueExpression(dispatch.Type)))
+                let capture = CreateAssignment(info, BoundInvocationExpression(dispatch.Capture, [BoundLocalAccess(exception)]))
+                captureDispatch = capture
+                if clause.Guard is null {
+                    handlerStatements.Add(capture)
+                }
+            }
+
+            for pair in storageMap {
+                handlerStatements.Add(CreateAssignment(pair.Value, BoundLocalAccess(handlerMap[pair.Key])))
+            }
+            handlerStatements.Add(CreateAssignment(catchId, CreateIntLiteral(nextCatchId)))
+
+            let handlerMapper = LocalSubstitutionRewriter(handlerMap)
+            var handlerPattern = handlerMapper.Visit(clause.Pattern) as BoundPattern
+            var handlerGuard = handlerMapper.Visit(clause.Guard) as BoundExpression
+            if let capture: BoundStatement = captureDispatch {
+                if let guard: BoundExpression = handlerGuard {
+                    // Capture the original exception before a filter can reassign its local.
+                    let exception = handlerException ?? throw InvalidOperationException("Expected a captured exception.")
+                    handlerPattern = BoundDeclarationPattern(clause.ExceptionType, BoundSingleVariableDesignator(exception))
+                    handlerGuard = BoundBlockExpression([capture, BoundExpressionStatement(guard)],
+                        types.GetSpecialType(SpecialType.System_Unit))
+                }
+            }
+            rewrittenCatches.Add(BoundCatchClause(clause.ExceptionType, handlerException, handlerPattern, handlerGuard,
+                BoundBlockStatement(handlerStatements)))
+
+            var movedBody = (LocalSubstitutionRewriter(storageMap).VisitBlockStatement(clause.Block) as BoundBlockStatement)
+                ?? throw InvalidOperationException("Expected a catch body.")
+            if let info: LocalSymbol = dispatchInfo {
+                let rewriter = AsyncRethrowRewriter(GetExceptionDispatch(), info, types.GetSpecialType(SpecialType.System_Exception))
+                movedBody = (rewriter.VisitBlockStatement(movedBody) as BoundBlockStatement)
+                    ?? throw InvalidOperationException("Expected a rewritten catch body.")
+            }
+            dispatches.Add(BoundIfStatement(CreateIntEquality(catchId, nextCatchId), movedBody))
+            nextCatchId += 1
+        }
+
+        let statements = List<BoundStatement>(dispatches.Count + 2)
+        statements.Add(BoundLocalDeclarationStatement(declarations))
+        statements.Add(BoundTryStatement(tryBlock, rewrittenCatches.MoveToImmutable(), null, kind))
+        statements.AddRange(dispatches)
+        return BoundBlockStatement(statements)
+    }
+
+    private func GetExceptionDispatch() -> DotNetExceptionDispatch {
+        if let dispatch: DotNetExceptionDispatch = _dispatch {
+            return dispatch
+        }
+        let type = types.GetTypeByMetadataName("System.Runtime.ExceptionServices.ExceptionDispatchInfo")
+            ?? throw InvalidOperationException("Suspending exception handlers require ExceptionDispatchInfo.")
+        let resolved = DotNetExceptionDispatch.Resolve(type)
+        _dispatch = resolved
+        return resolved
+    }
+
+    private func RewriteSuspendingFinally(protectedBody: BoundStatement, finallyBlock: BoundBlockStatement,
+        kind: BoundTryStatementKind) -> BoundStatement {
+        _needsFinalThrow = true
+        let protectedBlock = (protectedBody as BoundBlockStatement) ?? BoundBlockStatement([protectedBody])
+        let exits = AsyncProtectedExits.Collect(protectedBlock)
+        let intType = types.GetSpecialType(SpecialType.System_Int32)
+        let exceptionType = types.GetSpecialType(SpecialType.System_Exception)
+        let exitKind = CreateLocal("asyncFinallyExit", intType)
+        let dispatch = GetExceptionDispatch()
+        let pendingDispatch = CreateLocal("asyncFinallyDispatch", dispatch.Type)
+        let returnValue: LocalSymbol? = if let result: TypeSymbol = exits.ReturnType {
+            CreateLocal("asyncFinallyReturn", result)
+        } else {
+            null
+        }
+        let exitLabel = CreateProtectedRegionExitLabel("asyncFinallyExit")
+        let rewritten = AsyncProtectedExitRewriter.Rewrite(protectedBlock, exits, exitKind, returnValue,
+            exitLabel, types.GetSpecialType(SpecialType.System_Unit))
+
+        let caught = CreateLocal("asyncFinallyCaught", exceptionType)
+        let capture = BoundInvocationExpression(dispatch.Capture, [BoundLocalAccess(caught)])
+        let catchBlock = BoundBlockStatement([CreateAssignment(pendingDispatch, capture)])
+        let clause = BoundCatchClause(exceptionType, caught, null, null, catchBlock)
+
+        let declarations = List<BoundVariableDeclarator>()
+        declarations.Add(BoundVariableDeclarator(exitKind, CreateIntLiteral(0)))
+        declarations.Add(BoundVariableDeclarator(pendingDispatch, BoundDefaultValueExpression(dispatch.Type)))
+        if let local: LocalSymbol = returnValue {
+            declarations.Add(BoundVariableDeclarator(local, BoundDefaultValueExpression(local.Type)))
+        }
+
+        let statements = List<BoundStatement>(4 + (if exits.HasReturn { 1 } else { 0 }) + exits.ExternalGotoTargets.Length)
+        statements.Add(BoundLocalDeclarationStatement(declarations))
+        statements.Add(BoundTryStatement(rewritten, ImmutableArray.Create<BoundCatchClause>(clause), null, kind))
+        statements.Add(BoundLabeledStatement(exitLabel, finallyBlock))
+        statements.Add(BoundIfStatement(CreateNotNull(pendingDispatch), dispatch.Rethrow(pendingDispatch, exceptionType)))
+
+        if exits.HasReturn {
+            let value: BoundExpression? = if let local: LocalSymbol = returnValue {
+                BoundLocalAccess(local)
+            } else {
+                null
+            }
+            statements.Add(BoundIfStatement(CreateIntEquality(exitKind, 1), BoundBlockStatement([BoundReturnStatement(value)])))
+        }
+
+        var index = 0
+        while index < exits.ExternalGotoTargets.Length {
+            let target = exits.ExternalGotoTargets[index]
+            statements.Add(BoundIfStatement(CreateIntEquality(exitKind, AsyncProtectedExitRewriter.GotoId(index)),
+                BoundBlockStatement([BoundGotoStatement(target)])))
+            index += 1
+        }
+        return BoundBlockStatement(statements)
+    }
+
+    private func CreateLocal(prefix: string, type: TypeSymbol) -> SourceLocalSymbol {
+        let name = "<${prefix}>__${_localOrdinal}"
+        _localOrdinal += 1
+        return SourceLocalSymbol(name, type, true, owner, owner.ContainingType, owner.ContainingNamespace,
+            [Location.None], [], isImplicitlyDeclared: true)
+    }
+
+    private func CreateProtectedRegionExitLabel(prefix: string) -> AsyncProtectedRegionExitLabelSymbol {
+        let name = "<${prefix}>__${_labelOrdinal}"
+        _labelOrdinal += 1
+        return AsyncProtectedRegionExitLabelSymbol(name, owner, owner.ContainingType, owner.ContainingNamespace,
+            [Location.None], [])
+    }
+
+    private func CreateIntEquality(local: LocalSymbol, value: int) -> BoundExpression {
+        let left = BoundLocalAccess(local)
+        let right = CreateIntLiteral(value)
+        if !BoundBinaryOperator.TryLookup(operators, SyntaxKind.EqualsEqualsToken, local.Type, local.Type, out let op) {
+            throw InvalidOperationException("Async protected-region lowering requires integer equality.")
+        }
+        return BoundBinaryExpression(left, op, right)
+    }
+
+    private func CreateNotNull(local: LocalSymbol) -> BoundExpression {
+        let left = BoundLocalAccess(local)
+        let right = BoundLiteralExpression(BoundLiteralExpressionKind.NullLiteral, null, local.Type)
+        if !BoundBinaryOperator.TryLookup(operators, SyntaxKind.NotEqualsToken, local.Type, local.Type, out let op) {
+            throw InvalidOperationException("Async protected-region lowering requires reference inequality.")
+        }
+        return BoundBinaryExpression(left, op, right)
+    }
+
+    private func CreateIntLiteral(value: int) -> BoundLiteralExpression
+        => BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, value, types.GetSpecialType(SpecialType.System_Int32))
+
+    private func CreateAssignment(local: LocalSymbol, value: BoundExpression) -> BoundStatement
+        => BoundExpressionStatement(BoundLocalAssignmentExpression(local, BoundLocalAccess(local), value,
+            types.GetSpecialType(SpecialType.System_Unit)))
+
+    private class LocalSubstitutionRewriter(replacements: IReadOnlyDictionary<LocalSymbol, LocalSymbol>) : BoundTreeRewriter {
+        override func VisitLocal(local: LocalSymbol) -> LocalSymbol {
+            return if replacements.TryGetValue(local, out let replacement) {
+                replacement
+            } else {
+                local
+            }
+        }
+
+        override func VisitFunctionExpression(node: BoundFunctionExpression) -> BoundNode? => node
+
+        override func VisitFunctionStatement(node: BoundFunctionStatement) -> BoundNode? => node
+    }
+}

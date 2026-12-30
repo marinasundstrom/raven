@@ -1,0 +1,57 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public class SingleStatementBlockBodyCodeFixProvider : CodeFixProvider {
+    private static readonly field FixableIds: ImmutableArray<string> =
+        ImmutableArray.Create<string>(SingleStatementBlockBodyAnalyzer.DiagnosticId)
+
+    override val FixableDiagnosticIds: IEnumerable<string> => FixableIds
+
+    override func GetFixAllProvider() -> FixAllProvider => WellKnownFixAllProviders.BatchFixer
+
+    override func RegisterCodeFixes(context: CodeFixContext) {
+        let diagnostic = context.Diagnostic
+        if !string.Equals(diagnostic.Id, SingleStatementBlockBodyAnalyzer.DiagnosticId, StringComparison.OrdinalIgnoreCase) ||
+            !diagnostic.Location.IsInSource {
+            return
+        }
+
+        let root: SyntaxNode = context.Document.SyntaxTree?.GetRoot(context.CancellationToken) else {
+            return
+        }
+        let node = root.FindNode(diagnostic.Location.SourceSpan, getInnermostNodeForTie: true)
+        let block: BlockStatementSyntax = TryGetBodyBlock(node) ?? node.FirstAncestorOrSelf<BlockStatementSyntax>() else {
+            return
+        }
+        let expression: ExpressionSyntax = BodyStyleAnalysis.GetConvertibleExpression(block) else {
+            return
+        }
+
+        let change = TextChange(block.Span, "=> $expression")
+        context.RegisterCodeFix(CodeAction.CreateTextChange(
+            "Convert to expression body", context.Document.Id, change, nameof(SingleStatementBlockBodyCodeFixProvider)))
+    }
+
+    internal static func TryGetBodyBlock(node: SyntaxNode) -> BlockStatementSyntax? {
+        var current: SyntaxNode? = node
+        while let ancestor: SyntaxNode = current {
+            match ancestor {
+                MethodDeclarationSyntax method => return method.Body
+                FunctionStatementSyntax function => return function.Body
+                AccessorDeclarationSyntax accessor => return accessor.Body
+                ConstructorDeclarationSyntax constructor => return constructor.Body
+                OperatorDeclarationSyntax op => return op.Body
+                ConversionOperatorDeclarationSyntax conversion => return conversion.Body
+                _ => {}
+            }
+            current = ancestor.Parent
+        }
+        return null
+    }
+}

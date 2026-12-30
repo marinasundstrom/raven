@@ -62,6 +62,7 @@ its stable semantic context.
 `RegisterSymbolAction(Action<SymbolAnalysisContext>, params SymbolKind[])`
 : Runs for declared symbols whose `SymbolKind` matches one of the requested kinds. Use this
   for declaration-owned checks such as parameters, methods, properties, fields, and types.
+  A registration for `SymbolKind.Field` includes enum members in declaration order.
   Symbol actions let the workspace use declaration identity as the scheduling and
   invalidation unit instead of asking each analyzer to rediscover declarations from syntax.
 
@@ -71,6 +72,10 @@ its stable semantic context.
   references, assignments, awaits, conditional accesses, and conversions. Operation actions
   let the workspace build and traverse operation trees once for a document and dispatch all
   matching analyzer callbacks from that shared pass.
+  `OperationKind.ExpressionStatement` callbacks correspond to
+  `ExpressionStatementSyntax` even when other operation kinds are registered.
+  Traversal still visits calls inside function declarations. The declarations
+  themselves do not receive expression-statement callbacks.
 
 Analyzer runners call registered actions for each compilation or document scope requested by
 the workspace. Analyzer implementations should assume callbacks may run often during typing.
@@ -112,9 +117,9 @@ diagnostic scheduling order.
 
 Symbols returned from different semantic queries should be treated as equivalent semantic
 values, not as durable object identities. Lazy binding, operation creation, diagnostic
-binding, and future incremental snapshots may return different `ISymbol` instances for the
+binding, and future incremental snapshots may return different `Symbol` instances for the
 same declaration or metadata member. Use `SymbolEqualityComparer.Default` for symbol
-comparison and for `HashSet<ISymbol>`/`Dictionary<ISymbol, ...>` keys unless a specific API
+comparison and for `HashSet<Symbol>`/`Dictionary<Symbol, ...>` keys unless a specific API
 documents a narrower comparer.
 
 Avoid diagnostic-producing APIs from analyzer callbacks. `Compilation.GetDiagnostics`,
@@ -135,14 +140,14 @@ an analyzer needs to understand what code does without depending on exact syntax
 
 Common operation interfaces include:
 
-- `IExpressionStatementOperation`
-- `IInvocationOperation`
-- `IMemberReferenceOperation`
-- `IPropertyReferenceOperation`
-- `IFieldReferenceOperation`
-- `IConditionalAccessOperation`
-- `IConversionOperation`
-- `IAwaitOperation`
+- `ExpressionStatementOperation`
+- `InvocationOperation`
+- `MemberReferenceOperation`
+- `PropertyReferenceOperation`
+- `FieldReferenceOperation`
+- `ConditionalAccessOperation`
+- `ConversionOperation`
+- `AwaitOperation`
 
 Use `RegisterOperationAction` to enter the operations model when the analyzer is naturally
 about operation shape. Use `SemanticModel.GetOperation(node)` inside syntax or symbol actions

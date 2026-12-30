@@ -1,0 +1,109 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : InvocationCalleeServices, UnionInvocationServices {
+    private func BindInvocationExpression(syntax: InvocationExpressionSyntax) -> BoundExpression =>
+        ApplyConditionalCallPolicy(BindInvocationExpressionCore(syntax), syntax)
+
+    private func ApplyConditionalCallPolicy(expression: BoundExpression, syntax: SyntaxNode) -> BoundExpression =>
+        ConditionalCallBinding.Apply(self, expression, syntax)
+
+    func UnionInvocationServices.FieldValue(expression: ExpressionSyntax, target: TypeSymbol?) -> BoundExpression =>
+        ((ObjectInitializerServices)self).Right(expression, target)
+
+    private func BindInvocationExpressionCore(syntax: InvocationExpressionSyntax) -> BoundExpression =>
+        InvocationCalleeBinding.Bind(self, syntax)
+
+    func InvocationCalleeServices.Allocate(syntax: InvocationExpressionSyntax, array: ArrayTypeSyntax) -> BoundExpression =>
+        AllocationBinding.BindArray(self, _diagnostics, syntax, array)
+
+    func InvocationCalleeServices.Member(access: MemberAccessExpressionSyntax) -> BoundExpression =>
+        BindMemberAccessExpression(access, preferMethods: true, allowEventAccess: true, deferNullableMethodGroupCheck: true)
+
+    func InvocationCalleeServices.CallTarget(syntax: InvocationExpressionSyntax) -> TypeSymbol? => GetTargetType(syntax)
+
+    func InvocationCalleeServices.ConstructorTarget(type: TypeSymbol) -> TypeSymbol =>
+        UnwrapTaskLikeTargetType(UnwrapAlias(type)).GetNonNullableType()
+
+    func InvocationCalleeServices.ImplicitMember(binding: MemberBindingExpressionSyntax, target: TypeSymbol?) -> BoundExpression =>
+        if target is TypeSymbol { TypeKind: not TypeKind.Error } type {
+            BindMemberBindingExpression(binding, type, allowEventAccess: true)
+        } else {
+            BindMemberBindingExpression(binding, allowEventAccess: true)
+        }
+
+    func InvocationCalleeServices.Identifier(id: IdentifierNameSyntax) -> BoundExpression =>
+        BindIdentifierName(id, allowEventAccess: true)
+
+    func InvocationCalleeServices.ContextualCase(target: TypeSymbol, id: IdentifierNameSyntax) -> BoundUnionCaseExpression? =>
+        TryBindDiscriminatedUnionCase(UnwrapTaskLikeTargetType(target), id.Identifier.ValueText,
+            id.Identifier.GetLocation()) as BoundUnionCaseExpression
+
+    func InvocationCalleeServices.InvokeCase(callee: BoundUnionCaseExpression, syntax: InvocationExpressionSyntax) -> BoundExpression =>
+        UnionInvocationBinding.Bind(self, callee, syntax)
+
+    func InvocationCalleeServices.NamedTypes(name: string) -> IEnumerable<NamedTypeSymbol> => LookupNamedTypeCandidates(name)
+
+    func InvocationCalleeServices.AcceptsAnnotation(target: TypeSymbol, annotation: TypeSyntax) -> bool =>
+        IsAssignable(target, ResolveTypeSyntaxOrError(annotation), out _)
+
+    func InvocationCalleeServices.Dispatch(receiver: BoundExpression?, name: string, syntax: InvocationExpressionSyntax) -> BoundExpression =>
+        DispatchInvocation(receiver, name, syntax)
+
+    func InvocationCalleeServices.Group(methodGroup: BoundMethodGroupExpression, syntax: InvocationExpressionSyntax) -> BoundExpression {
+        var invocation = BindInvocationOnMethodGroup(methodGroup, syntax)
+        let memberAccess: MemberAccessExpressionSyntax = syntax.Expression else {
+            return invocation
+        }
+
+        let receiver = methodGroup.Receiver
+        if receiver is BoundTypeExpression typeReceiver && invocation is BoundInvocationExpression selectedCall {
+            if selectedCall.Method.IsStatic {
+                CacheBoundNode(memberAccess.Expression, typeReceiver)
+            } else if memberAccess.Expression is IdentifierNameSyntax sameNamedReceiver &&
+                MemberReceiverBinding.SameNamedType(self, memberAccess) is not null {
+                if LookupSymbol(sameNamedReceiver.Identifier.ValueText) is (FieldSymbol or PropertySymbol) and { IsStatic: false } &&
+                    InstanceReceiverBinding.MissingReceiver(self, selectedCall.Method) {
+                    _diagnostics.ReportSelfNotAvailableInStaticContext(sameNamedReceiver.GetLocation())
+                    return ErrorExpression(reason: BoundExpressionReason.NotFound)
+                }
+
+                let valueReceiver = BindIdentifierName(sameNamedReceiver)
+                CacheBoundNode(sameNamedReceiver, valueReceiver)
+                if valueReceiver is BoundErrorExpression {
+                    return valueReceiver
+                }
+                ReportNullableValueMemberAccess(valueReceiver, sameNamedReceiver)
+                invocation = BoundInvocationExpression(selectedCall.Method, selectedCall.Arguments,
+                    valueReceiver, selectedCall.ExtensionReceiver, selectedCall.RequiresReceiverAddress,
+                    selectedCall.IsConditionallyOmitted)
+            }
+        }
+
+        if receiver?.Type is TypeSymbol { IsNullable: true } nullableType &&
+            !(invocation is BoundInvocationExpression call && MemberReceiverBinding.AcceptsNullableExtensionReceiver(call.Method)) &&
+            Compilation.GetNullableValueMemberLookupType(nullableType, memberAccess.Name.Identifier.ValueText) is null {
+            ReportNullableValueMemberAccess(receiver, memberAccess.Expression)
+        }
+        return invocation
+    }
+
+    func InvocationCalleeServices.AmbiguousGenericCase(syntax: InvocationExpressionSyntax, name: string, arity: int) -> bool =>
+        ReportAmbiguousUnionCase(syntax, name, arity)
+
+    func InvocationCalleeServices.GenericType(syntax: GenericNameSyntax, arguments: ImmutableArray<TypeSymbol>) -> BoundExpression =>
+        if arguments.Length == TypeNameSyntaxFacts.Arity(syntax) {
+            TypeExpressionBinding.Name(self, syntax, arguments)
+        } else {
+            BindTypeSyntaxAsExpression(syntax)
+        }
+
+    func InvocationCalleeServices.TypeExpression(syntax: TypeSyntax) -> BoundExpression => BindTypeSyntaxAsExpression(syntax)
+
+    func InvocationCalleeServices.Methods(methods: ImmutableArray<MethodSymbol>, syntax: InvocationExpressionSyntax) -> BoundExpression =>
+        BindInvocationOnMethodGroup(CreateMethodGroup(null, methods), syntax)
+}

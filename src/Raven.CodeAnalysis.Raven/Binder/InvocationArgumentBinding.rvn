@@ -1,0 +1,205 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface InvocationArgumentServices : LambdaCandidateServices, CollectionBuilderLookup {
+    val Scope: Binder { get; }
+
+    func NormalizeTarget(type: TypeSymbol) -> TypeSymbol
+
+    func IsNaturalValue(expression: ExpressionSyntax) -> bool
+
+    func BindArgument(argument: ArgumentSyntax, target: TypeSymbol?, kind: RefKind) -> BoundExpression
+
+    func Forget(expression: ExpressionSyntax) -> ()
+
+    func RecordTargets(lambda: FunctionExpressionSyntax, methods: ImmutableArray<MethodSymbol>, index: int,
+        extension: bool, receiver: TypeSymbol?, pipe: bool, substitutions: Dictionary<TypeParameterSymbol, TypeSymbol>) -> ()
+}
+
+internal static class InvocationArgumentBinding {
+    internal static func Bind(host: InvocationArgumentServices, methods: ImmutableArray<MethodSymbol>,
+        arguments: SeparatedSyntaxList<ArgumentSyntax>, out hasErrors: bool, invocationReceiver: BoundExpression?,
+        pipe: TypeSymbol?, explicitTypes: ImmutableArray<TypeSymbol>) -> BoundArgument[] {
+        hasErrors = false
+        if arguments.Count == 0 {
+            return Array.Empty<BoundArgument>()
+        }
+
+        // A static qualifier never supplies an implicit extension argument.
+        let receiver: BoundExpression? = if invocationReceiver is BoundTypeExpression then null else invocationReceiver
+        let inferred = InvocationArgumentInference.Infer(host.Scope, methods, arguments, receiver, pipe, explicitTypes)
+        let parameters = TypeParameters(methods)
+        let result = BoundArgument[](arguments.Count)
+        for i in 0..arguments.Count {
+            let argument = arguments[i]
+            let spread = argument?.DotDotDotToken.Kind == SyntaxKind.DotDotDotToken
+            let expression: ExpressionSyntax = argument?.Expression else {
+                hasErrors = true
+                let error = BoundErrorExpression(host.Scope.Compilation.ErrorTypeSymbol, null, BoundExpressionReason.ArgumentBindingFailed)
+                result[i] = BoundArgument(error, RefKind.None, null, argument, spread)
+                continue
+            }
+
+            var target = InvocationTargetHints.Common(methods, argument, i, arguments.Count, receiver, pipe, out let commonKind)
+            let kind = InvocationOperandBinding.PassingMode(argument)
+
+            if target == null && CaseName(expression) is string caseName {
+                target = UnionTarget(host, methods, argument, i, receiver, pipe, caseName)
+            }
+
+            if target == null {
+                if expression is FunctionExpressionSyntax ||
+                    (expression is IdentifierNameSyntax or MemberAccessExpressionSyntax or GenericNameSyntax && !host.IsNaturalValue(expression)) {
+                    target = InvocationTargetHints.Callback(methods, argument, i, arguments.Count, receiver, pipe)
+                } else if expression is CollectionExpressionSyntax or ArrayExpressionSyntax {
+                    target = CollectionTarget(host, methods, argument, i, receiver, pipe)
+                }
+            }
+
+            target = InvocationTargetHints.Resolve(target, expression, methods.Length == 1, parameters, inferred)
+            if target == null && expression is FunctionExpressionSyntax lambda {
+                Record(host, methods, arguments, i, lambda, receiver, pipe, explicitTypes, inferred)
+            }
+
+            var bound = host.BindArgument(argument, target, kind)
+            var failed = ArgumentDiagnostics.HasExpressionErrors(bound)
+            if failed && target != null {
+                // A failed hint must not contaminate the natural retry.
+                host.Forget(expression)
+                let natural = host.BindArgument(argument, null, kind)
+                if !ArgumentDiagnostics.HasExpressionErrors(natural) {
+                    bound = natural
+                    failed = false
+                }
+            }
+
+            if failed && bound is not BoundMethodGroupExpression {
+                hasErrors = true
+            }
+            let name = argument.NameColon?.Name.Identifier.ValueText
+            result[i] = BoundArgument(bound, if kind != RefKind.None then kind else commonKind,
+                if string.IsNullOrEmpty(name) then null else name, argument, spread)
+        }
+        return result
+    }
+
+    private static func Record(host: InvocationArgumentServices, methods: ImmutableArray<MethodSymbol>,
+        arguments: SeparatedSyntaxList<ArgumentSyntax>, index: int, lambda: FunctionExpressionSyntax,
+        receiver: BoundExpression?, pipe: TypeSymbol?, explicitTypes: ImmutableArray<TypeSymbol>,
+        inferred: Dictionary<TypeParameterSymbol, TypeSymbol>) -> () {
+        let extension = receiver != null && methods.All(func(method) => method.IsExtensionMethod)
+        let implicitPipe = pipe != null && methods.All(func(method) => !method.IsExtensionMethod)
+        let offset = if implicitPipe then 1 else 0
+        let candidates = LambdaCandidates.Filter(host, methods, index + offset, lambda, extension, arguments.Count + offset)
+        if candidates.IsDefaultOrEmpty {
+            return
+        }
+
+        // Arity filtering can isolate one generic overload, as in Zip with a result selector.
+        let substitutions = if methods.Length > 1 && candidates.Length == 1 {
+            InvocationArgumentInference.Infer(host.Scope, candidates, arguments, receiver, pipe, explicitTypes)
+        } else {
+            inferred
+        }
+        host.RecordTargets(lambda, candidates, index + offset, extension, pipe ?? receiver?.Type, implicitPipe, substitutions)
+    }
+
+    private static func TypeParameters(methods: ImmutableArray<MethodSymbol>) -> ImmutableArray<TypeParameterSymbol> {
+        var first = ImmutableArray<TypeParameterSymbol>.Empty
+        var all: ImmutableArray<TypeParameterSymbol>.Builder? = null
+        for method in methods {
+            if method == null || method.TypeParameters.IsDefaultOrEmpty {
+                continue
+            }
+            if first.IsEmpty {
+                first = method.TypeParameters
+                continue
+            }
+            let builder = all ?? first.ToBuilder()
+            all = builder
+            for parameter in method.TypeParameters {
+                if builder.IndexOf(parameter, 0, builder.Count, SymbolEqualityComparer.Default) < 0 {
+                    builder.Add(parameter)
+                }
+            }
+        }
+        return all?.ToImmutable() ?? first
+    }
+
+    internal static func CaseName(expression: ExpressionSyntax) -> string? {
+        let syntax = if let invocation: InvocationExpressionSyntax = expression then invocation.Expression else expression
+        let name: string? = syntax match {
+            IdentifierNameSyntax identifier => identifier.Identifier.ValueText
+            MemberBindingExpressionSyntax binding => binding.Name.Identifier.ValueText
+            _ => null
+        }
+        return if string.IsNullOrEmpty(name) then null else name
+    }
+
+    private static func UnionTarget(host: InvocationArgumentServices, methods: ImmutableArray<MethodSymbol>,
+        argument: ArgumentSyntax, index: int, receiver: BoundExpression?, pipe: TypeSymbol?, name: string) -> TypeSymbol? {
+        for method in methods {
+            if method == null {
+                continue
+            }
+            let position = InvocationTargetHints.Index(method, argument, index, receiver, pipe)
+            if position < 0 {
+                continue
+            }
+            let type = InvocationTypeInference.ParameterType(method, position, receiver, pipe)
+            let named: NamedTypeSymbol = host.NormalizeTarget(type.UnwrapLiteralType() ?? type) else {
+                continue
+            }
+
+            // A concrete case cannot supply a target for its siblings.
+            if let concrete: UnionCaseTypeSymbol = named.TryGetUnionCase() {
+                if concrete.Name == name {
+                    return type
+                }
+            } else if let carrier: UnionSymbol = named.TryGetUnion() {
+                for variant in carrier.Variants {
+                    if variant.Name == name {
+                        return type
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    private static func CollectionTarget(host: InvocationArgumentServices, methods: ImmutableArray<MethodSymbol>,
+        argument: ArgumentSyntax, index: int, receiver: BoundExpression?, pipe: TypeSymbol?) -> TypeSymbol? {
+        // Keep natural elements for generic enumerable inference even if an earlier
+        // overload accepts an array of a wider type (for example Task.WhenAll).
+        var first: TypeSymbol? = null
+        for method in methods {
+            if method == null || (first != null && method.TypeParameters.IsDefaultOrEmpty) {
+                continue
+            }
+            let position = InvocationTargetHints.Index(method, argument, index, receiver, pipe)
+            if position < 0 {
+                continue
+            }
+            let type = InvocationTypeInference.ParameterType(method, position, receiver, pipe)
+            let plain = type.GetNonNullableType()
+            if plain is ArrayTypeSymbol { IsSZArray: true } {
+                first ??= plain
+            } else if let named: NamedTypeSymbol = plain {
+                if !method.TypeParameters.IsDefaultOrEmpty && CollectionElementInference.EnumerableElement(named) is TypeSymbol item &&
+                    InvocationArgumentInference.ContainsAnyTypeParameter(item, method.TypeParameters) {
+                    return null
+                }
+                if first == null && (DictionaryExpressionBinding.IsCandidate(named) || CollectionBuilderDiscovery.Find(host, named) != null) {
+                    first = type
+                }
+            }
+        }
+        return first
+    }
+}

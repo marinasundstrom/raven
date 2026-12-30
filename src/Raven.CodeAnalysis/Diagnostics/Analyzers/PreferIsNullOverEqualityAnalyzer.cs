@@ -30,10 +30,11 @@ public sealed class PreferIsNullOverEqualityAnalyzer : DiagnosticAnalyzer
         if (binary.OperatorToken.Kind is not (SyntaxKind.EqualsEqualsToken or SyntaxKind.NotEqualsToken))
             return;
 
-        if (!IsNullLiteral(binary.Left) && !IsNullLiteral(binary.Right))
+        var leftIsNull = IsNullLiteral(binary.Left);
+        if (!leftIsNull && !IsNullLiteral(binary.Right))
             return;
 
-        var comparedExpression = IsNullLiteral(binary.Left) ? binary.Right : binary.Left;
+        var comparedExpression = leftIsNull ? binary.Right : binary.Left;
         var comparedType = context.SemanticModel.GetTypeInfo(comparedExpression).Type;
         if (comparedType is null || comparedType.TypeKind == TypeKind.Error)
             return;
@@ -52,8 +53,8 @@ public sealed class PreferIsNullOverEqualityAnalyzer : DiagnosticAnalyzer
         return expression.Kind == SyntaxKind.NullLiteralExpression;
     }
 
-    private static bool IsPointerLike(ITypeSymbol type)
+    private static bool IsPointerLike(TypeSymbol type)
     {
-        return type is IPointerTypeSymbol or IAddressTypeSymbol or RefTypeSymbol;
+        return type is PointerTypeSymbol or AddressTypeSymbol or RefTypeSymbol;
     }
 }

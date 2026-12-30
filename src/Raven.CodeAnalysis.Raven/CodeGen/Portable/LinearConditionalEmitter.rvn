@@ -1,0 +1,14 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface LinearConditionalEmitter {
+    func ConditionalValue(expression: BoundExpression, expected: TypeSymbol?, boundary: bool) -> bool
+
+    func ConditionalStatement(statement: BoundStatement, boundary: bool) -> bool
+
+    func ConditionalBranch(condition: BoundExpression, target: int, syntax: SyntaxNode, boundary: bool) -> bool
+
+    func RejectConditional(detail: string, node: BoundNode) -> bool
+}

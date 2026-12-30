@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 
 using Raven.CodeAnalysis.Symbols;
@@ -9,15 +10,17 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal sealed class MatchExhaustivenessEvaluator
+internal sealed partial class MatchExhaustivenessEvaluator
 {
-    private readonly Compilation _compilation;
+    private readonly MatchExhaustivenessServices _services;
     private readonly Func<SyntaxNode, BoundNode?> _getBoundNode;
+    private readonly bool _includeUnnamedEnumValues;
 
-    public MatchExhaustivenessEvaluator(Compilation compilation, Func<SyntaxNode, BoundNode?> getBoundNode)
+    public MatchExhaustivenessEvaluator(MatchExhaustivenessServices services, Func<SyntaxNode, BoundNode?> getBoundNode, bool includeUnnamedEnumValues = false)
     {
-        _compilation = compilation;
+        _services = services;
         _getBoundNode = getBoundNode;
+        _includeUnnamedEnumValues = includeUnnamedEnumValues;
     }
 
     public MatchExhaustivenessInfo Evaluate(
@@ -42,7 +45,7 @@ internal sealed class MatchExhaustivenessEvaluator
         ImmutableArray<BoundMatchArm> arms,
         MatchExhaustivenessOptions options)
     {
-        if (scrutinee.Type is not ITypeSymbol scrutineeType)
+        if (scrutinee.Type is not TypeSymbol scrutineeType)
             return new MatchExhaustivenessInfo(isExhaustive: true, ImmutableArray<string>.Empty, hasCatchAll: false);
 
         scrutineeType = UnwrapAlias(scrutineeType);
@@ -86,7 +89,7 @@ internal sealed class MatchExhaustivenessEvaluator
     private ImmutableArray<string> GetMissingNonNullableCases(
         SyntaxNode matchSyntax,
         BoundExpression scrutinee,
-        ITypeSymbol scrutineeType,
+        TypeSymbol scrutineeType,
         ImmutableArray<BoundMatchArm> arms,
         MatchExhaustivenessOptions options)
     {
@@ -113,7 +116,7 @@ internal sealed class MatchExhaustivenessEvaluator
                 pattern => PatternCoversNull(scrutineeType, pattern));
         }
 
-        if (scrutineeType is IStructuralUnionTypeSymbol structuralUnion)
+        if (scrutineeType is StructuralUnionTypeSymbol structuralUnion)
             return GetMissingUnionMemberCases(scrutineeType, arms, structuralUnion.ConstituentTypes, options);
 
         var discriminatedUnion = scrutineeType.TryGetUnion()
@@ -122,7 +125,7 @@ internal sealed class MatchExhaustivenessEvaluator
         if (discriminatedUnion is not null)
             return GetMissingDiscriminatedUnionCases(matchSyntax, scrutinee, scrutineeType, arms, discriminatedUnion, options);
 
-        if (scrutineeType is INamedTypeSymbol { TypeKind: TypeKind.Enum } enumType)
+        if (scrutineeType is NamedTypeSymbol { TypeKind: TypeKind.Enum } enumType)
             return GetMissingEnumCases(scrutineeType, arms, enumType, options);
 
         if (TypeCoverageHelper.TryGetSealedHierarchy(scrutineeType, out var sealedRoot))
@@ -131,7 +134,7 @@ internal sealed class MatchExhaustivenessEvaluator
         if (TryGetMissingFiniteStructuralCases(scrutineeType, arms, options, out var finiteMissingCases))
             return finiteMissingCases;
 
-        if (TryGetNumericTypeDomain(scrutineeType, out var domain))
+        if (NumericInterval.TryGetDomain(scrutineeType.SpecialType, out var domain))
             return GetMissingNumericRangeCases(scrutineeType, arms, domain, options);
 
         var hasCatchAll = arms.Any(arm =>
@@ -142,7 +145,7 @@ internal sealed class MatchExhaustivenessEvaluator
     }
 
     private static ImmutableArray<string> GetMissingSingletonCase(
-        ITypeSymbol scrutineeType,
+        TypeSymbol scrutineeType,
         ImmutableArray<BoundMatchArm> arms,
         MatchExhaustivenessOptions options,
         string display,
@@ -167,7 +170,7 @@ internal sealed class MatchExhaustivenessEvaluator
             pattern is BoundDeclarationPattern { Designator: BoundDiscardDesignator };
     }
 
-    internal static bool IsCatchAllPattern(ITypeSymbol scrutineeType, BoundPattern pattern)
+    internal static bool IsCatchAllPattern(TypeSymbol scrutineeType, BoundPattern pattern)
     {
         if (pattern is BoundConstantPattern || pattern is BoundComparisonPattern || pattern is BoundRangePattern)
             return false;
@@ -220,7 +223,7 @@ internal sealed class MatchExhaustivenessEvaluator
     }
 
     private ImmutableArray<string> GetMissingBooleanCases(
-        ITypeSymbol scrutineeType,
+        TypeSymbol scrutineeType,
         ImmutableArray<BoundMatchArm> arms,
         MatchExhaustivenessOptions options)
     {
@@ -258,8 +261,8 @@ internal sealed class MatchExhaustivenessEvaluator
     private ImmutableArray<string> GetMissingNullableCases(
         SyntaxNode matchSyntax,
         BoundExpression scrutinee,
-        ITypeSymbol nullableType,
-        ITypeSymbol underlyingType,
+        TypeSymbol nullableType,
+        TypeSymbol underlyingType,
         ImmutableArray<BoundMatchArm> arms,
         MatchExhaustivenessOptions options)
     {
@@ -296,7 +299,7 @@ internal sealed class MatchExhaustivenessEvaluator
     }
 
     private bool TryGetMissingFiniteStructuralCases(
-        ITypeSymbol scrutineeType,
+        TypeSymbol scrutineeType,
         ImmutableArray<BoundMatchArm> arms,
         MatchExhaustivenessOptions options,
         out ImmutableArray<string> missingCases)
@@ -310,7 +313,8 @@ internal sealed class MatchExhaustivenessEvaluator
                 scrutineeType,
                 patterns,
                 (type, pattern) => IsTotalPattern(type, pattern),
-                out var areCovered))
+                out var areCovered,
+                _includeUnnamedEnumValues))
         {
             missingCases = default;
             return false;
@@ -323,9 +327,9 @@ internal sealed class MatchExhaustivenessEvaluator
     private ImmutableArray<string> GetMissingDiscriminatedUnionCases(
         SyntaxNode matchSyntax,
         BoundExpression scrutinee,
-        ITypeSymbol scrutineeType,
+        TypeSymbol scrutineeType,
         ImmutableArray<BoundMatchArm> arms,
-        IUnionSymbol union,
+        UnionSymbol union,
         MatchExhaustivenessOptions options)
     {
         if (union.DeclaredCaseTypes.IsDefaultOrEmpty && !union.MemberTypes.IsDefaultOrEmpty)
@@ -339,14 +343,15 @@ internal sealed class MatchExhaustivenessEvaluator
                 scrutineeType,
                 finitePatterns,
                 (type, pattern) => IsTotalPattern(type, pattern),
-                out var finiteValuesCovered) &&
+                out var finiteValuesCovered,
+                _includeUnnamedEnumValues) &&
             finiteValuesCovered)
         {
             return ImmutableArray<string>.Empty;
         }
 
         var remaining = CreateUnionCaseDomain(union);
-        var casePatterns = new Dictionary<IUnionCaseTypeSymbol, List<BoundCasePattern>>(SymbolReferenceComparer<IUnionCaseTypeSymbol>.Instance);
+        var casePatterns = new Dictionary<UnionCaseTypeSymbol, List<BoundCasePattern>>(SymbolReferenceComparer<UnionCaseTypeSymbol>.Instance);
         foreach (var arm in arms)
         {
             if (!BoundNodeFacts.MatchArmGuardGuaranteesMatch(arm.Guard))
@@ -361,7 +366,8 @@ internal sealed class MatchExhaustivenessEvaluator
                 arm.Pattern,
                 union,
                 casePatterns,
-                (type, pattern) => IsTotalPattern(type, pattern));
+                (type, pattern) => IsTotalPattern(type, pattern),
+                _includeUnnamedEnumValues);
             if (remaining.Count == 0)
                 break;
         }
@@ -405,7 +411,7 @@ internal sealed class MatchExhaustivenessEvaluator
 
     private IEnumerable<BoundPattern> EnumerateCasePayloadPatterns(
         BoundPattern pattern,
-        IUnionSymbol union,
+        UnionSymbol union,
         string caseName)
     {
         switch (pattern)
@@ -443,17 +449,17 @@ internal sealed class MatchExhaustivenessEvaluator
     }
 
     private bool TryGetMissingCasePayloads(
-        ITypeSymbol scrutineeType,
-        ITypeSymbol? declaredPayloadType,
+        TypeSymbol scrutineeType,
+        TypeSymbol? declaredPayloadType,
         IReadOnlyList<BoundPattern> patterns,
-        out ImmutableArray<ITypeSymbol> missingPayloads)
+        out ImmutableArray<TypeSymbol> missingPayloads)
     {
         var payloadType = declaredPayloadType ?? patterns
             .OfType<BoundUnionMemberPattern>()
             .Select(pattern => pattern.UnionType)
             .FirstOrDefault() ?? patterns.FirstOrDefault()?.Type;
-        if (payloadType is ITypeParameterSymbol typeParameter &&
-            scrutineeType is INamedTypeSymbol namedScrutinee &&
+        if (payloadType is TypeParameterSymbol typeParameter &&
+            scrutineeType is NamedTypeSymbol namedScrutinee &&
             typeParameter.Ordinal < namedScrutinee.TypeArguments.Length)
         {
             payloadType = namedScrutinee.TypeArguments[typeParameter.Ordinal];
@@ -469,8 +475,8 @@ internal sealed class MatchExhaustivenessEvaluator
         var allPayloads = payloadType switch
         {
             _ when payloadType.TryGetUnion() is { } payloadUnion =>
-                UnionContentNullability.GetPatternDomainTypes(payloadUnion, _compilation.NullTypeSymbol),
-            _ => ImmutableArray<ITypeSymbol>.Empty,
+                UnionContentNullability.GetPatternDomainTypes(payloadUnion, _services.NullTypeSymbol),
+            _ => ImmutableArray<TypeSymbol>.Empty,
         };
         if (allPayloads.IsDefaultOrEmpty)
         {
@@ -490,7 +496,7 @@ internal sealed class MatchExhaustivenessEvaluator
         return true;
     }
 
-    private bool PatternCoversPayloadType(ITypeSymbol payloadType, BoundPattern pattern)
+    private bool PatternCoversPayloadType(TypeSymbol payloadType, BoundPattern pattern)
     {
         if (NestedUnionPatternCoverage.TryGetParameterlessUnionCaseValue(pattern, out var constantCase) &&
             payloadType.TryGetUnionCase() is { } constantPayloadCase &&
@@ -502,7 +508,7 @@ internal sealed class MatchExhaustivenessEvaluator
         if (pattern is BoundCasePattern casePattern &&
             payloadType.TryGetUnionCase() is { } payloadCase &&
             payloadCase.Ordinal == casePattern.CaseSymbol.Ordinal &&
-            AreSameUnionPatternTarget(UnwrapAlias(payloadCase.Union), UnwrapAlias(casePattern.CaseSymbol.Union)))
+            UnionPatternTargets.SameCarrier(UnwrapAlias(payloadCase.Union), UnwrapAlias(casePattern.CaseSymbol.Union)))
         {
             return CasePatternCoversAllArguments(payloadCase, casePattern);
         }
@@ -513,10 +519,10 @@ internal sealed class MatchExhaustivenessEvaluator
     private ImmutableArray<string> GetMissingNullableUnionCases(
         SyntaxNode matchSyntax,
         BoundExpression scrutinee,
-        ITypeSymbol nullableScrutineeType,
-        ITypeSymbol underlyingScrutineeType,
+        TypeSymbol nullableScrutineeType,
+        TypeSymbol underlyingScrutineeType,
         ImmutableArray<BoundMatchArm> arms,
-        IUnionSymbol union,
+        UnionSymbol union,
         MatchExhaustivenessOptions options)
     {
         if (union.DeclaredCaseTypes.IsDefaultOrEmpty && !union.MemberTypes.IsDefaultOrEmpty)
@@ -539,16 +545,16 @@ internal sealed class MatchExhaustivenessEvaluator
     }
 
     private ImmutableArray<string> GetMissingNullableParenthesizedUnionCases(
-        ITypeSymbol nullableScrutineeType,
+        TypeSymbol nullableScrutineeType,
         ImmutableArray<BoundMatchArm> arms,
-        IUnionSymbol union,
+        UnionSymbol union,
         MatchExhaustivenessOptions options)
     {
-        var memberTypes = UnionContentNullability.GetPatternDomainTypes(union, _compilation.NullTypeSymbol);
+        var memberTypes = UnionContentNullability.GetPatternDomainTypes(union, _services.NullTypeSymbol);
         if (!memberTypes.Any(static type => UnwrapAlias(type).TypeKind == TypeKind.Null))
-            memberTypes = memberTypes.Add(_compilation.NullTypeSymbol);
+            memberTypes = memberTypes.Add(_services.NullTypeSymbol);
 
-        var remaining = new HashSet<ITypeSymbol>(memberTypes, TypeSymbolReferenceComparer.Instance);
+        var remaining = new HashSet<TypeSymbol>(memberTypes, TypeSymbolReferenceComparer.Instance);
         var literalCoverage = CreateLiteralCoverage(remaining);
 
         foreach (var arm in arms)
@@ -587,22 +593,22 @@ internal sealed class MatchExhaustivenessEvaluator
     private ImmutableArray<string> GetMissingParenthesizedUnionCases(
         SyntaxNode matchSyntax,
         BoundExpression scrutinee,
-        ITypeSymbol scrutineeType,
+        TypeSymbol scrutineeType,
         ImmutableArray<BoundMatchArm> arms,
-        IUnionSymbol union,
+        UnionSymbol union,
         MatchExhaustivenessOptions options)
     {
-        var memberTypes = UnionContentNullability.GetPatternDomainTypes(union, _compilation.NullTypeSymbol);
+        var memberTypes = UnionContentNullability.GetPatternDomainTypes(union, _services.NullTypeSymbol);
         return GetMissingUnionMemberCases(scrutineeType, arms, memberTypes, options);
     }
 
     private ImmutableArray<string> GetMissingUnionMemberCases(
-        ITypeSymbol scrutineeType,
+        TypeSymbol scrutineeType,
         ImmutableArray<BoundMatchArm> arms,
-        ImmutableArray<ITypeSymbol> memberTypes,
+        ImmutableArray<TypeSymbol> memberTypes,
         MatchExhaustivenessOptions options)
     {
-        var remaining = new HashSet<ITypeSymbol>(memberTypes, TypeSymbolReferenceComparer.Instance);
+        var remaining = new HashSet<TypeSymbol>(memberTypes, TypeSymbolReferenceComparer.Instance);
         var literalCoverage = CreateLiteralCoverage(remaining);
 
         foreach (var arm in arms)
@@ -644,12 +650,22 @@ internal sealed class MatchExhaustivenessEvaluator
     }
 
     private ImmutableArray<string> GetMissingEnumCases(
-        ITypeSymbol scrutineeType,
+        TypeSymbol scrutineeType,
         ImmutableArray<BoundMatchArm> arms,
-        INamedTypeSymbol enumType,
+        NamedTypeSymbol enumType,
         MatchExhaustivenessOptions options)
     {
-        var remaining = new HashSet<IFieldSymbol>(GetEnumMembers(enumType), SymbolReferenceComparer<IFieldSymbol>.Instance);
+        // Declared-member exhaustiveness is not a proof of runtime reachability:
+        // enums can also carry unnamed values of their underlying integral type.
+        if (_includeUnnamedEnumValues)
+        {
+            return enumType.EnumUnderlyingType is { } underlyingType &&
+                NumericInterval.TryGetDomain(underlyingType.SpecialType, out var domain)
+                ? GetMissingNumericRangeCases(scrutineeType, arms, domain, options)
+                : ImmutableArray.Create("_");
+        }
+
+        var remaining = new HashSet<FieldSymbol>(GetEnumMembers(enumType), SymbolReferenceComparer<FieldSymbol>.Instance);
 
         if (remaining.Count == 0)
             return ImmutableArray<string>.Empty;
@@ -675,9 +691,9 @@ internal sealed class MatchExhaustivenessEvaluator
     }
 
     private ImmutableArray<string> GetMissingSealedHierarchyCases(
-        ITypeSymbol scrutineeType,
+        TypeSymbol scrutineeType,
         ImmutableArray<BoundMatchArm> arms,
-        INamedTypeSymbol sealedRoot,
+        NamedTypeSymbol sealedRoot,
         MatchExhaustivenessOptions options)
     {
         var projectedHierarchy = TypeCoverageHelper.TryGetSealedHierarchy(
@@ -691,7 +707,7 @@ internal sealed class MatchExhaustivenessEvaluator
         if (leafTypes.IsEmpty)
             return ImmutableArray<string>.Empty;
 
-        var remaining = new HashSet<ITypeSymbol>(leafTypes.Cast<ITypeSymbol>(), TypeSymbolReferenceComparer.Instance);
+        var remaining = new HashSet<TypeSymbol>(leafTypes.Cast<TypeSymbol>(), TypeSymbolReferenceComparer.Instance);
 
         foreach (var arm in arms)
         {
@@ -713,7 +729,7 @@ internal sealed class MatchExhaustivenessEvaluator
             .ToImmutableArray();
     }
 
-    private ImmutableArray<string> GetMissingLiteralCoverage(ITypeSymbol type, HashSet<object?> constants)
+    private ImmutableArray<string> GetMissingLiteralCoverage(TypeSymbol type, HashSet<object?> constants)
     {
         var targetType = UnwrapAlias(type);
 
@@ -760,7 +776,7 @@ internal sealed class MatchExhaustivenessEvaluator
         }
     }
 
-    private bool IsTotalPattern(ITypeSymbol inputType, BoundPattern pattern, bool assumeNonNull = false)
+    private bool IsTotalPattern(TypeSymbol inputType, BoundPattern pattern, bool assumeNonNull = false)
     {
         inputType = UnwrapAlias(inputType);
 
@@ -847,6 +863,9 @@ internal sealed class MatchExhaustivenessEvaluator
                     var parameters = deconstructPattern.DeconstructMethod.Parameters;
                     var parameterOffset = deconstructPattern.DeconstructMethod.IsExtensionMethod ? 1 : 0;
                     var parameterCount = parameters.Length - parameterOffset;
+                    if (parameterCount != deconstructPattern.Arguments.Length)
+                        return false;
+
                     for (var i = 0; i < parameterCount; i++)
                     {
                         if (!IsTotalPattern(parameters[i + parameterOffset].Type, deconstructPattern.Arguments[i], assumeNonNull))
@@ -901,9 +920,9 @@ internal sealed class MatchExhaustivenessEvaluator
     }
 
     private void RemoveCoveredUnionMembers(
-        HashSet<ITypeSymbol> remaining,
+        HashSet<TypeSymbol> remaining,
         BoundPattern pattern,
-        Dictionary<ITypeSymbol, HashSet<object?>>? literalCoverage = null)
+        Dictionary<TypeSymbol, HashSet<object?>>? literalCoverage = null)
     {
         UpdateBooleanLiteralCoverage(remaining, pattern, literalCoverage);
 
@@ -990,9 +1009,9 @@ internal sealed class MatchExhaustivenessEvaluator
     }
 
     private void UpdateBooleanLiteralCoverage(
-        HashSet<ITypeSymbol> remaining,
+        HashSet<TypeSymbol> remaining,
         BoundPattern pattern,
-        Dictionary<ITypeSymbol, HashSet<object?>>? literalCoverage)
+        Dictionary<TypeSymbol, HashSet<object?>>? literalCoverage)
     {
         if (literalCoverage is null)
             return;
@@ -1020,9 +1039,9 @@ internal sealed class MatchExhaustivenessEvaluator
     }
 
     private void RemoveMembersWithTotalTypeCoverage(
-        HashSet<ITypeSymbol> remaining,
+        HashSet<TypeSymbol> remaining,
         BoundPattern pattern,
-        Dictionary<ITypeSymbol, HashSet<object?>>? literalCoverage)
+        Dictionary<TypeSymbol, HashSet<object?>>? literalCoverage)
     {
         foreach (var candidate in remaining.ToArray())
         {
@@ -1034,7 +1053,7 @@ internal sealed class MatchExhaustivenessEvaluator
         }
     }
 
-    private TypePatternCoverage GetTypePatternCoverage(ITypeSymbol candidateType, BoundPattern pattern)
+    private TypePatternCoverage GetTypePatternCoverage(TypeSymbol candidateType, BoundPattern pattern)
     {
         candidateType = UnwrapAlias(candidateType);
 
@@ -1061,7 +1080,7 @@ internal sealed class MatchExhaustivenessEvaluator
                         return TypePatternCoverage.None;
                     if (IsAssignable(candidateType, declaredType))
                         return TypePatternCoverage.Some;
-                    if (candidateType.IsValueType || candidateType is INamedTypeSymbol { IsClosed: true })
+                    if (candidateType.IsValueType || candidateType is NamedTypeSymbol { IsClosed: true })
                         return TypePatternCoverage.None;
                     return TypePatternCoverage.Some;
                 }
@@ -1087,12 +1106,12 @@ internal sealed class MatchExhaustivenessEvaluator
                         return TypePatternCoverage.None;
                     }
 
-                    if (constant.Expression?.Type is ITypeSymbol expressionType)
+                    if (constant.Expression?.Type is TypeSymbol expressionType)
                     {
                         expressionType = UnwrapAlias(expressionType);
                         if (!IsAssignable(candidateType, expressionType) &&
                             !IsAssignable(expressionType, candidateType) &&
-                            (candidateType.IsValueType || candidateType is INamedTypeSymbol { IsClosed: true }))
+                            (candidateType.IsValueType || candidateType is NamedTypeSymbol { IsClosed: true }))
                         {
                             return TypePatternCoverage.None;
                         }
@@ -1159,14 +1178,14 @@ internal sealed class MatchExhaustivenessEvaluator
         => expression switch
         {
             BoundLiteralExpression { Kind: BoundLiteralExpressionKind.NullLiteral } => true,
-            BoundTypeExpression { Type: NullTypeSymbol } => true,
+            BoundTypeExpression { Type.TypeKind: TypeKind.Null } => true,
             BoundConversionExpression conversion => IsNullLiteralPatternExpression(conversion.Expression),
             _ => false
         };
 
     private static void RemoveNullMember(
-        HashSet<ITypeSymbol> remaining,
-        Dictionary<ITypeSymbol, HashSet<object?>>? literalCoverage)
+        HashSet<TypeSymbol> remaining,
+        Dictionary<TypeSymbol, HashSet<object?>>? literalCoverage)
     {
         foreach (var candidate in remaining.ToArray())
         {
@@ -1181,7 +1200,7 @@ internal sealed class MatchExhaustivenessEvaluator
     }
 
     private static bool NullableNullCovered(
-        ITypeSymbol nullableScrutineeType,
+        TypeSymbol nullableScrutineeType,
         ImmutableArray<BoundMatchArm> arms,
         MatchExhaustivenessOptions options)
     {
@@ -1200,7 +1219,7 @@ internal sealed class MatchExhaustivenessEvaluator
         return false;
     }
 
-    private static bool PatternCoversNull(ITypeSymbol scrutineeType, BoundPattern pattern)
+    private static bool PatternCoversNull(TypeSymbol scrutineeType, BoundPattern pattern)
     {
         if (IsCatchAllPattern(scrutineeType, pattern))
             return true;
@@ -1236,9 +1255,9 @@ internal sealed class MatchExhaustivenessEvaluator
     }
 
     private void RemoveUnionMemberPatternCoverage(
-        HashSet<ITypeSymbol> remaining,
+        HashSet<TypeSymbol> remaining,
         BoundUnionMemberPattern unionMemberPattern,
-        Dictionary<ITypeSymbol, HashSet<object?>>? literalCoverage)
+        Dictionary<TypeSymbol, HashSet<object?>>? literalCoverage)
     {
         var patternMemberType = UnwrapAlias(unionMemberPattern.MemberType);
         patternMemberType = UnionContentNullability.GetNonNullContentType(patternMemberType, out _);
@@ -1259,16 +1278,16 @@ internal sealed class MatchExhaustivenessEvaluator
     }
 
     private void RemoveCoveredCases(
-        HashSet<IUnionCaseTypeSymbol> remaining,
+        HashSet<UnionCaseTypeSymbol> remaining,
         BoundPattern pattern,
-        IUnionSymbol union)
+        UnionSymbol union)
     {
         switch (pattern)
         {
             case BoundGuardedPattern guardedPattern:
                 if (BoundNodeFacts.MatchArmGuardGuaranteesMatch(guardedPattern.GuardExpression) &&
                     (guardedPattern.GuardPattern is null ||
-                     IsTotalPattern((ITypeSymbol)union, guardedPattern.GuardPattern)))
+                     IsTotalPattern((TypeSymbol)union, guardedPattern.GuardPattern)))
                 {
                     RemoveCoveredCases(remaining, guardedPattern.Pattern, union);
                 }
@@ -1282,22 +1301,22 @@ internal sealed class MatchExhaustivenessEvaluator
                     var declaredType = UnwrapAlias(declaration.DeclaredType);
 
                     if (declaredType.SpecialType == SpecialType.System_Object ||
-                        ArePatternTypesEquivalent(declaredType, UnwrapAlias((ITypeSymbol)union)))
+                        ArePatternTypesEquivalent(declaredType, UnwrapAlias((TypeSymbol)union)))
                     {
                         remaining.Clear();
                         break;
                     }
 
                     if (declaredType.TryGetUnionCase() is { } declarationCase &&
-                        AreSameUnionPatternTarget(UnwrapAlias(declarationCase.Union), UnwrapAlias(union)))
+                        UnionPatternTargets.SameCarrier(UnwrapAlias(declarationCase.Union), UnwrapAlias(union)))
                     {
-                        var matchedCase = declarationCase.OriginalDefinition as IUnionCaseTypeSymbol ?? declarationCase;
+                        var matchedCase = declarationCase.OriginalDefinition as UnionCaseTypeSymbol ?? declarationCase;
                         remaining.RemoveWhere(candidate =>
                             candidate.Ordinal == matchedCase.Ordinal ||
                             SymbolEqualityComparer.Default.Equals(candidate, matchedCase));
                     }
                     else if (declaredType.TryGetUnion() is { } declarationUnion &&
-                        AreSameUnionPatternTarget(UnwrapAlias(declarationUnion), UnwrapAlias(union)))
+                        UnionPatternTargets.SameCarrier(UnwrapAlias(declarationUnion), UnwrapAlias(union)))
                     {
                         remaining.Clear();
                     }
@@ -1356,25 +1375,25 @@ internal sealed class MatchExhaustivenessEvaluator
         }
     }
 
-    private static HashSet<IUnionCaseTypeSymbol> CreateUnionCaseDomain(IUnionSymbol union)
+    private static HashSet<UnionCaseTypeSymbol> CreateUnionCaseDomain(UnionSymbol union)
         => new(union.DeclaredCaseTypes.Where(c => !NestedUnionPatternCoverage.RequiresNeverPayload(c)),
-            SymbolReferenceComparer<IUnionCaseTypeSymbol>.Instance);
+            SymbolReferenceComparer<UnionCaseTypeSymbol>.Instance);
 
-    private static IEnumerable<IFieldSymbol> GetEnumMembers(INamedTypeSymbol enumType)
+    private static IEnumerable<FieldSymbol> GetEnumMembers(NamedTypeSymbol enumType)
     {
-        var normalizedEnum = (INamedTypeSymbol)UnwrapAlias(enumType);
+        var normalizedEnum = (NamedTypeSymbol)UnwrapAlias(enumType);
 
         return normalizedEnum
             .GetMembers()
-            .OfType<IFieldSymbol>()
+            .OfType<FieldSymbol>()
             .Where(field =>
                 field.IsConst &&
                 ArePatternTypesEquivalent(UnwrapAlias(field.Type), normalizedEnum));
     }
 
-    private void RemoveCoveredEnumMembers(HashSet<IFieldSymbol> remaining, INamedTypeSymbol enumType, BoundPattern pattern)
+    private void RemoveCoveredEnumMembers(HashSet<FieldSymbol> remaining, NamedTypeSymbol enumType, BoundPattern pattern)
     {
-        enumType = (INamedTypeSymbol)UnwrapAlias(enumType);
+        enumType = (NamedTypeSymbol)UnwrapAlias(enumType);
 
         if (IsCatchAllPattern(enumType, pattern))
         {
@@ -1424,31 +1443,31 @@ internal sealed class MatchExhaustivenessEvaluator
         }
     }
 
-    private static HashSet<IFieldSymbol> CreateEnumDomain(INamedTypeSymbol enumType)
-        => new(GetEnumMembers(enumType), SymbolReferenceComparer<IFieldSymbol>.Instance);
+    private static HashSet<FieldSymbol> CreateEnumDomain(NamedTypeSymbol enumType)
+        => new(GetEnumMembers(enumType), SymbolReferenceComparer<FieldSymbol>.Instance);
 
     private static bool TryGetEnumField(
         BoundExpression? expression,
-        INamedTypeSymbol enumType,
-        out IFieldSymbol field)
+        NamedTypeSymbol enumType,
+        [NotNullWhen(true)] out FieldSymbol? field)
     {
-        field = null!;
+        field = null;
 
         return expression switch
         {
             BoundFieldAccess fieldAccess => TryBindEnumField(fieldAccess.Field, enumType, out field),
-            BoundMemberAccessExpression { Member: IFieldSymbol memberField } =>
+            BoundMemberAccessExpression { Member: FieldSymbol memberField } =>
                 TryBindEnumField(memberField, enumType, out field),
             _ => false
         };
     }
 
     private static bool TryBindEnumField(
-        IFieldSymbol candidate,
-        INamedTypeSymbol enumType,
-        out IFieldSymbol field)
+        FieldSymbol candidate,
+        NamedTypeSymbol enumType,
+        [NotNullWhen(true)] out FieldSymbol? field)
     {
-        field = null!;
+        field = null;
 
         if (!candidate.IsConst ||
             !ArePatternTypesEquivalent(UnwrapAlias(candidate.Type), enumType))
@@ -1464,7 +1483,7 @@ internal sealed class MatchExhaustivenessEvaluator
         => CasePatternCoversAllArguments(casePattern.CaseSymbol, casePattern);
 
     private bool CasePatternCoversAllArguments(
-        IUnionCaseTypeSymbol caseSymbol,
+        UnionCaseTypeSymbol caseSymbol,
         BoundCasePattern casePattern)
     {
         var parameters = caseSymbol.ConstructorParameters;
@@ -1495,10 +1514,10 @@ internal sealed class MatchExhaustivenessEvaluator
         return true;
     }
 
-    private static IUnionCaseTypeSymbol? TryResolveCoveredUnionCase(
-        IUnionSymbol union,
-        ITypeSymbol memberType,
-        IMethodSymbol? tryGetMethod = null)
+    private static UnionCaseTypeSymbol? TryResolveCoveredUnionCase(
+        UnionSymbol union,
+        TypeSymbol memberType,
+        MethodSymbol? tryGetMethod = null)
     {
         if (tryGetMethod is not null && tryGetMethod.Parameters.Length == 1)
         {
@@ -1506,17 +1525,17 @@ internal sealed class MatchExhaustivenessEvaluator
             var parameterCase = parameterType.TryGetUnionCase();
             if (parameterCase is not null)
             {
-                var parameterUnion = UnwrapAlias((ITypeSymbol)parameterCase.Union);
-                if (AreSameUnionPatternTarget(parameterUnion, UnwrapAlias((ITypeSymbol)union)))
-                    return parameterCase.OriginalDefinition as IUnionCaseTypeSymbol ?? parameterCase;
+                var parameterUnion = UnwrapAlias((TypeSymbol)parameterCase.Union);
+                if (UnionPatternTargets.SameCarrier(parameterUnion, UnwrapAlias((TypeSymbol)union)))
+                    return parameterCase.OriginalDefinition as UnionCaseTypeSymbol ?? parameterCase;
             }
 
-            if (parameterType is INamedTypeSymbol namedParameterType)
+            if (parameterType is NamedTypeSymbol namedParameterType)
             {
                 var nameMatch = union.DeclaredCaseTypes.FirstOrDefault(caseType =>
                     string.Equals(caseType.Name, namedParameterType.Name, StringComparison.Ordinal));
                 if (nameMatch is not null)
-                    return nameMatch.OriginalDefinition as IUnionCaseTypeSymbol ?? nameMatch;
+                    return nameMatch.OriginalDefinition as UnionCaseTypeSymbol ?? nameMatch;
             }
         }
 
@@ -1524,17 +1543,17 @@ internal sealed class MatchExhaustivenessEvaluator
         var memberCase = normalizedMemberType.TryGetUnionCase();
         if (memberCase is not null)
         {
-            var memberUnion = UnwrapAlias((ITypeSymbol)memberCase.Union);
-            if (AreSameUnionPatternTarget(memberUnion, UnwrapAlias((ITypeSymbol)union)))
-                return memberCase.OriginalDefinition as IUnionCaseTypeSymbol ?? memberCase;
+            var memberUnion = UnwrapAlias((TypeSymbol)memberCase.Union);
+            if (UnionPatternTargets.SameCarrier(memberUnion, UnwrapAlias((TypeSymbol)union)))
+                return memberCase.OriginalDefinition as UnionCaseTypeSymbol ?? memberCase;
         }
 
         foreach (var caseType in union.DeclaredCaseTypes)
         {
-            var normalizedCaseType = UnwrapAlias((ITypeSymbol)((caseType.OriginalDefinition as IUnionCaseTypeSymbol) ?? caseType));
+            var normalizedCaseType = UnwrapAlias((TypeSymbol)((caseType.OriginalDefinition as UnionCaseTypeSymbol) ?? caseType));
 
             if (ArePatternTypesEquivalent(normalizedCaseType, normalizedMemberType))
-                return caseType.OriginalDefinition as IUnionCaseTypeSymbol ?? caseType;
+                return caseType.OriginalDefinition as UnionCaseTypeSymbol ?? caseType;
         }
 
         for (var i = 0; i < union.MemberTypes.Length && i < union.DeclaredCaseTypes.Length; i++)
@@ -1543,25 +1562,25 @@ internal sealed class MatchExhaustivenessEvaluator
             if (ArePatternTypesEquivalent(normalizedCaseMemberType, normalizedMemberType))
             {
                 var caseType = union.DeclaredCaseTypes[i];
-                return caseType.OriginalDefinition as IUnionCaseTypeSymbol ?? caseType;
+                return caseType.OriginalDefinition as UnionCaseTypeSymbol ?? caseType;
             }
         }
 
-        if (normalizedMemberType is INamedTypeSymbol namedMemberType)
+        if (normalizedMemberType is NamedTypeSymbol namedMemberType)
         {
             var nameMatch = union.DeclaredCaseTypes.FirstOrDefault(caseType =>
                 string.Equals(caseType.Name, namedMemberType.Name, StringComparison.Ordinal));
             if (nameMatch is not null)
-                return nameMatch.OriginalDefinition as IUnionCaseTypeSymbol ?? nameMatch;
+                return nameMatch.OriginalDefinition as UnionCaseTypeSymbol ?? nameMatch;
         }
 
         return null;
     }
 
     private void RemoveMembersAssignableToPattern(
-        HashSet<ITypeSymbol> remaining,
-        ITypeSymbol patternType,
-        Dictionary<ITypeSymbol, HashSet<object?>>? literalCoverage = null)
+        HashSet<TypeSymbol> remaining,
+        TypeSymbol patternType,
+        Dictionary<TypeSymbol, HashSet<object?>>? literalCoverage = null)
     {
         patternType = UnwrapAlias(patternType);
         patternType = UnionContentNullability.GetNonNullContentType(patternType, out _);
@@ -1594,9 +1613,9 @@ internal sealed class MatchExhaustivenessEvaluator
     }
 
     private void RemoveMembersCoveredByTotalPattern(
-        HashSet<ITypeSymbol> remaining,
+        HashSet<TypeSymbol> remaining,
         BoundPattern pattern,
-        Dictionary<ITypeSymbol, HashSet<object?>>? literalCoverage)
+        Dictionary<TypeSymbol, HashSet<object?>>? literalCoverage)
     {
         foreach (var candidate in remaining.ToArray())
         {
@@ -1609,7 +1628,7 @@ internal sealed class MatchExhaustivenessEvaluator
         }
     }
 
-    private static bool IsBooleanType(ITypeSymbol type)
+    private static bool IsBooleanType(TypeSymbol type)
     {
         type = UnwrapAlias(type);
 
@@ -1622,9 +1641,9 @@ internal sealed class MatchExhaustivenessEvaluator
         return false;
     }
 
-    private static Dictionary<ITypeSymbol, HashSet<object?>>? CreateLiteralCoverage(IEnumerable<ITypeSymbol> members)
+    private static Dictionary<TypeSymbol, HashSet<object?>>? CreateLiteralCoverage(IEnumerable<TypeSymbol> members)
     {
-        Dictionary<ITypeSymbol, HashSet<object?>>? coverage = null;
+        Dictionary<TypeSymbol, HashSet<object?>>? coverage = null;
 
         foreach (var member in members)
         {
@@ -1632,7 +1651,7 @@ internal sealed class MatchExhaustivenessEvaluator
 
             if (TypeCoverageHelper.RequiresLiteralCoverage(type))
             {
-                coverage ??= new Dictionary<ITypeSymbol, HashSet<object?>>(TypeSymbolReferenceComparer.Instance);
+                coverage ??= new Dictionary<TypeSymbol, HashSet<object?>>(TypeSymbolReferenceComparer.Instance);
                 coverage[member] = new HashSet<object?>();
             }
         }
@@ -1641,8 +1660,8 @@ internal sealed class MatchExhaustivenessEvaluator
     }
 
     private static bool TryUpdateLiteralCoverage(
-        HashSet<ITypeSymbol> remaining,
-        Dictionary<ITypeSymbol, HashSet<object?>>? literalCoverage,
+        HashSet<TypeSymbol> remaining,
+        Dictionary<TypeSymbol, HashSet<object?>>? literalCoverage,
         LiteralTypeSymbol literal)
     {
         if (literalCoverage is null || literalCoverage.Count == 0)
@@ -1680,14 +1699,14 @@ internal sealed class MatchExhaustivenessEvaluator
         return updated;
     }
 
-    private static bool CanBeNull(ITypeSymbol type)
+    private static bool CanBeNull(TypeSymbol type)
     {
         type = UnwrapAlias(type);
 
         if (type.TypeKind == TypeKind.Error)
             return true;
 
-        if (type is NullTypeSymbol)
+        if (type.TypeKind == TypeKind.Null)
             return true;
 
         if (type.IsNullable)
@@ -1699,36 +1718,36 @@ internal sealed class MatchExhaustivenessEvaluator
         return false;
     }
 
-    private bool IsAssignable(ITypeSymbol targetType, ITypeSymbol sourceType)
+    private bool IsAssignable(TypeSymbol targetType, TypeSymbol sourceType)
     {
         if (targetType.ContainsErrorType() || sourceType.ContainsErrorType())
             return true;
 
-        var conversion = _compilation.ClassifyConversion(sourceType, targetType);
+        var conversion = _services.ClassifyConversion(sourceType, targetType, includeUserDefined: true);
         return conversion.Exists && conversion.IsImplicit;
     }
 
-    private static ImmutableArray<ITypeSymbol> GetTupleElementTypes(ITypeSymbol type)
+    private static ImmutableArray<TypeSymbol> GetTupleElementTypes(TypeSymbol type)
     {
         type = UnwrapAlias(type);
 
-        if (type is INamedTypeSymbol { IsTupleType: true } namedTuple)
+        if (type is NamedTypeSymbol { IsTupleType: true } namedTuple)
         {
             var elements = namedTuple.TupleElements;
             if (!elements.IsDefaultOrEmpty)
                 return elements.Select(e => e.Type).ToImmutableArray();
         }
 
-        if (type is ITupleTypeSymbol tuple)
+        if (type is TupleTypeSymbol tuple)
         {
             return tuple.TupleElements.Select(e => e.Type).ToImmutableArray();
         }
 
-        return ImmutableArray<ITypeSymbol>.Empty;
+        return ImmutableArray<TypeSymbol>.Empty;
     }
 
     private static bool IsTotalRestOnlySequencePattern(
-        ITypeSymbol inputType,
+        TypeSymbol inputType,
         BoundPositionalPattern pattern)
     {
         if (GetTupleElementTypes(inputType).Length > 0 ||
@@ -1743,29 +1762,7 @@ internal sealed class MatchExhaustivenessEvaluator
         return IsCatchAllPattern(pattern.Elements[0].Type, pattern.Elements[0]);
     }
 
-    private static bool AreSameUnionPatternTarget(ITypeSymbol left, ITypeSymbol right)
-    {
-        if (ReferenceEquals(left, right))
-            return true;
-
-        if (left is not INamedTypeSymbol leftNamed || right is not INamedTypeSymbol rightNamed)
-            return false;
-
-        leftNamed = leftNamed.OriginalDefinition as INamedTypeSymbol ?? leftNamed;
-        rightNamed = rightNamed.OriginalDefinition as INamedTypeSymbol ?? rightNamed;
-
-        if (!string.Equals(leftNamed.Name, rightNamed.Name, StringComparison.Ordinal))
-            return false;
-
-        if (leftNamed.TypeParameters.Length != rightNamed.TypeParameters.Length)
-            return false;
-
-        var leftNs = leftNamed.ContainingNamespace?.ToDisplayString();
-        var rightNs = rightNamed.ContainingNamespace?.ToDisplayString();
-        return string.Equals(leftNs, rightNs, StringComparison.Ordinal);
-    }
-
-    private static bool ArePatternTypesEquivalent(ITypeSymbol left, ITypeSymbol right)
+    private static bool ArePatternTypesEquivalent(TypeSymbol left, TypeSymbol right)
     {
         if (ReferenceEquals(left, right))
             return true;
@@ -1776,10 +1773,10 @@ internal sealed class MatchExhaustivenessEvaluator
         if (left.SpecialType != SpecialType.None && left.SpecialType == right.SpecialType)
             return true;
 
-        if (left is INamedTypeSymbol leftNamed && right is INamedTypeSymbol rightNamed)
+        if (left is NamedTypeSymbol leftNamed && right is NamedTypeSymbol rightNamed)
         {
-            leftNamed = leftNamed.OriginalDefinition as INamedTypeSymbol ?? leftNamed;
-            rightNamed = rightNamed.OriginalDefinition as INamedTypeSymbol ?? rightNamed;
+            leftNamed = leftNamed.OriginalDefinition as NamedTypeSymbol ?? leftNamed;
+            rightNamed = rightNamed.OriginalDefinition as NamedTypeSymbol ?? rightNamed;
 
             if (!string.Equals(leftNamed.Name, rightNamed.Name, StringComparison.Ordinal))
                 return false;
@@ -1795,17 +1792,17 @@ internal sealed class MatchExhaustivenessEvaluator
         return false;
     }
 
-    private sealed class TypeSymbolReferenceComparer : IEqualityComparer<ITypeSymbol>
+    private sealed class TypeSymbolReferenceComparer : IEqualityComparer<TypeSymbol>
     {
         public static TypeSymbolReferenceComparer Instance { get; } = new();
 
-        public bool Equals(ITypeSymbol? x, ITypeSymbol? y) => ReferenceEquals(x, y);
+        public bool Equals(TypeSymbol? x, TypeSymbol? y) => ReferenceEquals(x, y);
 
-        public int GetHashCode(ITypeSymbol obj) => RuntimeHelpers.GetHashCode(obj);
+        public int GetHashCode(TypeSymbol obj) => RuntimeHelpers.GetHashCode(obj);
     }
 
     private sealed class SymbolReferenceComparer<TSymbol> : IEqualityComparer<TSymbol>
-        where TSymbol : class, ISymbol
+        where TSymbol : class, Symbol
     {
         public static SymbolReferenceComparer<TSymbol> Instance { get; } = new();
 
@@ -1814,9 +1811,9 @@ internal sealed class MatchExhaustivenessEvaluator
         public int GetHashCode(TSymbol obj) => RuntimeHelpers.GetHashCode(obj);
     }
 
-    private static ITypeSymbol UnwrapAlias(ITypeSymbol type)
+    private static TypeSymbol UnwrapAlias(TypeSymbol type)
     {
-        while (type.IsAlias && type.UnderlyingSymbol is ITypeSymbol alias)
+        while (type.IsAlias && type.UnderlyingSymbol is TypeSymbol alias)
             type = alias;
 
         return type;
@@ -1826,326 +1823,12 @@ internal sealed class MatchExhaustivenessEvaluator
     // Numeric interval coverage (for range/comparison patterns)
     // =========================================================
 
-    internal static bool TryGetNumericTypeDomain(ITypeSymbol type, out NumericInterval domain)
-    {
-        domain = default;
-
-        var specialType = type.SpecialType;
-
-        switch (specialType)
-        {
-            case SpecialType.System_SByte:
-                domain = new NumericInterval(sbyte.MinValue, sbyte.MaxValue);
-                return true;
-            case SpecialType.System_Byte:
-                domain = new NumericInterval(byte.MinValue, byte.MaxValue);
-                return true;
-            case SpecialType.System_Int16:
-                domain = new NumericInterval(short.MinValue, short.MaxValue);
-                return true;
-            case SpecialType.System_UInt16:
-                domain = new NumericInterval(ushort.MinValue, ushort.MaxValue);
-                return true;
-            case SpecialType.System_Int32:
-                domain = new NumericInterval(int.MinValue, int.MaxValue);
-                return true;
-            case SpecialType.System_UInt32:
-                domain = new NumericInterval(0, uint.MaxValue);
-                return true;
-            case SpecialType.System_Int64:
-                domain = new NumericInterval(long.MinValue, long.MaxValue);
-                return true;
-            case SpecialType.System_UInt64:
-                // Clamp to long.MaxValue since we use long arithmetic internally.
-                domain = new NumericInterval(0, long.MaxValue);
-                return true;
-            case SpecialType.System_Char:
-                domain = new NumericInterval(char.MinValue, char.MaxValue);
-                return true;
-            default:
-                return false;
-        }
-    }
-
     internal ImmutableArray<string> GetMissingNumericRangeCases(
-        ITypeSymbol scrutineeType,
+        TypeSymbol scrutineeType,
         ImmutableArray<BoundMatchArm> arms,
         NumericInterval domain,
         MatchExhaustivenessOptions options)
-    {
-        // Start with the full domain as the uncovered region.
-        var remaining = new List<NumericInterval> { domain };
-
-        foreach (var arm in arms)
-        {
-            if (remaining.Count == 0)
-                break;
-
-            if (!BoundNodeFacts.MatchArmGuardGuaranteesMatch(arm.Guard))
-                continue;
-
-            if (options.IgnoreCatchAllPatterns && IsCatchAllPattern(scrutineeType, arm.Pattern))
-                continue;
-
-            // If any arm's pattern cannot be expressed as intervals, fall back to
-            // catch-all check (existing behavior).
-            if (!TryGetPatternIntervals(arm.Pattern, domain, out var covered))
-            {
-                // If catch-all, return empty (exhaustive)
-                if (IsCatchAllPattern(scrutineeType, arm.Pattern))
-                    return ImmutableArray<string>.Empty;
-
-                // Otherwise, we can't reason — fall back to requiring a catch-all.
-                var hasCatchAll = arms.Any(a => a.Guard is null && IsCatchAllPattern(scrutineeType, a.Pattern));
-                var hasCatchAllIgnoringOption = hasCatchAll && !options.IgnoreCatchAllPatterns;
-                return hasCatchAllIgnoringOption ? ImmutableArray<string>.Empty : ImmutableArray.Create("_");
-            }
-
-            foreach (var interval in covered)
-            {
-                var newRemaining = new List<NumericInterval>();
-                foreach (var r in remaining)
-                    newRemaining.AddRange(r.Subtract(interval));
-                remaining = newRemaining;
-            }
-        }
-
-        if (remaining.Count == 0)
-            return ImmutableArray<string>.Empty;
-
-        var builder = ImmutableArray.CreateBuilder<string>();
-        var isChar = scrutineeType.SpecialType == SpecialType.System_Char;
-
-        foreach (var r in remaining)
-        {
-            if (r.Low == r.High)
-                builder.Add(isChar ? $"'{(char)r.Low}'" : r.Low.ToString());
-            else if (r.Low == domain.Low)
-                builder.Add(isChar ? $"..'{(char)r.High}'" : $"..{r.High}");
-            else if (r.High == domain.High)
-                builder.Add(isChar ? $"'{(char)r.Low}'.." : $"{r.Low}..");
-            else
-                builder.Add(isChar ? $"'{(char)r.Low}'..'{(char)r.High}'" : $"{r.Low}..{r.High}");
-        }
-
-        return builder.ToImmutable();
-    }
-
-    /// <summary>
-    /// Tries to extract a list of numeric intervals that a pattern covers, given a domain.
-    /// Returns false if the pattern cannot be expressed as intervals (e.g., it's a type pattern).
-    /// </summary>
-    private static bool TryGetPatternIntervals(
-        BoundPattern pattern,
-        NumericInterval domain,
-        out IReadOnlyList<NumericInterval> intervals)
-    {
-        intervals = Array.Empty<NumericInterval>();
-
-        switch (pattern)
-        {
-            case BoundGuardedPattern guarded:
-                {
-                    if (!BoundNodeFacts.MatchArmGuardGuaranteesMatch(guarded.GuardExpression) ||
-                        !TryGetPatternIntervals(guarded.Pattern, domain, out var patternIntervals))
-                    {
-                        return false;
-                    }
-
-                    if (guarded.GuardPattern is null)
-                    {
-                        intervals = patternIntervals;
-                        return true;
-                    }
-
-                    if (!TryGetPatternIntervals(guarded.GuardPattern, domain, out var guardIntervals))
-                        return false;
-
-                    var guardedIntersection = new List<NumericInterval>();
-                    foreach (var patternInterval in patternIntervals)
-                    {
-                        foreach (var guardInterval in guardIntervals)
-                        {
-                            var low = Math.Max(patternInterval.Low, guardInterval.Low);
-                            var high = Math.Min(patternInterval.High, guardInterval.High);
-                            if (low <= high)
-                                guardedIntersection.Add(new NumericInterval(low, high));
-                        }
-                    }
-
-                    intervals = guardedIntersection;
-                    return true;
-                }
-            case BoundDiscardPattern:
-            case BoundDeclarationPattern { Designator: BoundDiscardDesignator }:
-                intervals = new[] { domain };
-                return true;
-
-            case BoundRangePattern range:
-                {
-                    var low = domain.Low;
-                    if (range.LowerBound is not null &&
-                        !TryExtractNumericValue(range.LowerBound, out low))
-                    {
-                        return false;
-                    }
-
-                    var high = domain.High;
-
-                    if (range.UpperBound is not null)
-                    {
-                        if (!TryExtractNumericValue(range.UpperBound, out var hi))
-                            return false;
-                        else if (range.IsUpperExclusive)
-                        {
-                            if (hi == long.MinValue)
-                            {
-                                intervals = Array.Empty<NumericInterval>();
-                                return true;
-                            }
-
-                            high = hi - 1;
-                        }
-                        else
-                        {
-                            high = hi;
-                        }
-                    }
-
-                    intervals = new[] { new NumericInterval(Math.Max(low, domain.Low), Math.Min(high, domain.High)) };
-                    return true;
-                }
-
-            case BoundComparisonPattern comparison:
-                {
-                    if (!TryExtractNumericValue(comparison.Value, out var v))
-                        return false;
-
-                    if (comparison.Operator == BoundComparisonPatternOperator.NotEquals)
-                        return false;
-
-                    var interval = comparison.Operator switch
-                    {
-                        BoundComparisonPatternOperator.Equals => new NumericInterval(v, v),
-                        BoundComparisonPatternOperator.GreaterThan => new NumericInterval(v + 1, domain.High),
-                        BoundComparisonPatternOperator.GreaterThanOrEqual => new NumericInterval(v, domain.High),
-                        BoundComparisonPatternOperator.LessThan => new NumericInterval(domain.Low, v - 1),
-                        BoundComparisonPatternOperator.LessThanOrEqual => new NumericInterval(domain.Low, v),
-                        _ => default
-                    };
-                    // Clamp to domain
-                    if (interval.Low > interval.High || interval.Low > domain.High || interval.High < domain.Low)
-                        return true; // empty interval (valid but covers nothing)
-                    intervals = new[] { new NumericInterval(Math.Max(interval.Low, domain.Low), Math.Min(interval.High, domain.High)) };
-                    return true;
-                }
-
-            case BoundConstantPattern constant:
-                {
-                    if (!TryExtractNumericValueFromConstantPattern(constant, out var v))
-                        return false;
-                    if (v < domain.Low || v > domain.High)
-                        return true; // out of domain, covers nothing
-                    intervals = new[] { new NumericInterval(v, v) };
-                    return true;
-                }
-
-            case BoundOrPattern or:
-                {
-                    if (!TryGetPatternIntervals(or.Left, domain, out var leftIntervals))
-                        return false;
-                    if (!TryGetPatternIntervals(or.Right, domain, out var rightIntervals))
-                        return false;
-                    var combined = new List<NumericInterval>(leftIntervals);
-                    combined.AddRange(rightIntervals);
-                    intervals = combined;
-                    return true;
-                }
-
-            case BoundAndPattern and:
-                {
-                    if (!TryGetPatternIntervals(and.Left, domain, out var leftIntervals))
-                        return false;
-                    if (!TryGetPatternIntervals(and.Right, domain, out var rightIntervals))
-                        return false;
-                    // Intersection of left and right interval sets
-                    var intersection = new List<NumericInterval>();
-                    foreach (var l in leftIntervals)
-                        foreach (var r in rightIntervals)
-                        {
-                            var lo = Math.Max(l.Low, r.Low);
-                            var hi = Math.Min(l.High, r.High);
-                            if (lo <= hi)
-                                intersection.Add(new NumericInterval(lo, hi));
-                        }
-                    intervals = intersection;
-                    return true;
-                }
-
-            case BoundNotPattern not:
-                {
-                    if (!TryGetPatternIntervals(not.Pattern, domain, out var inner))
-                        return false;
-                    // Complement: start from domain and subtract each inner interval
-                    var complement = new List<NumericInterval> { domain };
-                    foreach (var i in inner)
-                    {
-                        var next = new List<NumericInterval>();
-                        foreach (var c in complement)
-                            next.AddRange(c.Subtract(i));
-                        complement = next;
-                    }
-                    intervals = complement;
-                    return true;
-                }
-
-            default:
-                return false;
-        }
-    }
-
-    private static bool TryExtractNumericValue(BoundExpression expr, out long value)
-    {
-        value = 0;
-
-        if (expr is BoundLiteralExpression lit)
-        {
-            try
-            {
-                value = Convert.ToInt64(lit.Value, System.Globalization.CultureInfo.InvariantCulture);
-                return true;
-            }
-            catch
-            {
-                return false;
-            }
-        }
-
-        if (expr is BoundConstantPattern cp)
-            return TryExtractNumericValueFromConstantPattern(cp, out value);
-
-        return false;
-    }
-
-    private static bool TryExtractNumericValueFromConstantPattern(BoundConstantPattern constant, out long value)
-    {
-        value = 0;
-
-        if (constant.ConstantValue is { } cv)
-        {
-            try
-            {
-                value = Convert.ToInt64(cv, System.Globalization.CultureInfo.InvariantCulture);
-                return true;
-            }
-            catch
-            {
-                return false;
-            }
-        }
-
-        return false;
-    }
+        => NumericPatternCoverage.GetMissingCases(scrutineeType, arms, domain, options, IsCatchAllPattern);
 
     [Flags]
     private enum BooleanCoverage : byte
@@ -2162,45 +1845,4 @@ internal sealed class MatchExhaustivenessEvaluator
         Some,
         All,
     }
-}
-
-/// <summary>Represents an inclusive numeric interval [Low, High] for exhaustiveness coverage analysis.</summary>
-internal readonly struct NumericInterval
-{
-    public NumericInterval(long low, long high)
-    {
-        Low = low;
-        High = high;
-    }
-
-    public long Low { get; }
-    public long High { get; }
-
-    public bool IsEmpty => Low > High;
-
-    /// <summary>Subtracts <paramref name="other"/> from this interval, yielding 0, 1, or 2 remaining intervals.</summary>
-    public IReadOnlyList<NumericInterval> Subtract(NumericInterval other)
-    {
-        // No overlap → nothing removed
-        if (other.High < Low || other.Low > High)
-            return new[] { this };
-
-        // Other fully covers this → nothing remains
-        if (other.Low <= Low && other.High >= High)
-            return Array.Empty<NumericInterval>();
-
-        var result = new List<NumericInterval>(2);
-
-        // Left remainder
-        if (other.Low > Low)
-            result.Add(new NumericInterval(Low, other.Low - 1));
-
-        // Right remainder
-        if (other.High < High)
-            result.Add(new NumericInterval(other.High + 1, High));
-
-        return result;
-    }
-
-    public override string ToString() => Low == High ? $"{Low}" : $"{Low}..{High}";
 }

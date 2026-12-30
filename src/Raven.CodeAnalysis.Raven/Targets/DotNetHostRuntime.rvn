@@ -1,0 +1,504 @@
+namespace Raven.CodeAnalysis.Targets
+
+import System.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.IO.*
+import System.Reflection.*
+import System.Runtime.Loader.*
+import System.Threading.*
+import Raven.CodeAnalysis.Metadata.*
+import Raven.CodeAnalysis.Symbols.*
+
+// Host execution services, owned by one compilation's .NET target. Only the
+// existing process-wide assembly/path caches are shared; no semantic symbols or
+// compilation references are retained here.
+internal class DotNetHostRuntime : DotNetMetadataHost {
+    func DotNetMetadataHost.GetHostMetadataAssemblyPaths() -> IEnumerable<string> => GetHostMetadataAssemblyPaths()
+
+    func DotNetMetadataHost.RegisterSharedMetadataAssemblyPath(name: string, path: string) => RegisterSharedMetadataAssemblyPath(name, path)
+
+    func DotNetMetadataHost.RegisterMetadataAssemblyPath(name: string, path: string) => RegisterMetadataAssemblyPath(name, path)
+
+    func DotNetMetadataHost.GetRegisteredMetadataAssemblyPath(name: string) -> string? => GetRegisteredMetadataAssemblyPath(name)
+
+    func DotNetMetadataHost.RegisterRuntimeAssembly(assembly: Assembly, explicitPath: string?) {
+        RegisterRuntimeAssembly(assembly, explicitPath)
+    }
+
+    private readonly field _assemblyPathMap: ConcurrentDictionary<string, string> = ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+
+    private readonly field _metadataToRuntimeAssemblyMap: ConcurrentDictionary<Assembly, Assembly> = ConcurrentDictionary<Assembly, Assembly>()
+
+    private readonly field _runtimeAssemblyCache: ConcurrentDictionary<string, Assembly> = ConcurrentDictionary<string, Assembly>(StringComparer.OrdinalIgnoreCase)
+
+    private static readonly field s_globalAssemblyPathMap: ConcurrentDictionary<string, string> = ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+
+    private static readonly field s_globalRuntimeAssemblyCache: ConcurrentDictionary<string, Assembly> = ConcurrentDictionary<string, Assembly>(StringComparer.OrdinalIgnoreCase)
+
+    private static readonly field s_platformNames: Lazy<ImmutableArray<string>> =
+        Lazy<ImmutableArray<string>>(ReadPlatformNames, LazyThreadSafetyMode.ExecutionAndPublication)
+
+    private field _trustedPlatformAssembliesCached: bool = default
+
+    internal val RuntimeCoreAssembly: Assembly => typeof(object).Assembly
+
+    internal func GetHostMetadataAssemblyPaths() -> IEnumerable<string> {
+        EnsureTrustedPlatformAssembliesCached()
+        return _assemblyPathMap.Values
+    }
+
+    // A continuation must reuse the session's collectible assemblies. Their
+    // file paths expire at disposal and must never enter process-wide caches.
+    private field _submissionAssemblies: ImmutableDictionary<string, Assembly>?
+
+    internal func RegisterSubmissionAssemblies(assemblies: ImmutableDictionary<string, Assembly>) {
+        _submissionAssemblies = assemblies
+    }
+
+    private func RegisterSharedMetadataAssemblyPath(name: string, path: string) {
+        if _submissionAssemblies?.ContainsKey(name) != true {
+            s_globalAssemblyPathMap[name] = path
+        }
+    }
+
+    internal static func FindLoadedAssembly(assemblies: Assembly[], name: string) -> Assembly? {
+        for assembly in assemblies {
+            try {
+                if string.Equals(assembly.GetName().Name, name, StringComparison.OrdinalIgnoreCase) &&
+                    AssemblyLoadContext.GetLoadContext(assembly) is not FrameworkLoadContext {
+                    return assembly
+                }
+            } catch (BadImageFormatException) {
+                // An unrelated loaded assembly can have unreadable identity metadata.
+                continue
+            }
+        }
+
+        return null
+    }
+
+    internal func ResolveEmitCoreAssembly() -> Assembly? {
+        let loadedSystemRuntime = FindLoadedAssembly(AppDomain.CurrentDomain.GetAssemblies(), "System.Runtime")
+        if loadedSystemRuntime is not null {
+            return loadedSystemRuntime
+        }
+        if _assemblyPathMap.TryGetValue("System.Runtime", out let systemRuntimePath) {
+            try {
+                let identity = DotNetMetadataContextFactory.ReadAssemblyName(systemRuntimePath)
+                let loaded = LoadRuntimeAssemblyFromPath(identity, systemRuntimePath)
+                if loaded is not null {
+                    return loaded
+                }
+            } catch {
+            }
+        }
+        try {
+            return System.Reflection.Assembly.Load("System.Runtime")
+        } catch {
+            return null
+        }
+    }
+
+    internal func RegisterMetadataAssemblyPath(name: string, path: string) {
+        _assemblyPathMap[name] = path
+        RegisterSharedMetadataAssemblyPath(name, path)
+    }
+
+    internal func GetRegisteredMetadataAssemblyPath(name: string) -> string? =>(if _assemblyPathMap.TryGetValue(name, out let path) {
+        path
+    } else {
+        null
+    })
+
+    internal func RegisterRuntimeAssembly(metadataAssembly: Assembly?, explicitPath: string? = null) -> Assembly? {
+        let sourceAssembly: Assembly = metadataAssembly else {
+            return null
+        }
+        EnsureTrustedPlatformAssembliesCached()
+        let identity = sourceAssembly.GetName()
+        let identityName = identity.Name
+        if !string.IsNullOrEmpty(explicitPath) && identityName is string presentIdentityName {
+            _assemblyPathMap[presentIdentityName] = explicitPath!
+        } else if let presentIdentityName: string = identityName {
+            if !_assemblyPathMap.ContainsKey(presentIdentityName) && s_globalAssemblyPathMap.TryGetValue(presentIdentityName, out let sharedPath) {
+                _assemblyPathMap.TryAdd(presentIdentityName, sharedPath)
+            }
+            try {
+                let metadataLocation = sourceAssembly.Location
+                if !string.IsNullOrEmpty(metadataLocation) && !_assemblyPathMap.ContainsKey(presentIdentityName) {
+                    _assemblyPathMap[presentIdentityName] = metadataLocation
+                }
+            } catch (NotSupportedException) {
+                // Dynamic assemblies can throw when querying Location.
+            }
+        }
+        if let submissions: ImmutableDictionary<string, Assembly> = _submissionAssemblies {
+            if identityName is string name && submissions.TryGetValue(name, out let submission) {
+                _metadataToRuntimeAssemblyMap[sourceAssembly] = submission
+                _runtimeAssemblyCache[name] = submission
+                return submission
+            }
+        }
+        if _metadataToRuntimeAssemblyMap.TryGetValue(sourceAssembly, out let cached) {
+            return cached
+        }
+
+        // A shared framework can be referenced by different projects in either order.
+        // Never reuse another version's implementation from a simple-name cache.
+        if identityName is string frameworkName && explicitPath is string reference &&
+            TryLoadSharedFramework(identity, reference) is Assembly frameworkAssembly {
+            _metadataToRuntimeAssemblyMap[sourceAssembly] = frameworkAssembly
+            _runtimeAssemblyCache[frameworkName] = frameworkAssembly
+            return frameworkAssembly
+        }
+
+        if identityName is string presentIdentityName && !_runtimeAssemblyCache.ContainsKey(presentIdentityName) && s_globalRuntimeAssemblyCache.TryGetValue(presentIdentityName, out let sharedRuntimeAssembly) {
+            _runtimeAssemblyCache.TryAdd(presentIdentityName, sharedRuntimeAssembly)
+        }
+        var runtimeAssembly: Assembly? = null
+        var resolvedPath: string? = null
+        if let presentIdentityName: string = identityName {
+            let alreadyLoaded = FindLoadedAssembly(AppDomain.CurrentDomain.GetAssemblies(), presentIdentityName)
+            if let presentAlreadyLoaded: Assembly = alreadyLoaded {
+                runtimeAssembly = presentAlreadyLoaded
+                if !string.IsNullOrEmpty(presentAlreadyLoaded.Location) {
+                    resolvedPath = presentAlreadyLoaded.Location
+                }
+            }
+        }
+        if identityName is string presentIdentityName && _runtimeAssemblyCache.TryGetValue(presentIdentityName, out let fromCache) {
+            runtimeAssembly = fromCache
+            if !string.IsNullOrEmpty(fromCache.Location) {
+                resolvedPath = fromCache.Location
+            }
+        } else if identityName is string presentIdentityName && _assemblyPathMap.TryGetValue(presentIdentityName, out let knownPath) {
+            let runtimePath = DotNetRuntimeAssemblyPathResolver.FindImplementation(knownPath) ?? knownPath
+            runtimeAssembly = LoadRuntimeAssemblyFromPath(identity, runtimePath)
+            if let presentRuntimeAssembly: Assembly = runtimeAssembly {
+                resolvedPath = (if !string.IsNullOrEmpty(presentRuntimeAssembly.Location) {
+                    presentRuntimeAssembly.Location
+                } else {
+                    runtimePath
+                })
+            } else if !string.Equals(runtimePath, knownPath, StringComparison.OrdinalIgnoreCase) && LoadRuntimeAssemblyFromPath(identity, knownPath) is { } sourceAssemblyRuntime {
+                runtimeAssembly = sourceAssemblyRuntime
+                resolvedPath = (if !string.IsNullOrEmpty(sourceAssemblyRuntime.Location) {
+                    sourceAssemblyRuntime.Location
+                } else {
+                    knownPath
+                })
+            }
+        }
+        if runtimeAssembly is null && !string.IsNullOrEmpty(explicitPath) {
+            let runtimePath = DotNetRuntimeAssemblyPathResolver.FindImplementation(explicitPath) ?? explicitPath
+            runtimeAssembly = LoadRuntimeAssemblyFromPath(identity, runtimePath)
+            if let presentRuntimeAssembly: Assembly = runtimeAssembly {
+                resolvedPath = (if !string.IsNullOrEmpty(presentRuntimeAssembly.Location) {
+                    presentRuntimeAssembly.Location
+                } else {
+                    runtimePath
+                })
+            } else if !string.Equals(runtimePath, explicitPath, StringComparison.OrdinalIgnoreCase) && LoadRuntimeAssemblyFromPath(identity, explicitPath) is { } sourceAssemblyRuntime {
+                runtimeAssembly = sourceAssemblyRuntime
+                resolvedPath = (if !string.IsNullOrEmpty(sourceAssemblyRuntime.Location) {
+                    sourceAssemblyRuntime.Location
+                } else {
+                    explicitPath
+                })
+            }
+        }
+        if runtimeAssembly is null {
+            runtimeAssembly = LoadRuntimeAssemblyByName(identity)
+            if runtimeAssembly is Assembly presentRuntimeAssembly && !string.IsNullOrEmpty(presentRuntimeAssembly.Location) {
+                resolvedPath = presentRuntimeAssembly.Location
+            }
+        }
+        if runtimeAssembly is null {
+            runtimeAssembly = MapToRuntimeImplementation(identity)
+            if runtimeAssembly is Assembly presentRuntimeAssembly && !string.IsNullOrEmpty(presentRuntimeAssembly.Location) {
+                resolvedPath = presentRuntimeAssembly.Location
+            }
+        }
+        if let presentRuntimeAssembly: Assembly = runtimeAssembly {
+            if let presentIdentityName: string = identityName {
+                _runtimeAssemblyCache[presentIdentityName] = presentRuntimeAssembly
+                if !string.IsNullOrEmpty(resolvedPath) {
+                    _assemblyPathMap[presentIdentityName] = resolvedPath!
+                    s_globalAssemblyPathMap[presentIdentityName] = resolvedPath!
+                } else if !string.IsNullOrEmpty(presentRuntimeAssembly.Location) {
+                    _assemblyPathMap[presentIdentityName] = presentRuntimeAssembly.Location
+                    s_globalAssemblyPathMap[presentIdentityName] = presentRuntimeAssembly.Location
+                }
+                s_globalRuntimeAssemblyCache[presentIdentityName] = presentRuntimeAssembly
+            }
+            _metadataToRuntimeAssemblyMap[sourceAssembly] = presentRuntimeAssembly
+        }
+        return runtimeAssembly
+    }
+
+    private func EnsureTrustedPlatformAssembliesCached() {
+        if _trustedPlatformAssembliesCached {
+            return
+        }
+        let platformNames = s_platformNames.Value
+        for (let assemblyName, let path) in s_globalAssemblyPathMap {
+            _assemblyPathMap.TryAdd(assemblyName, path)
+        }
+
+        // A shared path permits dependency resolution. Only platform assemblies provide implicit types.
+        for assemblyName in platformNames {
+            if s_globalRuntimeAssemblyCache.TryGetValue(assemblyName, out let assembly) {
+                _runtimeAssemblyCache.TryAdd(assemblyName, assembly)
+            }
+        }
+        _trustedPlatformAssembliesCached = true
+    }
+
+    private static func ReadPlatformNames() -> ImmutableArray<string> {
+        let names = ImmutableArray.CreateBuilder<string>()
+        let loaded = AppDomain.CurrentDomain.GetAssemblies()
+        let platformAssemblies = AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string
+        if !string.IsNullOrWhiteSpace(platformAssemblies) {
+            let candidates = platformAssemblies!.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+            for candidate in candidates {
+                if string.IsNullOrWhiteSpace(candidate) || !File.Exists(candidate) {
+                    continue
+                }
+                var candidateIdentity: System.Reflection.AssemblyName? = null
+                try {
+                    candidateIdentity = DotNetMetadataContextFactory.ReadAssemblyName(candidate)
+                } catch {
+                    continue
+                }
+                if candidateIdentity!.Name is not { Length: > 0 } candidateName {
+                    continue
+                }
+                names.Add(candidateName)
+                s_globalAssemblyPathMap.TryAdd(candidateName, candidate)
+                if s_globalRuntimeAssemblyCache.ContainsKey(candidateName) {
+                    continue
+                }
+                let alreadyLoaded = FindLoadedAssembly(loaded, candidateName)
+                if let presentAlreadyLoaded: Assembly = alreadyLoaded {
+                    s_globalRuntimeAssemblyCache.TryAdd(candidateName, presentAlreadyLoaded)
+                }
+            }
+        }
+        return names.ToImmutable()
+    }
+
+    private func MapToRuntimeImplementation(identity: System.Reflection.AssemblyName) -> Assembly? {
+        if identity.Name is null {
+            return null
+        }
+        let runtimeCoreIdentity = RuntimeCoreAssembly.GetName()
+        if string.Equals(identity.Name, runtimeCoreIdentity.Name, StringComparison.OrdinalIgnoreCase) {
+            return RuntimeCoreAssembly
+        }
+        if string.Equals(identity.Name, "System.Runtime", StringComparison.OrdinalIgnoreCase) {
+            return RuntimeCoreAssembly
+        }
+        if string.Equals(identity.Name, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase) {
+            return RuntimeCoreAssembly
+        }
+        return null
+    }
+
+    private static readonly field s_frameworks: ConcurrentDictionary<string, Lazy<FrameworkLoadContext>> =
+        ConcurrentDictionary<string, Lazy<FrameworkLoadContext>>()
+
+    // In-memory macros have no dependency directory. Share only an exact
+    // identity already loaded in one of our isolated framework contexts.
+    internal static func FindLoadedFrameworkAssembly(identity: System.Reflection.AssemblyName) -> Assembly? {
+        if identity.Version is null {
+            return null
+        }
+
+        let fullName = identity.FullName
+        for (_, let framework) in s_frameworks {
+            if !framework.IsValueCreated {
+                continue
+            }
+
+            for assembly in framework.Value.Assemblies {
+                if string.Equals(assembly.FullName, fullName, StringComparison.OrdinalIgnoreCase) {
+                    return assembly
+                }
+            }
+        }
+
+        return null
+    }
+
+    private static func TryLoadSharedFramework(identity: System.Reflection.AssemblyName, reference: string) -> Assembly? {
+        if !reference.Contains("Microsoft.AspNetCore.App.Ref", StringComparison.OrdinalIgnoreCase) ||
+            (identity.Version?.Major == Environment.Version.Major && s_platformNames.Value.Contains("Microsoft.AspNetCore")) {
+            return null
+        }
+        let path: string = DotNetRuntimeAssemblyPathResolver.FindImplementation(reference) else {
+            return null
+        }
+        let directory: string = Path.GetDirectoryName(path) else {
+            return null
+        }
+        if Path.GetFileName(Path.GetDirectoryName(directory)) != "Microsoft.AspNetCore.App" {
+            return null
+        }
+
+        let context = s_frameworks.GetOrAdd(directory, root =>
+            Lazy<FrameworkLoadContext>(() => FrameworkLoadContext(root))).Value
+        return LoadRuntimeAssemblyFromPath(identity, path, context)
+    }
+
+    private class FrameworkLoadContext(directory: string) : AssemblyLoadContext(directory, false) {
+        protected override func Load(identity: System.Reflection.AssemblyName) -> Assembly? {
+            let name: string = identity.Name else {
+                return null
+            }
+            if name.Length == 0 || Path.GetFileName(name) != name {
+                return null
+            }
+
+            let path = Path.Combine(directory, name + ".dll")
+            return if File.Exists(path) {
+                LoadFromAssemblyPath(path)
+            } else {
+                null
+            }
+        }
+    }
+
+    private static func LoadRuntimeAssemblyFromPath(identity: System.Reflection.AssemblyName, path: string?, context: AssemblyLoadContext? = null) -> Assembly? {
+        if string.IsNullOrEmpty(path) {
+            return null
+        }
+        try {
+            return (context ?? AssemblyLoadContext.Default).LoadFromAssemblyPath(path!)
+        } catch (FileLoadException) {
+            return LoadRuntimeAssemblyByName(identity)
+        } catch (BadImageFormatException) {
+            return null
+        } catch (FileNotFoundException) {
+            return LoadRuntimeAssemblyByName(identity)
+        }
+    }
+
+    private static func LoadRuntimeAssemblyByName(identity: System.Reflection.AssemblyName) -> Assembly? {
+        try {
+            return System.Reflection.Assembly.Load(identity)
+        } catch {
+            return null
+        }
+    }
+
+    internal func ResolveRuntimeType(symbol: PENamedTypeSymbol) -> Type? {
+        if symbol is null {
+            throw ArgumentNullException(nameof(symbol))
+        }
+        let metadataName = ((NamedTypeSymbol)symbol).ToFullyQualifiedMetadataName()
+        if string.IsNullOrEmpty(metadataName) {
+            return null
+        }
+        if symbol.ContainingAssembly is PEAssemblySymbol peAssembly && RegisterRuntimeAssembly(peAssembly.GetAssemblyInfo()) is { } containingRuntimeAssembly && GetTypeSafe(containingRuntimeAssembly, metadataName) is { } containingRuntimeType {
+            return containingRuntimeType
+        }
+        let resolved = ResolveRuntimeType(metadataName)
+        if resolved is not null {
+            return resolved
+        }
+        if let peAssembly2: PEAssemblySymbol = symbol.ContainingAssembly {
+            if !string.IsNullOrEmpty(peAssembly2.FullName) {
+                let qualifiedName = "${metadataName}, ${peAssembly2.FullName}"
+                let qualifiedType = GetTypeSafe(qualifiedName)
+                if let presentQualifiedType: Type = qualifiedType {
+                    RegisterRuntimeAssembly(presentQualifiedType.Assembly)
+                    return presentQualifiedType
+                }
+            }
+            if !string.IsNullOrEmpty(peAssembly2.Name) {
+                try {
+                    let assembly = System.Reflection.Assembly.Load(System.Reflection.AssemblyName(peAssembly2.Name))
+                    RegisterRuntimeAssembly(assembly)
+                    let type = GetTypeSafe(assembly, metadataName)
+                    if type is not null {
+                        return type
+                    }
+                } catch {
+                    // Ignore load failures and fall through to null.
+                }
+            }
+        }
+        return null
+    }
+
+    internal func ResolveRuntimeType(metadataType: System.Reflection.TypeInfo) -> Type? {
+        if metadataType is null {
+            throw ArgumentNullException(nameof(metadataType))
+        }
+        RegisterRuntimeAssembly(metadataType.Assembly)
+        if metadataType.FullName is { Length: > 0 } fullName {
+            let resolved = ResolveRuntimeType(fullName)
+            if resolved is not null {
+                return resolved
+            }
+        }
+        if metadataType.AssemblyQualifiedName is { Length: > 0 } qualifiedName {
+            return GetTypeSafe(qualifiedName)
+        }
+        return null
+    }
+
+    internal func ResolveRuntimeType(metadataName: string) -> Type? {
+        if metadataName is null {
+            throw ArgumentNullException(nameof(metadataName))
+        }
+        if GetTypeSafe(RuntimeCoreAssembly, metadataName) is { } coreType {
+            return coreType
+        }
+        for (_, let runtimeAssembly) in _runtimeAssemblyCache {
+            let candidate = GetTypeSafe(runtimeAssembly, metadataName)
+            if candidate is not null {
+                return candidate
+            }
+        }
+        return GetTypeSafe(metadataName)
+    }
+
+    private static func GetTypeSafe(assembly: Assembly, metadataName: string) -> Type? {
+        try {
+            return assembly.GetType(metadataName, throwOnError: false, ignoreCase: false)
+        } catch (BadImageFormatException) {
+            return null
+        } catch (FileLoadException) {
+            return null
+        } catch (FileNotFoundException) {
+            return null
+        } catch (NotSupportedException) {
+            return null
+        } catch (ReflectionTypeLoadException) {
+            return null
+        } catch (TypeLoadException) {
+            return null
+        }
+    }
+
+    private static func GetTypeSafe(assemblyQualifiedOrMetadataName: string) -> Type? {
+        try {
+            return Type.GetType(assemblyQualifiedOrMetadataName, throwOnError: false)
+        } catch (BadImageFormatException) {
+            return null
+        } catch (FileLoadException) {
+            return null
+        } catch (FileNotFoundException) {
+            return null
+        } catch (NotSupportedException) {
+            return null
+        } catch (ReflectionTypeLoadException) {
+            return null
+        } catch (TypeLoadException) {
+            return null
+        }
+    }
+}

@@ -30,7 +30,7 @@ public class ConversionDiagnosticsTests : DiagnosticTestBase
     public void ExplicitCast_WithImplicitConversion_ReportsRedundantCastDiagnostic()
     {
         const string code = """
-        let x = (double)1
+        let x: double = (double)1
         """;
 
         var verifier = CreateVerifier(code, [

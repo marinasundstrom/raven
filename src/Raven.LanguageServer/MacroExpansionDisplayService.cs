@@ -269,7 +269,11 @@ internal static class MacroExpansionDisplayService
                 continue;
             }
 
-            var attribute = token.Parent?.AncestorsAndSelf().OfType<DeclarationAttachmentSyntax>().FirstOrDefault(static attr => attr.TryGetMacroName(out _));
+            var attachment = token.Parent?.AncestorsAndSelf().OfType<MacroClauseSyntax>().FirstOrDefault();
+            DeclarationAttachmentSyntax? attribute = attachment ?? (DeclarationAttachmentSyntax?)( token.Parent?.AncestorsAndSelf()
+                .OfType<AttributeListSyntax>()
+                .SelectMany(static list => list.Attributes)
+                .FirstOrDefault(static attr => attr.IsMacroAttribute()));
             if (attribute is not null && !GetInvocationHeadSpan(attribute).Contains(candidateOffset))
                 continue;
 
@@ -402,7 +406,7 @@ internal static class MacroExpansionDisplayService
 
         var attribute = (AttributeSyntax)attachment;
         var end = attribute.ArgumentList?.Span.Start ?? attribute.Span.End;
-        return TextSpan.FromBounds(attribute.HashToken.Span.Start, end);
+        return TextSpan.FromBounds(((AttributeListSyntax)attribute.Parent!).HashToken.Span.Start, end);
     }
 
     private static TextSpan GetInvocationHeadSpan(FreestandingMacroExpressionSyntax expression)

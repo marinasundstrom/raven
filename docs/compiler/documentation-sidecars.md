@@ -51,3 +51,35 @@ instance methods. Static `Invoke` methods retain their name and appear under
 Methods with ordinary method links. This applies to source and imported metadata;
 instance invocation operators continue to appear as `self(...)` under Operators.
 This presentation rule does not change semantic binding or emitted metadata.
+
+## Reflection identity during the compiler port
+
+The reflection member-ID overloads live in DocumentationCommentIdBuilder.Reflection
+in both C# and Raven. Their CLI IDs retain constructor markers, generic arity and
+parameter ordinals, by-ref/pointer/array shape, indexer parameters and conversion
+return suffixes. Field, event, property, method and type categories stay distinct.
+Compiler-symbol identities, including native namespace ownership and source
+extensions, remain a separate partial and retain their existing policy. Shared
+C# contracts validate the reflection implementations on modern .NET without
+RavenDoc generation or native-runtime execution.
+
+
+The compiler-symbol partial is also ported and tested with the reflection partial.
+It preserves source and constructed extension owners, nullable-reference signature
+erasure and recovered-symbol behavior. Target-specific tests distinguish .NET
+carrier ownership from neoCLR namespace ownership; both run on the .NET host.
+
+
+## Ported output writer
+
+The C# and Raven writer cores accept pre-collected documentation entries. Markdown
+output replaces the destination directory, retains hashed member paths and emits
+the version-1 manifest with its existing camel-case field names. XML output orders
+member IDs ordinally, escapes names, normalizes valid XML fragments and converts
+Markdown sections into XML documentation elements. Invalid XML content falls back
+to escaped summary text. The ported collector traverses source namespaces/types before additional macro
+symbols, filters entries and deduplicates IDs ordinally. Compilation root access,
+macro semantic lookup and weak per-compilation cache association remain a separate
+C# partial pending the host port. The ported entry cache uses independent lazy
+snapshots for including/excluding Markdown, with one factory evaluation per mode
+and cached failures. These writer tests do not run RavenDoc.

@@ -1,0 +1,52 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.IO.*
+import System.Text.*
+import Mono.Cecil.*
+import Mono.Cecil.Cil.*
+
+// Cecil buffers stream-backed symbols in memory and derives the CodeView name
+// from the assembly. Keep the requested file name without embedding its path.
+internal class PdbFileWriterProvider(name: string) : ISymbolWriterProvider {
+    private readonly field _provider: PortablePdbWriterProvider = PortablePdbWriterProvider()
+
+    func GetSymbolWriter(module: ModuleDefinition, fileName: string) -> ISymbolWriter =>
+        _provider.GetSymbolWriter(module, fileName)
+
+    func GetSymbolWriter(module: ModuleDefinition, symbolStream: Stream) -> ISymbolWriter =>
+        Writer(_provider.GetSymbolWriter(module, symbolStream), name)
+
+    private class Writer(inner: ISymbolWriter, fileName: string) : ISymbolWriter {
+        func GetReaderProvider() -> ISymbolReaderProvider => inner.GetReaderProvider()
+
+        func Write(info: MethodDebugInformation) -> unit => inner.Write(info)
+
+        func Write(provider: ICustomDebugInformationProvider) -> unit => inner.Write(provider)
+
+        func Write() -> unit => inner.Write()
+
+        func Dispose() -> unit => inner.Dispose()
+
+        func GetDebugHeader() -> ImageDebugHeader {
+            let header = inner.GetDebugHeader()
+            let entries = header.Entries
+            for i in 0..entries.Length {
+                let entry = entries[i]
+                var directory = entry.Directory
+                if directory.Type != ImageDebugType.CodeView {
+                    continue
+                }
+
+                // Portable CodeView starts with RSDS, a GUID and the age.
+                let prefix = 4 + 16 + 4
+                let data = byte[](prefix + Encoding.UTF8.GetByteCount(fileName) + 1)
+                Buffer.BlockCopy(entry.Data, 0, data, 0, prefix)
+                Encoding.UTF8.GetBytes(fileName, 0, fileName.Length, data, prefix)
+                directory.SizeOfData = data.Length
+                entries[i] = ImageDebugHeaderEntry(directory, data)
+            }
+            return header
+        }
+    }
+}

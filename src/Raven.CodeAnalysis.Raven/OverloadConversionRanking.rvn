@@ -1,0 +1,130 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Linq.*
+import System.Collections.Generic.*
+
+internal static class OverloadConversionRanking {
+    internal static func DescribeConversion(conversion: Conversion) -> string {
+        if !conversion.Exists {
+            return "conversion does not exist"
+        }
+        let parts = List<string>()
+        if conversion.IsIdentity {
+            parts.Add("identity")
+        }
+        if conversion.IsNumeric {
+            parts.Add("numeric")
+        }
+        if conversion.IsReference {
+            parts.Add("reference")
+        }
+        if conversion.IsBoxing {
+            parts.Add("boxing")
+        }
+        if conversion.IsUnboxing {
+            parts.Add("unboxing")
+        }
+        if conversion.IsPointer {
+            parts.Add("pointer")
+        }
+        if conversion.IsUnion {
+            parts.Add("union")
+        }
+        if conversion.IsUserDefined {
+            parts.Add("user-defined")
+        }
+        if conversion.IsAlias {
+            parts.Add("alias")
+        }
+        let kind = if parts.Count == 0 {
+            "implicit"
+        } else {
+            string.Join(", ", parts)
+        }
+        return if conversion.IsImplicit {
+            kind
+        } else {
+            "explicit ${kind}"
+        }
+    }
+
+    internal static func GetInheritanceDistance(derivedType: TypeSymbol?, baseType: TypeSymbol) -> int {
+        let derived: TypeSymbol = derivedType else {
+            return int.MaxValue
+        }
+        if SymbolEqualityComparer.Default.Equals(derived, baseType) {
+            return 0
+        }
+
+        // Non-interface target: walk the BaseType chain (class hierarchy).
+        if baseType.TypeKind != TypeKind.Interface {
+            var distance: int = 1
+            var current = derived.BaseType
+            while let currentType: NamedTypeSymbol = current {
+                if SymbolEqualityComparer.Default.Equals(currentType, baseType) {
+                    return distance
+                }
+                current = currentType.BaseType
+                distance += 1
+            }
+            return int.MaxValue
+        }
+
+        // Interface target: BFS over class bases and directly-declared interfaces.
+        // Quick containment check first — if the interface isn't implemented at all, bail out.
+        if baseType is NamedTypeSymbol baseNamed && !derived.AllInterfaces.Any(func(i) => SymbolEqualityComparer.Default.Equals(i, baseNamed)) {
+            return int.MaxValue
+        }
+        let queue = Queue<(TypeSymbol, int)>()
+        let visited = HashSet<TypeSymbol>(SymbolEqualityComparer.Default)
+        visited.Add(derived)
+        queue.Enqueue((derived, 0))
+
+        while queue.Count > 0 {
+            let (type, depth) = queue.Dequeue()
+            if SymbolEqualityComparer.Default.Equals(type, baseType) {
+                return depth
+            }
+            if let parent: NamedTypeSymbol = type.BaseType {
+                if visited.Add(parent) {
+                    queue.Enqueue((parent, depth + 1))
+                }
+            }
+            for contract in type.Interfaces {
+                if visited.Add(contract) {
+                    queue.Enqueue((contract, depth + 1))
+                }
+            }
+        }
+        return int.MaxValue
+    }
+
+    internal static func GetConversionScore(conversion: Conversion) -> int {
+        if !conversion.Exists {
+            return int.MaxValue
+        }
+        if conversion.IsIdentity {
+            return 0
+        }
+        if conversion.IsNumeric {
+            return 1
+        }
+        if conversion.IsPointer {
+            return 1
+        }
+        if conversion.IsReference {
+            return 2
+        }
+        if conversion.IsBoxing {
+            return 3
+        }
+        if conversion.IsUserDefined {
+            return 4
+        }
+        if conversion.IsUnboxing {
+            return 5
+        }
+        return 10
+    }
+}

@@ -1,0 +1,103 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Documentation.*
+
+internal class NativeSelfMethodSymbol : SymbolBase, MethodSymbol {
+    internal init(services: RuntimeSelfTypeServices, implementingType: TypeSymbol, adapterMethod: MethodSymbol)
+        : base(adapterMethod.ContainingType, adapterMethod.ContainingType, adapterMethod.ContainingNamespace,
+            [], [], adapterMethod.DeclaredAccessibility, addAsMember: false) {
+        AdapterMethod = adapterMethod
+        _services = services
+        ImplementingType = implementingType
+    }
+
+    private readonly field _services: RuntimeSelfTypeServices
+
+    internal val ImplementingType: TypeSymbol { get; }
+
+    internal val AdapterMethod: MethodSymbol { get; }
+
+    override val Kind: SymbolKind => SymbolKind.Method
+
+    override val Name: string => AdapterMethod.Name
+
+    override val MetadataName: string => AdapterMethod.MetadataName
+
+    override val ContainingAssembly: AssemblySymbol? => ContainingType?.ContainingAssembly
+
+    override val ContainingModule: ModuleSymbol? => ContainingType?.ContainingModule
+
+    override val IsImplicitlyDeclared: bool => true
+
+    override val IsStatic: bool => AdapterMethod.IsStatic
+
+    override val UnderlyingSymbol: Symbol => AdapterMethod
+
+    override func GetDocumentationComment() -> DocumentationComment? => AdapterMethod.GetDocumentationComment()
+
+    val MethodKind: MethodKind => AdapterMethod.MethodKind
+
+    val ReturnType: TypeSymbol => RuntimeSelfTypes.Substitute(_services, AdapterMethod.ReturnType, ImplementingType)
+
+    val Parameters: ImmutableArray<ParameterSymbol> => AdapterMethod.Parameters.Select(func(p) => (ParameterSymbol) SourceParameterSymbol(p.Name,
+        RuntimeSelfTypes.Substitute(_services, p.Type, ImplementingType), self, ContainingType, ContainingNamespace, [], [], p.RefKind,
+        p.HasExplicitDefaultValue, p.ExplicitDefaultValue, isMutable: p.IsMutable, isVarParams: p.IsVarParams)).ToImmutableArray()
+
+    val OriginalDefinition: MethodSymbol? => self
+
+    val IsAbstract: bool => AdapterMethod.IsAbstract
+
+    val IsAsync: bool => false
+
+    val IsCheckedBuiltin: bool => false
+
+    val IsDefinition: bool => true
+
+    val IsExtensionMethod: bool => false
+
+    val IsExtern: bool => false
+
+    val IsUnsafe: bool => AdapterMethod.IsUnsafe
+
+    val IsGenericMethod: bool => false
+
+    val IsOverride: bool => false
+
+    val IsReadOnly: bool => AdapterMethod.IsReadOnly
+
+    val IsFinal: bool => AdapterMethod.IsFinal
+
+    val IsVirtual: bool => AdapterMethod.IsVirtual
+
+    val IsIterator: bool => false
+
+    val IteratorKind: IteratorMethodKind => IteratorMethodKind.None
+
+    val IteratorElementType: TypeSymbol? => null
+
+    val ExplicitInterfaceImplementations: ImmutableArray<MethodSymbol> => []
+
+    val TypeParameters: ImmutableArray<TypeParameterSymbol> => []
+
+    val TypeArguments: ImmutableArray<TypeSymbol> => []
+
+    val ConstructedFrom: MethodSymbol? => self
+
+    val SetsRequiredMembers: bool => false
+
+    func GetReturnTypeAttributes() -> ImmutableArray<AttributeData> => AdapterMethod.GetReturnTypeAttributes()
+
+    func Construct(params typeArguments: TypeSymbol[]) -> MethodSymbol {
+        if typeArguments.Length!= 0 {
+            throw InvalidOperationException("Native Self contract methods cannot have independent method type parameters.")
+        }
+        return self
+    }
+
+    override func Accept(visitor: SymbolVisitor) => visitor.VisitMethod(self)
+
+    override func Accept<TResult>(visitor: SymbolVisitor<TResult>) -> TResult => visitor.VisitMethod(self)
+}

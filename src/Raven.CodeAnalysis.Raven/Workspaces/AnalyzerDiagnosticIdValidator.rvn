@@ -1,0 +1,42 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Reflection.*
+import Raven.CodeAnalysis.Diagnostics.*
+
+internal static class AnalyzerDiagnosticIdValidator {
+    private const RavenDiagnosticPrefix: string = "RAV"
+
+    private static readonly field RavenCodeAnalysisAssembly: Assembly = typeof(CompilerDiagnostics).Assembly
+
+    static func IsInternalAnalyzer(analyzer: DiagnosticAnalyzer) -> bool {
+        ArgumentNullException.ThrowIfNull(analyzer, nameof(analyzer))
+        let analyzerAssembly = analyzer.GetType().Assembly
+        return analyzerAssembly == RavenCodeAnalysisAssembly ||
+            string.Equals(analyzerAssembly.GetName().Name, "Raven.Analyzers", StringComparison.Ordinal)
+    }
+
+    static func Validate(analyzer: DiagnosticAnalyzer, diagnostic: Diagnostic, isInternalAnalyzer: bool) {
+        ArgumentNullException.ThrowIfNull(analyzer, nameof(analyzer))
+        ArgumentNullException.ThrowIfNull(diagnostic, nameof(diagnostic))
+
+        let analyzerType = analyzer.GetType()
+        Validate(analyzerType.FullName ?? analyzerType.Name, diagnostic.Descriptor.Id, isInternalAnalyzer)
+    }
+
+    internal static func Validate(analyzerName: string, diagnosticId: string, isInternalAnalyzer: bool) {
+        if string.IsNullOrEmpty(diagnosticId) {
+            return
+        }
+
+        if !isInternalAnalyzer && diagnosticId.StartsWith(RavenDiagnosticPrefix, StringComparison.Ordinal) {
+            throw InvalidOperationException(
+                "External analyzer '${analyzerName}' cannot report diagnostics with the reserved '${RavenDiagnosticPrefix}' prefix ('${diagnosticId}').")
+        }
+
+        if isInternalAnalyzer && CompilerDiagnostics.IsDiagnosticDefined(diagnosticId) {
+            throw InvalidOperationException(
+                "Internal analyzer '${analyzerName}' cannot report diagnostic '${diagnosticId}' because it is already defined by Raven compiler diagnostics.")
+        }
+    }
+}

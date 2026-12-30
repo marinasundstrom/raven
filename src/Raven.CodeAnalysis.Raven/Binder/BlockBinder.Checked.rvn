@@ -1,0 +1,24 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : CheckedBindingServices {
+    internal static func IsCheckedContext(syntax: SyntaxNode?, defaultValue: bool = false) -> bool =>
+        CheckedBinding.IsCheckedContext(syntax, defaultValue)
+
+    val CheckedBindingServices.ErrorType: TypeSymbol => Compilation.ErrorTypeSymbol
+
+    func CheckedBindingServices.SyntaxFor(expression: BoundExpression) -> SyntaxNode? => RequiredSemanticModel.GetSyntax(expression)
+
+    func CheckedBindingServices.Target(syntax: CheckedExpressionSyntax) -> TypeSymbol? => GetScopedTargetType(syntax)
+
+    func CheckedBindingServices.Operand(syntax: ExpressionSyntax, target: TypeSymbol?) -> BoundExpression =>
+        if let type: TypeSymbol = target {
+            BindExpressionWithTargetType(syntax, type)
+        } else {
+            BindExpression(syntax)
+        }
+
+    internal func TryEvaluateConstant(expression: BoundExpression, syntax: SyntaxNode, out value: object?) -> bool =>
+        CheckedBinding.TryEvaluateConstant(self, expression, syntax, out value)
+}

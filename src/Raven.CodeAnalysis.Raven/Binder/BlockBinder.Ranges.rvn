@@ -1,0 +1,38 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : RangeExpressionServices {
+    protected override func GetIndexType() -> TypeSymbol =>
+        Compilation.GetTypeByMetadataName("System.Index") ?? Compilation.ErrorTypeSymbol
+
+    protected override func GetRangeType() -> TypeSymbol =>
+        Compilation.GetTypeByMetadataName("System.Range") ?? Compilation.ErrorTypeSymbol
+
+    val RangeExpressionServices.IndexType: TypeSymbol => GetIndexType()
+
+    val RangeExpressionServices.RangeType: TypeSymbol => GetRangeType()
+
+    func RangeExpressionServices.Operand(syntax: ExpressionSyntax) -> BoundExpression => BindExpression(syntax)
+
+    func RangeExpressionServices.ConvertOffset(value: BoundExpression, syntax: ExpressionSyntax) -> BoundExpression =>
+        ConvertRangeOperand(value, Compilation.GetSpecialType(SpecialType.System_Int32), syntax)
+
+    private func ConvertRangeOperand(value: BoundExpression, target: TypeSymbol, syntax: ExpressionSyntax) -> BoundExpression {
+        if target.TypeKind == TypeKind.Error || !ShouldAttemptConversion(value) {
+            return value
+        }
+
+        let source = value.Type ?? Compilation.ErrorTypeSymbol
+        if IsAssignable(target, source, out let conversion) {
+            return ApplyConversion(value, target, conversion, syntax)
+        }
+
+        ReportCannotConvertFromTypeToType(
+            source.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            target.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            syntax.GetLocation())
+        return BoundErrorExpression(target, null, BoundExpressionReason.TypeMismatch)
+    }
+}

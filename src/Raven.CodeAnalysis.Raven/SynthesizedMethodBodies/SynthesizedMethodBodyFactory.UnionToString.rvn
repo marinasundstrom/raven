@@ -1,0 +1,109 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static partial class SynthesizedMethodBodyFactory {
+    internal static func CreateUnionToStringBody(services: UnionDisplayServices, method: MethodSymbol,
+        unionSymbol: SourceUnionSymbol) -> BoundBlockStatement {
+        let statements = ImmutableArray.CreateBuilder<BoundStatement>()
+        let receiver = BoundSelfExpression(method.ContainingType!)
+        for candidate in unionSymbol.DeclaredCaseTypes {
+            let item: SourceUnionCaseTypeSymbol = candidate else {
+                continue
+            }
+
+            let payload = UnionFieldUtilities.GetRequiredPayloadField(unionSymbol, item)
+            let text = CreateUnionCaseDisplay(services, method, item, BoundFieldAccess(receiver, payload))
+            statements.Add(BoundIfStatement(
+                CreateUnionTagEquality(services, method, unionSymbol, item.Ordinal),
+                BoundReturnStatement(text)))
+        }
+
+        if statements.Count == 0 {
+            let fields = GetUnionPayloadFields(unionSymbol)
+            for index in 0..fields.Length {
+                let value = BoundFieldAccess(receiver, fields[index])
+                let text = ConcatSequence(services, [
+                    CreateStringLiteral(services, unionSymbol.Name + "("),
+                    FormatUnionValue(services, method, value),
+                    CreateStringLiteral(services, ")")
+                ])
+                statements.Add(BoundIfStatement(
+                    CreateUnionTagEquality(services, method, unionSymbol, index),
+                    BoundReturnStatement(text)))
+            }
+        }
+
+        statements.Add(BoundReturnStatement(CreateStringLiteral(services, "<Uninitialized>")))
+        return BoundBlockStatement(statements.DrainToImmutable())
+    }
+
+    internal static func CreateUnionCaseToStringBody(services: UnionDisplayServices, method: MethodSymbol,
+        item: SourceUnionCaseTypeSymbol) -> BoundBlockStatement {
+        let text = CreateUnionCaseDisplay(services, method, item, BoundSelfExpression(method.ContainingType!))
+        return BoundBlockStatement([BoundReturnStatement(text)])
+    }
+
+    private static func CreateUnionCaseDisplay(services: UnionDisplayServices, method: MethodSymbol,
+        item: SourceUnionCaseTypeSymbol, receiver: BoundExpression) -> BoundExpression {
+        let name = item.Union.Name + "." + item.Name
+        let owner = receiver.Type as NamedTypeSymbol
+        let parameters = if owner is UnionCaseTypeSymbol constructed && !constructed.ConstructorParameters.IsDefaultOrEmpty {
+            constructed.ConstructorParameters
+        } else {
+            item.ConstructorParameters
+        }
+        if parameters.IsDefaultOrEmpty {
+            return CreateStringLiteral(services, name)
+        }
+
+        let members = List<(Property: PropertySymbol, DeclaredType: TypeSymbol)>(parameters.Length)
+        for parameter in parameters {
+            if parameter.RefKind != RefKind.None || parameter.Type is null {
+                continue
+            }
+
+            let propertyName = UnionFacts.GetCasePropertyName(parameter.Name)
+            let property: SourcePropertySymbol = item.GetMembers(propertyName).OfType<PropertySymbol>().FirstOrDefault() else {
+                continue
+            }
+
+            let resolved: PropertySymbol = if owner is NamedTypeSymbol projected && !object.ReferenceEquals(projected, item) {
+                projected.GetMembers(property.Name).OfType<PropertySymbol>().FirstOrDefault() ?? property
+            } else {
+                property
+            }
+            members.Add((resolved, parameter.Type))
+        }
+
+        if members.Count == 0 {
+            return CreateStringLiteral(services, name)
+        }
+
+        var result: BoundExpression = CreateStringLiteral(services, name + "(")
+        var first = true
+        for (let property, let declaredType) in members {
+            if property.GetMethod is null {
+                continue
+            }
+
+            var prefix = if first then "" else ", "
+            if members.Count > 1 && !string.IsNullOrEmpty(property.Name) {
+                prefix += property.Name + "="
+            }
+            if prefix.Length != 0 {
+                result = CreateStringConcat(services, result, CreateStringLiteral(services, prefix))
+            }
+
+            let access = CreatePropertyGetterAccess(receiver, property)
+            result = CreateStringConcat(services, result, FormatUnionValue(services, method, access, declaredType))
+            first = false
+        }
+
+        return CreateStringConcat(services, result, CreateStringLiteral(services, ")"))
+    }
+}

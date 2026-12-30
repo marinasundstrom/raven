@@ -1,7 +1,3 @@
-using System;
-using System.Linq;
-
-using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Diagnostics;
@@ -27,56 +23,37 @@ public sealed class EventDelegateMustBeNullableAnalyzer : DiagnosticAnalyzer
         if (context.Node is not EventDeclarationSyntax ev)
             return;
 
-        // No type annotation => nothing actionable to suggest.
         if (ev.Type is not TypeAnnotationClauseSyntax annotation)
             return;
 
-        if (context.SemanticModel.GetDeclaredSymbol(ev) is not IEventSymbol symbol)
+        if (context.SemanticModel.GetDeclaredSymbol(ev) is not EventSymbol symbol)
             return;
 
         var type = symbol.Type;
-
-        // Only applies to delegate(-ish) event types.
-        if (!type.ContainsDelegateType())
+        if (!type.ContainsDelegateType() || type.IsEffectivelyNullable())
             return;
 
-        // Already nullable (or union where all alternatives are nullable) => OK.
-        if (type.IsEffectivelyNullable())
-            return;
-
-        Report(context.ReportDiagnostic, symbol, annotation.Type, type);
-    }
-
-    private static void Report(
-        Action<Diagnostic> reportDiagnostic,
-        IEventSymbol symbol,
-        SyntaxNode typeNode,
-        ITypeSymbol type)
-    {
-        var typeDisplay = type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
-        var nullableSuggestion = typeDisplay + "?";
-        var location = typeNode.GetLocation();
-
-        reportDiagnostic(Diagnostic.Create(
+        var display = type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
+        context.ReportDiagnostic(Diagnostic.Create(
             Descriptor,
-            location,
+            annotation.Type.GetLocation(),
             symbol.Name,
-            typeDisplay,
-            nullableSuggestion));
+            display,
+            display + "?"));
     }
 }
 
 public static class Ex
 {
-    public static bool ContainsDelegateType(this ITypeSymbol type)
+    public static bool ContainsDelegateType(this TypeSymbol type)
         => IsDelegateType(type);
 
-    public static bool IsEffectivelyNullable(this ITypeSymbol type)
+    public static bool IsEffectivelyNullable(this TypeSymbol type)
         => IsNullable(type);
 
-    public static bool IsDelegateType(ITypeSymbol type)
-        => type is INamedTypeSymbol named && named.TypeKind == TypeKind.Delegate;
+    public static bool IsDelegateType(TypeSymbol type)
+        => type is NamedTypeSymbol named && named.TypeKind == TypeKind.Delegate;
 
-    public static bool IsNullable(ITypeSymbol type)
+    public static bool IsNullable(TypeSymbol type)
         => type.IsNullable;
 }

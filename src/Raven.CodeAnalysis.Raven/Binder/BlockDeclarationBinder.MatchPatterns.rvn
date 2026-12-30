@@ -1,0 +1,245 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal abstract partial class BlockDeclarationBinder {
+    protected abstract func GetSequenceInputElementType(input: TypeSymbol) -> TypeSymbol?
+
+    protected abstract func GetSequencePatternElementType(valueType: TypeSymbol, elementType: TypeSymbol,
+        elementWidths: ImmutableArray<int>, elementKinds: ImmutableArray<BoundPositionalPattern.SequenceElementKind>,
+        restIndex: int, elementIndex: int) -> TypeSymbol
+
+    private func EnsureMatchArmPatternValid(input: TypeSymbol, source: PatternSyntax, pattern: BoundPattern) {
+        var syntax = source
+        while syntax is ParenthesizedPatternSyntax parenthesized {
+            syntax = parenthesized.Pattern
+        }
+
+        match pattern {
+            BoundGuardedPattern guarded => {
+                let inner = if let guard: GuardedPatternSyntax = syntax then guard.Pattern else syntax
+                EnsureMatchArmPatternValid(input, inner, guarded.Pattern)
+            }
+            BoundDeclarationPattern declaration => ValidateValuePattern(input, syntax, declaration.DeclaredType)
+            BoundConstantPattern constant => {
+                if constant.Expression is null && constant.ConstantValue is null && !CanBeNull(input) {
+                    ReportInvalidPattern(input, "null", syntax)
+                } else if let literal: LiteralTypeSymbol = constant.LiteralType {
+                    ValidateValuePattern(input, syntax, literal.UnderlyingType, literal)
+                } else if let valueType: TypeSymbol = constant.Expression?.Type {
+                    ValidateValuePattern(input, syntax, valueType)
+                }
+            }
+            BoundUnionMemberPattern member => EnsureMatchArmPatternValid(member.MemberType, syntax, member.Pattern)
+            BoundCasePattern specific => ValidateCasePattern(input, syntax, specific)
+            BoundDeconstructPattern deconstruct => {
+                if ValidateRecursivePattern(input, syntax, deconstruct.NarrowedType ?? deconstruct.ReceiverType) &&
+                    syntax is NominalDeconstructionPatternSyntax nominal {
+                    let parameters = deconstruct.DeconstructMethod.Parameters
+                    let arguments = nominal.ArgumentList.Arguments
+                    let count = Math.Min(arguments.Count, Math.Min(parameters.Length, deconstruct.Arguments.Length))
+                    for i in 0..count {
+                        EnsureMatchArmPatternValid(parameters[i].Type, arguments[i].Pattern, deconstruct.Arguments[i])
+                    }
+                }
+            }
+            BoundPropertyPattern property => {
+                if ValidateRecursivePattern(input, syntax, property.NarrowedType ?? property.ReceiverType) &&
+                    syntax is PropertyPatternSyntax propertySyntax {
+                    let properties = propertySyntax.PropertyPatternClause.Properties
+                    let count = Math.Min(properties.Count, property.Properties.Length)
+                    for i in 0..count {
+                        let child = property.Properties[i]
+                        EnsureMatchArmPatternValid(child.Type, properties[i].Pattern, child.Pattern)
+                    }
+                }
+            }
+            BoundDictionaryPattern dictionary when syntax is DictionaryPatternSyntax keyed => {
+                if dictionary.ValueType.TypeKind != TypeKind.Error {
+                    let entries = keyed.Entries
+                    let count = Math.Min(entries.Count, dictionary.Entries.Length)
+                    for i in 0..count {
+                        EnsureMatchArmPatternValid(dictionary.ValueType, entries[i].Pattern, dictionary.Entries[i].Pattern)
+                    }
+                }
+            }
+            BoundBinaryPattern binary when syntax is BinaryPatternSyntax pair => {
+                EnsureMatchArmPatternValid(input, pair.Left, binary.Left)
+                EnsureMatchArmPatternValid(input, pair.Right, binary.Right)
+            }
+            BoundNotPattern negated when syntax is UnaryPatternSyntax unary =>
+                EnsureMatchArmPatternValid(input, unary.Pattern, negated.Pattern)
+            BoundPositionalPattern positional => ValidatePositionalPattern(input, syntax, positional)
+            _ => {}
+        }
+    }
+
+    private func ValidateValuePattern(input: TypeSymbol, syntax: PatternSyntax, value: TypeSymbol, literal: LiteralTypeSymbol? = null) {
+        let type = UnwrapAlias(value)
+        if type.TypeKind == TypeKind.Error || (if type is NullTypeSymbol then CanBeNull(input) else PatternCanMatch(input, type)) {
+            return
+        }
+
+        // A bare null may also parse as a declaration type.
+        if type is NullTypeSymbol {
+            ReportInvalidPattern(input, "null", syntax)
+        } else {
+            let node: SyntaxNode = if let declaration: DeclarationPatternSyntax = syntax then declaration.Type else syntax
+            ReportInvalidPattern(input, GetMatchPatternDisplay(literal ?? type), node)
+        }
+    }
+
+    private func ValidateCasePattern(input: TypeSymbol, syntax: PatternSyntax, pattern: BoundCasePattern) {
+        let type = input.GetNonNullableType()
+        let carrier = type.TryGetUnion() ?? type.TryGetUnionCase()?.Union
+        let symbol = pattern.CaseSymbol
+        if carrier is not UnionSymbol target || !UnionPatternTargets.SameCarrier(UnwrapAlias(target), UnwrapAlias(symbol.Union)) {
+            ReportInvalidPattern(input, "for case '${symbol.Name}'", syntax)
+            return
+        }
+        if syntax is MemberPatternSyntax { ArgumentList: MemberPatternArgumentListSyntax list } {
+            let parameters = symbol.ConstructorParameters
+            let arguments = list.Arguments
+            let count = Math.Min(arguments.Count, Math.Min(parameters.Length, pattern.Arguments.Length))
+            for i in 0..count {
+                EnsureMatchArmPatternValid(parameters[i].Type, arguments[i], pattern.Arguments[i])
+            }
+        }
+    }
+
+    private func ValidatePositionalPattern(input: TypeSymbol, syntax: PatternSyntax, pattern: BoundPositionalPattern) {
+        let elements = pattern.Elements
+        if let sequence: SequencePatternSyntax = syntax {
+            let item: TypeSymbol = GetSequenceInputElementType(input) else {
+                return
+            }
+            let parts = sequence.Elements
+            let count = Math.Min(elements.Length, parts.Count)
+            for i in 0..count {
+                let expected = GetSequencePatternElementType(input, item, pattern.ElementWidths,
+                    pattern.ElementKinds, pattern.RestIndex, i)
+                EnsureMatchArmPatternValid(expected, parts[i].Pattern, elements[i])
+            }
+            return
+        }
+
+        let type = UnwrapAlias(pattern.Type)
+        if type.TypeKind == TypeKind.Error {
+            return
+        }
+        if !PatternCanMatch(input, type) {
+            ReportInvalidPattern(input, GetMatchPatternDisplay(type), syntax)
+            return
+        }
+        if let tuple: PositionalPatternSyntax = syntax {
+            var types = GetTupleElementTypes(input)
+            if types.IsEmpty {
+                types = GetTupleElementTypes(type)
+            }
+            let parts = tuple.Elements
+            let count = Math.Min(elements.Length, parts.Count)
+            for i in 0..count {
+                let expected = if i < types.Length then types[i] else elements[i].Type
+                EnsureMatchArmPatternValid(expected, parts[i].Pattern, elements[i])
+            }
+        }
+    }
+
+    private func ValidateRecursivePattern(input: TypeSymbol, syntax: PatternSyntax, value: TypeSymbol) -> bool {
+        let type = UnwrapAlias(value)
+        if type.TypeKind != TypeKind.Error && PatternCanMatch(input, type) {
+            return true
+        }
+
+        let explicitType: SyntaxNode? = match syntax {
+            NominalDeconstructionPatternSyntax nominal => nominal.Type
+            PropertyPatternSyntax property => property.Type
+            _ => null
+        }
+        if type.TypeKind == TypeKind.Error && explicitType is null {
+            return true
+        }
+
+        let display = if type.TypeKind == TypeKind.Error then "for type '${explicitType}'" else GetMatchPatternDisplay(type)
+        ReportInvalidPattern(input, display, explicitType ?? syntax)
+        return false
+    }
+
+    private func ReportInvalidPattern(input: TypeSymbol, display: string, syntax: SyntaxNode) =>
+        DiagnosticBagExtensions.ReportMatchExpressionArmPatternInvalid(_diagnostics, display,
+            input.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), syntax.GetLocation())
+
+    private static func GetMatchPatternDisplay(patternType: TypeSymbol) -> string =>
+        match patternType {
+            LiteralTypeSymbol literal => literal.Name
+            _ => "for type '${patternType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)}'"
+        }
+
+    protected func PatternCanMatch(input: TypeSymbol, value: TypeSymbol) -> bool {
+        let scrutineeType = UnwrapAlias(input)
+        let patternType = UnwrapAlias(value)
+        if object.ReferenceEquals(scrutineeType, patternType) || scrutineeType.TypeKind == TypeKind.Error || patternType.TypeKind == TypeKind.Error {
+            return true
+        }
+        if TypeCoverageHelper.CanTypeParameterMatchPattern(scrutineeType, patternType) {
+            return true
+        }
+        if patternType is NullTypeSymbol {
+            return CanBeNull(scrutineeType)
+        }
+
+        let nonNullable = scrutineeType.GetNonNullableType()
+        if !SymbolEqualityComparer.Default.Equals(nonNullable, scrutineeType) && PatternCanMatch(nonNullable, patternType) {
+            return true
+        }
+
+        if let nominalUnion: UnionSymbol = scrutineeType.TryGetUnion() {
+            if !nominalUnion.MemberTypes.IsDefaultOrEmpty {
+                for member in nominalUnion.MemberTypes {
+                    let content = UnionContentNullability.GetNonNullContentType(member, out _)
+                    if PatternCanMatch(content, patternType) {
+                        return true
+                    }
+                }
+            }
+        }
+        if let caseType: UnionCaseTypeSymbol = patternType.TryGetUnionCase() {
+            if let target: UnionSymbol = scrutineeType.TryGetUnion() ?? scrutineeType.TryGetUnionCase()?.Union {
+                if UnionPatternTargets.SameCarrier(UnwrapAlias(target), UnwrapAlias(caseType.Union)) {
+                    return true
+                }
+            }
+        }
+
+        // Runtime type tests admit explicit reference conversions too: an open
+        // class may acquire an interface through a derived runtime type.
+        if BindingRuntime.ClassifyConversion(scrutineeType, patternType, false).IsReference {
+            return true
+        }
+        return IsAssignable(patternType, scrutineeType, out _) || IsAssignable(scrutineeType, patternType, out _)
+    }
+
+    protected static func CanBeNull(source: TypeSymbol) -> bool {
+        let type = UnwrapAlias(source)
+        return type.TypeKind == TypeKind.Error || type is NullTypeSymbol || type.IsNullable ||
+            type.TryGetUnion() is { ContentMayBeNull: true }
+    }
+
+    protected static func GetTupleElementTypes(source: TypeSymbol) -> ImmutableArray<TypeSymbol> {
+        let type = UnwrapAlias(source)
+        if let named: NamedTypeSymbol = type {
+            let elements = named.TupleElements
+            if !elements.IsDefaultOrEmpty {
+                return elements.Select(element => element.Type).ToImmutableArray()
+            }
+        }
+        if let tuple: TupleTypeSymbol = type {
+            return tuple.TupleElements.Select(element => element.Type).ToImmutableArray()
+        }
+        return ImmutableArray<TypeSymbol>.Empty
+    }
+}

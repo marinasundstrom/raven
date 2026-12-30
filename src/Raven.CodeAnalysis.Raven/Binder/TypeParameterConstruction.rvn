@@ -1,0 +1,29 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Targets.*
+
+internal static class TypeParameterConstruction {
+    private static readonly field s_unsupported: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        "RAVT009", "Unsupported type parameter construction", "", "",
+        "The target runtime cannot construct type parameter '{0}'.", "compiler", DiagnosticSeverity.Error, true)
+
+    private static readonly field s_initializer: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        "RAVT010", "Unsupported type parameter initializer", "", "",
+        "Object initializers on type parameter construction are not supported.", "compiler", DiagnosticSeverity.Error, true)
+
+    static func Bind(scope: Binder, parameter: TypeParameterSymbol, syntax: InvocationExpressionSyntax) -> BoundExpression {
+        let count = syntax.ArgumentList.Arguments.Count
+        if count != 0 || !SemanticFacts.SatisfiesConstructorConstraint(parameter) {
+            scope.Diagnostics.ReportNoOverloadForMethod("constructor for type parameter", parameter.Name, count, syntax.GetLocation())
+        } else if let initializer: ObjectInitializerExpressionSyntax = syntax.Initializer {
+            scope.Diagnostics.Report(Diagnostic.Create(s_initializer, initializer.GetLocation()))
+        } else if let factory: MethodSymbol = TypeParameterActivation.Resolve(scope.Compilation, parameter) {
+            return BoundInvocationExpression(factory, [])
+        } else {
+            scope.Diagnostics.Report(Diagnostic.Create(s_unsupported, syntax.GetLocation(), parameter.Name))
+        }
+
+        return BoundErrorExpression(parameter, null, BoundExpressionReason.OverloadResolutionFailed)
+    }
+}

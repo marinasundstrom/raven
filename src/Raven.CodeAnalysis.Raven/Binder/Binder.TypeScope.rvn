@@ -1,0 +1,8 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+
+internal abstract partial class Binder {
+    protected func EnumerateTypeAndBaseMembers(containingType: NamedTypeSymbol, name: string) -> IEnumerable<Symbol> =>
+        TypeScopeLookup.Members(self, containingType, name, includeParent: false)
+}

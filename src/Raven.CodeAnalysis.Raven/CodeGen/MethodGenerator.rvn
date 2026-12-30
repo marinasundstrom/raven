@@ -1,0 +1,221 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Immutable.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.CodeGen.Portable.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal class MethodGenerator(val TypeGenerator: TypeGenerator, val MethodSymbol: MethodSymbol, ilBuilderFactory: IILBuilderFactory? = null) {
+    private field _parameters: MethodParameterEmission = MethodParameterEmission(ImmutableArray<ParameterSymbol>.Empty, Array.Empty<ParameterBuilder>())
+
+    private field _interfaceDeclarationOnly: bool
+
+    private field _methodTypeParameters: ImmutableArray<TypeParameterSymbol> = ImmutableArray<TypeParameterSymbol>.Empty
+
+    private field _methodTypeBuilders: GenericTypeParameterBuilder[]?
+
+    val ILBuilderFactory: IILBuilderFactory { get; } = ilBuilderFactory ?? TypeGenerator.CodeGen.ILBuilderFactory
+
+    internal func SetLambdaClosure(closure: LambdaClosure) {
+        LambdaClosure = closure
+    }
+
+    val Compilation: Compilation => TypeGenerator.Compilation
+
+    val MethodBase: MethodBase { get; private set; }
+
+    internal val LambdaClosure: LambdaClosure? { get; private set; }
+
+    val IsEntryPointCandidate: bool { get; private set; } = false
+
+    internal val HasEmittedBody: bool { get; private set; } = false
+
+    internal val LiftedLexicalParameters: ImmutableArray<TypeParameterSymbol> { get; private set; } = ImmutableArray<TypeParameterSymbol>.Empty
+
+    internal func DefineMethodBuilder() {
+        var methodAttributes = MethodSymbol.GetAttributes()
+        let parameters = MethodSymbol.Parameters
+        let closure = LambdaClosure
+        let closureType = if MethodSymbol.IsStatic then closure?.TypeBuilder else null
+        let target = closure?.TypeBuilder ?? TypeGenerator.TypeBuilder ?? throw InvalidOperationException("Type builder must be defined before creating method builders.")
+        let aliases = closure?.AliasTypeParameters ?? ImmutableArray<TypeParameterSymbol>.Empty
+        LiftedLexicalParameters = MethodTypeParameterEmission.LexicalParameters(TypeGenerator, MethodSymbol, aliases)
+        let aliasTypes = closure?.AliasRuntimeTypes
+        let codeGen = TypeGenerator.CodeGen
+        if !aliases.IsDefaultOrEmpty && aliasTypes is Type[] runtimeAliases {
+            codeGen.RegisterGenericParameterAliases(aliases, runtimeAliases)
+        }
+
+        try {
+            let attributes = MethodDefinitionEmission.Attributes(TypeGenerator, MethodSymbol,
+                target.IsInterface, closure is not null, out let declarationOnly)
+            _interfaceDeclarationOnly = declarationOnly
+            let kind = MethodSymbol.MethodKind
+            let never = MethodSymbol.ReturnType.IsNever()
+            if kind == MethodKind.StaticConstructor {
+                MethodBase = target.DefineTypeInitializer()
+            } else if kind == MethodKind.Constructor {
+                let types = MethodParameterEmission.Types(TypeGenerator, parameters, closureType)
+                MethodBase = target.DefineConstructor(attributes, CallingConventions.Standard, types)
+            } else {
+                let pinvoke = MethodSymbol.IsExtern && PInvokeImport.Prepare(ref methodAttributes, MethodSymbol.IsGenericMethod)
+                // Accessors and operators must retain the value type required by their CLI signature.
+                let ordinary = kind == MethodKind.Function || kind == MethodKind.Ordinary
+                let neverReturnsVoid = never && (ordinary || kind == MethodKind.ExplicitInterfaceImplementation)
+                let name = MethodDefinitionEmission.MethodName(MethodSymbol)
+                let extensionParameters = TypeGenerator.GetExtensionTypeParameters()
+                // Generic signatures must wait for registration of their type parameters.
+                let shared = !neverReturnsVoid && closure is null && !MethodSymbol.IsExtern && !MethodSymbol.IsGenericMethod &&
+                    ordinary && LiftedLexicalParameters.IsEmpty && extensionParameters.IsDefaultOrEmpty
+                var sharedSignatureDefined = false
+                let builder = if shared && SourceCallablePlan.TryCreate(MethodSymbol, out let declaration, ReflectionEmitCapabilities.Shared) {
+                    let factory = ReflectionEmitCallableDefinitionBuilder(target, attributes,
+                        special => ResolveClrType(Compilation.GetSpecialType(special)), type => ResolveClrType(type))
+                    sharedSignatureDefined = true
+                    declaration!.Define<MethodBuilder>(factory, name)
+                } else {
+                    target.DefineMethod(name, attributes, CallingConventions.Standard)
+                }
+                MethodBase = builder
+                _methodTypeBuilders = MethodTypeParameterEmission.Define(builder, extensionParameters,
+                    LiftedLexicalParameters, MethodSymbol, out let typeParameters)
+                _methodTypeParameters = typeParameters
+                try {
+                    if let builders: GenericTypeParameterBuilder[] = _methodTypeBuilders {
+                        codeGen.RegisterGenericParameters(typeParameters, builders)
+                    }
+                    if !sharedSignatureDefined {
+                        let returnType = if UnitReturn.UsesVoid(MethodSymbol) || neverReturnsVoid {
+                            ResolveClrType(Compilation.GetSpecialType(SpecialType.System_Void))
+                        } else {
+                            ResolveClrType(MethodSymbol.ReturnType)
+                        }
+                        let types = MethodParameterEmission.Types(TypeGenerator, parameters, closureType)
+                        let modifiers: Type[]? = if kind == MethodKind.InitOnly then [typeof(System.Runtime.CompilerServices.IsExternalInit)] else null
+                        builder.SetSignature(returnType, modifiers, null, types, null, null)
+                    }
+                    if MethodSymbol.IsExtern && !pinvoke {
+                        builder.SetImplementationFlags(MethodImplAttributes.Runtime | MethodImplAttributes.Managed)
+                    }
+                } finally {
+                    if !typeParameters.IsDefaultOrEmpty {
+                        codeGen.UnregisterGenericParameters(typeParameters)
+                    }
+                }
+            }
+
+            if never && MethodBase is MethodBuilder method {
+                let ctor = typeof(System.Diagnostics.CodeAnalysis.DoesNotReturnAttribute).GetConstructor(Type.EmptyTypes)!
+                method.SetCustomAttribute(CustomAttributeBuilder(ctor, []))
+            }
+            ParameterMetadataEmission.DefineReturn(codeGen, MethodBase, MethodSymbol)
+        } finally {
+            if !aliases.IsDefaultOrEmpty && aliasTypes is not null {
+                codeGen.UnregisterGenericParameters(aliases)
+            }
+        }
+
+        _parameters = MethodParameterEmission.Define(codeGen, MethodBase, parameters, closureType)
+        let apply: (CustomAttributeBuilder) -> unit = match MethodBase {
+            MethodBuilder method => method.SetCustomAttribute
+            ConstructorBuilder ctor => ctor.SetCustomAttribute
+            _ => throw InvalidOperationException("Unexpected method base type for attribute emission.")
+        }
+        codeGen.ApplyCustomAttributes(methodAttributes, apply)
+        TypeGenerator.ApplyExtensionMarkerNameAttribute(MethodSymbol, apply)
+        StateMachineMetadata.Apply(codeGen, MethodSymbol, MethodBase)
+        MethodDefinitionEmission.ApplyRuntimeAsyncFlag(Compilation, MethodSymbol, MethodBase)
+        IsEntryPointCandidate = Compilation.IsEntryPointCandidate(MethodSymbol)
+    }
+
+    func GetParameterBuilder(parameterSymbol: ParameterSymbol) -> ParameterBuilder => _parameters.Find(parameterSymbol)
+
+    func EmitBody() => EmitBodyCore(null, LambdaClosure)
+
+    internal func EmitLambdaBody(lambda: BoundFunctionExpression, closure: LambdaClosure?) => EmitBodyCore(lambda, closure)
+
+    private func EmitBodyCore(lambda: BoundFunctionExpression?, closure: LambdaClosure?) {
+        if HasEmittedBody {
+            return
+        }
+        if lambda is null && (_interfaceDeclarationOnly || MethodSymbol.IsAbstract || MethodSymbol.IsExtern) {
+            HasEmittedBody = true
+            return
+        }
+
+        let codeGen = TypeGenerator.CodeGen
+        if let builders: GenericTypeParameterBuilder[] = _methodTypeBuilders {
+            codeGen.RegisterGenericParameters(_methodTypeParameters, builders)
+        }
+        let aliases = closure?.AliasTypeParameters ?? ImmutableArray<TypeParameterSymbol>.Empty
+        let aliasTypes = closure?.AliasRuntimeTypes
+        var aliasesRegistered = false
+        try {
+            if !aliases.IsDefaultOrEmpty && aliasTypes is Type[] runtimeAliases {
+                codeGen.RegisterGenericParameterAliases(aliases, runtimeAliases)
+                aliasesRegistered = true
+            }
+            if let function: BoundFunctionExpression = lambda {
+                let body = RewriteLambdaBody(function, closure)
+                MethodBodyGenerator(self).EmitLambda(function, closure, body)
+            } else {
+                MethodBodyGenerator(self).Emit()
+            }
+        } finally {
+            if aliasesRegistered {
+                codeGen.UnregisterGenericParameters(aliases)
+            }
+            if !_methodTypeParameters.IsDefaultOrEmpty {
+                codeGen.UnregisterGenericParameters(_methodTypeParameters)
+            }
+        }
+        HasEmittedBody = true
+    }
+
+    private func RewriteLambdaBody(lambda: BoundFunctionExpression, closure: LambdaClosure?) -> BoundBlockStatement? {
+        let source: SourceLambdaSymbol = lambda.Symbol else {
+            return null
+        }
+        if source.IsIterator {
+            return IteratorLowerer.Rewrite(source, ConvertToBlockStatement(source, lambda.Body), closure?.Symbol)
+        }
+        if !source.IsAsync || Compilation.IsRuntimeAsyncEnabled {
+            return null
+        }
+
+        let rewritten = AsyncLowerer.Rewrite(source, ConvertToBlockStatement(source, lambda.Body), source.AsyncStateMachine, closure?.Symbol)
+        let machine: SynthesizedAsyncStateMachineTypeSymbol = rewritten.StateMachine else {
+            return rewritten.Body
+        }
+        let codeGen = TypeGenerator.CodeGen
+        if codeGen.TryGetRuntimeTypeForSymbol(machine, out let runtimeType) {
+            if let builder: TypeBuilder = runtimeType {
+                DebugUtils.PrintDebug("Async lambda state machine builder: ${builder.FullName ?? builder.Name} (IsCreated=${builder.IsCreated()})")
+            }
+        } else {
+            let generator = codeGen.GetOrCreateTypeGenerator(machine)
+            generator.DefineTypeBuilder()
+            generator.DefineMemberBuilders()
+            generator.EmitMemberILBodies()
+            generator.CreateType()
+        }
+        return rewritten.Body
+    }
+
+    private static func ConvertToBlockStatement(lambda: SourceLambdaSymbol, body: BoundExpression) -> BoundBlockStatement {
+        if let block: BoundBlockExpression = body {
+            return BoundBlockStatement(block.Statements, block.LocalsToDispose)
+        }
+        if lambda.ReturnType.SpecialType == SpecialType.System_Unit {
+            return BoundBlockStatement([BoundExpressionStatement(body)])
+        }
+        return BoundBlockStatement([BoundReturnStatement(body)])
+    }
+
+    func ResolveClrType(typeSymbol: TypeSymbol) -> Type => TypeSymbolExtensionsForCodeGen.GetClrType(typeSymbol, TypeGenerator.CodeGen)
+
+    override func ToString() -> string => MethodSymbol.ToDisplayString()
+}

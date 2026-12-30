@@ -1,0 +1,24 @@
+namespace Raven.CodeAnalysis
+
+internal static class NumericConstantLowering {
+    private static readonly field s_isChecked: (BoundExpression) -> bool = IsChecked
+
+    internal static func Fold(expression: BoundBinaryExpression) -> BoundExpression {
+        // Binding diagnoses invalid constants. Only materialize successful evaluations.
+        let status = BoundNumericConstantEvaluator.Evaluate(expression, s_isChecked, out let value)
+        return if status == BoundNumericConstantEvaluator.Status.Constant {
+            BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, value, expression.Type!)
+        } else {
+            expression
+        }
+    }
+
+    private static func IsChecked(expression: BoundExpression) -> bool {
+        return match expression {
+            BoundBinaryExpression binary => (binary.Operator.OperatorKind & BinaryOperatorKind.Checked) == BinaryOperatorKind.Checked
+            BoundUnaryExpression unary => unary.Operator.OperatorKind == BoundUnaryOperatorKind.CheckedUnaryMinus
+            BoundConversionExpression conversion => conversion.IsChecked
+            _ => false
+        }
+    }
+}

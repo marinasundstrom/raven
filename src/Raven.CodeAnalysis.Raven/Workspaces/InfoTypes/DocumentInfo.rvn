@@ -1,0 +1,95 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public class DocumentInfo {
+    private field _syntaxTree: SyntaxTree?
+
+    init(attributes: DocumentAttributes) : self(attributes, null) {}
+
+    private init(attributes: DocumentAttributes, syntaxTree: SyntaxTree?) {
+        Attributes = attributes
+        _syntaxTree = syntaxTree
+    }
+
+    val Attributes: DocumentAttributes { get; }
+
+    val Id: DocumentId => Attributes.Id
+
+    val Name: string => Attributes.Name
+
+    val Text: SourceText => Attributes.Text
+
+    val Version: VersionStamp => Attributes.Version
+
+    val FilePath: string? => Attributes.FilePath
+
+    static func Create(id: DocumentId, name: string, text: SourceText, filePath: string? = null) -> DocumentInfo =>
+        DocumentInfo(DocumentAttributes(id, name, text, VersionStamp.Create(), filePath))
+
+    func WithText(newText: SourceText) -> DocumentInfo {
+        let updated = Attributes.WithText(newText)
+        if object.ReferenceEquals(updated, Attributes) {
+            return self
+        }
+
+        let tree = Volatile.Read(ref _syntaxTree)?.WithChangedText(newText)
+        return DocumentInfo(updated, tree)
+    }
+
+    func WithName(newName: string) -> DocumentInfo =>
+        WithAttributes(Attributes.WithName(newName))
+
+    func WithFilePath(newPath: string?) -> DocumentInfo =>
+        WithAttributes(Attributes.WithFilePath(newPath))
+
+    private func WithAttributes(updated: DocumentAttributes) -> DocumentInfo =>
+        if object.ReferenceEquals(updated, Attributes) {
+            self
+        } else {
+            DocumentInfo(updated)
+        }
+
+    internal func WithParseOptionsChanged() -> DocumentInfo =>
+        DocumentInfo(Attributes with { Version = Attributes.Version.GetNewerVersion() })
+
+    internal func GetOrCreateSyntaxTree(factory: () -> SyntaxTree?) -> SyntaxTree? {
+        if let tree: SyntaxTree = Volatile.Read(ref _syntaxTree) {
+            return tree
+        }
+
+        let created = factory()
+        return Interlocked.CompareExchange(ref _syntaxTree, created, null) ?? created
+    }
+
+    record class DocumentAttributes(
+        Id: DocumentId,
+        Name: string,
+        Text: SourceText,
+        Version: VersionStamp,
+        FilePath: string?) {
+        func WithText(text: SourceText) -> DocumentAttributes =>
+            if text == Text {
+                self
+            } else {
+                self with { Text = text, Version = Version.GetNewerVersion() }
+            }
+
+        func WithName(name: string) -> DocumentAttributes =>
+            if name == Name {
+                self
+            } else {
+                self with { Name = name, Version = Version.GetNewerVersion() }
+            }
+
+        func WithFilePath(path: string?) -> DocumentAttributes =>
+            if path == FilePath {
+                self
+            } else {
+                self with { FilePath = path, Version = Version.GetNewerVersion() }
+            }
+    }
+}

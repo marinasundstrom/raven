@@ -1,0 +1,104 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface ComprehensionServices {
+    val Declarations: BlockDeclarationState { get; }
+
+    func CreateIterationLocal(name: string?, type: TypeSymbol, syntax: SyntaxNode) -> LocalSymbol
+
+    func Register(syntax: IdentifierNameSyntax, local: LocalSymbol) -> unit
+
+    func BindPatternFilter(keyword: SyntaxToken, syntax: PatternSyntax, local: LocalSymbol) -> BoundExpression
+
+    func BindFilter(syntax: ExpressionSyntax) -> BoundExpression
+
+    func CombineFilters(pattern: BoundExpression, filter: BoundExpression) -> BoundExpression
+
+    func BindSelector(syntax: ExpressionSyntax, target: TypeSymbol?) -> BoundExpression
+
+    func ConvertSelector(syntax: ExpressionSyntax, expression: BoundExpression, target: TypeSymbol) -> BoundExpression
+}
+
+internal readonly record struct ComprehensionBody(Local: LocalSymbol, Condition: BoundExpression?,
+    Selector: BoundExpression, Value: BoundExpression?)
+
+internal static class ComprehensionBinding {
+    internal static func Bind(services: ComprehensionServices, diagnostics: DiagnosticBag,
+        syntax: CollectionElementSyntax, keyword: SyntaxToken, target: ExpressionOrPatternSyntax, iterationType: TypeSymbol,
+        filter: ExpressionSyntax?, selector: ExpressionSyntax, selectorType: TypeSymbol?,
+        value: ExpressionSyntax?, valueType: TypeSymbol?) -> ComprehensionBody {
+        let local = IterationLocal(services, syntax, target, iterationType)
+        var condition: BoundExpression? = null
+        match target {
+            IdentifierNameSyntax name => {
+                if keyword.Kind == SyntaxKind.VarKeyword {
+                    DiagnosticBagExtensions.ReportForIdentifierBindingKeywordMustBeValOrLet(diagnostics,
+                        name.Identifier.ValueText, keyword.GetLocation())
+                }
+                services.Register(name, local)
+            }
+            DiscardPatternSyntax => {}
+            PatternSyntax pattern => {
+                condition = services.BindPatternFilter(keyword, pattern, local)
+            }
+            _ => {
+                DiagnosticBagExtensions.ReportLeftOfAssignmentMustBeAVariablePropertyOrIndexer(diagnostics, target.GetLocation())
+            }
+        }
+
+        if let source: ExpressionSyntax = filter {
+            let test = services.BindFilter(source)
+            condition = if let pattern: BoundExpression = condition {
+                services.CombineFilters(pattern, test)
+            } else {
+                test
+            }
+        }
+
+        let first = BindSelector(services, selector, selectorType, value is not null)
+        let second: BoundExpression? = if let expression: ExpressionSyntax = value {
+            BindSelector(services, expression, valueType, true)
+        } else {
+            null
+        }
+        return ComprehensionBody(local, condition, first, second)
+    }
+
+    private static func IterationLocal(services: ComprehensionServices, syntax: SyntaxNode,
+        target: ExpressionOrPatternSyntax, type: TypeSymbol) -> LocalSymbol {
+        let identifier: IdentifierNameSyntax = target else {
+            return services.CreateIterationLocal(null, type, syntax)
+        }
+        if String.IsNullOrWhiteSpace(identifier.Identifier.ValueText) {
+            return services.CreateIterationLocal(null, type, syntax)
+        }
+
+        // Inference and target typing must share the slot referenced by cached selectors.
+        let declarations = services.Declarations
+        if declarations.TryGetDeclaredLocal(syntax, out let existing) && existing is LocalSymbol prior &&
+            SymbolEqualityComparer.Default.Equals(prior.Type, type) {
+            return prior
+        }
+
+        let local = services.CreateIterationLocal(identifier.Identifier.ValueText, type, syntax)
+        declarations.AddDeclaredLocal(local, syntax)
+        return local
+    }
+
+    private static func BindSelector(services: ComprehensionServices, syntax: ExpressionSyntax,
+        target: TypeSymbol?, convert: bool) -> BoundExpression {
+        let destination: TypeSymbol = target else {
+            return services.BindSelector(syntax, null)
+        }
+        if destination.TypeKind == TypeKind.Error {
+            return services.BindSelector(syntax, null)
+        }
+        let expression = services.BindSelector(syntax, destination)
+        if convert && expression.Type is TypeSymbol source && source.TypeKind != TypeKind.Error {
+            return services.ConvertSelector(syntax, expression, destination)
+        }
+        return expression
+    }
+}

@@ -1,0 +1,96 @@
+namespace Raven.CodeAnalysis
+
+import System.Diagnostics.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    internal func RegisterClassSymbol(node: TypeDeclarationSyntax, symbol: SourceNamedTypeSymbol) =>
+        Compilation.RegisterClassSymbol(node, symbol)
+
+    internal func GetClassSymbol(node: TypeDeclarationSyntax) -> SourceNamedTypeSymbol =>
+        Compilation.GetClassSymbol(node)
+
+    internal func TryGetClassSymbol(node: TypeDeclarationSyntax, [NotNullWhen(true)] out symbol: SourceNamedTypeSymbol?) -> bool =>
+        Compilation.TryGetClassSymbol(node, out symbol)
+
+    internal func RegisterUnionSymbol(node: UnionDeclarationSyntax, symbol: SourceUnionSymbol) =>
+        Compilation.RegisterUnionSymbol(node, symbol)
+
+    internal func GetUnionSymbol(node: UnionDeclarationSyntax) -> SourceUnionSymbol =>
+        Compilation.GetUnionSymbol(node)
+
+    internal func TryGetUnionSymbol(node: UnionDeclarationSyntax, [NotNullWhen(true)] out symbol: SourceUnionSymbol?) -> bool =>
+        Compilation.TryGetUnionSymbol(node, out symbol)
+
+    internal func RegisterUnionCaseSymbol(node: CaseDeclarationSyntax, symbol: SourceUnionCaseTypeSymbol) =>
+        Compilation.RegisterUnionCaseSymbol(node, symbol)
+
+    internal func GetUnionCaseSymbol(node: CaseDeclarationSyntax) -> SourceUnionCaseTypeSymbol =>
+        Compilation.GetUnionCaseSymbol(node)
+
+    internal func TryGetUnionCaseSymbol(node: CaseDeclarationSyntax, [NotNullWhen(true)] out symbol: SourceUnionCaseTypeSymbol?) -> bool =>
+        Compilation.TryGetUnionCaseSymbol(node, out symbol)
+
+    internal func RegisterMethodSymbol(node: MethodDeclarationSyntax, symbol: MethodSymbol) =>
+        Compilation.RegisterMethodSymbol(node, symbol)
+
+    internal func TryGetMethodSymbol(node: MethodDeclarationSyntax, [NotNullWhen(true)] out symbol: MethodSymbol?) -> bool =>
+        Compilation.TryGetMethodSymbol(node, out symbol)
+
+    internal func GetOrCreateMethodSymbolForBinding(node: MethodDeclarationSyntax, createSymbol: () -> SourceMethodSymbol) -> SourceMethodSymbol {
+        if TryGetMethodSymbol(node, out let existing) && existing is SourceMethodSymbol source {
+            return source
+        }
+
+        let created = createSymbol()
+        RegisterMethodSymbol(node, created)
+        return created
+    }
+
+    internal func RegisterMethodSymbol(node: ConstructorDeclarationSyntax, symbol: MethodSymbol) =>
+        Compilation.RegisterMethodSymbol(node, symbol)
+
+    internal func TryGetMethodSymbol(node: ConstructorDeclarationSyntax, [NotNullWhen(true)] out symbol: MethodSymbol?) -> bool =>
+        Compilation.TryGetMethodSymbol(node, out symbol)
+
+    internal func RegisterMethodSymbol(node: ParameterlessConstructorDeclarationSyntax, symbol: MethodSymbol) =>
+        Compilation.RegisterMethodSymbol(node, symbol)
+
+    internal func TryGetMethodSymbol(node: ParameterlessConstructorDeclarationSyntax, [NotNullWhen(true)] out symbol: MethodSymbol?) -> bool =>
+        Compilation.TryGetMethodSymbol(node, out symbol)
+
+    internal func RegisterMethodSymbol(node: FunctionStatementSyntax, symbol: MethodSymbol) =>
+        Compilation.RegisterMethodSymbol(node, symbol)
+
+    internal func TryGetMethodSymbol(node: FunctionStatementSyntax, [NotNullWhen(true)] out symbol: MethodSymbol?) -> bool =>
+        Compilation.TryGetMethodSymbol(node, out symbol)
+
+    internal func RegisterMacroDeclarationSymbol(node: MacroDeclarationSyntax, symbol: MacroDeclarationSymbol) =>
+        Compilation.RegisterMacroDeclarationSymbol(node, symbol)
+
+    internal func TryGetMacroSymbol(node: MacroDeclarationSyntax, [NotNullWhen(true)] out symbol: MacroDeclarationSymbol?) -> bool =>
+        Compilation.TryGetMacroSymbol(node, out symbol)
+
+    internal func RegisterPropertySymbol(node: PropertyDeclarationSyntax, symbol: PropertySymbol) =>
+        Compilation.RegisterPropertySymbol(node, symbol)
+
+    internal func TryGetPropertySymbol(node: PropertyDeclarationSyntax, [NotNullWhen(true)] out symbol: PropertySymbol?) -> bool =>
+        Compilation.TryGetPropertySymbol(node, out symbol)
+
+    internal func GetOrCreatePropertySymbolForBinding(node: PropertyDeclarationSyntax, createSymbol: () -> SourcePropertySymbol) -> SourcePropertySymbol {
+        if TryGetPropertySymbol(node, out let existing) && existing is SourcePropertySymbol source {
+            return source
+        }
+
+        let created = createSymbol()
+        RegisterPropertySymbol(node, created)
+        return created
+    }
+
+    internal func RegisterEventSymbol(node: EventDeclarationSyntax, symbol: EventSymbol) =>
+        Compilation.RegisterEventSymbol(node, symbol)
+
+    internal func TryGetEventSymbol(node: EventDeclarationSyntax, [NotNullWhen(true)] out symbol: EventSymbol?) -> bool =>
+        Compilation.TryGetEventSymbol(node, out symbol)
+}

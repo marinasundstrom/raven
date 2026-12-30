@@ -1,0 +1,115 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class StructuralCompositionConversion {
+    internal static func Classify(host: StandardConversionServices, input: TypeSymbol, target: TypeSymbol) -> Conversion {
+        // Adding reference nullability is safe. Dropping it cannot prove membership.
+        let destination = if let nullable: NullableTypeSymbol = target then nullable.UnderlyingType else target
+        let source = if let literal: LiteralTypeSymbol = input then literal.UnderlyingType else input
+
+        if source is StructuralUnionTypeSymbol sourceUnion && destination.IsValueType &&
+            ContainsExact(sourceUnion, destination) {
+            return Conversion(isUnboxing: true)
+        }
+
+        if source.IsValueType && source is not StructuralUnionTypeSymbol &&
+            destination is StructuralUnionTypeSymbol targetUnion && ContainsExact(targetUnion, source) {
+            return Conversion(isImplicit: true, isBoxing: true)
+        }
+
+        if !IsSupported(source) || !IsSupported(destination) {
+            return Conversion.None
+        }
+
+        if HasMembership(host, source, destination) {
+            return Conversion(isImplicit: true, isReference: true)
+        }
+
+        // A projection shared by all alternatives wins over explicit extraction.
+        if source is StructuralUnionTypeSymbol alternatives && destination.IsReferenceType &&
+            ContainsExact(alternatives, destination) {
+            return Conversion(isReference: true)
+        }
+
+        return Conversion.None
+    }
+
+    private static func ContainsExact(alternatives: StructuralUnionTypeSymbol, type: TypeSymbol) -> bool {
+        for alternative in alternatives.ConstituentTypes {
+            if SymbolEqualityComparer.Default.Equals(type, alternative) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private static func HasMembership(host: StandardConversionServices, source: TypeSymbol, destination: TypeSymbol) -> bool {
+        if SymbolEqualityComparer.Default.Equals(source, destination) {
+            return true
+        }
+
+        if let alternatives: StructuralUnionTypeSymbol = source {
+            for alternative in alternatives.ConstituentTypes {
+                if !HasMembership(host, alternative, destination) {
+                    return false
+                }
+            }
+
+            return true
+        }
+
+        if let required: IntersectionTypeSymbol = destination {
+            for bound in required.ConstituentTypes {
+                if !HasMembership(host, source, bound) {
+                    return false
+                }
+            }
+
+            return true
+        }
+
+        if let choices: StructuralUnionTypeSymbol = destination {
+            for choice in choices.ConstituentTypes {
+                if HasMembership(host, source, choice) {
+                    return true
+                }
+            }
+
+            return false
+        }
+
+        if let known: IntersectionTypeSymbol = source {
+            for bound in known.ConstituentTypes {
+                if HasMembership(host, bound, destination) {
+                    return true
+                }
+            }
+
+            return false
+        }
+
+        // Boxing and user-defined conversions need not preserve the same reference.
+        return source.IsReferenceType && (destination.SpecialType == SpecialType.System_Object ||
+            ImplicitReferenceConversion.Exists(host, source, destination))
+    }
+
+    private static func IsSupported(type: TypeSymbol) -> bool => match type {
+        StructuralUnionTypeSymbol alternatives => AllSupported(alternatives.ConstituentTypes)
+        IntersectionTypeSymbol intersection => AllSupported(intersection.ConstituentTypes)
+        NamedTypeSymbol named => (named.IsReferenceType || named.IsValueType) && !named.ContainsErrorType()
+        _ => false
+    }
+
+    private static func AllSupported(types: ImmutableArray<TypeSymbol>) -> bool {
+        for type in types {
+            if !IsSupported(type) {
+                return false
+            }
+        }
+
+        return true
+    }
+}

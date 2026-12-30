@@ -1,0 +1,68 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private readonly record struct EffectiveUnionDeclaration(Shape: UnionDeclarationSyntax, Body: UnionDeclarationSyntax,
+        IntroducedMembers: ImmutableArray<MemberDeclarationSyntax>)
+
+    private func GetUnionDiagnosticChildren(declaration: UnionDeclarationSyntax) -> IEnumerable<SyntaxNode> {
+        let expansion = GetEffectiveUnionDeclaration(declaration, register: false)
+        var children = declaration.ChildNodes()
+        if !ReferenceEquals(expansion.Body, declaration) {
+            children = children.Where(static func(child) => child is not MemberDeclarationSyntax).Concat(expansion.Body.Members)
+        }
+
+        return if expansion.IntroducedMembers.IsEmpty then children else children.Concat(expansion.IntroducedMembers)
+    }
+
+    private func GetEffectiveUnionDeclaration(declaration: UnionDeclarationSyntax, register: bool = true) -> EffectiveUnionDeclaration {
+        var shape = declaration
+        var introduced: ImmutableArray<MemberDeclarationSyntax>.Builder? = null
+        for list in declaration.AttributeLists {
+            for attribute in list.Attributes {
+                if !attribute.IsMacroAttribute() {
+                    continue
+                }
+                let expansion: MacroExpansionResult = GetMacroExpansion(attribute) else {
+                    continue
+                }
+                if let replacement: UnionDeclarationSyntax = expansion.ReplacementDeclaration {
+                    shape = replacement
+                }
+                if expansion.IntroducedMembers.IsDefaultOrEmpty {
+                    continue
+                }
+
+                let pending = introduced ?? ImmutableArray.CreateBuilder<MemberDeclarationSyntax>(expansion.IntroducedMembers.Length)
+                for member in expansion.IntroducedMembers {
+                    if register {
+                        RegisterMacroContainingTypeSyntax(member, declaration)
+                    }
+                    pending.Add(member)
+                }
+                introduced = pending
+            }
+        }
+
+        let members = introduced?.DrainToImmutable() ?? ImmutableArray<MemberDeclarationSyntax>.Empty
+        var body = declaration
+        if !ReferenceEquals(shape, declaration) {
+            if register {
+                RegisterMacroReplacementSyntaxTrees(declaration, [shape, ...members])
+            }
+            // A base-list-only replacement must preserve authored case and member identity.
+            if !ReferenceEquals(shape.Members.Green, declaration.Members.Green) ||
+                !ReferenceEquals(shape.MemberTypes?.Green, declaration.MemberTypes?.Green) {
+                body = shape
+            }
+        }
+
+        return EffectiveUnionDeclaration(shape, body, members)
+    }
+}

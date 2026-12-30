@@ -157,13 +157,12 @@ internal static class DotNetRuntimeAssemblyPathResolver
         var requestedMajor = TryGetMajorVersion(requestedVersion);
         var candidate = Directory
             .EnumerateDirectories(frameworkRoot)
-            .Select(path => new
+            .Select(path =>
             {
-                Path = path,
-                Version = Path.GetFileName(path),
-                Major = TryGetMajorVersion(Path.GetFileName(path)),
-                NumericVersion = TryGetNumericVersion(Path.GetFileName(path)),
-                IsPrerelease = Path.GetFileName(path).Contains('-', StringComparison.Ordinal)
+                var version = Path.GetFileName(path);
+                return (Path: path, Version: version, Major: TryGetMajorVersion(version),
+                    NumericVersion: TryGetNumericVersion(version),
+                    IsPrerelease: version.Contains('-', StringComparison.Ordinal));
             })
             .Where(x => requestedMajor is null || x.Major == requestedMajor)
             .OrderBy(x => x.IsPrerelease)

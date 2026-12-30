@@ -1,0 +1,16 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface LinearOperatorEmitter {
+    val GraphemeOwner: NamedTypeSymbol? { get; }
+
+    func OperatorValue(expression: BoundExpression, boundary: bool) -> bool
+
+    func NumericOperand(expression: BoundExpression, expected: TypeSymbol, boundary: bool) -> bool
+
+    func LogicalBranch(expression: BoundExpression, target: int, jumpIfTrue: bool, syntax: SyntaxNode, boundary: bool) -> bool
+
+    func RejectOperator(detail: string, syntax: SyntaxNode) -> bool
+}

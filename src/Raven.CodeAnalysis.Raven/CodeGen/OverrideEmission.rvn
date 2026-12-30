@@ -1,0 +1,196 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal readonly record struct InterfaceForwarder(val Contract: MethodSymbol, val Target: MethodSymbol)
+
+internal static class OverrideEmission {
+    internal static func Complete(host: TypeGenerator, builder: TypeBuilder, type: NamedTypeSymbol,
+        dispatch: InterfaceDispatchPlan?, forwarders: List<InterfaceForwarder>?) {
+        if let plan: InterfaceDispatchPlan = dispatch {
+            for slot in plan.Slots {
+                let implementation: MethodSymbol = slot.Implementation else {
+                    continue
+                }
+                let method: MethodBuilder = host.GetMethodGenerator(implementation)?.MethodBase else {
+                    continue
+                }
+                if let declaration: MethodInfo = InterfaceMethod(host, slot.Contract) {
+                    builder.DefineMethodOverride(method, declaration)
+                }
+            }
+        }
+
+        if let inherited: List<InterfaceForwarder> = forwarders {
+            for i in 0..inherited.Count {
+                let entry = inherited[i]
+                let declaration: MethodInfo = InterfaceMethod(host, entry.Contract) else {
+                    continue
+                }
+
+                let bridge = DefineBridge(host, "<>__interfaceForward${i}",
+                    MethodAttributes.Virtual | MethodAttributes.Final | MethodAttributes.NewSlot,
+                    entry.Contract, host.CodeGen.GetMethodInfoOrMetadataProxy(entry.Target))
+                builder.DefineMethodOverride(bridge, declaration)
+            }
+        }
+
+        if let unionType: SourceUnionSymbol = type {
+            ImplementUnion(host, builder, unionType)
+        }
+
+        ImplementVirtual(host, builder, type)
+    }
+
+    private static func ImplementUnion(host: TypeGenerator, builder: TypeBuilder, unionType: SourceUnionSymbol) {
+        for member in unionType.GetMembers("Value") {
+            let property: PropertySymbol = member else {
+                continue
+            }
+            let getter: MethodSymbol = property.GetMethod else {
+                continue
+            }
+
+            if host.GetMethodGenerator(getter)?.MethodBase is MethodBuilder method &&
+                host.CodeGen.GetUnionInterfaceType().GetMethod("get_Value", Type.EmptyTypes) is MethodInfo declaration {
+                builder.DefineMethodOverride(method, declaration)
+            }
+            return
+        }
+    }
+
+    private static func ImplementVirtual(host: TypeGenerator, builder: TypeBuilder, type: NamedTypeSymbol) {
+        var preserve: CustomAttributeBuilder? = null
+        for member in type.GetMembers() {
+            let source: SourceMethodSymbol = member else {
+                continue
+            }
+            let overridden: MethodSymbol = source.OverriddenMethod else {
+                continue
+            }
+            let method: MethodBuilder = host.GetMethodGenerator(source)?.MethodBase else {
+                continue
+            }
+
+            let covariant = host.Compilation.IsCovariantMethodReturn(overridden.ReturnType, source.ReturnType)
+            if !covariant && overridden.ContainingType?.TypeKind != TypeKind.Interface {
+                continue
+            }
+
+            let declaration: MethodInfo = BaseMethod(host.CodeGen, overridden) else {
+                continue
+            }
+
+            builder.DefineMethodOverride(method, declaration)
+            if covariant {
+                let attribute = preserve ?? PreserveOverrides(host)
+                preserve = attribute
+                method.SetCustomAttribute(attribute)
+            }
+        }
+    }
+
+    private static func PreserveOverrides(host: TypeGenerator) -> CustomAttributeBuilder {
+        let attribute = host.Compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.PreserveBaseOverridesAttribute")
+        let constructor = attribute!.Constructors.Single(func(method) => !method.IsStatic && method.Parameters.IsEmpty)
+        return CustomAttributeBuilder(host.CodeGen.RuntimeSymbolResolver.GetConstructorInfo(constructor), [])
+    }
+
+    private static func BaseMethod(codeGen: CodeGenerator, method: MethodSymbol) -> MethodInfo? => match method {
+        SourceMethodSymbol source => codeGen.GetMemberBuilder(source) as MethodInfo
+        PEMethodSymbol imported => codeGen.RuntimeSymbolResolver.GetMethodInfo(imported)
+        SubstitutedMethodSymbol substituted => SubstitutedMemberCodeGenResolver.GetMethodInfo(substituted, codeGen)
+        _ => null
+    }
+
+    private static func InterfaceMethod(host: TypeGenerator, method: MethodSymbol) -> MethodInfo? {
+        let codeGen = host.CodeGen
+        if codeGen.UsesTargetMetadata && method.OriginalDefinition is PEMethodSymbol {
+            return codeGen.GetMethodInfoOrMetadataProxy(method)
+        }
+
+        let definition = if let substituted: SubstitutedMethodSymbol = method {
+            substituted.OriginalDefinition ?? method
+        } else {
+            method
+        }
+        let symbol = (definition as SourceSymbol) ?? (definition.UnderlyingSymbol as SourceSymbol)
+        let declaration: MethodInfo? = if let source: SourceSymbol = symbol {
+            if codeGen.TryGetMemberBuilder(source, out let existing) {
+                existing as MethodInfo
+            } else if let owner: NamedTypeSymbol = definition.ContainingType {
+                let generator = codeGen.GetOrCreateTypeGenerator(owner)
+                if generator.TypeBuilder is null {
+                    generator.DefineTypeBuilder()
+                }
+                generator.DefineMemberBuilders()
+                if codeGen.TryGetMemberBuilder(source, out let ensured) then ensured as MethodInfo else null
+            } else {
+                null
+            }
+        } else {
+            codeGen.RuntimeSymbolResolver.GetMethodInfo(definition)
+        }
+
+        // Preserve the selected overload. Name and parameter types alone omit generic arity.
+        if object.ReferenceEquals(definition, method) {
+            return declaration
+        }
+        if declaration is MethodInfo resolved && method.ContainingType is NamedTypeSymbol containing {
+            return RuntimeMemberMapping.TryMapMethod(host.ResolveClrType(containing), resolved)
+        }
+
+        return declaration
+    }
+
+    internal static func DefineBridge(host: TypeGenerator, name: string, attributes: MethodAttributes,
+        method: MethodSymbol, target: MethodInfo) -> MethodBuilder {
+        let bridge = host.TypeBuilder!.DefineMethod(name,
+            MethodAttributes.Private | MethodAttributes.HideBySig | attributes, CallingConventions.Standard)
+        let typeParameters = method.TypeParameters
+        var destination = target
+        if !typeParameters.IsDefaultOrEmpty {
+            // The outer bridge cannot use the nested state machine's generic parameters.
+            let names = string[](typeParameters.Length)
+            for i in 0..names.Length {
+                names[i] = typeParameters[i].Name
+            }
+            let builders = bridge.DefineGenericParameters(names)
+            destination = target.MakeGenericMethod(builders)
+            host.CodeGen.RegisterGenericParameters(typeParameters, builders)
+        }
+
+        let parameters = method.Parameters
+        try {
+            bridge.SetReturnType(host.GetMethodReturnClrType(method))
+            let types = Type[](parameters.Length)
+            for i in 0..types.Length {
+                types[i] = host.GetParameterClrType(parameters[i])
+            }
+            bridge.SetParameters(types)
+        } finally {
+            if !typeParameters.IsDefaultOrEmpty {
+                host.CodeGen.UnregisterGenericParameters(typeParameters)
+            }
+        }
+
+        if let generated: CustomAttributeBuilder = host.CodeGen.CreateCompilerGeneratedAttributeBuilder() {
+            bridge.SetCustomAttribute(generated)
+        }
+
+        let il = bridge.GetILGenerator()
+        il.Emit(OpCodes.Ldarg_0)
+        for i in 0..parameters.Length {
+            il.Emit(OpCodes.Ldarg, i + 1)
+        }
+        il.Emit(OpCodes.Call, destination)
+        il.Emit(OpCodes.Ret)
+        return bridge
+    }
+}

@@ -1,0 +1,250 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Linq.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class CollectionLiteralEmission {
+    internal static func Emit(host: ExpressionGenerator, node: BoundCollectionExpression) {
+        let target = node.Type!.GetNonNullableType()
+        if let element: TypeSymbol = host.Compilation.SpanElement(target) {
+            let array = host.Compilation.CreateArrayTypeSymbol(element)
+            ArrayLiteralEmission.Emit(host, element, node.Elements)
+            let conversion = host.Compilation.ClassifyConversion(array, target)
+            if !conversion.Exists || !conversion.IsImplicit {
+                throw InvalidOperationException("Missing implicit array-to-span conversion from '${array}' to '${target}'.")
+            }
+
+            host.EmitConversion(array, target, conversion)
+            return
+        }
+
+        match target {
+            ArrayTypeSymbol arrayType => {
+                if !arrayType.IsSZArray {
+                    throw NotSupportedException("Collection expressions do not support multidimensional array emission.")
+                }
+
+                ArrayLiteralEmission.Emit(host, arrayType.ElementType, node.Elements)
+            }
+            NamedTypeSymbol named => Named(host, named, node)
+            _ => {}
+        }
+    }
+
+    internal static func Empty(host: ExpressionGenerator, node: BoundEmptyCollectionExpression) {
+        let target: TypeSymbol = node.Type else {
+            return
+        }
+
+        if host.Compilation.SpanElement(target) is not null {
+            host.EmitDefaultValue(target)
+        } else if let array: ArrayTypeSymbol = target {
+            EmptyArray(host, array.ElementType)
+        } else if let named: NamedTypeSymbol = target {
+            Named(host, named, null)
+        }
+    }
+
+    private static func Named(host: ExpressionGenerator, target: NamedTypeSymbol, node: BoundCollectionExpression?) {
+        if target.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T {
+            let element = target.TypeArguments[0]
+            if let items: BoundCollectionExpression = node {
+                ArrayLiteralEmission.Emit(host, element, items.Elements)
+            } else {
+                EmptyArray(host, element)
+            }
+            return
+        }
+
+        if TryImmutableList(host, target, node) {
+            return
+        }
+
+        if CollectionBuilderEmission.TryEmit(host, target, node) {
+            return
+        }
+
+        if target.TypeKind == TypeKind.Interface && target.Arity == 1 &&
+            host.Compilation.GetTypeByMetadataName("System.Collections.Generic.List`1") is NamedTypeSymbol definition {
+            let element = target.TypeArguments[0]
+            let list = (NamedTypeSymbol)definition.Construct(element)
+            if host.Compilation.ClassifyConversion(list, target, includeUserDefined: false).Exists {
+                if let items: BoundCollectionExpression = node {
+                    ArrayLiteralEmission.EmitList(host, list, element, items.Elements)
+                } else {
+                    Construct(host, list)
+                }
+                return
+            }
+        }
+
+        Construct(host, target)
+        let collection: BoundCollectionExpression = node else {
+            return
+        }
+        let add: MethodSymbol = collection.CollectionSymbol else {
+            return
+        }
+
+        let il = host.ILGenerator
+        let local = il.DeclareLocal(host.ResolveClrType(target))
+        il.Emit(OpCodes.Stloc, local)
+        let insertion = CollectionInsertion.Create(host, local, target, add)
+        for item in collection.Elements {
+            insertion.Emit(item)
+        }
+
+        il.Emit(OpCodes.Ldloc, local)
+    }
+
+    internal static func Construct(host: ExpressionGenerator, type: NamedTypeSymbol) {
+        let ctor = type.Constructors.FirstOrDefault(c => !c.IsStatic && c.Parameters.IsEmpty)
+            ?? throw NotSupportedException("Collection type requires a parameterless constructor")
+        if ctor.OriginalDefinition?.UnderlyingSymbol is SynthesizedDefaultValueTypeConstructorSymbol {
+            host.EmitDefaultValue(type)
+        } else {
+            host.ILGenerator.Emit(OpCodes.Newobj, host.GetConstructorInfo(ctor))
+        }
+    }
+
+    private static func TryImmutableList(host: ExpressionGenerator, target: NamedTypeSymbol, node: BoundCollectionExpression?) -> bool {
+        if target.OriginalDefinition?.ToFullyQualifiedMetadataName() != "System.Collections.Immutable.ImmutableList`1" {
+            return false
+        }
+
+        let helper = "System.Collections.Immutable.ImmutableList"
+        let factory: MethodSymbol? = if node is null {
+            host.Compilation.GetTypeByMetadataName(helper)?.GetMembers("Create").OfType<MethodSymbol>()
+                .FirstOrDefault(m => m.IsStatic && m.TypeParameters.Length == 1 && m.Parameters.IsEmpty)
+        } else {
+            SequenceConversionEmission.FindCreateRange(host.Compilation, helper)
+        }
+        let method: MethodSymbol = factory else {
+            return false
+        }
+
+        let element = target.TypeArguments[0]
+        if let items: BoundCollectionExpression = node {
+            ArrayLiteralEmission.Emit(host, element, items.Elements)
+        }
+        host.ILGenerator.Emit(OpCodes.Call, host.GetMethodInfo(method.Construct(element)))
+        return true
+    }
+
+    private static func EmptyArray(host: ExpressionGenerator, element: TypeSymbol) {
+        let factory = host.Compilation.GetTypeByMetadataName("System.Array")
+            ?.GetMembers("Empty").OfType<MethodSymbol>().FirstOrDefault(method =>
+                method.IsStatic && method.DeclaredAccessibility == Accessibility.Public &&
+                method.TypeParameters.Length == 1 && method.Parameters.IsEmpty &&
+                method.TypeParameters[0].ConstraintKind == TypeParameterConstraintKind.None &&
+                method.TypeParameters[0].ConstraintTypes.IsEmpty &&
+                method.ReturnType is ArrayTypeSymbol { IsSZArray: true } array &&
+                SymbolEqualityComparer.Default.Equals(array.ElementType, method.TypeParameters[0]))
+        if let method: MethodSymbol = factory {
+            host.ILGenerator.Emit(OpCodes.Call, host.GetMethodInfo(method.Construct(element)))
+            return
+        }
+
+        host.ILGenerator.Emit(OpCodes.Ldc_I4_0)
+        host.ILGenerator.Emit(OpCodes.Newarr, host.ResolveClrType(element))
+    }
+}
+
+internal readonly struct CollectionInsertion(private val host: ExpressionGenerator, private val local: IILocal,
+    private val target: NamedTypeSymbol, private val element: TypeSymbol, private val add: MethodInfo,
+    private val opcode: OpCode, private val result: TypeSymbol?) {
+    internal static func Create(host: ExpressionGenerator, local: IILocal, target: NamedTypeSymbol,
+        add: MethodSymbol) -> CollectionInsertion {
+        let call = if !target.IsValueType && (add.IsVirtual || add.ContainingType?.TypeKind == TypeKind.Interface) {
+            OpCodes.Callvirt
+        } else {
+            OpCodes.Call
+        }
+        return CollectionInsertion(host, local, target, add.Parameters[add.Parameters.Length - 1].Type,
+            host.GetMethodInfo(add), call, add.ReturnType)
+    }
+
+    internal func Emit(item: BoundExpression) {
+        if let spread: BoundSpreadElement = item {
+            Spread(spread)
+            return
+        }
+
+        EmitEntry(null, null, null, item)
+    }
+
+    internal func EmitEntry(scope: Scope?, key: BoundExpression?, keyType: TypeSymbol?, value: BoundExpression) {
+        // An enumerator's finally must run with no receiver or earlier key on the stack.
+        if CollectionEvaluation.MayEnumerate(value) || (key is not null && CollectionEvaluation.MayEnumerate(key!)) {
+            var savedKey: IILocal? = null
+            if let entryKey: BoundExpression = key {
+                EmitValue(scope, entryKey, keyType!)
+                savedKey = AssignmentEmission.Save(host, host.ResolveClrType(keyType!))
+            }
+            EmitValue(scope, value, element)
+            let savedValue = AssignmentEmission.Save(host, host.ResolveClrType(element))
+            Receiver()
+            if let slot: IILocal = savedKey {
+                host.ILGenerator.Emit(OpCodes.Ldloc, slot)
+            }
+            host.ILGenerator.Emit(OpCodes.Ldloc, savedValue)
+        } else {
+            Receiver()
+            if let entryKey: BoundExpression = key {
+                EmitValue(scope, entryKey, keyType!)
+            }
+            EmitValue(scope, value, element)
+        }
+        Add()
+    }
+
+    private func EmitValue(scope: Scope?, value: BoundExpression, destination: TypeSymbol) {
+        if let nested: Scope = scope {
+            ExpressionGenerator(nested, value, EmitContext.Value).Emit2()
+        } else {
+            host.EmitExpression(value)
+        }
+        if value.Type is TypeSymbol source && ValueConversionEmission.ShouldBoxForReferenceTarget(source, destination) {
+            host.ILGenerator.Emit(OpCodes.Box, host.ResolveClrType(source))
+        }
+    }
+
+    internal func Receiver() {
+        host.ILGenerator.Emit(if target.IsValueType then OpCodes.Ldloca else OpCodes.Ldloc, local)
+    }
+
+    internal func Add() {
+        let il = host.ILGenerator
+        il.Emit(opcode, add)
+        let type: TypeSymbol = result else {
+            return
+        }
+        if type.SpecialType is SpecialType.System_Void or SpecialType.System_Unit {
+            return
+        }
+
+        if !SymbolEqualityComparer.Default.Equals(type, target) {
+            let conversion = host.Compilation.ClassifyConversion(type, target, includeUserDefined: false)
+            if !conversion.Exists || !conversion.IsReference {
+                il.Emit(OpCodes.Pop)
+                return
+            }
+
+            host.EmitConversion(type, target, conversion)
+        }
+
+        il.Emit(OpCodes.Stloc, local)
+    }
+
+    private func Spread(spread: BoundSpreadElement) {
+        let enumeration = CollectionEnumeration.Begin(host, spread.Expression)
+        Receiver()
+        enumeration.Current(element)
+        Add()
+        enumeration.End()
+    }
+}

@@ -1,0 +1,177 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Runtime.CompilerServices.*
+import Raven.CodeAnalysis.Metadata.*
+import Raven.CodeAnalysis.Symbols.*
+
+public enum ExtensionMemberKind {
+    None,
+    Instance,
+    Static
+}
+
+public static partial class SymbolExtensions {
+    [Extension]
+    static func GetExtensionReceiverType(property: PropertySymbol) -> TypeSymbol? {
+        if let getterReceiver: TypeSymbol = property.GetMethod?.GetExtensionReceiverType() {
+            return getterReceiver
+        }
+        if let setterReceiver: TypeSymbol = property.SetMethod?.GetExtensionReceiverType() {
+            return setterReceiver
+        }
+        return ResolvePropertyReceiver(property)
+    }
+
+    private static func ResolvePropertyReceiver(property: PropertySymbol) -> TypeSymbol? {
+        if let source: SourcePropertySymbol = property {
+            if source.IsDeclaredInExtension {
+                return source.ExtensionReceiverType
+            }
+        }
+        let owner = property.ContainingType
+        if let containerReceiver: TypeSymbol = owner?.GetExtensionReceiverType() {
+            return containerReceiver
+        }
+        return if let resolver: IExtensionReceiverResolver = owner {
+            resolver.GetExtensionReceiverType(property)
+        } else {
+            null
+        }
+    }
+
+    [Extension]
+    static func GetExtensionReceiverType(method: MethodSymbol) -> TypeSymbol? {
+        if method is ProjectedMethodSymbol {
+            return null
+        }
+        // An extension operator's parameters are operands, including the first one.
+        if method.MethodKind == MethodKind.UserDefinedOperator && method.ContainingType is not null && method.IsStatic {
+            if let declared: TypeSymbol = ResolveDeclaredReceiver(method) {
+                return declared
+            }
+        }
+        if method.MethodKind is MethodKind.Conversion or MethodKind.UserDefinedOperator || method.IsExtensionMethod {
+            if !MethodParameterQueries.TryGetFirstType(method, out let parameter) {
+                return null
+            }
+            if parameter is not null {
+                return parameter
+            }
+        }
+
+        return ResolveDeclaredReceiver(method)
+    }
+
+    private static func ResolveDeclaredReceiver(method: MethodSymbol) -> TypeSymbol? {
+        let owner = method.ContainingType
+        let definition = method.OriginalDefinition
+        let original = if definition is not null && !object.ReferenceEquals(definition, method) {
+            definition?.ContainingType as IExtensionReceiverResolver
+        } else {
+            null
+        }
+        let resolver = original ?? (owner as IExtensionReceiverResolver)
+        if let receiver: TypeSymbol = resolver?.GetExtensionReceiverType(method) {
+            return receiver
+        }
+        if let source: SourceNamedTypeSymbol = owner {
+            if source.IsExtensionDeclaration {
+                if let receiver: TypeSymbol = source.ExtensionReceiverType {
+                    let containerParameters = source.TypeParameters
+                    let methodParameters = method.TypeParameters
+                    if !containerParameters.IsDefaultOrEmpty && methodParameters.Length >= containerParameters.Length {
+                        let map = Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default)
+                        for i in 0..containerParameters.Length {
+                            map[containerParameters[i]] = methodParameters[i]
+                        }
+                        return SubstituteTypeParameters(receiver, map)
+                    }
+                    return receiver
+                }
+            }
+        }
+        return owner?.GetExtensionReceiverType()
+    }
+
+    [Extension]
+    static func GetExtensionReceiverType(type: NamedTypeSymbol) -> TypeSymbol? {
+        return match type {
+            IExtensionTypeInfo info => info.ExtensionReceiverType
+            SourceNamedTypeSymbol source when source.IsExtensionDeclaration => source.ExtensionReceiverType
+            _ => null
+        }
+    }
+
+    [Extension]
+    static func GetExtensionReceiverType(symbol: Symbol) -> TypeSymbol? {
+        return match symbol {
+            MethodSymbol method => method.GetExtensionReceiverType()
+            PropertySymbol property => property.GetExtensionReceiverType()
+            NamedTypeSymbol type => type.GetExtensionReceiverType()
+            _ => null
+        }
+    }
+
+    internal static func GetExtensionMemberKind(method: MethodSymbol) -> ExtensionMemberKind =>
+        ClassifyMethod(method) ?? ExtensionMemberKind.None
+
+    // An unavailable signature cannot establish either instance or static membership.
+    private static func ClassifyMethod(method: MethodSymbol) -> ExtensionMemberKind? {
+        if method is ProjectedMethodSymbol {
+            return ExtensionMemberKind.None
+        }
+        if method.IsExtensionMethod {
+            return ExtensionMemberKind.Instance
+        }
+        if method.MethodKind == MethodKind.UserDefinedOperator && method.ContainingType is not null &&
+            method.IsStatic && ResolveDeclaredReceiver(method) is not null {
+            return ExtensionMemberKind.Static
+        }
+
+        if method.MethodKind is MethodKind.Conversion or MethodKind.UserDefinedOperator {
+            if !MethodParameterQueries.TryGetFirstType(method, out let operand) {
+                return null
+            }
+            if operand is not null {
+                return ExtensionMemberKind.Instance
+            }
+
+            return if ResolveDeclaredReceiver(method) is null then ExtensionMemberKind.None else ExtensionMemberKind.Static
+        }
+
+        let receiver: TypeSymbol = ResolveDeclaredReceiver(method) else {
+            return ExtensionMemberKind.None
+        }
+        if !MethodParameterQueries.TryGetFirstType(method, out let parameter) {
+            return null
+        }
+
+        return if parameter is not null && SymbolEqualityComparer.Default.Equals(receiver, parameter) {
+            ExtensionMemberKind.Instance
+        } else {
+            ExtensionMemberKind.Static
+        }
+    }
+
+    internal static func GetExtensionMemberKind(property: PropertySymbol) -> ExtensionMemberKind {
+        if property is SourcePropertySymbol { IsDeclaredInExtension: true } {
+            return ExtensionMemberKind.Instance
+        }
+
+        let getter = property.GetMethod
+        if let accessor: MethodSymbol = getter ?? property.SetMethod {
+            let kind: ExtensionMemberKind = ClassifyMethod(accessor) else {
+                return ExtensionMemberKind.None
+            }
+            if kind != ExtensionMemberKind.None {
+                return kind
+            }
+            if getter is not null && property.SetMethod?.GetExtensionReceiverType() is not null {
+                return ExtensionMemberKind.Static
+            }
+        }
+
+        return if ResolvePropertyReceiver(property) is null then ExtensionMemberKind.None else ExtensionMemberKind.Static
+    }
+}

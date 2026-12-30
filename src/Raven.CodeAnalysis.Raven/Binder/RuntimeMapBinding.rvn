@@ -1,0 +1,42 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Targets.*
+
+internal static class RuntimeMapBinding {
+    internal static func Bind(services: CollectionExpressionServices, syntax: SyntaxNode,
+        elements: SeparatedSyntaxList<CollectionElementSyntax>, target: NamedTypeSymbol, binding: MapLiteralBinding) -> BoundExpression {
+        let types = target.TypeArguments
+        // Capture the list once, then each key and value before adding its pair.
+        let statements = ImmutableArray.CreateBuilder<BoundStatement>(2 + 3 * elements.Count)
+        let items = Capture(services, syntax, statements, "entries", BoundObjectCreationExpression(binding.ListConstructor, []))
+        for element in elements {
+            let (keySyntax, valueSyntax) = element match {
+                DictionaryElementSyntax entry => (entry.Key, entry.Value)
+                DictionarySpreadElementSyntax spread => (spread.Key, spread.Value)
+                _ => return services.InvalidMapElement(element, target)
+            }
+
+            let key = Capture(services, syntax, statements, "key", BindPart(services, keySyntax, types[0]))
+            let value = Capture(services, syntax, statements, "value", BindPart(services, valueSyntax, types[1]))
+            let pair = BoundObjectCreationExpression(binding.PairConstructor, [key, value])
+            statements.Add(BoundExpressionStatement(BoundInvocationExpression(binding.AddPair, [pair], items)))
+        }
+
+        // The checked bulk constructor detects duplicate keys after all entries have been evaluated.
+        let result = BoundObjectCreationExpression(binding.MapConstructor, [items, BoundPropertyAccess(binding.Comparer)])
+        statements.Add(BoundExpressionStatement(services.ConvertCollection(result, target, syntax, inferred: false)))
+        return BoundBlockExpression(statements.MoveToImmutable(), target)
+    }
+
+    private static func BindPart(services: DictionaryExpressionServices, syntax: ExpressionSyntax, type: TypeSymbol) -> BoundExpression =>
+        services.ConvertPart(syntax, services.BindPart(syntax, type), type)
+
+    private static func Capture(services: CollectionExpressionServices, syntax: SyntaxNode,
+        statements: ImmutableArray<BoundStatement>.Builder, name: string, value: BoundExpression) -> BoundLocalAccess {
+        let local = services.MapTemporary(name, value, syntax)
+        statements.Add(BoundLocalDeclarationStatement([BoundVariableDeclarator(local, value)]))
+        return BoundLocalAccess(local)
+    }
+}

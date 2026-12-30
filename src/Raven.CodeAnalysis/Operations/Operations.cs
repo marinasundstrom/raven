@@ -5,205 +5,207 @@ using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 namespace Raven.CodeAnalysis.Operations;
 
-public interface IBlockOperation : IOperation
+public interface BlockOperation : Operation
 {
     /// <summary>
     /// Operations contained within the block.
     /// </summary>
-    ImmutableArray<IOperation> Operations { get; }
+    ImmutableArray<Operation> Operations { get; }
 
     /// <summary>
     /// Local declarations contained within the block.
     /// </summary>
-    ImmutableArray<ILocalSymbol> Locals { get; }
+    ImmutableArray<LocalSymbol> Locals { get; }
 }
 
-public interface IExpressionStatementOperation : IOperation
+public interface ExpressionStatementOperation : Operation
 {
     /// <summary>
     /// The operation represented by the statement.
     /// </summary>
-    IOperation? Operation { get; }
+    Operation? Operation { get; }
 }
 
-public interface IFunctionOperation : IOperation
+public interface FunctionOperation : Operation
 {
 }
 
-public interface IVariableDeclarationOperation : IOperation
+public interface VariableDeclarationOperation : Operation
 {
     /// <summary>
     /// Variable declaration in the statement.
     /// </summary>
     /// <remarks>
-    /// In C#, this will always be a single declaration, with all variables in <see cref="IVariableDeclarationOperation.Declarators" />.
+    /// In C#, this will always be a single declaration, with all variables in <see cref="VariableDeclarationOperation.Declarators" />.
     /// </remarks>
-    ImmutableArray<IVariableDeclaratorOperation> Declarators { get; }
+    ImmutableArray<VariableDeclaratorOperation> Declarators { get; }
 }
 
-public interface IVariableDeclaratorOperation : IOperation
+public interface VariableDeclaratorOperation : Operation
 {
     /// <summary>
     /// Symbol declared by this variable declaration
     /// </summary>
-    ILocalSymbol Symbol { get; }
+    LocalSymbol Symbol { get; }
     /// <summary>
     /// Optional initializer of the variable.
     /// </summary>
     /// <remarks>
-    /// If this variable is in an <see cref="IVariableDeclarationOperation" />, the initializer may be located
+    /// If this variable is in an <see cref="VariableDeclarationOperation" />, the initializer may be located
     /// in the parent operation. Use the operation helpers to check all locations.
     /// It is only possible to have initializers in both locations in VB invalid code scenarios.
     /// </remarks>
-    IVariableInitializerOperation? Initializer { get; }
+    VariableInitializerOperation? Initializer { get; }
     /// <summary>
     /// Additional arguments supplied to the declarator in error cases, ignored by the compiler. This only used for the C# case of
     /// DeclaredArgumentSyntax nodes on a VariableDeclaratorSyntax.
     /// </summary>
-    ImmutableArray<IOperation> IgnoredArguments { get; }
+    ImmutableArray<Operation> IgnoredArguments { get; }
 }
 
-public interface IVariableInitializerOperation : IOperation
+public interface VariableInitializerOperation : Operation
 {
     /// <summary>
     /// Value assigned during initialization.
     /// </summary>
-    IOperation? Value { get; }
+    Operation? Value { get; }
 }
 
-public interface IReturnOperation : IOperation
+public interface ReturnOperation : Operation
 {
     /// <summary>
     /// Value to be returned.
     /// </summary>
-    IOperation? ReturnedValue { get; }
+    Operation? ReturnedValue { get; }
 }
 
-public interface IYieldOperation : IOperation
+public interface YieldOperation : Operation
 {
     /// <summary>Whether this yield delegates to a sequence.</summary>
     bool IsDelegating { get; }
 
-    IOperation? ReturnedValue { get; }
+    Operation? ReturnedValue { get; }
 
-    ITypeSymbol ElementType { get; }
+    TypeSymbol ElementType { get; }
 }
 
-public interface IThrowOperation : IOperation
+public interface ThrowOperation : Operation
 {
-    IOperation? Exception { get; }
+    Operation? Exception { get; }
 }
 
-public interface ILiteralOperation : IOperation
+public interface LiteralOperation : Operation
 {
-    object Value { get; }
+    object? Value { get; }
 }
 
-public interface IInterpolatedStringOperation : IOperation
+public interface InterpolatedStringOperation : Operation
 {
-    ImmutableArray<IInterpolatedStringContentOperation> Contents { get; }
+    ImmutableArray<InterpolatedStringContentOperation> Contents { get; }
 }
 
-public interface IInterpolatedStringContentOperation : IOperation
+public interface InterpolatedStringContentOperation : Operation
 {
 }
 
-public interface IInterpolatedStringTextOperation : IInterpolatedStringContentOperation
+public interface InterpolatedStringTextOperation : InterpolatedStringContentOperation
 {
     string Text { get; }
 }
 
-public interface IInterpolationOperation : IInterpolatedStringContentOperation
+public interface InterpolationOperation : InterpolatedStringContentOperation
 {
     /// <summary>The signed alignment, or null when omitted.</summary>
     int? Alignment { get; }
-    IOperation? AlignmentExpression { get; }
+    Operation? AlignmentExpression { get; }
     /// <summary>The exact format text, including an explicit empty format, or null when omitted.</summary>
     string? Format { get; }
-    IOperation? Expression { get; }
+    Operation? Expression { get; }
 }
 
-public interface IDefaultValueOperation : IOperation
+public interface DefaultValueOperation : Operation
 {
 }
 
-public interface IBreakOperation : IOperation
+public interface BreakOperation : Operation
 {
-    ILabelSymbol? TargetLabel { get; }
+    LabelSymbol? TargetLabel { get; }
 }
 
-public interface IContinueOperation : IOperation
+public interface ContinueOperation : Operation
 {
-    ILabelSymbol? TargetLabel { get; }
+    LabelSymbol? TargetLabel { get; }
 }
 
-public interface IGotoOperation : IOperation
+public interface GotoOperation : Operation
 {
-    ILabelSymbol Target { get; }
+    LabelSymbol Target { get; }
 }
 
-public interface IConditionalGotoOperation : IOperation
+public interface ConditionalGotoOperation : Operation
 {
-    ILabelSymbol Target { get; }
+    LabelSymbol Target { get; }
 
     bool JumpIfTrue { get; }
 
-    IOperation? Condition { get; }
+    Operation? Condition { get; }
 }
 
-public interface ILabeledOperation : IOperation
+public interface LabeledOperation : Operation
 {
-    ILabelSymbol Label { get; }
+    LabelSymbol Label { get; }
 }
 
-public interface ISymbolReferenceOperation<out TSymbol> : IOperation where TSymbol : ISymbol
+public interface SymbolReferenceOperation<out TSymbol> : Operation where TSymbol : Symbol
 {
     TSymbol Symbol { get; }
 }
 
-public interface ILocalReferenceOperation : ISymbolReferenceOperation<ILocalSymbol>
+public interface LocalReferenceOperation : SymbolReferenceOperation<LocalSymbol>
 {
-    ILocalSymbol Local { get; }
+    LocalSymbol Local { get; }
 }
 
-public interface IVariableReferenceOperation : ISymbolReferenceOperation<ILocalSymbol>
+public interface VariableReferenceOperation : SymbolReferenceOperation<LocalSymbol>
 {
-    ILocalSymbol Variable { get; }
+    LocalSymbol Variable { get; }
 }
 
-public interface IParameterReferenceOperation : ISymbolReferenceOperation<IParameterSymbol>
+public interface ParameterReferenceOperation : SymbolReferenceOperation<ParameterSymbol>
 {
-    IParameterSymbol Parameter { get; }
+    ParameterSymbol Parameter { get; }
 }
 
-public interface IFieldReferenceOperation : ISymbolReferenceOperation<IFieldSymbol>
+public interface FieldReferenceOperation : SymbolReferenceOperation<FieldSymbol>
 {
-    IFieldSymbol Field { get; }
+    FieldSymbol Field { get; }
 }
 
-public interface IPropertyReferenceOperation : ISymbolReferenceOperation<IPropertySymbol>
+public interface PropertyReferenceOperation : SymbolReferenceOperation<PropertySymbol>
 {
-    IPropertySymbol Property { get; }
+    PropertySymbol Property { get; }
 }
 
-public interface IMethodReferenceOperation : ISymbolReferenceOperation<IMethodSymbol>
+public interface MethodReferenceOperation : SymbolReferenceOperation<MethodSymbol>
 {
-    IMethodSymbol Method { get; }
+    MethodSymbol Method { get; }
 }
 
-public interface IMemberReferenceOperation : ISymbolReferenceOperation<ISymbol>
+public interface MemberReferenceOperation : SymbolReferenceOperation<Symbol>
 {
+    /// <summary>The receiver of an instance member, or null for a static member.</summary>
+    Operation? Instance => null;
 }
 
-public interface IUnaryOperation : IOperation
+public interface UnaryOperation : Operation
 {
-    IOperation? Operand { get; }
+    Operation? Operand { get; }
 
     /// <summary>Gets whether the built-in unary operator checks integer overflow.</summary>
     bool IsChecked => false;
 }
 
-public interface IBinaryOperation : IOperation
+public interface BinaryOperation : Operation
 {
     /// <summary>Gets the bound operator, not an interpretation of its syntax token.</summary>
     BinaryOperatorKind OperatorKind { get; }
@@ -215,484 +217,494 @@ public interface IBinaryOperation : IOperation
     bool IsChecked { get; }
 
     /// <summary>Gets the selected operator method, or null for an intrinsic operation.</summary>
-    IMethodSymbol? OperatorMethod { get; }
+    MethodSymbol? OperatorMethod { get; }
 
-    IOperation? Left { get; }
+    Operation? Left { get; }
 
-    IOperation? Right { get; }
+    Operation? Right { get; }
 }
 
-public interface ICoalesceOperation : IBinaryOperation
+public interface CoalesceOperation : BinaryOperation
 {
 }
 
-public interface INameOfOperation : IOperation
+public interface NameOfOperation : Operation
 {
     string Name { get; }
 
-    IOperation? Operand { get; }
+    Operation? Operand { get; }
 }
 
-public interface IParenthesizedOperation : IOperation
+public interface ParenthesizedOperation : Operation
 {
-    IOperation? Operand { get; }
+    Operation? Operand { get; }
 }
 
-public interface IConversionOperation : IOperation
+public interface ConversionOperation : Operation
 {
     Conversion Conversion { get; }
 
     bool IsChecked { get; }
 
-    IOperation? Operand { get; }
+    Operation? Operand { get; }
 }
 
-public interface IPropagationOperation : IUnaryOperation
+public interface PropagationOperation : UnaryOperation
 {
-    ITypeSymbol OkType { get; }
+    TypeSymbol OkType { get; }
 
-    ITypeSymbol? ErrorType { get; }
+    TypeSymbol? ErrorType { get; }
 
-    INamedTypeSymbol EnclosingResultType { get; }
+    NamedTypeSymbol EnclosingResultType { get; }
 
-    IMethodSymbol EnclosingErrorConstructor { get; }
+    MethodSymbol EnclosingErrorConstructor { get; }
 }
 
-public interface IDereferenceOperation : IUnaryOperation
+public interface DereferenceOperation : UnaryOperation
 {
 }
 
-public interface IConditionalOperation : IOperation
+public interface ConditionalOperation : Operation
 {
-    IOperation? Condition { get; }
+    Operation? Condition { get; }
 
-    IOperation? WhenTrue { get; }
+    Operation? WhenTrue { get; }
 
-    IOperation? WhenFalse { get; }
+    Operation? WhenFalse { get; }
 }
 
-public interface IConditionalAccessOperation : IOperation
+public interface ConditionalAccessOperation : Operation
 {
-    IOperation? Receiver { get; }
+    Operation? Receiver { get; }
 
-    IOperation? WhenNotNull { get; }
+    Operation? WhenNotNull { get; }
 }
 
-public interface IAwaitOperation : IOperation
+/// <summary>The non-null receiver supplied by an enclosing conditional access.</summary>
+public interface ConditionalAccessInstanceOperation : Operation
 {
-    IOperation? Operation { get; }
-
-    IMethodSymbol GetAwaiterMethod { get; }
-
-    IMethodSymbol GetResultMethod { get; }
-
-    IPropertySymbol IsCompletedProperty { get; }
 }
 
-public interface IInvocationOperation : IOperation
+public interface AwaitOperation : Operation
 {
-    IMethodSymbol TargetMethod { get; }
+    Operation? Operation { get; }
 
-    IOperation? Instance { get; }
+    MethodSymbol GetAwaiterMethod { get; }
 
-    ImmutableArray<IOperation> Arguments { get; }
+    MethodSymbol GetResultMethod { get; }
+
+    PropertySymbol IsCompletedProperty { get; }
 }
 
-public interface IArgumentOperation : IOperation
+public interface InvocationOperation : Operation
 {
-    IOperation? Value { get; }
+    MethodSymbol TargetMethod { get; }
+
+    Operation? Instance { get; }
+
+    ImmutableArray<Operation> Arguments { get; }
+}
+
+public interface ArgumentOperation : Operation
+{
+    Operation? Value { get; }
 
     string? Name { get; }
 
     bool IsNamed { get; }
 }
 
-public interface IDelegateCreationOperation : IOperation
+public interface DelegateCreationOperation : Operation
 {
 }
 
-public interface IWithOperation : IOperation
+public interface WithOperation : Operation
 {
-    IOperation? Receiver { get; }
+    Operation? Receiver { get; }
 
-    ImmutableArray<ISymbol> Members { get; }
+    ImmutableArray<Symbol> Members { get; }
 
-    ImmutableArray<IOperation> Values { get; }
+    ImmutableArray<Operation> Values { get; }
 }
 
-public interface IAddressOfOperation : IOperation
+public interface AddressOfOperation : Operation
 {
 }
 
-public interface IStackAllocOperation : IOperation
+public interface StackAllocOperation : Operation
 {
-    ITypeSymbol ElementType { get; }
+    TypeSymbol ElementType { get; }
 
-    IOperation Count { get; }
+    Operation Count { get; }
 }
 
-public interface IElementAccessOperation : IOperation
+public interface ElementAccessOperation : Operation
 {
-    IOperation? Instance { get; }
+    Operation? Instance { get; }
 
-    ImmutableArray<IOperation> Arguments { get; }
+    ImmutableArray<Operation> Arguments { get; }
 
-    IPropertySymbol? Indexer { get; }
+    PropertySymbol? Indexer { get; }
 }
 
-public interface IIndexOperation : IOperation
+public interface IndexOperation : Operation
 {
     bool IsFromEnd { get; }
 
-    IOperation? Value { get; }
+    Operation? Value { get; }
 }
 
-public interface IRangeOperation : IOperation
+public interface RangeOperation : Operation
 {
-    IOperation? Left { get; }
+    Operation? Left { get; }
 
-    IOperation? Right { get; }
+    Operation? Right { get; }
 }
 
-public interface ITypeOfOperation : IOperation
+public interface TypeOfOperation : Operation
 {
 }
 
-public interface IObjectCreationOperation : IOperation
+public interface ObjectCreationOperation : Operation
 {
-    IMethodSymbol? Constructor { get; }
+    MethodSymbol? Constructor { get; }
 
-    ImmutableArray<IOperation> Arguments { get; }
+    ImmutableArray<Operation> Arguments { get; }
 
-    IOperation? Initializer { get; }
+    Operation? Initializer { get; }
 }
 
-public interface IObjectInitializerOperation : IOperation
+public interface ObjectInitializerOperation : Operation
 {
-    ImmutableArray<IOperation> Entries { get; }
+    ImmutableArray<Operation> Entries { get; }
 }
 
-public interface IObjectInitializerAssignmentOperation : IOperation
+public interface ObjectInitializerAssignmentOperation : Operation
 {
-    ISymbol Member { get; }
+    Symbol Member { get; }
 
     SyntaxKind OperatorTokenKind { get; }
 
-    IOperation? Value { get; }
+    Operation? Value { get; }
 }
 
-public interface IObjectInitializerExpressionEntryOperation : IOperation
+public interface ObjectInitializerExpressionEntryOperation : Operation
 {
-    IOperation? Expression { get; }
+    Operation? Expression { get; }
 }
 
-public interface IAssignmentOperation : IOperation
+public interface AssignmentOperation : Operation
 {
-    IOperation? Target { get; }
+    Operation? Target { get; }
 
-    IOperation? Value { get; }
+    Operation? Value { get; }
 }
 
-public interface ILoopOperation : IOperation
+public interface LoopOperation : Operation
 {
-    IOperation? Body { get; }
+    Operation? Body { get; }
 }
 
-public interface IWhileLoopOperation : ILoopOperation
+public interface WhileLoopOperation : LoopOperation
 {
-    IOperation? Condition { get; }
+    Operation? Condition { get; }
 }
 
-public interface IForLoopOperation : ILoopOperation
+public interface ForLoopOperation : LoopOperation
 {
-    IOperation? Collection { get; }
+    Operation? Collection { get; }
 
-    IOperation? Pattern { get; }
+    Operation? Pattern { get; }
 
-    ILocalSymbol? Local { get; }
+    LocalSymbol? Local { get; }
 
-    ITypeSymbol ElementType { get; }
+    TypeSymbol ElementType { get; }
 }
 
-public interface ITupleOperation : IOperation
+public interface TupleOperation : Operation
 {
-    ImmutableArray<IOperation> Elements { get; }
+    ImmutableArray<Operation> Elements { get; }
 }
 
-public interface ITryOperation : IOperation
+public interface TryOperation : Operation
 {
-    IOperation? Body { get; }
+    Operation? Body { get; }
 
-    ImmutableArray<ICatchClauseOperation> Catches { get; }
+    ImmutableArray<CatchClauseOperation> Catches { get; }
 
-    IOperation? Finally { get; }
+    Operation? Finally { get; }
 }
 
-public interface ILockOperation : IOperation
+public interface LockOperation : Operation
 {
-    IOperation? LockedValue { get; }
+    Operation? LockedValue { get; }
 
-    IOperation? Body { get; }
+    Operation? Body { get; }
 }
 
-public interface ICatchClauseOperation : IOperation
+public interface CatchClauseOperation : Operation
 {
-    ITypeSymbol ExceptionType { get; }
+    TypeSymbol ExceptionType { get; }
 
-    ILocalSymbol? Local { get; }
+    LocalSymbol? Local { get; }
 
-    IOperation? Body { get; }
+    Operation? Body { get; }
 }
 
-public interface ITryExpressionOperation : IOperation
+public interface TryExpressionOperation : Operation
 {
-    IOperation? Operation { get; }
+    Operation? Operation { get; }
 
-    ITypeSymbol ExceptionType { get; }
+    TypeSymbol ExceptionType { get; }
 
-    IMethodSymbol OkConstructor { get; }
+    MethodSymbol OkConstructor { get; }
 
-    IMethodSymbol ErrorConstructor { get; }
+    MethodSymbol ErrorConstructor { get; }
 }
 
-public interface ILambdaOperation : IOperation
+public interface LambdaOperation : Operation
 {
-    ImmutableArray<IParameterSymbol> Parameters { get; }
+    ImmutableArray<ParameterSymbol> Parameters { get; }
 
-    ITypeSymbol ReturnType { get; }
+    TypeSymbol ReturnType { get; }
 
-    IOperation? Body { get; }
+    Operation? Body { get; }
 
-    ImmutableArray<INamedTypeSymbol> CandidateDelegates { get; }
+    ImmutableArray<NamedTypeSymbol> CandidateDelegates { get; }
 
-    ImmutableArray<ISymbol> CapturedVariables { get; }
+    ImmutableArray<Symbol> CapturedVariables { get; }
 }
 
-public interface IUnionCaseOperation : IOperation
+public interface UnionCaseOperation : Operation
 {
-    INamedTypeSymbol UnionType { get; }
+    NamedTypeSymbol UnionType { get; }
 
-    INamedTypeSymbol CaseType { get; }
+    NamedTypeSymbol CaseType { get; }
 
-    IMethodSymbol? Constructor { get; }
+    MethodSymbol? Constructor { get; }
 
-    ImmutableArray<IOperation> Arguments { get; }
+    ImmutableArray<Operation> Arguments { get; }
 }
 
-public interface ISwitchOperation : IOperation
+public interface SwitchOperation : Operation
 {
-    IOperation? Value { get; }
+    Operation? Value { get; }
 
-    ImmutableArray<IOperation> Patterns { get; }
+    ImmutableArray<Operation> Patterns { get; }
 
-    ImmutableArray<IOperation> Guards { get; }
+    ImmutableArray<Operation> Guards { get; }
 
-    ImmutableArray<IOperation> ArmValues { get; }
+    ImmutableArray<Operation> ArmValues { get; }
 }
 
-public interface IIsPatternOperation : IOperation
+public interface IsPatternOperation : Operation
 {
-    IOperation? Value { get; }
+    Operation? Value { get; }
 
-    IOperation? Pattern { get; }
+    Operation? Pattern { get; }
 }
 
-public interface IPatternOperation : IOperation
+public interface PatternOperation : Operation
 {
 }
 
-public interface ICasePatternOperation : IPatternOperation
+public interface CasePatternOperation : PatternOperation
 {
-    IUnionCaseTypeSymbol CaseSymbol { get; }
+    UnionCaseTypeSymbol CaseSymbol { get; }
 
-    IMethodSymbol TryGetMethod { get; }
+    MethodSymbol TryGetMethod { get; }
 
-    ImmutableArray<IOperation> Arguments { get; }
+    ImmutableArray<Operation> Arguments { get; }
 }
 
-public interface IDeclarationPatternOperation : IPatternOperation
+public interface DeclarationPatternOperation : PatternOperation
 {
-    ITypeSymbol DeclaredType { get; }
+    TypeSymbol DeclaredType { get; }
 
-    IOperation? Designator { get; }
+    Operation? Designator { get; }
 }
 
-public interface IConstantPatternOperation : IPatternOperation
+public interface ConstantPatternOperation : PatternOperation
 {
-    object ConstantValue { get; }
+    object? ConstantValue { get; }
 
-    IOperation? Value { get; }
+    Operation? Value { get; }
 }
 
-public interface IComparisonPatternOperation : IPatternOperation
+public interface ComparisonPatternOperation : PatternOperation
 {
     SyntaxKind OperatorKind { get; }
 
-    IOperation? Value { get; }
+    Operation? Value { get; }
 }
 
-public interface IPositionalPatternOperation : IPatternOperation
+public interface PositionalPatternOperation : PatternOperation
 {
-    ImmutableArray<IOperation> Subpatterns { get; }
+    ImmutableArray<Operation> Subpatterns { get; }
 }
 
-public interface IReceiverPatternOperation : IPatternOperation
+public interface ReceiverPatternOperation : PatternOperation
 {
-    ITypeSymbol ReceiverType { get; }
+    TypeSymbol ReceiverType { get; }
 
-    ITypeSymbol? NarrowedType { get; }
+    TypeSymbol? NarrowedType { get; }
 }
 
-public interface IRecursivePatternOperation : IReceiverPatternOperation
+public interface RecursivePatternOperation : ReceiverPatternOperation
 {
-    IMethodSymbol DeconstructMethod { get; }
+    MethodSymbol DeconstructMethod { get; }
 
-    ImmutableArray<IOperation> Arguments { get; }
+    ImmutableArray<Operation> Arguments { get; }
 }
 
-public interface IRangePatternOperation : IPatternOperation
+public interface RangePatternOperation : PatternOperation
 {
-    IOperation? LowerBound { get; }
+    Operation? LowerBound { get; }
 
-    IOperation? UpperBound { get; }
+    Operation? UpperBound { get; }
 
     bool IsUpperExclusive { get; }
 }
 
-public interface IPropertyPatternOperation : IReceiverPatternOperation
+public interface PropertyPatternOperation : ReceiverPatternOperation
 {
-    IOperation? Designator { get; }
+    Operation? Designator { get; }
 
-    ImmutableArray<ISymbol> Members { get; }
+    ImmutableArray<Symbol> Members { get; }
 
-    ImmutableArray<IOperation> Subpatterns { get; }
+    ImmutableArray<Operation> Subpatterns { get; }
 }
 
-public interface IDictionaryPatternOperation : IReceiverPatternOperation
+public interface DictionaryPatternOperation : ReceiverPatternOperation
 {
-    ITypeSymbol KeyType { get; }
+    TypeSymbol KeyType { get; }
 
-    ITypeSymbol ValueType { get; }
+    TypeSymbol ValueType { get; }
 
-    IOperation? Designator { get; }
+    Operation? Designator { get; }
 
-    ImmutableArray<IOperation> Keys { get; }
+    ImmutableArray<Operation> Keys { get; }
 
-    ImmutableArray<IOperation> Subpatterns { get; }
+    ImmutableArray<Operation> Subpatterns { get; }
 }
 
-public interface IDiscardPatternOperation : IPatternOperation
-{
-}
-
-public interface INotPatternOperation : IPatternOperation
-{
-    IOperation? Pattern { get; }
-}
-
-public interface IAndPatternOperation : IPatternOperation
-{
-    IOperation? Left { get; }
-
-    IOperation? Right { get; }
-}
-
-public interface IOrPatternOperation : IPatternOperation
-{
-    IOperation? Left { get; }
-
-    IOperation? Right { get; }
-}
-
-public interface IDesignatorOperation : IOperation
+public interface DiscardPatternOperation : PatternOperation
 {
 }
 
-public interface ISingleVariableDesignatorOperation : IDesignatorOperation
+public interface NotPatternOperation : PatternOperation
 {
-    ILocalSymbol Local { get; }
+    Operation? Pattern { get; }
 }
 
-public interface IDiscardDesignatorOperation : IDesignatorOperation
+public interface AndPatternOperation : PatternOperation
 {
+    Operation? Left { get; }
+
+    Operation? Right { get; }
 }
 
-public interface ICollectionOperation : IOperation
+public interface OrPatternOperation : PatternOperation
 {
+    Operation? Left { get; }
+
+    Operation? Right { get; }
 }
 
-public interface IDictionaryOperation : IOperation
-{
-    ImmutableArray<IOperation> Elements { get; }
-}
-
-public interface ICollectionComprehensionOperation : IOperation
-{
-    IOperation? Source { get; }
-
-    IOperation? Condition { get; }
-
-    IOperation? Selector { get; }
-
-    ILocalSymbol IterationLocal { get; }
-
-    ITypeSymbol ElementType { get; }
-}
-
-public interface IDictionaryElementOperation : IOperation
-{
-    IOperation? Key { get; }
-
-    IOperation? Value { get; }
-}
-
-public interface IDictionarySpreadElementOperation : IOperation
-{
-    IOperation? Expression { get; }
-}
-
-public interface IDictionaryComprehensionOperation : IOperation
-{
-    IOperation? Source { get; }
-
-    IOperation? Condition { get; }
-
-    IOperation? KeySelector { get; }
-
-    IOperation? ValueSelector { get; }
-
-    ILocalSymbol IterationLocal { get; }
-
-    ITypeSymbol KeyType { get; }
-
-    ITypeSymbol ValueType { get; }
-}
-
-public interface IEmptyCollectionOperation : IOperation
+public interface DesignatorOperation : Operation
 {
 }
 
-public interface ISpreadElementOperation : IOperation
+public interface SingleVariableDesignatorOperation : DesignatorOperation
 {
-    IOperation? Expression { get; }
+    LocalSymbol Local { get; }
 }
 
-public interface ITypeOperation : IOperation
-{
-}
-
-public interface INamespaceOperation : IOperation
+public interface DiscardDesignatorOperation : DesignatorOperation
 {
 }
 
-public interface ISelfOperation : IOperation
+public interface CollectionOperation : Operation
 {
 }
 
-public interface IUnitOperation : IOperation
+public interface DictionaryOperation : Operation
+{
+    ImmutableArray<Operation> Elements { get; }
+}
+
+public interface CollectionComprehensionOperation : Operation
+{
+    Operation? Source { get; }
+
+    Operation? Condition { get; }
+
+    Operation? Selector { get; }
+
+    LocalSymbol IterationLocal { get; }
+
+    TypeSymbol ElementType { get; }
+}
+
+public interface DictionaryElementOperation : Operation
+{
+    Operation? Key { get; }
+
+    Operation? Value { get; }
+}
+
+public interface DictionarySpreadElementOperation : Operation
+{
+    Operation? Expression { get; }
+}
+
+public interface DictionaryComprehensionOperation : Operation
+{
+    Operation? Source { get; }
+
+    Operation? Condition { get; }
+
+    Operation? KeySelector { get; }
+
+    Operation? ValueSelector { get; }
+
+    LocalSymbol IterationLocal { get; }
+
+    TypeSymbol KeyType { get; }
+
+    TypeSymbol ValueType { get; }
+}
+
+public interface EmptyCollectionOperation : Operation
 {
 }
 
-public interface IInvalidOperation : IOperation
+public interface SpreadElementOperation : Operation
 {
+    Operation? Expression { get; }
+}
+
+public interface TypeOperation : Operation
+{
+}
+
+public interface NamespaceOperation : Operation
+{
+}
+
+public interface SelfOperation : Operation
+{
+}
+
+public interface UnitOperation : Operation
+{
+}
+
+public interface InvalidOperation : Operation
+{
+}
+
+public interface ArrayCreationOperation : Operation
+{
+    Operation Length { get; }
 }

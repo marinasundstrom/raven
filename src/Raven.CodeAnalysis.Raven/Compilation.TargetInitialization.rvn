@@ -1,0 +1,23 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Targets.*
+
+public open partial class Compilation {
+    private static readonly field s_targetInitializationFailed: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        "RAVT004", "Target initialization failed", "", "",
+        "Cannot initialize compilation target: {0}", "compiler", DiagnosticSeverity.Error, true)
+
+    private func GetSetupDiagnostic(services: CompilationEmissionServices) -> Diagnostic? {
+        if let diagnostic: Diagnostic = services.GetTargetOptionsDiagnostic(self) {
+            return diagnostic
+        }
+
+        try {
+            services.EnsureSetup(self)
+            return null
+        } catch (TargetInitializationException exception) {
+            // A failed setup must never be treated as a complete compilation.
+            return Diagnostic.Create(s_targetInitializationFailed, Location.None, exception.Message)
+        }
+    }
+}

@@ -1,0 +1,28 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class EventMetadataEmission {
+    internal static func Define(host: TypeGenerator, symbol: EventSymbol) {
+        let addAccessor = AccessorMetadataEmission.Define(host, symbol.AddMethod)
+        let removeAccessor = AccessorMetadataEmission.Define(host, symbol.RemoveMethod)
+        let builder = host.TypeBuilder!.DefineEvent(symbol.MetadataName, EventAttributes.None, host.ResolveClrType(symbol.Type))
+        if let addMethod: MethodBuilder = addAccessor {
+            builder.SetAddOnMethod(addMethod)
+        }
+        if let removeMethod: MethodBuilder = removeAccessor {
+            builder.SetRemoveOnMethod(removeMethod)
+        }
+
+        let codeGen = host.CodeGen
+        codeGen.ApplyNullableAttribute(symbol.Type, builder.SetCustomAttribute)
+        if let tupleNames: CustomAttributeBuilder = codeGen.CreateTupleElementNamesAttribute(symbol.Type) {
+            builder.SetCustomAttribute(tupleNames)
+        }
+
+        codeGen.ApplyCustomAttributes(symbol.GetAttributes(), builder.SetCustomAttribute)
+    }
+}

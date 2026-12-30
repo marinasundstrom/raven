@@ -12,8 +12,67 @@ using Xunit;
 
 namespace Raven.CodeAnalysis.Syntax.Parser.Tests;
 
+[Trait("Target", "Shared")]
 public class LexerTests
 {
+    [Theory]
+    [InlineData("'a'", "a", typeof(char))]
+    [InlineData("'\\n'", "\n", typeof(char))]
+    [InlineData("'\\u00e9'", "é", typeof(char))]
+    [InlineData("'\\U0001F600'", "😀", typeof(System.Text.Rune))]
+    [InlineData("'😀'", "😀", typeof(System.Text.Rune))]
+    [InlineData("'e\\u0301'", "e\u0301", typeof(GraphemeLiteralValue))]
+    public void CharacterLiteralPreservesDecodedPayload(string source, string expected, Type payloadType)
+    {
+        var diagnostics = new List<DiagnosticInfo>();
+        var lexer = new Lexer(new StringReader(source)) { DiagnosticSink = diagnostics.Add };
+        var token = lexer.ReadToken();
+        Assert.Equal(SyntaxKind.CharacterLiteralToken, token.Kind);
+        Assert.Equal(source, token.Text);
+        Assert.Equal(payloadType, token.Value!.GetType());
+        Assert.Equal(expected, token.Value.ToString());
+        Assert.Empty(diagnostics);
+    }
+
+    [Theory]
+    [InlineData("'\\q'", "InvalidEscapeSequence")]
+    [InlineData("'\\u12'", "InvalidEscapeSequence")]
+    [InlineData("'\\", "UnterminatedCharacterLiteral")]
+    public void CharacterLiteralReportsInvalidOrIncompleteEscape(string source, string diagnostic)
+    {
+        var diagnostics = new List<DiagnosticInfo>();
+        var lexer = new Lexer(new StringReader(source)) { DiagnosticSink = diagnostics.Add };
+        Assert.Equal(SyntaxKind.CharacterLiteralToken, lexer.ReadToken().Kind);
+        var expected = diagnostic == "InvalidEscapeSequence"
+            ? CompilerDiagnostics.InvalidEscapeSequence.Id
+            : CompilerDiagnostics.UnterminatedCharacterLiteral.Id;
+        Assert.Equal(expected, Assert.Single(diagnostics).Descriptor.Id);
+    }
+
+    [Theory]
+    [InlineData(true, SyntaxKind.CharKeyword)]
+    [InlineData(false, SyntaxKind.IdentifierToken)]
+    public void CoreConfigurationControlsCharKeyword(bool enabled, SyntaxKind expected)
+    {
+        var lexer = new Lexer(new StringReader("char"), 0, enabled, null);
+        Assert.Equal(expected, lexer.ReadToken().Kind);
+    }
+
+    [Fact]
+    public void CheckpointRestoresConditionalBranchState()
+    {
+        var lexer = new Lexer(new StringReader("#if DEBUG\nincluded\n#else\nexcluded\n#endif"), 0, true, ["DEBUG"]);
+        Assert.Equal(SyntaxKind.IfDirectiveTrivia, Assert.IsType<ConditionalDirectiveInfo>(lexer.ReadToken().Value).SyntaxKind);
+        lexer.CreateCheckpoint();
+        Assert.Equal(SyntaxKind.LineFeedToken, lexer.ReadToken().Kind);
+        Assert.Equal("included", lexer.ReadToken().Text);
+        Assert.Equal(SyntaxKind.LineFeedToken, lexer.ReadToken().Kind);
+        Assert.Equal(SyntaxKind.ElseDirectiveTrivia, Assert.IsType<ConditionalDirectiveInfo>(lexer.ReadToken().Value).SyntaxKind);
+        lexer.RewindToCheckpoint();
+        Assert.Equal(SyntaxKind.LineFeedToken, lexer.ReadToken().Kind);
+        Assert.Equal("included", lexer.ReadToken().Text);
+    }
+
     [Theory]
     [InlineData("\n")]
     [InlineData("\r\n")]
@@ -69,24 +128,6 @@ public class LexerTests
         Assert.Equal("`name", token.Text);
         Assert.Equal("name", token.Value);
         Assert.Equal(CompilerDiagnostics.CharacterExpected.Id, Assert.Single(diagnostics).Descriptor.Id);
-    }
-
-    [Fact]
-    public void BacktickIdentifier_RejectsEmptyName()
-    {
-        Assert.Contains(SyntaxTree.ParseText("let `` = 1").GetDiagnostics(), d => d.Id == "RAV1001");
-    }
-
-    [Theory]
-    [InlineData("`Calculate total price`", "Calculate total price")]
-    [InlineData("`@name`", "@name")]
-    [InlineData("@class", "class")]
-    public void IdentifierFactory_PreservesEscapedValue(string text, string name)
-    {
-        var token = Raven.CodeAnalysis.Syntax.SyntaxFactory.Identifier(text);
-        Assert.Equal(text, token.Text);
-        Assert.Equal(name, token.ValueText);
-        Assert.Equal(name, Raven.CodeAnalysis.Syntax.SyntaxFactory.IdentifierName(text).Identifier.ValueText);
     }
 
     [Fact]

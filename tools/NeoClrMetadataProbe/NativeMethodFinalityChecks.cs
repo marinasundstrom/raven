@@ -27,34 +27,34 @@ internal static class NativeMethodFinalityChecks
         var integer = compilation.GetSpecialType(SpecialType.System_Int32);
         var host = typeof(object).Assembly.GetName();
         var clr = Assembly.Load(Build(new(host.Name!, host.Version!))).GetType("Example.Box`1")!;
-        foreach (var owner in new[] { box, (INamedTypeSymbol)box.Construct(integer) })
+        foreach (var owner in new[] { box, (NamedTypeSymbol)box.Construct(integer) })
         {
             foreach (var name in new[] { "Apply", "Ordinary", "Overridable", "get_Count" })
             {
                 var method = name == "get_Count"
-                    ? owner.GetMembers("Count").OfType<IPropertySymbol>().Single().GetMethod!
-                    : owner.GetMembers(name).OfType<IMethodSymbol>().Single();
+                    ? owner.GetMembers("Count").OfType<PropertySymbol>().Single().GetMethod!
+                    : owner.GetMembers(name).OfType<MethodSymbol>().Single();
                 var reflected = clr.GetMethod(name)!;
                 Check(method.IsFinal == reflected.IsFinal && method.IsVirtual == reflected.IsVirtual,
                     owner.ToDisplayString() + "." + name + " differs from CLR final/virtual flags");
             }
-            var apply = owner.GetMembers("Apply").OfType<IMethodSymbol>().Single();
+            var apply = owner.GetMembers("Apply").OfType<MethodSymbol>().Single();
             Check(apply.IsFinal && apply.Construct(integer).IsFinal, "generic method finality lost");
-            Check(owner.GetMembers("Count").OfType<IPropertySymbol>().Single().GetMethod!.IsFinal,
+            Check(owner.GetMembers("Count").OfType<PropertySymbol>().Single().GetMethod!.IsFinal,
                 "property getter finality lost");
         }
-        var declaration = compilation.GetTypeByMetadataName("Example.Contract")!.GetMembers("Apply").OfType<IMethodSymbol>().Single();
+        var declaration = compilation.GetTypeByMetadataName("Example.Contract")!.GetMembers("Apply").OfType<MethodSymbol>().Single();
         Check(declaration.IsAbstract && declaration.IsVirtual && !declaration.IsFinal, "interface declaration flags changed");
         var list = compilation.GetTypeByMetadataName("System.Collections.ArrayList`1") ?? throw new Exception("ArrayList missing");
-        foreach (var owner in new[] { list, (INamedTypeSymbol)list.Construct(integer) })
+        foreach (var owner in new[] { list, (NamedTypeSymbol)list.Construct(integer) })
         {
-            var count = owner.GetMembers("Count").OfType<IPropertySymbol>().Single().GetMethod!;
-            var capacity = owner.GetMembers("Capacity").OfType<IPropertySymbol>().Single().GetMethod!;
+            var count = owner.GetMembers("Count").OfType<PropertySymbol>().Single().GetMethod!;
+            var capacity = owner.GetMembers("Capacity").OfType<PropertySymbol>().Single().GetMethod!;
             Check(count.IsVirtual && count.IsFinal && !capacity.IsVirtual && !capacity.IsFinal,
                 "production ArrayList Count/Capacity flags differ");
         }
         var map = compilation.GetTypeByMetadataName("System.Collections.HashMap`2") ?? throw new Exception("HashMap missing");
-        var find = map.GetMembers("Find").OfType<IMethodSymbol>().Single();
+        var find = map.GetMembers("Find").OfType<MethodSymbol>().Single();
         Check(find.IsVirtual && find.IsFinal && !find.IsAbstract, "production HashMap.Find finality differs");
         var source = SyntaxTree.ParseText("""
             module FinalityConsumer
@@ -81,7 +81,7 @@ internal static class NativeMethodFinalityChecks
         foreach (var name in new[] { "Neo.Logging.NullLogger", "Neo.Logging.NullLogger`1" })
         {
             var owner = project.GetTypeByMetadataName(name) ?? throw new Exception(name + " missing");
-            var method = owner.GetMembers("BeginScope").OfType<IMethodSymbol>().Single();
+            var method = owner.GetMembers("BeginScope").OfType<MethodSymbol>().Single();
             Check(method.Arity == 1 && method.IsVirtual && method.IsFinal && !method.IsOverride && !method.IsAbstract,
                 name + ".BeginScope must be a final generic interface implementation");
         }

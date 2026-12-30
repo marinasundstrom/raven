@@ -1,0 +1,47 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Xml.Linq.*
+import Raven.CodeAnalysis.Documentation.*
+
+internal class ExternalDocumentationSet {
+    private readonly field _markdown: MarkdownDocumentationFile?
+
+    private readonly field _xml: FrameworkXmlDocumentationFile?
+
+    private init(markdown: MarkdownDocumentationFile?, xml: FrameworkXmlDocumentationFile?) {
+        _markdown = markdown
+        _xml = xml
+    }
+
+    static func TryLoad(assemblyPath: string) -> ExternalDocumentationSet? {
+        let markdown = MarkdownDocumentationFile.TryLoad(assemblyPath)
+        let xml = FrameworkXmlDocumentationFile.TryLoad(assemblyPath)
+        if markdown is null && xml is null {
+            return null
+        }
+        return ExternalDocumentationSet(markdown, xml)
+    }
+
+    func GetDocumentationComment(memberId: string) -> DocumentationComment? {
+        if let markdown: MarkdownDocumentationFile = _markdown {
+            if markdown.TryGetMember(memberId, out let markdownComment) {
+                return markdownComment
+            }
+        }
+        let xml: FrameworkXmlDocumentationFile = _xml else {
+            return null
+        }
+        if !xml.TryGetMember(memberId, out let candidate) {
+            return null
+        }
+        let member: XElement = candidate else {
+            return null
+        }
+        let xmlContent = XmlDocumentationMarkdownFormatter.GetXmlContent(member)
+        if !string.IsNullOrWhiteSpace(xmlContent) {
+            return DocumentationComment.Create(DocumentationFormat.Xml, xmlContent, rawText: member.ToString(SaveOptions.DisableFormatting))
+        }
+        return null
+    }
+}

@@ -1,0 +1,51 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class EnumeratorCleanup {
+    internal static func Resolve(compilation: Compilation, type: TypeSymbol, out runtimeCheck: bool) -> MethodSymbol? {
+        let contract = compilation.Options.RuntimeDisposalContract
+        var dispose: MethodSymbol? = null
+        runtimeCheck = false
+        if contract is not { UseExceptionHandling: false } {
+            UseDisposalUtilities.TryResolveUseDisposeMethod(compilation, type, false, out dispose, out _)
+            if dispose is null && contract is null && !type.IsValueType &&
+                type is not NamedTypeSymbol { IsClosed: true } &&
+                compilation.GetTypeByMetadataName("System.IDisposable") is NamedTypeSymbol disposable {
+                runtimeCheck = UseDisposalUtilities.TryResolveUseDisposeMethod(compilation, disposable, false, out dispose, out _)
+            }
+        }
+        return dispose
+    }
+
+    internal static func Finish(host: Generator, cursor: IILocal, type: TypeSymbol, dispose: MethodSymbol, runtimeCheck: bool) {
+        let il = host.ILGenerator
+        il.BeginFinallyBlock()
+        let method = host.GetMethodInfo(dispose)
+        if type.IsValueType {
+            il.Emit(OpCodes.Ldloca, cursor)
+            il.Emit(OpCodes.Constrained, host.ResolveClrType(type))
+            il.Emit(OpCodes.Callvirt, method)
+        } else {
+            var resource = cursor
+            if runtimeCheck {
+                let owner = host.ResolveClrType(dispose.ContainingType ?? throw InvalidOperationException("Missing disposal owner."))
+                resource = il.DeclareLocal(owner)
+                il.Emit(OpCodes.Ldloc, cursor)
+                il.Emit(OpCodes.Isinst, owner)
+                il.Emit(OpCodes.Stloc, resource)
+            }
+
+            let skip = il.DefineLabel()
+            il.Emit(OpCodes.Ldloc, resource)
+            il.Emit(OpCodes.Brfalse, skip)
+            il.Emit(OpCodes.Ldloc, resource)
+            il.Emit(OpCodes.Callvirt, method)
+            il.MarkLabel(skip)
+        }
+        il.EndExceptionBlock()
+    }
+}

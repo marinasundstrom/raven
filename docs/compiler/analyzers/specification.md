@@ -60,7 +60,14 @@ model snapshots, report diagnostics into the driver, and must not communicate th
 analyzer state. The driver may therefore run actions sequentially or concurrently, merge their
 diagnostics afterward, and drop stale action results when a newer snapshot supersedes the run.
 
-Cancellation is cooperative. `OperationCanceledException` must propagate and must not be
+Document analysis uses the project's immutable options and analyzer references.
+When `ConcurrentAnalysis` is false, the document driver runs compilation and tree
+callbacks sequentially in registration order. A busy-skip request retains its
+sequential analyzer-name order. Combined node, operation and symbol traversals
+dispatch by analyzer name in either mode.
+
+The document driver checks cancellation before discovering analyzers, including
+when the project has no analyzers. Cancellation is cooperative. `OperationCanceledException` must propagate and must not be
 converted into a diagnostic.
 
 ## Diagnostic Identity

@@ -1,0 +1,150 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal readonly record struct ResolvedReceiver(Symbol: Symbol?, Type: TypeSymbol?)
+
+internal readonly record struct CompletionReceiver(Model: SemanticModel, Scope: Binder,
+    Context: SyntaxNode, FragmentLocals: ImmutableArray<Symbol>, IsFragment: bool) {
+    private func Owns(node: SyntaxNode) -> bool => object.ReferenceEquals(node.SyntaxTree, Model.SyntaxTree)
+
+    private func BinderFor(node: SyntaxNode) -> Binder => if Owns(node) then Model.GetBinder(node) else Scope
+
+    func ContextualType(expression: ExpressionSyntax) -> TypeSymbol? =>
+        if Owns(expression) then Model.GetTypeInfo(expression).Type else null
+
+    func PreferredSymbol(node: SyntaxNode) -> Symbol? {
+        if !Owns(node) {
+            return null
+        }
+        try {
+            return if Model.TryGetSymbolInfo(node, out let info) then info.Symbol else null
+        } catch {
+            // Incomplete snapshots can still supply names through the enclosing binder.
+            return null
+        }
+    }
+
+    func ExpressionType(expression: ExpressionSyntax) -> TypeSymbol? =>
+        SymbolTypeFacts.GetTypeFromSymbol(PreferredSymbol(expression)?.UnderlyingSymbol) ?? ContextualType(expression)
+
+    func LookupValue(identifier: IdentifierNameSyntax) -> Symbol? {
+        let name = identifier.Identifier.ValueText
+        if string.IsNullOrWhiteSpace(name) {
+            return null
+        }
+        for local in FragmentLocals {
+            if local.Name == name {
+                return local
+            }
+        }
+
+        // The semantic model owns visibility, including pattern and loop locals.
+        let contextNode: SyntaxNode = if Owns(identifier) then identifier else Context
+        if let visible: Symbol = Model.TryLookupVisibleValueSymbol(contextNode, name, IsFragment) {
+            return visible
+        }
+
+        var first: Symbol? = null
+        for candidate in Scope.LookupAvailableSymbols() {
+            if candidate.Name != name {
+                continue
+            }
+            if candidate is LocalSymbol or ParameterSymbol or FieldSymbol or PropertySymbol or EventSymbol {
+                return candidate
+            }
+            if first is null {
+                first = candidate
+            }
+        }
+
+        if first is not null {
+            return first
+        }
+        let binder = BinderFor(identifier)
+        return binder.LookupSymbol(name) ?? binder.LookupSymbols(name).FirstOrDefault()
+    }
+
+    func Resolve(expression: ExpressionSyntax) -> ResolvedReceiver {
+        var symbol = PreferredSymbol(expression)?.UnderlyingSymbol
+        if expression is InvocationExpressionSyntax && symbol is MethodSymbol method {
+            return ResolvedReceiver(method, method.ReturnType)
+        }
+
+        if expression is IdentifierNameSyntax identifier && symbol is null or { Kind: SymbolKind.Error or SymbolKind.ErrorType } {
+            symbol = LookupValue(identifier)
+        }
+
+        if expression is NameOfExpressionSyntax && ContextualType(expression) is TypeSymbol { TypeKind: not TypeKind.Error } text {
+            return ResolvedReceiver(symbol, text)
+        }
+
+        if SymbolTypeFacts.GetTypeFromSymbol(symbol) is TypeSymbol { TypeKind: not TypeKind.Error } declared {
+            return ResolvedReceiver(symbol, declared)
+        }
+
+        if expression is PostfixOperatorExpressionSyntax { Kind: SyntaxKind.SuppressNullableWarningExpression } suppression &&
+            SuppressedType(suppression) is TypeSymbol unwrapped {
+            return ResolvedReceiver(symbol, unwrapped)
+        }
+
+        if let bound: Symbol = BinderFor(expression).BindSymbol(expression).Symbol?.UnderlyingSymbol {
+            symbol = bound
+            if SymbolTypeFacts.GetTypeFromSymbol(bound) is TypeSymbol { TypeKind: not TypeKind.Error } type {
+                return ResolvedReceiver(bound, type)
+            }
+        }
+
+        return ResolvedReceiver(symbol, ContextualType(expression))
+    }
+
+    private func SuppressedType(suppression: PostfixOperatorExpressionSyntax) -> TypeSymbol? {
+        if !Owns(suppression) {
+            return null
+        }
+
+        // Carrier unwrap can expose a completely different set of members.
+        if Model.GetTypeInfo(suppression).Type is TypeSymbol { TypeKind: not TypeKind.Error } unwrapped {
+            return unwrapped
+        }
+        if suppression.Expression is DefaultExpressionSyntax &&
+            DefaultTarget(suppression) is TypeSymbol { TypeKind: not TypeKind.Error } target {
+            return target.GetDefaultValueType().GetNonNullableType()
+        }
+
+        let info = Model.GetTypeInfo(suppression.Expression)
+        let operand: TypeSymbol = info.Type ?? info.ConvertedType else {
+            return null
+        }
+        return if operand.TypeKind == TypeKind.Error then null else operand.GetNonNullableType()
+    }
+
+    private func DefaultTarget(suppression: PostfixOperatorExpressionSyntax) -> TypeSymbol? {
+        let access: MemberAccessExpressionSyntax = suppression.Parent else {
+            return null
+        }
+        if access.Expression.Span != suppression.Span {
+            return null
+        }
+        let returned: ExpressionSyntax? = match access.Parent {
+            ReturnStatementSyntax statement => statement.Expression
+            ReturnExpressionSyntax expression => expression.Expression
+            _ => null
+        }
+        if returned is not ExpressionSyntax value || value.Span != access.Span {
+            return null
+        }
+
+        for ancestor in access.Ancestors() {
+            if ancestor is BaseMethodDeclarationSyntax or FunctionStatementSyntax or AccessorDeclarationSyntax &&
+                Model.GetDeclaredSymbol(ancestor) is MethodSymbol owner {
+                return owner.ReturnType
+            }
+        }
+        return null
+    }
+}

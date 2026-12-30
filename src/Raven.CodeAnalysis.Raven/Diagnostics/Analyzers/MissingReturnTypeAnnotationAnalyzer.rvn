@@ -1,0 +1,62 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+/// <summary>Suggests the inferred type for a method or function without a return annotation.</summary>
+public class MissingReturnTypeAnnotationAnalyzer : DiagnosticAnalyzer {
+    const DiagnosticId: string = "RAV9001"
+
+    private static readonly field Descriptor: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        id: DiagnosticId,
+        title: "Return type annotation missing",
+        description: null,
+        helpLinkUri: string.Empty,
+        messageFormat: "Add a return type to '{0}': '{1}'.",
+        category: "Typing",
+        defaultSeverity: DiagnosticSeverity.Info)
+
+    override func Initialize(context: AnalysisContext) =>
+        context.RegisterSyntaxNodeAction(AnalyzeNode, SyntaxKind.MethodDeclaration, SyntaxKind.FunctionStatement)
+
+    private static func AnalyzeNode(context: SyntaxNodeAnalysisContext) {
+        match context.Node {
+            MethodDeclarationSyntax { ReturnType: null } method =>
+                AnalyzeDeclaration(context, method.Identifier, (method.Body as SyntaxNode) ?? method.ExpressionBody)
+            FunctionStatementSyntax { ReturnType: null } function =>
+                AnalyzeDeclaration(context, function.Identifier, (function.Body as SyntaxNode) ?? function.ExpressionBody)
+            _ => {}
+        }
+    }
+
+    private static func AnalyzeDeclaration(context: SyntaxNodeAnalysisContext, identifier: SyntaxToken, body: SyntaxNode?) {
+        let implementation: SyntaxNode = body else {
+            return
+        }
+        let symbol: MethodSymbol = context.SemanticModel.GetDeclaredSymbol(context.Node) else {
+            return
+        }
+
+        let returnType = symbol.ReturnType
+        if returnType.SpecialType is SpecialType.System_Unit or SpecialType.System_Void &&
+            (symbol.IsOverride || !symbol.ExplicitInterfaceImplementations.IsDefaultOrEmpty) {
+            return
+        }
+        if returnType is ErrorTypeSymbolImplementation {
+            return
+        }
+
+        let boundBody = context.SemanticModel.GetBoundNode(implementation)
+        let inferred: TypeSymbol = ReturnTypeCollector.Infer(boundBody) else {
+            return
+        }
+        if inferred.SpecialType is SpecialType.System_Unit or SpecialType.System_Void ||
+            inferred is ErrorTypeSymbolImplementation {
+            return
+        }
+
+        let display = inferred.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+        context.ReportDiagnostic(Diagnostic.Create(Descriptor, identifier.GetLocation(), symbol.Name, display))
+    }
+}

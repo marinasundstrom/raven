@@ -11,6 +11,51 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class TopLevelGlobalStatementTests : CompilationTestBase
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void LocalShadowsImplicitArgsOnlyAfterDeclaration(bool diagnosticsFirst, bool reverse)
+    {
+        const string source = """
+            let count = args.Length
+            let args = 42
+            let result: int = args
+            """;
+        var tree = SyntaxTree.ParseText(source);
+        var compilation = CreateCompilation(tree, assemblyName: "app");
+        var model = compilation.GetSemanticModel(tree);
+        var uses = tree.GetRoot().DescendantNodes().OfType<IdentifierNameSyntax>()
+            .Where(id => id.Identifier.ValueText == "args").ToArray();
+        Assert.Equal(2, uses.Length);
+
+        if (diagnosticsFirst)
+            _ = compilation.GetDiagnostics();
+
+        foreach (var index in reverse ? new[] { 1, 0 } : new[] { 0, 1 })
+        {
+            var symbol = model.GetSymbolInfo(uses[index]).Symbol;
+            var type = model.GetTypeInfo(uses[index]).Type;
+            if (index == 0)
+            {
+                var parameter = Assert.IsAssignableFrom<ParameterSymbol>(symbol);
+                Assert.Equal(SpecialType.System_String, Assert.IsAssignableFrom<ArrayTypeSymbol>(type).ElementType.SpecialType);
+                Assert.True(SymbolEqualityComparer.Default.Equals(parameter.Type, type));
+            }
+            else
+            {
+                var local = Assert.IsAssignableFrom<LocalSymbol>(symbol);
+                Assert.Equal(SpecialType.System_Int32, type?.SpecialType);
+                Assert.True(SymbolEqualityComparer.Default.Equals(local.Type, type));
+            }
+        }
+
+        var diagnostics = compilation.GetDiagnostics();
+        Assert.DoesNotContain(diagnostics, d => d.Severity == DiagnosticSeverity.Error);
+        Assert.Single(diagnostics.Where(d => d.Id == "RAV0168"));
+    }
+
     [Fact]
     public void GlobalStatements_CanReferenceTopLevelTypes()
     {
@@ -46,9 +91,9 @@ enum Shade {
         var interfaceDeclaration = root.DescendantNodes().OfType<InterfaceDeclarationSyntax>().Single();
         var enumDeclaration = root.DescendantNodes().OfType<EnumDeclarationSyntax>().Single();
 
-        var classSymbol = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetDeclaredSymbol(classDeclaration));
-        var interfaceSymbol = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetDeclaredSymbol(interfaceDeclaration));
-        var enumSymbol = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetDeclaredSymbol(enumDeclaration));
+        var classSymbol = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(classDeclaration));
+        var interfaceSymbol = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(interfaceDeclaration));
+        var enumSymbol = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(enumDeclaration));
 
         var greeterCreation = root
             .DescendantNodes()
@@ -68,7 +113,7 @@ enum Shade {
             .DescendantNodes()
             .OfType<MemberAccessExpressionSyntax>()
             .Single(access => access.Expression is IdentifierNameSyntax id && id.Identifier.ValueText == "Shade");
-        var enumMember = Assert.IsAssignableFrom<IFieldSymbol>(model.GetSymbolInfo(enumAccess).Symbol);
+        var enumMember = Assert.IsAssignableFrom<FieldSymbol>(model.GetSymbolInfo(enumAccess).Symbol);
         Assert.Same(enumSymbol, enumMember.ContainingType);
     }
 
@@ -135,7 +180,7 @@ func Main() -> int => 0
         Assert.Empty(diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error));
 
         var entryPoint = compilation.GetEntryPoint();
-        var mainSymbol = Assert.IsAssignableFrom<IMethodSymbol>(entryPoint);
+        var mainSymbol = Assert.IsAssignableFrom<MethodSymbol>(entryPoint);
 
         Assert.False(mainSymbol.IsImplicitlyDeclared);
         Assert.Equal("NamespaceMembers", mainSymbol.ContainingType?.Name);
@@ -164,7 +209,7 @@ namespace Utility
         Assert.Empty(diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error));
 
         var entryPoint = compilation.GetEntryPoint();
-        var mainSymbol = Assert.IsAssignableFrom<IMethodSymbol>(entryPoint);
+        var mainSymbol = Assert.IsAssignableFrom<MethodSymbol>(entryPoint);
 
         Assert.False(mainSymbol.IsImplicitlyDeclared);
         Assert.Equal("NamespaceMembers", mainSymbol.ContainingType?.Name);

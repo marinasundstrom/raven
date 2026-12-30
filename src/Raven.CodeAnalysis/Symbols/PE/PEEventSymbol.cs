@@ -2,18 +2,23 @@ using System.Collections.Immutable;
 using System.Linq;
 using System.Reflection;
 
+using Raven.CodeAnalysis.Documentation;
+using Raven.CodeAnalysis.Metadata;
+
 namespace Raven.CodeAnalysis.Symbols;
 
-internal sealed partial class PEEventSymbol : PESymbol, IEventSymbol
+internal sealed partial class PEEventSymbol : PESymbol, EventSymbol
 {
-    private readonly ReflectionTypeLoader _reflectionTypeLoader;
+    internal override string DocumentationMemberId => DocumentationCommentIdBuilder.GetEventMemberId(GetEventInfo());
+
+    private readonly ReflectionEventTypeProvider _reflectionTypeLoader;
     private readonly EventInfo _eventInfo;
-    private ITypeSymbol? _type;
+    private TypeSymbol? _type;
     private Accessibility? _accessibility;
-    private ImmutableArray<IEventSymbol>? _explicitInterfaceImplementations;
+    private ImmutableArray<EventSymbol>? _explicitInterfaceImplementations;
     private string? _name;
 
-    public PEEventSymbol(ReflectionTypeLoader reflectionTypeLoader, EventInfo eventInfo, INamedTypeSymbol containingType, Location[] locations)
+    public PEEventSymbol(ReflectionEventTypeProvider reflectionTypeLoader, EventInfo eventInfo, NamedTypeSymbol containingType, Location[] locations)
         : base(containingType, containingType, containingType.ContainingNamespace, locations)
     {
         _reflectionTypeLoader = reflectionTypeLoader;
@@ -44,18 +49,32 @@ internal sealed partial class PEEventSymbol : PESymbol, IEventSymbol
         }
     }
 
-    public ITypeSymbol Type => _type ??= _reflectionTypeLoader.ResolveType(_eventInfo)
-        ?? _reflectionTypeLoader.Compilation.ErrorTypeSymbol;
+    public TypeSymbol Type
+    {
+        get
+        {
+            _type ??= _reflectionTypeLoader.ResolveType(_eventInfo)
+                ?? _reflectionTypeLoader.ErrorTypeSymbol;
+            return _type;
+        }
+    }
 
-    public IMethodSymbol? AddMethod { get; set; }
+    public MethodSymbol? AddMethod { get; set; }
 
-    public IMethodSymbol? RemoveMethod { get; set; }
+    public MethodSymbol? RemoveMethod { get; set; }
 
-    public override Accessibility DeclaredAccessibility => _accessibility ??= MapAccessibility(_eventInfo);
+    public override Accessibility DeclaredAccessibility
+    {
+        get
+        {
+            _accessibility ??= MapAccessibility(_eventInfo);
+            return _accessibility.Value;
+        }
+    }
 
     public override bool IsStatic => (_eventInfo.AddMethod?.IsStatic ?? false) || (_eventInfo.RemoveMethod?.IsStatic ?? false);
 
-    public ImmutableArray<IEventSymbol> ExplicitInterfaceImplementations
+    public ImmutableArray<EventSymbol> ExplicitInterfaceImplementations
     {
         get
         {
@@ -65,14 +84,14 @@ internal sealed partial class PEEventSymbol : PESymbol, IEventSymbol
             var declaringType = _eventInfo.DeclaringType;
             if (declaringType is null)
             {
-                _explicitInterfaceImplementations = ImmutableArray<IEventSymbol>.Empty;
+                _explicitInterfaceImplementations = ImmutableArray<EventSymbol>.Empty;
                 return _explicitInterfaceImplementations.Value;
             }
 
             var accessor = _eventInfo.AddMethod ?? _eventInfo.RemoveMethod;
             if (accessor is null)
             {
-                _explicitInterfaceImplementations = ImmutableArray<IEventSymbol>.Empty;
+                _explicitInterfaceImplementations = ImmutableArray<EventSymbol>.Empty;
                 return _explicitInterfaceImplementations.Value;
             }
 
@@ -80,30 +99,30 @@ internal sealed partial class PEEventSymbol : PESymbol, IEventSymbol
 
             if (!metadataName.Contains('.'))
             {
-                _explicitInterfaceImplementations = ImmutableArray<IEventSymbol>.Empty;
+                _explicitInterfaceImplementations = ImmutableArray<EventSymbol>.Empty;
                 return _explicitInterfaceImplementations.Value;
             }
 
             var lastDot = metadataName.LastIndexOf('.');
             if (lastDot <= 0)
             {
-                _explicitInterfaceImplementations = ImmutableArray<IEventSymbol>.Empty;
+                _explicitInterfaceImplementations = ImmutableArray<EventSymbol>.Empty;
                 return _explicitInterfaceImplementations.Value;
             }
 
-            var ifaceMetadataName = metadataName.Substring(0, lastDot);
+            var ifaceMetadataName = PEExplicitInterfaceNames.Normalize(metadataName.Substring(0, lastDot));
             var ifaceAccessorName = metadataName.Substring(lastDot + 1);
 
-            var builder = ImmutableArray.CreateBuilder<IEventSymbol>();
+            var builder = ImmutableArray.CreateBuilder<EventSymbol>();
 
             foreach (var iface in declaringType.GetInterfaces())
             {
-                var candidateName = GetFormattedTypeName(iface);
+                var candidateName = PEExplicitInterfaceNames.Format(iface);
                 if (!string.Equals(candidateName, ifaceMetadataName, StringComparison.Ordinal))
                     continue;
 
                 foreach (var ifaceEvent in iface.GetEvents(
-                             BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
+                             BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static))
                 {
                     var ifaceAdd = ifaceEvent.AddMethod;
                     var ifaceRemove = ifaceEvent.RemoveMethod;
@@ -132,22 +151,6 @@ internal sealed partial class PEEventSymbol : PESymbol, IEventSymbol
         }
     }
 
-    private static string GetFormattedTypeName(Type t)
-    {
-        if (t.IsGenericType && !t.IsGenericTypeDefinition)
-            t = t.GetGenericTypeDefinition();
-
-        var name = t.FullName ?? t.Name;
-        var i = name.LastIndexOf('`');
-        if (i > -1)
-        {
-            name = name[..i];
-            var param = t.GetGenericArguments().Select(x => x.Name);
-            name = $"{name}<{string.Join(",", param)}>";
-        }
-
-        return name;
-    }
 
     private static bool EventSignaturesMatch(EventInfo impl, EventInfo iface)
     {

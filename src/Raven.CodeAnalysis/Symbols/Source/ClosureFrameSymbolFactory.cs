@@ -7,14 +7,15 @@ namespace Raven.CodeAnalysis.Symbols;
 
 internal static class ClosureFrameSymbolFactory
 {
-    internal static SourceNamedTypeSymbol Create(IMethodSymbol owner)
+    internal static SourceNamedTypeSymbol Create(MethodSymbol owner)
     {
         if (owner is null)
             throw new ArgumentNullException(nameof(owner));
 
-        var baseType = (owner.ContainingAssembly is SourceAssemblySymbol sourceAssembly
-            ? sourceAssembly.Compilation.GetSpecialType(SpecialType.System_Object) as INamedTypeSymbol
-            : owner.ContainingAssembly.GetTypeByMetadataName("System.Object"))
+        var assembly = owner.ContainingAssembly;
+        var baseType = (assembly is SourceDeclarationServiceProvider provider
+            ? provider.DeclarationServices.GetSpecialType(SpecialType.System_Object)
+            : assembly?.GetTypeByMetadataName("System.Object"))
             ?? throw new InvalidOperationException("Unable to resolve System.Object for closure frame.");
 
         var name = CreateClosureName(owner);
@@ -22,7 +23,7 @@ internal static class ClosureFrameSymbolFactory
             name,
             baseType,
             TypeKind.Class,
-            owner.ContainingSymbol,
+            owner.ContainingSymbol ?? throw new InvalidOperationException("Closure frame owner must have a containing symbol."),
             containingType: owner.ContainingType,
             containingNamespace: owner.ContainingNamespace,
             locations: owner.Locations.ToArray(),
@@ -32,12 +33,12 @@ internal static class ClosureFrameSymbolFactory
             metadataName: name);
 
         if (!owner.TypeParameters.IsDefaultOrEmpty)
-            closureSymbol.SetTypeParameters(CloneClosureTypeParameters(owner, closureSymbol));
+            closureSymbol.SetTypeParameters(CloneClosureTypeParameters(owner.TypeParameters, closureSymbol));
 
         return closureSymbol;
     }
 
-    private static string CreateClosureName(IMethodSymbol owner)
+    private static string CreateClosureName(MethodSymbol owner)
     {
         var sourceName = owner.MetadataName;
         if (string.IsNullOrWhiteSpace(sourceName))
@@ -50,12 +51,12 @@ internal static class ClosureFrameSymbolFactory
         return builder.ToString();
     }
 
-    private static ImmutableArray<ITypeParameterSymbol> CloneClosureTypeParameters(
-        IMethodSymbol owner,
+    internal static ImmutableArray<TypeParameterSymbol> CloneClosureTypeParameters(
+        ImmutableArray<TypeParameterSymbol> parameters,
         SourceNamedTypeSymbol closureSymbol)
     {
-        var builder = ImmutableArray.CreateBuilder<ITypeParameterSymbol>(owner.TypeParameters.Length);
-        foreach (var typeParameter in owner.TypeParameters)
+        var builder = ImmutableArray.CreateBuilder<TypeParameterSymbol>(parameters.Length);
+        foreach (var typeParameter in parameters)
         {
             var clone = new SourceTypeParameterSymbol(
                 typeParameter.Name,
@@ -64,19 +65,20 @@ internal static class ClosureFrameSymbolFactory
                 closureSymbol.ContainingNamespace,
                 typeParameter.Locations.ToArray(),
                 typeParameter.DeclaringSyntaxReferences.ToArray(),
-                typeParameter.Ordinal,
+                builder.Count,
                 typeParameter.ConstraintKind,
                 typeParameter is SourceTypeParameterSymbol sourceTypeParameter
                     ? sourceTypeParameter.ConstraintTypeReferences
                     : ImmutableArray<SyntaxReference>.Empty,
                 typeParameter.Variance);
 
-            if (!typeParameter.ConstraintTypes.IsDefaultOrEmpty)
-                clone.SetConstraintTypes(typeParameter.ConstraintTypes);
+            var constraintTypes = typeParameter.ConstraintTypes;
+            if (!constraintTypes.IsDefaultOrEmpty)
+                clone.SetConstraintTypes(constraintTypes);
 
             builder.Add(clone);
         }
 
-        return builder.ToImmutable();
+        return builder.MoveToImmutable();
     }
 }

@@ -11,6 +11,37 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class ExtensionDeclarationSemanticTests : CompilationTestBase
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GenericExtensionSignatureUsesMethodOwnedParameters(bool diagnosticsFirst)
+    {
+        var (compilation, tree) = CreateCompilation("""
+            extension Items<T> for T[] {
+                func SelectValue<TResult>(item: T, value: TResult) -> TResult => value
+            }
+            """);
+        var model = compilation.GetSemanticModel(tree);
+        var declaration = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
+        if (diagnosticsFirst)
+            Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+
+        var method = Assert.IsAssignableFrom<MethodSymbol>(model.GetDeclaredSymbol(declaration));
+        Assert.Equal(2, method.TypeParameters.Length);
+        var receiver = method.TypeParameters[0];
+        var result = method.TypeParameters[1];
+        Assert.Same(method, receiver.ContainingSymbol);
+        Assert.Same(method, result.ContainingSymbol);
+        Assert.Same(receiver, Assert.IsAssignableFrom<ArrayTypeSymbol>(method.Parameters[0].Type).ElementType);
+        Assert.Same(receiver, method.Parameters[1].Type);
+        Assert.Same(result, method.Parameters[2].Type);
+        Assert.Same(result, method.ReturnType);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        Assert.Same(method, model.GetDeclaredSymbol(declaration));
+        Assert.Same(receiver, method.TypeParameters[0]);
+        Assert.Same(result, method.TypeParameters[1]);
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
@@ -68,7 +99,7 @@ func Read(items: List<int>) -> int {
             .DescendantNodes()
             .OfType<InvocationExpressionSyntax>()
             .Single(node => node.Expression is MemberAccessExpressionSyntax member && member.Name.Identifier.ValueText == "Echo");
-        var method = Assert.IsAssignableFrom<IMethodSymbol>(compilation.GetSemanticModel(consumerTree).GetSymbolInfo(invocation).Symbol);
+        var method = Assert.IsAssignableFrom<MethodSymbol>(compilation.GetSemanticModel(consumerTree).GetSymbolInfo(invocation).Symbol);
 
         Assert.True(method.IsExtensionMethod);
         Assert.True(method.IsGenericMethod);
@@ -108,20 +139,20 @@ func Main() {
 
         var model = compilation.GetSemanticModel(tree);
         var extensionDecl = tree.GetRoot().DescendantNodes().OfType<ExtensionDeclarationSyntax>().Single();
-        var extensionSymbol = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetDeclaredSymbol(extensionDecl));
+        var extensionSymbol = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(extensionDecl));
 
         Assert.True(extensionSymbol.IsAbstract);
         Assert.True(extensionSymbol.IsClosed);
         Assert.Equal("MyIntEnumerableExt", extensionSymbol.MetadataName);
 
         var methodDecl = extensionDecl.Members.OfType<MethodDeclarationSyntax>().Single();
-        var methodSymbol = Assert.IsAssignableFrom<IMethodSymbol>(model.GetDeclaredSymbol(methodDecl));
+        var methodSymbol = Assert.IsAssignableFrom<MethodSymbol>(model.GetDeclaredSymbol(methodDecl));
 
         Assert.True(methodSymbol.IsExtensionMethod);
         var selfParameter = Assert.Single(methodSymbol.Parameters);
         Assert.Equal("self", selfParameter.Name);
 
-        var receiverType = Assert.IsAssignableFrom<INamedTypeSymbol>(selfParameter.Type);
+        var receiverType = Assert.IsAssignableFrom<NamedTypeSymbol>(selfParameter.Type);
         Assert.Equal("IEnumerable", receiverType.Name);
         var receiverArgument = Assert.Single(receiverType.TypeArguments);
         var intType = compilation.GetSpecialType(SpecialType.System_Int32);
@@ -230,7 +261,7 @@ extension IntExtensions for int {
 
         var model = compilation.GetSemanticModel(tree);
         var methodDecl = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
-        var methodSymbol = Assert.IsAssignableFrom<IMethodSymbol>(model.GetDeclaredSymbol(methodDecl));
+        var methodSymbol = Assert.IsAssignableFrom<MethodSymbol>(model.GetDeclaredSymbol(methodDecl));
 
         Assert.True(methodSymbol.IsExtensionMethod);
         Assert.True(methodSymbol.IsAsync);
@@ -266,7 +297,7 @@ class Uses {
 
         var model = compilation.GetSemanticModel(tree);
         var extensionDecl = tree.GetRoot().DescendantNodes().OfType<ExtensionDeclarationSyntax>().Single();
-        var extensionSymbol = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetDeclaredSymbol(extensionDecl));
+        var extensionSymbol = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(extensionDecl));
 
         Assert.Equal("StringHelpers", extensionSymbol.Name);
         Assert.StartsWith("__fs$", extensionSymbol.MetadataName);
@@ -294,11 +325,11 @@ public extension PublicExt for int {
 
         var model = compilation.GetSemanticModel(tree);
         var extensionDecl = tree.GetRoot().DescendantNodes().OfType<ExtensionDeclarationSyntax>().Single();
-        var extensionSymbol = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetDeclaredSymbol(extensionDecl));
+        var extensionSymbol = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(extensionDecl));
         Assert.Equal(Accessibility.Public, extensionSymbol.DeclaredAccessibility);
 
         var methodDecl = extensionDecl.Members.OfType<MethodDeclarationSyntax>().Single();
-        var methodSymbol = Assert.IsAssignableFrom<IMethodSymbol>(model.GetDeclaredSymbol(methodDecl));
+        var methodSymbol = Assert.IsAssignableFrom<MethodSymbol>(model.GetDeclaredSymbol(methodDecl));
         Assert.Equal(Accessibility.Public, methodSymbol.DeclaredAccessibility);
     }
 

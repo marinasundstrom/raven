@@ -70,10 +70,44 @@ public sealed class MacroSymbolTests : CompilationTestBase
             .ToArray();
         var reference = Assert.Single(answerIdentifiers);
 
-        var symbol = Assert.IsAssignableFrom<ILocalSymbol>(model.GetSymbolInfo(reference).Symbol);
+        var symbol = Assert.IsAssignableFrom<LocalSymbol>(model.GetSymbolInfo(reference).Symbol);
 
         Assert.Equal("answer", symbol.Name);
         Assert.Equal(SpecialType.System_Int32, symbol.Type.SpecialType);
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MacroParameterDoesNotHideMemberWithSameName(bool memberFirst)
+    {
+        const string source = """
+            import Raven.CodeAnalysis.Syntax.*
+
+            macro Format(ToString: int) {
+                let text = ToString.ToString()
+                expand SyntaxFactory.ParseExpression(text)
+            }
+
+            func Main() -> int => Format!(42)
+            """;
+        var tree = SyntaxTree.ParseText(SourceText.From(source), path: "main.rvn");
+        var compilation = Compilation.Create("MacroConsumer", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddReferences(TestMetadataReferences.Default)
+            .AddSyntaxTreesWithLocalMacros(tree);
+        var model = compilation.GetSemanticModel(tree, source.IndexOf("let text", StringComparison.Ordinal));
+        var declaration = model.SyntaxTree.GetRoot().DescendantNodes().OfType<MacroDeclarationSyntax>().Single();
+        var access = declaration.Body!.DescendantNodes().OfType<MemberAccessExpressionSyntax>()
+            .Single(node => node.Name.Identifier.ValueText == "ToString");
+
+        if (memberFirst)
+            Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(access.Name).Symbol);
+
+        var parameter = Assert.IsAssignableFrom<ParameterSymbol>(model.GetSymbolInfo(access.Expression).Symbol);
+        Assert.Same(model.GetDeclaredSymbol(declaration.ParameterList.Parameters.Single()), parameter);
+        var member = Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(access.Name).Symbol);
+        Assert.Equal("ToString", member.Name);
+        Assert.Empty(member.Parameters);
     }
 
     [Fact]
@@ -121,21 +155,21 @@ public sealed class MacroSymbolTests : CompilationTestBase
             .OfType<VariableDeclaratorSyntax>()
             .ToDictionary(declarator => declarator.Identifier.ValueText);
 
-        var parameter = Assert.IsAssignableFrom<IParameterSymbol>(model.GetDeclaredSymbol(parameterSyntax));
+        var parameter = Assert.IsAssignableFrom<ParameterSymbol>(model.GetDeclaredSymbol(parameterSyntax));
         Assert.Same(parameter, model.GetSymbolInfo(parameterReference).Symbol);
         Assert.Equal(SpecialType.System_Int32, parameter.Type.SpecialType);
 
-        var doubled = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(declarators["doubled"]));
+        var doubled = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(declarators["doubled"]));
         Assert.Same(doubled, model.GetSymbolInfo(doubledReference).Symbol);
         Assert.Equal(SpecialType.System_Int32, doubled.Type.SpecialType);
 
-        var text = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(declarators["text"]));
+        var text = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(declarators["text"]));
         Assert.Same(text, model.GetSymbolInfo(textReference).Symbol);
         Assert.Equal(SpecialType.System_String, text.Type.SpecialType);
 
-        Assert.Equal("ToString", Assert.IsAssignableFrom<IMethodSymbol>(
+        Assert.Equal("ToString", Assert.IsAssignableFrom<MethodSymbol>(
             model.GetSymbolInfo(toStringReference).Symbol).Name);
-        Assert.Equal("ParseExpression", Assert.IsAssignableFrom<IMethodSymbol>(
+        Assert.Equal("ParseExpression", Assert.IsAssignableFrom<MethodSymbol>(
             model.GetSymbolInfo(parseExpressionReference).Symbol).Name);
     }
 
@@ -157,7 +191,7 @@ public sealed class MacroSymbolTests : CompilationTestBase
             .OfType<MacroDeclarationSyntax>()
             .Single();
 
-        var symbol = Assert.IsAssignableFrom<IMacroDeclarationSymbol>(
+        var symbol = Assert.IsAssignableFrom<MacroDeclarationSymbol>(
             model.GetDeclaredSymbol(declaration));
 
         Assert.Equal(SymbolKind.Macro, symbol.Kind);
@@ -170,7 +204,7 @@ public sealed class MacroSymbolTests : CompilationTestBase
         Assert.Equal(Accessibility.Internal, symbol.DeclaredAccessibility);
         Assert.True(symbol.IsStatic);
         Assert.True(symbol.CanBeReferencedByName);
-        Assert.False(symbol is IMethodSymbol);
+        Assert.False(symbol is MethodSymbol);
 
         Assert.Equal("IdentityMacro", symbol.DefinitionType.Name);
         Assert.True(symbol.DefinitionType.IsImplicitlyDeclared);
@@ -206,11 +240,11 @@ public sealed class MacroSymbolTests : CompilationTestBase
         Assert.Equal(0, binding.DeclarationOrdinal);
         Assert.Equal(0, binding.InvocationArgumentOrdinal);
 
-        var constructedType = Assert.IsAssignableFrom<INamedTypeSymbol>(
+        var constructedType = Assert.IsAssignableFrom<NamedTypeSymbol>(
             symbol.DefinitionType.Construct(
                 compilation.GetTypeByMetadataName("System.IDisposable")!));
         var constructedExpand = Assert.Single(
-            constructedType.GetMembers("Expand").OfType<IMethodSymbol>());
+            constructedType.GetMembers("Expand").OfType<MethodSymbol>());
         Assert.Equal(
             "IDisposable",
             Assert.Single(constructedExpand.Parameters).Type.Name);
@@ -220,7 +254,7 @@ public sealed class MacroSymbolTests : CompilationTestBase
             candidate => ReferenceEquals(candidate, symbol));
         Assert.DoesNotContain(
             compilation.GlobalNamespace.GetMembers("Identity"),
-            candidate => candidate is IMethodSymbol);
+            candidate => candidate is MethodSymbol);
 
         var classifications = SemanticClassifier.Classify(tree.GetRoot(), model);
         Assert.Equal(
@@ -251,7 +285,7 @@ public sealed class MacroSymbolTests : CompilationTestBase
             .DescendantNodes()
             .OfType<MacroDeclarationSyntax>()
             .Single();
-        var symbol = Assert.IsAssignableFrom<IMacroDeclarationSymbol>(
+        var symbol = Assert.IsAssignableFrom<MacroDeclarationSymbol>(
             compilation.GetSemanticModel(tree).GetDeclaredSymbol(declaration));
 
         Assert.Equal(4, symbol.ExpandMethod.Parameters.Length);
@@ -304,8 +338,13 @@ public sealed class MacroSymbolTests : CompilationTestBase
             .OfType<FreestandingMacroExpressionSyntax>()
             .Single();
 
-        var symbol = Assert.IsAssignableFrom<IMacroDeclarationSymbol>(
-            compilation.GetSemanticModel(tree).GetSymbolInfo(invocation.Name).Symbol);
+        var model = compilation.GetSemanticModel(tree);
+        var symbol = Assert.IsAssignableFrom<MacroDeclarationSymbol>(model.GetSymbolInfo(invocation.Name).Symbol);
+        var typeArgument = invocation.Name.DescendantNodes().OfType<TypeArgumentListSyntax>().Single();
+        var carrier = invocation.Carrier;
+        Assert.Same(symbol.OriginalDefinition,
+            Assert.IsAssignableFrom<MacroDeclarationSymbol>(model.GetSymbolInfo(typeArgument).Symbol).OriginalDefinition);
+        Assert.False(model.GetSymbolInfo(carrier).Symbol is MacroSymbol);
 
         Assert.NotSame(symbol, symbol.OriginalDefinition);
         Assert.Equal("Identity", symbol.Name);
@@ -331,7 +370,7 @@ public sealed class MacroSymbolTests : CompilationTestBase
             .OfType<MacroDeclarationSyntax>()
             .Single();
 
-        var symbol = Assert.IsAssignableFrom<IMacroDeclarationSymbol>(
+        var symbol = Assert.IsAssignableFrom<MacroDeclarationSymbol>(
             compilation.GetSemanticModel(tree).GetDeclaredSymbol(declaration));
 
         Assert.Equal(Accessibility.Public, symbol.DeclaredAccessibility);
@@ -353,7 +392,7 @@ public sealed class MacroSymbolTests : CompilationTestBase
             .OfType<MacroDeclarationSyntax>()
             .Single();
 
-        var symbol = Assert.IsAssignableFrom<IMacroDeclarationSymbol>(
+        var symbol = Assert.IsAssignableFrom<MacroDeclarationSymbol>(
             model.GetDeclaredSymbol(declaration));
 
         Assert.Equal("Tools", symbol.ContainingNamespace?.ToDisplayString());
@@ -393,13 +432,13 @@ public sealed class MacroSymbolTests : CompilationTestBase
             .OfType<MacroDeclarationSyntax>()
             .Single();
         var model = compilation.GetSemanticModel(tree);
-        var symbol = Assert.IsAssignableFrom<IMacroDeclarationSymbol>(
+        var symbol = Assert.IsAssignableFrom<MacroDeclarationSymbol>(
             model.GetDeclaredSymbol(declaration));
 
         Assert.Equal(MacroKind.AttachedDeclaration, symbol.MacroKind);
         Assert.Equal(MacroTarget.Property, symbol.Targets);
         Assert.Equal("property", symbol.TargetName);
-        var targetParameter = Assert.IsAssignableFrom<IParameterSymbol>(symbol.TargetParameter);
+        var targetParameter = Assert.IsAssignableFrom<ParameterSymbol>(symbol.TargetParameter);
         Assert.Same(Assert.Single(symbol.Parameters), targetParameter);
         Assert.Equal(MacroParameterRole.AttachedTarget, targetParameter.MacroRole);
         Assert.Equal("PropertyDeclarationSyntax", targetParameter.Type.Name);
@@ -469,7 +508,7 @@ public sealed class MacroSymbolTests : CompilationTestBase
         var compilation = baseCompilation.AddReferences(
             MetadataReference.CreateFromFile(typeof(CaseDeclarationSyntax).Assembly.Location));
         var declaration = tree.GetRoot().DescendantNodes().OfType<MacroDeclarationSyntax>().Single();
-        var symbol = Assert.IsAssignableFrom<IMacroDeclarationSymbol>(
+        var symbol = Assert.IsAssignableFrom<MacroDeclarationSymbol>(
             compilation.GetSemanticModel(tree).GetDeclaredSymbol(declaration));
 
         Assert.Equal(MacroTarget.Type, symbol.Targets);
@@ -505,7 +544,7 @@ public sealed class MacroSymbolTests : CompilationTestBase
         var symbols = tree.GetRoot()
             .DescendantNodes()
             .OfType<MacroDeclarationSyntax>()
-            .Select(declaration => Assert.IsAssignableFrom<IMacroDeclarationSymbol>(
+            .Select(declaration => Assert.IsAssignableFrom<MacroDeclarationSymbol>(
                 compilation.GetSemanticModel(tree).GetDeclaredSymbol(declaration)))
             .ToDictionary(static symbol => symbol.Name);
 
@@ -644,13 +683,13 @@ public sealed class MacroSymbolTests : CompilationTestBase
                 SpecialType.System_Unit,
                 model.GetTypeInfo(expression).Type!.SpecialType));
 
-        var expand = Assert.IsAssignableFrom<IReturnOperation>(model.GetOperation(expressions["expand"]));
+        var expand = Assert.IsAssignableFrom<ReturnOperation>(model.GetOperation(expressions["expand"]));
         Assert.Equal(OperationKind.ReturnExpression, expand.Kind);
         Assert.Equal(OperationKind.ParameterReference, expand.ReturnedValue!.Kind);
 
         foreach (var instruction in new[] { "replace", "introduce" })
         {
-            var operation = Assert.IsAssignableFrom<IBlockOperation>(model.GetOperation(expressions[instruction]));
+            var operation = Assert.IsAssignableFrom<BlockOperation>(model.GetOperation(expressions[instruction]));
             Assert.Equal(OperationKind.BlockExpression, operation.Kind);
             Assert.Contains(
                 operation.ChildOperations,
@@ -712,7 +751,7 @@ public sealed class MacroSymbolTests : CompilationTestBase
             .DescendantNodes()
             .OfType<MacroDeclarationSyntax>()
             .Single();
-        var symbol = Assert.IsAssignableFrom<IMacroDeclarationSymbol>(
+        var symbol = Assert.IsAssignableFrom<MacroDeclarationSymbol>(
             compilation.GetSemanticModel(tree).GetDeclaredSymbol(declaration));
 
         Assert.Equal(MacroKind.Freestanding, symbol.MacroKind);
@@ -744,7 +783,7 @@ public sealed class MacroSymbolTests : CompilationTestBase
             .DescendantNodes()
             .OfType<MacroDeclarationSyntax>()
             .Single();
-        var symbol = Assert.IsAssignableFrom<IMacroDeclarationSymbol>(
+        var symbol = Assert.IsAssignableFrom<MacroDeclarationSymbol>(
             compilation.GetSemanticModel(tree).GetDeclaredSymbol(declaration));
 
         Assert.Equal(MacroParameterRole.DeclarationInput, symbol.Parameters[0].MacroRole);
@@ -769,7 +808,7 @@ public sealed class MacroSymbolTests : CompilationTestBase
             .DescendantNodes()
             .OfType<MacroDeclarationSyntax>()
             .Single();
-        var symbol = Assert.IsAssignableFrom<IMacroDeclarationSymbol>(
+        var symbol = Assert.IsAssignableFrom<MacroDeclarationSymbol>(
             compilation.GetSemanticModel(tree).GetDeclaredSymbol(declaration));
         var parameter = Assert.Single(symbol.Parameters);
 
@@ -796,7 +835,7 @@ public sealed class MacroSymbolTests : CompilationTestBase
             .DescendantNodes()
             .OfType<MacroDeclarationSyntax>()
             .Single();
-        var symbol = Assert.IsAssignableFrom<IMacroDeclarationSymbol>(
+        var symbol = Assert.IsAssignableFrom<MacroDeclarationSymbol>(
             compilation.GetSemanticModel(tree).GetDeclaredSymbol(declaration));
 
         Assert.Equal(MacroParameterRole.Value, symbol.Parameters[0].MacroRole);
@@ -822,7 +861,7 @@ public sealed class MacroSymbolTests : CompilationTestBase
             .DescendantNodes()
             .OfType<MacroDeclarationSyntax>()
             .Single();
-        var symbol = Assert.IsAssignableFrom<IMacroDeclarationSymbol>(
+        var symbol = Assert.IsAssignableFrom<MacroDeclarationSymbol>(
             compilation.GetSemanticModel(tree).GetDeclaredSymbol(declaration));
 
         Assert.Equal(2, symbol.Parameters.Length);
@@ -872,7 +911,7 @@ public sealed class MacroSymbolTests : CompilationTestBase
             .OfType<MacroDeclarationSyntax>()
             .Single();
         var parameter = Assert.Single(
-            Assert.IsAssignableFrom<IMacroDeclarationSymbol>(
+            Assert.IsAssignableFrom<MacroDeclarationSymbol>(
                 compilation.GetSemanticModel(tree).GetDeclaredSymbol(declaration))
             .Parameters);
 

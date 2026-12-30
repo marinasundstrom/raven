@@ -23,15 +23,22 @@ internal class Lexer : ILexer, IMacroBodyScanner
     private readonly bool _enableCharKeyword;
     public Action<DiagnosticInfo>? DiagnosticSink { get; set; }
 
+    public Lexer(TextReader textReader) : this(textReader, 0, true, null) { }
+
+    public Lexer(TextReader textReader, int startPosition) : this(textReader, startPosition, true, null) { }
+
     public Lexer(TextReader textReader, int startPosition = 0, ParseOptions? options = null)
+        : this(textReader, startPosition, options?.EnableCharKeyword ?? true, options?.PreprocessorSymbolNames)
     {
-        _enableCharKeyword = options?.EnableCharKeyword ?? true;
+    }
+
+    internal Lexer(TextReader textReader, int startPosition, bool enableCharKeyword, IEnumerable<string>? preprocessorSymbolNames)
+    {
+        _enableCharKeyword = enableCharKeyword;
         _textSource = new SeekableTextSource(textReader, startPosition);
         _currentPosition = startPosition;
         _tokenStartPosition = startPosition;
-        _definedSymbols = new HashSet<string>(
-            options?.PreprocessorSymbolNames ?? [],
-            StringComparer.Ordinal);
+        _definedSymbols = new HashSet<string>(preprocessorSymbolNames ?? [], StringComparer.Ordinal);
         RememberConditionalState(startPosition);
     }
 
@@ -43,7 +50,7 @@ internal class Lexer : ILexer, IMacroBodyScanner
         _textSource.ResetPosition(position);
         RestoreConditionalState(position);
 
-        PrintDebug($"Lexer reset ot position {position}");
+        PrintDebug($"Lexer reset to position {position}");
     }
 
     [Conditional("DEBUG")]
@@ -63,6 +70,7 @@ internal class Lexer : ILexer, IMacroBodyScanner
     public void CreateCheckpoint()
     {
         var position = _textSource.PushPosition();
+        RememberConditionalState(position);
 
         PrintDebug($"Lexer pushed checkpoint for position {position}");
     }
@@ -73,6 +81,7 @@ internal class Lexer : ILexer, IMacroBodyScanner
         ClearLookahead();
         _currentPosition = position;
         _tokenStartPosition = position;
+        RestoreConditionalState(position);
 
         PrintDebug($"Lexer rewind to position {position}");
     }
@@ -95,9 +104,7 @@ internal class Lexer : ILexer, IMacroBodyScanner
 
     public Token ReadToken()
     {
-        Token token;
-
-        if (TryConsumeLookaheadToken(out token))
+        if (TryConsumeLookaheadToken(out var token))
         {
             PrintDebug($"Lexer read token: {token.Kind} {token.Text}{(token.Value is not null ? $" ({token.Value})" : "")}, at position {_tokenStartPosition} (Width: {token.Length})");
             return token;
@@ -799,102 +806,18 @@ internal class Lexer : ILexer, IMacroBodyScanner
                             }
 
                             var characters = new System.Text.StringBuilder();
-                            object character;
+                            var character = ReadCharacterLiteralValue(ch);
                             do
                             {
 
-                                if (ch == '\\')
-                                {
-                                    _stringBuilder.Append(ch); // backslash
-
-                                    if (!ReadChar(out ch))
-                                    {
-                                        ReportDiagnostic(DiagnosticInfo.Create(
-                                            CompilerDiagnostics.UnterminatedCharacterLiteral,
-                                            GetTokenStartPositionSpan()));
-                                        return new Token(SyntaxKind.CharacterLiteralToken, GetStringBuilderValue());
-                                    }
-
-                                    _stringBuilder.Append(ch); // escaped char
-
-                                    switch (ch)
-                                    {
-                                        case '\'':
-                                            character = '\'';
-                                            break;
-                                        case '\"':
-                                            character = '\"';
-                                            break;
-                                        case '\\':
-                                            character = '\\';
-                                            break;
-                                        case '0':
-                                            character = '\0';
-                                            break;
-                                        case 'a':
-                                            character = '\a';
-                                            break;
-                                        case 'b':
-                                            character = '\b';
-                                            break;
-                                        case 'f':
-                                            character = '\f';
-                                            break;
-                                        case 'n':
-                                            character = '\n';
-                                            break;
-                                        case 'r':
-                                            character = '\r';
-                                            break;
-                                        case 't':
-                                            character = '\t';
-                                            break;
-                                        case 'v':
-                                            character = '\v';
-                                            break;
-                                        case 'u':
-                                        case 'U':
-                                            var digits = ch == 'u' ? 4 : 8;
-                                            var codepoint = new System.Text.StringBuilder();
-                                            for (var index = 0; index < digits && PeekChar(out var digit) && Uri.IsHexDigit(digit); index++)
-                                            {
-                                                ReadChar(out digit);
-                                                _stringBuilder.Append(digit);
-                                                codepoint.Append(digit);
-                                            }
-                                            if (codepoint.Length != digits || !uint.TryParse(codepoint.ToString(), System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out var scalar) || scalar > 0x10ffff)
-                                            {
-                                                ReportDiagnostic(DiagnosticInfo.Create(CompilerDiagnostics.InvalidEscapeSequence, GetTokenStartPositionSpan()));
-                                                character = '?';
-                                            }
-                                            else
-                                                character = scalar <= char.MaxValue ? (object)(char)scalar : new System.Text.Rune((int)scalar);
-                                            break;
-                                        default:
-                                            ReportDiagnostic(DiagnosticInfo.Create(
-                                                CompilerDiagnostics.InvalidEscapeSequence,
-                                                GetTokenStartPositionSpan()));
-                                            character = '?';
-                                            break;
-                                    }
-                                }
-                                else
-                                {
-                                    _stringBuilder.Append(ch);
-                                    if (char.IsHighSurrogate(ch) && PeekChar(out var low) && char.IsLowSurrogate(low))
-                                    {
-                                        ReadChar(out low);
-                                        _stringBuilder.Append(low);
-                                        character = new System.Text.Rune(ch, low);
-                                    }
-                                    else
-                                        character = ch;
-                                }
+                                if (character is null)
+                                    return new Token(SyntaxKind.CharacterLiteralToken, GetStringBuilderValue());
 
                                 characters.Append(character.ToString());
                                 if (!PeekChar(out ch) || ch == '\'' || ch == '\n' || ch == '\r')
                                     break;
                                 ReadChar(out ch);
+                                character = ReadCharacterLiteralValue(ch);
                             } while (true);
                             if (characters.Length > character.ToString()!.Length)
                                 character = new GraphemeLiteralValue(characters.ToString());
@@ -977,6 +900,98 @@ internal class Lexer : ILexer, IMacroBodyScanner
 
         ReportMissingEndIfIfNeeded();
         return new Token(SyntaxKind.EndOfFileToken, string.Empty);
+    }
+
+    private object? ReadCharacterLiteralValue(char characterStart)
+    {
+        var ch = characterStart;
+        if (ch == '\\')
+        {
+            _stringBuilder.Append(ch); // backslash
+
+            if (!ReadChar(out ch))
+            {
+                ReportDiagnostic(DiagnosticInfo.Create(
+                    CompilerDiagnostics.UnterminatedCharacterLiteral,
+                    GetTokenStartPositionSpan()));
+                return null;
+            }
+
+            _stringBuilder.Append(ch); // escaped char
+
+            switch (ch)
+            {
+                case '\'':
+                    return '\'';
+
+                case '\"':
+                    return '\"';
+
+                case '\\':
+                    return '\\';
+
+                case '0':
+                    return '\0';
+
+                case 'a':
+                    return '\a';
+
+                case 'b':
+                    return '\b';
+
+                case 'f':
+                    return '\f';
+
+                case 'n':
+                    return '\n';
+
+                case 'r':
+                    return '\r';
+
+                case 't':
+                    return '\t';
+
+                case 'v':
+                    return '\v';
+
+                case 'u':
+                case 'U':
+                    var digits = ch == 'u' ? 4 : 8;
+                    var codepoint = new System.Text.StringBuilder();
+                    for (var index = 0; index < digits && PeekChar(out var digit) && Uri.IsHexDigit(digit); index++)
+                    {
+                        ReadChar(out digit);
+                        _stringBuilder.Append(digit);
+                        codepoint.Append(digit);
+                    }
+                    if (codepoint.Length != digits || !uint.TryParse(codepoint.ToString(), System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out var scalar) || scalar > 0x10ffff)
+                    {
+                        ReportDiagnostic(DiagnosticInfo.Create(CompilerDiagnostics.InvalidEscapeSequence, GetTokenStartPositionSpan()));
+                        return '?';
+                    }
+                    else
+                        return scalar <= char.MaxValue ? (object)(char)scalar : new System.Text.Rune((int)scalar);
+
+                default:
+                    ReportDiagnostic(DiagnosticInfo.Create(
+                        CompilerDiagnostics.InvalidEscapeSequence,
+                        GetTokenStartPositionSpan()));
+                    return '?';
+
+            }
+        }
+        else
+        {
+            _stringBuilder.Append(ch);
+            if (char.IsHighSurrogate(ch) && PeekChar(out var low) && char.IsLowSurrogate(low))
+            {
+                ReadChar(out low);
+                _stringBuilder.Append(low);
+                return new System.Text.Rune(ch, low);
+            }
+            else
+                return ch;
+        }
     }
 
     private bool TryConsumeTripleQuoteStart()
@@ -2255,15 +2270,14 @@ internal class Lexer : ILexer, IMacroBodyScanner
             return false;
 
         var offset = 0;
-        char current;
-        while (_textSource.PeekChar(offset, out current) && current is ' ' or '\t')
+        while (_textSource.PeekChar(offset, out var current) && current is ' ' or '\t')
             offset++;
 
         if (!_textSource.PeekChar(offset, out var hash) || hash != '#')
             return false;
 
         offset++;
-        while (_textSource.PeekChar(offset, out current) && current is ' ' or '\t')
+        while (_textSource.PeekChar(offset, out var current) && current is ' ' or '\t')
             offset++;
 
         return TryPeekDirectiveKeyword(offset, out var keyword) &&
@@ -2283,12 +2297,13 @@ internal class Lexer : ILexer, IMacroBodyScanner
 
     private bool TryPeekDirectiveKeyword(int offset, out string keyword)
     {
+        var cursor = offset;
         var builder = new StringBuilder();
-        while (_textSource.PeekChar(offset, out var current) &&
+        while (_textSource.PeekChar(cursor, out var current) &&
                SyntaxFacts.IsIdentifierPartCharacter(current))
         {
             builder.Append(current);
-            offset++;
+            cursor++;
         }
 
         keyword = builder.ToString();

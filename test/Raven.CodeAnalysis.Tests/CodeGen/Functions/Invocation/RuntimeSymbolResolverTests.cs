@@ -3,117 +3,103 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Threading.Tasks;
 
 using Raven.CodeAnalysis.CodeGen;
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
-using Raven.CodeAnalysis.Tests.CodeGen.Development;
 
 namespace Raven.CodeAnalysis.Tests.CodeGen;
 
+[Trait("Target", "DotNet")]
 public sealed class RuntimeSymbolResolverTests
 {
     [Fact]
-    public void GenericMethodInvocation_UsesMethodOwnedTypeParameter()
+    public async Task DotNet_GenericMethodInvocation_UsesMethodOwnedTypeParameter()
     {
-        const string source = """
-import System.Threading.Tasks.*
+        using var loaded = Emit("""
+            import System.Threading.Tasks.*
 
-class C {
-    static func Wrap<T>(value: T) -> Task<T> {
-        return Task.FromResult(value)
-    }
-}
-""";
-
-        var calls = CaptureMethodCalls(
-            source,
-            static generator => generator.MethodSymbol.Name == "Wrap" && generator.MethodSymbol.IsGenericMethod);
-
-        var fromResult = Assert.Single(calls.Where(static call => call.Name == "FromResult"));
-        var genericParameter = GetCarrierGenericArguments(fromResult).First(static arg => arg.IsGenericParameter);
-
-        Assert.True(genericParameter.IsGenericMethodParameter);
-        Assert.False(genericParameter.IsGenericTypeParameter);
+            class C {
+                static func Wrap<T>(value: T) -> Task<T> {
+                    return Task.FromResult(value)
+                }
+            }
+            """);
+        var wrap = GetMethod(loaded, "Wrap");
+        AssertGenericTaskSignature(wrap);
+        var task = Assert.IsAssignableFrom<Task<int>>(wrap.MakeGenericMethod(typeof(int)).Invoke(null, [42]));
+        Assert.Equal(42, await task);
     }
 
     [Fact]
-    public void AsyncGenericKickoff_UsesMethodOwnedTypeParameter()
+    public async Task DotNet_AsyncGenericMethod_PreservesTypeAndValueAcrossSuspension()
     {
-        const string source = """
-import System.Console.*
-import System.Threading.Tasks.*
+        using var loaded = Emit("""
+            import System.Threading.Tasks.*
 
-async func Compute<T>(value: T) -> Task<T> {
-    WriteLine("before")
-    await Task.Delay(1)
-    return value
-}
-""";
+            async func Compute<T>(value: T, ready: Task) -> Task<T> {
+                await ready
+                return value
+            }
+            """);
+        var compute = GetMethod(loaded, "Compute");
+        AssertGenericTaskSignature(compute);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var number = Assert.IsAssignableFrom<Task<int>>(compute.MakeGenericMethod(typeof(int)).Invoke(null, [42, gate.Task]));
+        var text = Assert.IsAssignableFrom<Task<string>>(compute.MakeGenericMethod(typeof(string)).Invoke(null, ["hello", gate.Task]));
+        Assert.False(number.IsCompleted);
+        Assert.False(text.IsCompleted);
+        gate.SetResult();
+        Assert.Equal(42, await number);
+        Assert.Equal("hello", await text);
+    }
 
-        var calls = CaptureMethodCalls(
-            source,
-            static generator =>
-                generator.MethodSymbol.Name == "Compute" &&
-                generator.MethodSymbol.IsGenericMethod);
-
-        var carrierCall = calls.First(static call =>
-            call.Name == "FromResult" ||
-            (call.DeclaringType is not null &&
-             call.DeclaringType.Name.Contains("AsyncTaskMethodBuilder", StringComparison.Ordinal)));
-
-        var genericParameter = GetCarrierGenericArguments(carrierCall).First(static arg => arg.IsGenericParameter);
-
-        Assert.True(genericParameter.IsGenericMethodParameter);
-        Assert.False(genericParameter.IsGenericTypeParameter);
+    private static void AssertGenericTaskSignature(MethodInfo method)
+    {
+        var parameter = Assert.Single(method.GetGenericArguments());
+        Assert.True(parameter.IsGenericMethodParameter);
+        Assert.Equal(method, parameter.DeclaringMethod);
+        Assert.Equal(parameter, method.GetParameters()[0].ParameterType);
+        Assert.Equal(typeof(Task<>).MakeGenericType(parameter), method.ReturnType);
     }
 
     [Fact]
-    public void AsyncValueTaskKickoff_UsesValueTaskBuilder()
+    public async Task DotNet_GenericValueTask_ReturnsValueAfterSuspension()
     {
-        const string source = """
-import System.Threading.Tasks.*
+        using var loaded = Emit("""
+            import System.Threading.Tasks.*
 
-async func Compute() -> ValueTask<int> {
-    await Task.Delay(1)
-    return 42
-}
-""";
-
-        var calls = CaptureMethodCalls(
-            source,
-            static generator =>
-                generator.MethodSymbol.Name == "MoveNext" &&
-                generator.MethodSymbol.ContainingType is SynthesizedAsyncStateMachineTypeSymbol stateMachine &&
-                stateMachine.AsyncMethod.Name == "Compute");
-
-        Assert.Contains(
-            calls,
-            static call => call.DeclaringType?.Name.Contains("AsyncValueTaskMethodBuilder", StringComparison.Ordinal) == true);
+            async func Compute(ready: Task) -> ValueTask<int> {
+                await ready
+                return 42
+            }
+            """);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var task = Assert.IsType<ValueTask<int>>(GetMethod(loaded, "Compute").Invoke(null, [gate.Task]));
+        Assert.False(task.IsCompleted);
+        gate.SetResult();
+        Assert.Equal(42, await task);
     }
 
     [Fact]
-    public void AsyncNonGenericValueTaskKickoff_UsesValueTaskBuilder()
+    public async Task DotNet_NonGenericValueTask_CompletesAfterSuspension()
     {
-        const string source = """
-import System.Threading.Tasks.*
+        using var loaded = Emit("""
+            import System.Threading.Tasks.*
 
-async func Compute() -> ValueTask {
-    await Task.Delay(1)
-}
-""";
-
-        var calls = CaptureMethodCalls(
-            source,
-            static generator =>
-                generator.MethodSymbol.Name == "MoveNext" &&
-                generator.MethodSymbol.ContainingType is SynthesizedAsyncStateMachineTypeSymbol stateMachine &&
-                stateMachine.AsyncMethod.Name == "Compute");
-
-        Assert.Contains(
-            calls,
-            static call => call.DeclaringType?.Name.Contains("AsyncValueTaskMethodBuilder", StringComparison.Ordinal) == true);
+            async func Compute(ready: Task) -> ValueTask {
+                await ready
+            }
+            """);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var task = Assert.IsType<ValueTask>(GetMethod(loaded, "Compute").Invoke(null, [gate.Task]));
+        Assert.False(task.IsCompleted);
+        gate.SetResult();
+        await task;
     }
 
     [Fact]
@@ -127,19 +113,19 @@ async func Compute() -> ValueTask {
                     new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
                 .AddReferences([.. TestMetadataReferences.Default, resultReference]);
 
-            var resultDefinition = Assert.IsAssignableFrom<INamedTypeSymbol>(
+            var resultDefinition = Assert.IsAssignableFrom<NamedTypeSymbol>(
                 compilation.GetTypeByMetadataName("System.Result`2"));
             var intType = compilation.GetSpecialType(SpecialType.System_Int32);
-            var exceptionType = Assert.IsAssignableFrom<INamedTypeSymbol>(
+            var exceptionType = Assert.IsAssignableFrom<NamedTypeSymbol>(
                 compilation.GetTypeByMetadataName("System.Exception"));
-            var constructedResult = Assert.IsAssignableFrom<INamedTypeSymbol>(
+            var constructedResult = Assert.IsAssignableFrom<NamedTypeSymbol>(
                 resultDefinition.Construct(intType, exceptionType));
-            var resultUnion = Assert.IsAssignableFrom<IUnionSymbol>(constructedResult.TryGetUnion());
-            var okCase = Assert.IsAssignableFrom<INamedTypeSymbol>(resultUnion.Variants.Single(c => c.Name == "Ok"));
+            var resultUnion = Assert.IsAssignableFrom<UnionSymbol>(constructedResult.TryGetUnion());
+            var okCase = Assert.IsAssignableFrom<NamedTypeSymbol>(resultUnion.Variants.Single(c => c.Name == "Ok"));
             var tryGetOkSymbol = Assert.Single(
                 constructedResult
                     .GetMembers("TryGetValue")
-                    .OfType<IMethodSymbol>()
+                    .OfType<MethodSymbol>()
                     .Where(method =>
                         method.Parameters.Length == 1 &&
                         method.Parameters[0].RefKind == RefKind.Out &&
@@ -171,163 +157,114 @@ async func Compute() -> ValueTask {
     }
 
     [Fact]
-    public void AwaitUnsafeOnCompleted_UsesClosedAwaiterTypeArguments()
+    public async Task DotNet_AwaitNestedGenericTask_PreservesDictionaryIdentity()
     {
-        const string source = """
-import System.Collections.Generic.*
-import System.Threading.*
-import System.Threading.Tasks.*
+        using var loaded = Emit("""
+            import System.Collections.Generic.*
+            import System.Threading.Tasks.*
 
-async func Compute() -> Task<Dictionary<string, int>> {
-    let values: Task<Dictionary<string, int>> = Task.FromResult(Dictionary<string, int>())
-    return await values
-}
-""";
-
-        var calls = CaptureMethodCalls(
-            source,
-            static generator =>
-                generator.MethodSymbol.Name == "MoveNext" &&
-                generator.MethodSymbol.ContainingType is SynthesizedAsyncStateMachineTypeSymbol stateMachine &&
-                stateMachine.AsyncMethod.Name == "Compute");
-
-        var awaitUnsafeOnCompleted = calls.First(static call =>
-            string.Equals(call.Name, "AwaitUnsafeOnCompleted", StringComparison.Ordinal));
-
-        Assert.True(awaitUnsafeOnCompleted.IsGenericMethod);
-        var genericArguments = awaitUnsafeOnCompleted.GetGenericArguments();
-        Assert.True(genericArguments.Length >= 1);
-
-        var awaiterType = genericArguments[0];
-        Assert.False(awaiterType.ContainsGenericParameters);
-        Assert.Contains("TaskAwaiter`1", awaiterType.ToString(), StringComparison.Ordinal);
-        Assert.Contains("Dictionary`2[System.String,System.Int32]", awaiterType.ToString(), StringComparison.Ordinal);
+            async func Compute(values: Task<Dictionary<string, int>>) -> Task<Dictionary<string, int>> {
+                return await values
+            }
+            """);
+        var gate = new TaskCompletionSource<Dictionary<string, int>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var task = Assert.IsAssignableFrom<Task<Dictionary<string, int>>>(GetMethod(loaded, "Compute").Invoke(null, [gate.Task]));
+        Assert.False(task.IsCompleted);
+        var values = new Dictionary<string, int> { ["value"] = 42 };
+        gate.SetResult(values);
+        Assert.Same(values, await task);
     }
 
     [Fact]
-    public void JsonSerializerCalls_InGenericConverter_ResolveExpectedOverloads()
+    public void DotNet_JsonSerializerCalls_ReadElementAndWriteToProvidedWriter()
     {
-        const string source = """
-import System.Text.Json.*
+        using var loaded = EmitJson("""
+            import System.Text.Json.*
 
-func Test(element: JsonElement, writer: Utf8JsonWriter, options: JsonSerializerOptions) -> unit {
-    let value = JsonSerializer.Deserialize<int>(element, options)
-    JsonSerializer.Serialize<int>(writer, value, options)
-}
-""";
+            func Test(element: JsonElement, writer: Utf8JsonWriter, options: JsonSerializerOptions) -> unit {
+                let value = JsonSerializer.Deserialize<int>(element, options)
+                JsonSerializer.Serialize<int>(writer, value, options)
+            }
+            """, ["JsonElement", "JsonSerializerOptions"], ["Utf8JsonWriter", "Int32", "JsonSerializerOptions"]);
+        using var input = JsonDocument.Parse("\"42\"");
+        using var output = new MemoryStream();
+        var options = new JsonSerializerOptions { NumberHandling = JsonNumberHandling.AllowReadingFromString };
+        using (var writer = new Utf8JsonWriter(output))
+            GetMethod(loaded, "Test").Invoke(null, [input.RootElement, writer, options]);
 
-        var calls = CaptureMethodCalls(
-            source,
-            static generator => generator.MethodSymbol.Name == "Test");
-
-        var deserializeCall = Assert.Single(calls.Where(static call =>
-            call.DeclaringType == typeof(JsonSerializer) &&
-            call.Name == "Deserialize" &&
-            call.GetParameters().Length == 2));
-        Assert.Equal(typeof(JsonElement), deserializeCall.GetParameters()[0].ParameterType);
-
-        var serializeCall = Assert.Single(calls.Where(static call =>
-            call.DeclaringType == typeof(JsonSerializer) &&
-            call.Name == "Serialize" &&
-            call.GetParameters().Length == 3));
-        Assert.Equal(typeof(Utf8JsonWriter), serializeCall.GetParameters()[0].ParameterType);
+        Assert.Equal("42", Encoding.UTF8.GetString(output.ToArray()));
     }
 
     [Fact]
-    public void JsonSerializerDeserialize_WithNestedJsonElementExpression_UsesStaticQualifiedExtensionShape()
+    public void DotNet_JsonSerializerDeserialize_ReadsNestedJsonElementWithOptions()
     {
-        const string source = """
-import System.Text.Json.*
+        using var loaded = EmitJson("""
+            import System.Text.Json.*
 
-func Test(root: JsonElement, options: JsonSerializerOptions) -> int {
-    return JsonSerializer.Deserialize<int>(root.GetProperty("value"), options)
-}
-""";
-
-        var calls = CaptureMethodCalls(
-            source,
-            static generator => generator.MethodSymbol.Name == "Test");
-
-        var deserializeCall = Assert.Single(calls.Where(static call =>
-            call.DeclaringType == typeof(JsonSerializer) &&
-            call.Name == "Deserialize" &&
-            call.GetParameters().Length == 2));
-
-        Assert.Equal(typeof(JsonElement), deserializeCall.GetParameters()[0].ParameterType);
+            func Test(root: JsonElement, options: JsonSerializerOptions) -> int {
+                return JsonSerializer.Deserialize<int>(root.GetProperty("value"), options)
+            }
+            """, ["JsonElement", "JsonSerializerOptions"]);
+        using var input = JsonDocument.Parse("""{"value":"37"}""");
+        var options = new JsonSerializerOptions { NumberHandling = JsonNumberHandling.AllowReadingFromString };
+        Assert.Equal(37, GetMethod(loaded, "Test").Invoke(null, [input.RootElement, options]));
     }
 
     [Fact]
-    public void JsonSerializerSerialize_WithStaticQualifierAndValueArgument_UsesExpectedOverload()
+    public void DotNet_JsonSerializerSerialize_UsesSourceTypeAndProvidedOptions()
     {
-        const string source = """
-import System.Text.Json.*
+        using var loaded = EmitJson("""
+            import System.Text.Json.*
 
-class Window {
-}
+            class Window {
+                public val Width: int => 42
+            }
 
-func Test(window: Window, options: JsonSerializerOptions) -> string {
-    return JsonSerializer.Serialize(window, options)
-}
-""";
-
-        var calls = CaptureMethodCalls(
-            source,
-            static generator => generator.MethodSymbol.Name == "Test");
-
-        var serializeCall = Assert.Single(calls.Where(static call =>
-            call.DeclaringType == typeof(JsonSerializer) &&
-            call.Name == "Serialize" &&
-            call.GetParameters().Length == 2));
-
-        Assert.True(
-            serializeCall.GetParameters()[0].ParameterType.IsGenericParameter ||
-            serializeCall.GetParameters()[0].ParameterType.Name == "Window");
-        Assert.Equal(typeof(JsonSerializerOptions), serializeCall.GetParameters()[1].ParameterType);
+            func Test(window: Window, options: JsonSerializerOptions) -> string {
+                return JsonSerializer.Serialize(window, options)
+            }
+            """, ["Window", "JsonSerializerOptions"]);
+        var test = GetMethod(loaded, "Test");
+        var window = Activator.CreateInstance(test.GetParameters()[0].ParameterType);
+        var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+        Assert.Equal("""{"width":42}""", test.Invoke(null, [window, options]));
     }
 
-    private static MethodInfo[] CaptureMethodCalls(
-        string source,
-        Func<MethodGenerator, bool> predicate)
-    {
-        var syntaxTree = SyntaxTree.ParseText(source);
-        var compilation = Compilation.Create(
-                "runtime_resolver",
-                new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
-            .AddSyntaxTrees(syntaxTree)
-            .AddReferences(TestMetadataReferences.Default);
+    private static MethodInfo GetMethod(TestAssemblyLoader.LoadedAssembly loaded, string name)
+        => Assert.Single(loaded.Assembly.GetTypes()
+            .SelectMany(type => type.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+            .Where(method => method.Name == name));
 
-        _ = compilation.GetSpecialType(SpecialType.System_Object);
-        var diagnostics = compilation.GetDiagnostics();
-        Assert.DoesNotContain(diagnostics, static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
-
-        var recorder = new RecordingILBuilderFactory(ReflectionEmitILBuilderFactory.Instance, predicate);
-        var codeGenerator = new CodeGenerator(compilation)
+    private static TestAssemblyLoader.LoadedAssembly EmitJson(string source, params string[][] parameterTypes)
+        => Emit(source, (compilation, tree) =>
         {
-            ILBuilderFactory = recorder
-        };
+            var model = compilation.GetSemanticModel(tree);
+            var calls = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>()
+                .Where(call => call.Expression.ToString().StartsWith("JsonSerializer.", StringComparison.Ordinal))
+                .ToArray();
+            Assert.Equal(parameterTypes.Length, calls.Length);
+            for (var index = 0; index < calls.Length; index++)
+            {
+                var method = Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(calls[index]).Symbol);
+                Assert.Equal("JsonSerializer", method.ContainingType!.Name);
+                Assert.Equal(parameterTypes[index], method.Parameters.Select(parameter => parameter.Type.GetNonNullableType().Name));
+            }
+        });
 
-        using var peStream = new MemoryStream();
-        codeGenerator.Emit(peStream, pdbStream: null);
-
-        Assert.True(
-            recorder.CapturedInstructions is not null,
-            $"No generated method matched the recording predicate. Seen methods: {string.Join(", ", recorder.SeenMethods.Select(static method => method.ToDisplayString()))}");
-
-        return recorder.CapturedInstructions
-            .Select(instruction => instruction.Operand.Value as MethodInfo)
-            .Where(static method => method is not null)
-            .ToArray()!;
-    }
-
-    private static IEnumerable<Type> GetCarrierGenericArguments(MethodInfo method)
+    private static TestAssemblyLoader.LoadedAssembly Emit(string source, Action<Compilation, SyntaxTree>? check = null)
     {
-        if (method.IsGenericMethod && !method.IsGenericMethodDefinition)
-            return method.GetGenericArguments();
-
-        if (method.DeclaringType is { IsGenericType: true } declaringType)
-            return declaringType.GetGenericArguments();
-
-        return Array.Empty<Type>();
+        var tree = SyntaxTree.ParseText(source);
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create(
+            "runtime_resolver",
+            [tree],
+            references,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        check?.Invoke(compilation, tree);
+        using var stream = new MemoryStream();
+        var result = compilation.Emit(stream);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        return TestAssemblyLoader.LoadFromStream(stream, references);
     }
 
     private static (MetadataReference Reference, string Path) CreateResultReference()

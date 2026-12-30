@@ -1,0 +1,77 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : BinaryExpressionServices {
+    val BinaryExpressionServices.Compilation: Compilation => Compilation
+
+    val BinaryExpressionServices.Diagnostics: DiagnosticBag => _diagnostics
+
+    val BinaryExpressionServices.UnsafeEnabled: bool => IsUnsafeEnabled
+
+    func BinaryExpressionServices.HasErrors(expression: BoundExpression) -> bool => HasExpressionErrors(expression)
+
+    func BinaryExpressionServices.Expected(syntax: InfixOperatorExpressionSyntax) -> TypeSymbol? => GetScopedTargetType(syntax)
+
+    func BinaryExpressionServices.Operand(syntax: ExpressionSyntax, target: TypeSymbol?) -> BoundExpression =>
+        if let type: TypeSymbol = target {
+            BindExpressionWithTargetType(syntax, type)
+        } else {
+            BindExpression(syntax)
+        }
+
+    func BinaryExpressionServices.Pipe(left: BoundExpression, syntax: InfixOperatorExpressionSyntax) -> BoundExpression =>
+        ApplyConditionalCallPolicy(PipelineBinding(self, _diagnostics, syntax, left).Bind(), syntax)
+
+    func BinaryExpressionServices.Concat(left: BoundExpression, right: BoundExpression, syntax: SyntaxNode?) -> BoundExpression? =>
+        if let method: MethodSymbol = ResolveBinaryStringMethod(left, right) {
+            CreateStringConcatInvocation(method, left, right, syntax)
+        } else {
+            null
+        }
+
+    func BinaryExpressionServices.Constant(operand: BoundExpression, syntax: ExpressionSyntax?, out value: object?) -> bool =>
+        if let source: ExpressionSyntax = syntax {
+            TryEvaluateConstant(operand, source, out value)
+        } else {
+            TryGetExpressionConstantValue(operand, out value)
+        }
+
+    func BinaryExpressionServices.StandardConversion(operand: BoundExpression, type: TypeSymbol) -> Conversion =>
+        BoundExpressionConversions.Classify(Compilation, operand, type, self, includeUserDefined: false)
+
+    private static func TryGetExpressionConstantValue(expression: BoundExpression, out value: object?) -> bool {
+        var current = expression
+        while let conversion: BoundConversionExpression = current {
+            current = conversion.Expression
+        }
+
+        match current {
+            BoundLiteralExpression literal => {
+                value = literal.Value
+                return true
+            }
+            BoundLocalAccess localAccess => {
+                value = localAccess.Local.ConstantValue
+                return value is not null
+            }
+            BoundFieldAccess fieldAccess => {
+                value = fieldAccess.Field.GetConstantValue()
+                return value is not null
+            }
+            _ => {
+                value = null
+                return false
+            }
+        }
+    }
+
+    private func CreateStringConcatInvocation(method: MethodSymbol, left: BoundExpression, right: BoundExpression,
+        syntax: SyntaxNode?) -> BoundInvocationExpression {
+        // Portable emitters consume the same conversions as source invocations.
+        let arguments = ConvertArguments(method.Parameters,
+            [BoundArgument(left, RefKind.None, null), BoundArgument(right, RefKind.None, null)], syntax)
+        return BoundInvocationExpression(method, arguments)
+    }
+}

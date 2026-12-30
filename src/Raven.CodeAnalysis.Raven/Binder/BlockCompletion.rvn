@@ -1,0 +1,207 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class BlockCompletion {
+    internal static func Available(origin: BlockDeclarationBinder) -> IEnumerable<Symbol> {
+        let names = Names()
+        var topLevel = false
+        var cursor: Binder? = origin
+        while let current: Binder = cursor {
+            cursor = current.ParentBinder
+            if let block: BlockBinder = current {
+                for symbol in block.CompletionDeclarations(origin) {
+                    if names.Add(symbol) {
+                        yield symbol
+                    }
+                }
+            }
+
+            if let importBinder: ImportBinder = current {
+                for ns in importBinder.GetImportedNamespacesOrTypeScopes() {
+                    if let namespaceSymbol: NamespaceSymbol = ns {
+                        for member in NamespaceScope(origin.Compilation, namespaceSymbol) {
+                            if names.Add(member) {
+                                yield member
+                            }
+                        }
+                    } else {
+                        for member in ns.GetMembers() {
+                            if !ImportBinder.IsImportableTypeScopeMember(member) {
+                                continue
+                            }
+
+                            if names.Add(member) {
+                                yield member
+                            }
+                        }
+                    }
+                }
+            }
+
+            if let topLevelBinder: TopLevelBinder = current {
+                topLevel = true
+                for param in topLevelBinder.GetParameters() {
+                    if names.AddValue(param.Name) {
+                        yield param
+                    }
+                }
+            }
+
+            if let methodBinder: MethodBinder = current {
+                for param in methodBinder.GetMethodSymbol().Parameters {
+                    if param.Name != "_" && names.AddValue(param.Name) {
+                        yield param
+                    }
+                }
+            }
+
+            if let macroBinder: MacroBinder = current {
+                let macroSymbol = macroBinder.GetMacroSymbol()
+                for param in macroSymbol.Parameters {
+                    if names.AddValue(param.Name) {
+                        yield param
+                    }
+                }
+
+                if macroSymbol.TargetParameter is ParameterSymbol targetParameter && names.AddValue(targetParameter.Name) {
+                    yield targetParameter
+                }
+            }
+
+            if let lambdaBinder: FunctionExpressionBinder = current {
+                for param in lambdaBinder.GetParameters() {
+                    if names.AddValue(param.Name) {
+                        yield param
+                    }
+                }
+            }
+
+            if let submissionBinder: SubmissionBinder = current {
+                for symbol in submissionBinder.GetSubmissionSymbols() {
+                    if names.AddValue(symbol.Name) {
+                        yield symbol
+                    }
+                }
+            }
+
+            if let typeMemberBinder: TypeMemberBinder = current {
+                let containingType = typeMemberBinder.ContainingTypeSymbol
+                if origin.Compilation.IsNamespaceMemberContainer(containingType) && !BlockLookup.IncludesNamespaceMembers(origin.Compilation) {
+                    continue
+                }
+
+                if names.Add(containingType) {
+                    yield containingType
+                }
+
+                var baseCursor: NamedTypeSymbol? = containingType
+                while let type: NamedTypeSymbol = baseCursor {
+                    for member in type.GetMembers() {
+                        if names.Add(member) {
+                            yield member
+                        }
+                    }
+                    baseCursor = type.BaseType
+                }
+            }
+        }
+
+        let currentNamespace = origin.CurrentNamespace
+        if !topLevel && currentNamespace is NamespaceSymbol { IsGlobalNamespace: false } enclosing {
+            for member in NamespaceScope(origin.Compilation, enclosing) {
+                if names.Add(member) {
+                    yield member
+                }
+            }
+        }
+
+        // Include source and referenced global roots as a last fallback.
+        let compilation = origin.Compilation
+        for member in compilation.SymbolLookup.GetGlobalMembers() {
+            if names.Add(member) {
+                yield member
+            }
+        }
+
+        if currentNamespace is null or { IsGlobalNamespace: true } {
+            for member in NamespaceMembers(compilation, compilation.SourceGlobalNamespace) {
+                if names.Add(member) {
+                    yield member
+                }
+            }
+        }
+    }
+
+    private class Names {
+        private readonly field _values = HashSet<string>()
+
+        private readonly field _families = HashSet<(string, int, bool)>()
+
+        internal func AddValue(name: string) -> bool => _values.Add(name)
+
+        internal func Add(symbol: Symbol) -> bool => match symbol {
+            NamedTypeSymbol type => !_values.Contains(type.Name) && _families.Add((type.Name, type.Arity, false))
+            MethodSymbol method => !_values.Contains(method.Name) && _families.Add((method.Name, method.Arity, true))
+            _ => AddValue(symbol.Name)
+        }
+    }
+
+    private static func NamespaceScope(compilation: Compilation, scope: NamespaceSymbol) -> IEnumerable<Symbol> {
+        let container = compilation.GetNamespaceMembersContainer(scope)
+        yield from NamespaceMembers(compilation, scope)
+
+        for member in scope.GetMembers() {
+            if member is NamespaceOrTypeSymbol && (container is null || !SymbolEqualityComparer.Default.Equals(container, member)) {
+                yield member
+            }
+        }
+    }
+
+    private static func NamespaceMembers(compilation: Compilation, scope: NamespaceSymbol) -> IEnumerable<Symbol> {
+        if BlockLookup.IncludesNamespaceMembers(compilation) {
+            for member in compilation.GetNamespaceMembers(scope) {
+                if IsNamespaceMember(member) {
+                    yield member
+                }
+            }
+        }
+    }
+
+    private static func IsNamespaceMember(symbol: Symbol) -> bool {
+        // Imported members have no syntax. The namespace container marker was already checked.
+        match symbol {
+            MethodSymbol method => {
+                let methods = method.DeclaringSyntaxReferences
+                if methods.IsEmpty {
+                    return method.IsStatic
+                }
+                for reference in methods {
+                    if reference.GetSyntax() is FunctionStatementSyntax { Parent: GlobalStatementSyntax globalStatement } &&
+                        Compilation.IsTopLevelFunctionMember(globalStatement) {
+                        return true
+                    }
+                }
+                return false
+            }
+            FieldSymbol { IsConst: true } fieldSymbol => {
+                let fields = fieldSymbol.DeclaringSyntaxReferences
+                if fields.IsEmpty {
+                    return true
+                }
+                for reference in fields {
+                    if reference.GetSyntax() is ConstDeclarationSyntax {
+                        Parent: CompilationUnitSyntax or FileScopedNamespaceDeclarationSyntax or NamespaceDeclarationSyntax
+                    } {
+                        return true
+                    }
+                }
+                return false
+            }
+            _ => {
+                return symbol is NamespaceOrTypeSymbol
+            }
+        }
+    }
+}

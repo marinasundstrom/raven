@@ -1,0 +1,98 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+
+internal interface TypeResolutionScope : BinderLookupServices {
+    val ParentTypeScope: TypeResolutionScope? { get; }
+
+    val DeclaredNamespace: NamespaceSymbol? { get; }
+
+    val TypeScopeImports: IReadOnlyList<NamespaceOrTypeSymbol>? { get; }
+
+    val ContainingSymbol: Symbol? { get; }
+}
+
+internal static class TypeResolutionScopes {
+    internal static func CurrentNamespace(scope: TypeResolutionScope) -> NamespaceSymbol? {
+        var cursor: TypeResolutionScope? = scope
+        while let current: TypeResolutionScope = cursor {
+            if let declared: NamespaceSymbol = current.DeclaredNamespace {
+                return declared
+            }
+            cursor = current.ParentTypeScope
+        }
+
+        return null
+    }
+
+    internal static func FindSelfOwner(scope: TypeResolutionScope) -> NamedTypeSymbol? {
+        var cursor: TypeResolutionScope? = scope
+        while let current: TypeResolutionScope = cursor {
+            let symbol = current.ContainingSymbol
+            if let owner: NamedTypeSymbol = (symbol as NamedTypeSymbol ?? symbol?.ContainingType) {
+                return owner
+            }
+            cursor = current.ParentTypeScope
+        }
+
+        return null
+    }
+
+    internal static func Collect(scope: TypeResolutionScope) -> IReadOnlyList<NamespaceOrTypeSymbol> {
+        let scopes = List<NamespaceOrTypeSymbol>(8)
+        Append(scope, scopes)
+        return scopes
+    }
+
+    private static func Append(start: TypeResolutionScope, scopes: List<NamespaceOrTypeSymbol>) -> () {
+        // Imports run inward to outward. Only namespace declarations need an
+        // unwind step, so ordinary block depth does not consume stack space.
+        var scope = start
+        loop {
+            if let imports: IReadOnlyList<NamespaceOrTypeSymbol> = scope.TypeScopeImports {
+                let count = imports.Count
+                for i in 0..count {
+                    if let imported: NamespaceOrTypeSymbol = imports[i] {
+                        AddDistinct(scopes, imported)
+                    }
+                }
+            }
+
+            let declared = scope.DeclaredNamespace
+            let parent: TypeResolutionScope = scope.ParentTypeScope else {
+                if let rootNamespace: NamespaceSymbol = declared {
+                    AddDistinct(scopes, rootNamespace)
+                }
+
+                let compilation = scope.Compilation
+                if compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed {
+                    for root in scope.SymbolLookup.EnumerateGlobalNamespaceRoots() {
+                        AddDistinct(scopes, root)
+                    }
+                } else {
+                    AddDistinct(scopes, compilation.GlobalNamespace)
+                }
+
+                return
+            }
+
+            if let current: NamespaceSymbol = declared {
+                Append(parent, scopes)
+                AddDistinct(scopes, current)
+                return
+            }
+
+            scope = parent
+        }
+    }
+
+    private static func AddDistinct(scopes: List<NamespaceOrTypeSymbol>, scope: NamespaceOrTypeSymbol) -> () {
+        for i in 0..scopes.Count {
+            if ReferenceEquals(scopes[i], scope) {
+                return
+            }
+        }
+
+        scopes.Add(scope)
+    }
+}

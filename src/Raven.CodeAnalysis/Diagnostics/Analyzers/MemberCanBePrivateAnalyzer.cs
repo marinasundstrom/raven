@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
 
@@ -37,43 +36,23 @@ public sealed class MemberCanBePrivateAnalyzer : DiagnosticAnalyzer
         if (candidates.Count == 0)
             return;
 
-        var candidatesBySymbol = new Dictionary<ISymbol, Candidate>(SymbolEqualityComparer.Default);
-        foreach (var candidate in candidates)
-            candidatesBySymbol[candidate.Symbol.UnderlyingSymbol] = candidate;
+        var referenced = new HashSet<Symbol>(SymbolEqualityComparer.Default);
+        MarkReferences(context.Compilation, candidates, referenced, context.CancellationToken);
 
-        var referencedOutside = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
-        var referencedAnywhere = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
-        MarkReferences(
-            context.Compilation,
-            candidatesBySymbol,
-            referencedOutside,
-            referencedAnywhere,
-            context.CancellationToken);
-
-        foreach (var candidate in candidates)
+        foreach (var (symbol, candidate) in candidates)
         {
-            var symbol = candidate.Symbol.UnderlyingSymbol;
-            if (!referencedAnywhere.Contains(symbol))
-                continue;
-
-            if (referencedOutside.Contains(symbol))
-                continue;
-
-            context.ReportDiagnostic(Diagnostic.Create(
-                Descriptor,
-                candidate.Location,
-                candidate.Symbol.Name));
+            if (referenced.Contains(symbol))
+                context.ReportDiagnostic(Diagnostic.Create(Descriptor, candidate.Location, symbol.Name));
         }
     }
 
-    private static List<Candidate> CollectCandidates(
+    private static Dictionary<Symbol, Candidate> CollectCandidates(
         Compilation compilation,
         bool isConsoleApplication,
         SyntaxTree? targetTree,
         CancellationToken cancellationToken)
     {
-        var candidates = new List<Candidate>();
-
+        var candidates = new Dictionary<Symbol, Candidate>(SymbolEqualityComparer.Default);
         var syntaxTrees = targetTree is null ? compilation.SyntaxTrees : [targetTree];
         foreach (var tree in syntaxTrees)
         {
@@ -87,48 +66,30 @@ public sealed class MemberCanBePrivateAnalyzer : DiagnosticAnalyzer
                 if (typeDecl.Kind is not (SyntaxKind.ClassDeclaration or SyntaxKind.StructDeclaration))
                     continue;
 
-                if (semanticModel.GetDeclaredSymbol(typeDecl) is not INamedTypeSymbol containingType)
+                if (semanticModel.GetDeclaredSymbol(typeDecl) is not NamedTypeSymbol containingType)
                     continue;
 
                 foreach (var member in typeDecl.Members)
                 {
-                    switch (member)
+                    var declaration = member switch
                     {
-                        case MethodDeclarationSyntax methodDecl:
-                            {
-                                if (semanticModel.GetDeclaredSymbol(methodDecl) is not IMethodSymbol methodSymbol)
-                                    break;
+                        MethodDeclarationSyntax method => (SyntaxNode)method,
+                        EventDeclarationSyntax eventDecl => eventDecl,
+                        FieldDeclarationSyntax field when field.Declaration.Declarators.Count == 1 => field.Declaration.Declarators[0],
+                        _ => null
+                    };
+                    if (declaration is null || semanticModel.GetDeclaredSymbol(declaration) is not { } symbol ||
+                        !CanBePrivate(symbol, isConsoleApplication))
+                        continue;
 
-                                if (!CanBePrivate(methodSymbol, isConsoleApplication))
-                                    break;
-
-                                candidates.Add(new Candidate(methodSymbol, containingType, methodDecl.Identifier.GetLocation()));
-                                break;
-                            }
-                        case EventDeclarationSyntax eventDecl:
-                            {
-                                if (semanticModel.GetDeclaredSymbol(eventDecl) is not IEventSymbol eventSymbol)
-                                    break;
-
-                                if (!CanBePrivate(eventSymbol, isConsoleApplication))
-                                    break;
-
-                                candidates.Add(new Candidate(eventSymbol, containingType, eventDecl.Identifier.GetLocation()));
-                                break;
-                            }
-                        case FieldDeclarationSyntax fieldDecl when fieldDecl.Declaration.Declarators.Count == 1:
-                            {
-                                var declarator = fieldDecl.Declaration.Declarators[0];
-                                if (semanticModel.GetDeclaredSymbol(declarator) is not IFieldSymbol fieldSymbol)
-                                    break;
-
-                                if (!CanBePrivate(fieldSymbol, isConsoleApplication))
-                                    break;
-
-                                candidates.Add(new Candidate(fieldSymbol, containingType, declarator.Identifier.GetLocation()));
-                                break;
-                            }
-                    }
+                    var location = declaration switch
+                    {
+                        MethodDeclarationSyntax method => method.Identifier.GetLocation(),
+                        EventDeclarationSyntax eventDecl => eventDecl.Identifier.GetLocation(),
+                        VariableDeclaratorSyntax variable => variable.Identifier.GetLocation(),
+                        _ => declaration.GetLocation()
+                    };
+                    candidates[AnalyzerContractFacts.GetDeclaration(symbol)] = new Candidate(containingType, location);
                 }
             }
         }
@@ -136,7 +97,7 @@ public sealed class MemberCanBePrivateAnalyzer : DiagnosticAnalyzer
         return candidates;
     }
 
-    private static bool CanBePrivate(ISymbol symbol, bool isConsoleApplication)
+    private static bool CanBePrivate(Symbol symbol, bool isConsoleApplication)
     {
         symbol = symbol.UnderlyingSymbol;
 
@@ -151,79 +112,36 @@ public sealed class MemberCanBePrivateAnalyzer : DiagnosticAnalyzer
         if (!isConsoleApplication && symbol.DeclaredAccessibility is not Accessibility.Internal)
             return false;
 
-        if (ImplementsInterfaceMember(symbol))
-            return false;
-
         return symbol switch
         {
-            IMethodSymbol method => method.MethodKind == MethodKind.Ordinary &&
-                                    !method.IsAbstract &&
-                                    !method.IsVirtual &&
-                                    !method.IsOverride &&
-                                    method.ExplicitInterfaceImplementations.IsDefaultOrEmpty,
-            IEventSymbol @event => @event.ExplicitInterfaceImplementations.IsDefaultOrEmpty,
-            IFieldSymbol => true,
+            MethodSymbol method => method.MethodKind == MethodKind.Ordinary && !method.IsAbstract &&
+                !AnalyzerContractFacts.IsContractMethod(method),
+            EventSymbol evt => evt.ExplicitInterfaceImplementations.IsDefaultOrEmpty && !ImplementsInterfaceEvent(evt),
+            FieldSymbol => true,
             _ => false
         };
     }
 
-    private static bool ImplementsInterfaceMember(ISymbol symbol)
+    private static bool ImplementsInterfaceEvent(EventSymbol symbol)
     {
-        if (symbol.ContainingType is null)
+        if (symbol.ContainingType is not { } owner)
             return false;
 
-        foreach (var interfaceType in symbol.ContainingType.AllInterfaces)
+        foreach (var contract in owner.AllInterfaces)
         {
-            foreach (var interfaceMember in interfaceType.GetMembers(symbol.Name))
+            foreach (var member in contract.GetMembers(symbol.Name))
             {
-                if (IsMatchingInterfaceMember(symbol, interfaceMember))
+                if (member is EventSymbol evt && SymbolEqualityComparer.Default.Equals(evt.Type, symbol.Type))
                     return true;
             }
         }
-
         return false;
-    }
-
-    private static bool IsMatchingInterfaceMember(ISymbol symbol, ISymbol interfaceMember)
-    {
-        return (symbol, interfaceMember) switch
-        {
-            (IMethodSymbol method, IMethodSymbol ifaceMethod) => method.MethodKind == MethodKind.Ordinary &&
-                ifaceMethod.MethodKind == MethodKind.Ordinary &&
-                HasSameParameters(method.Parameters, ifaceMethod.Parameters) &&
-                SymbolEqualityComparer.Default.Equals(method.ReturnType, ifaceMethod.ReturnType),
-
-            (IEventSymbol @event, IEventSymbol ifaceEvent) =>
-                SymbolEqualityComparer.Default.Equals(@event.Type, ifaceEvent.Type),
-
-            _ => false
-        };
-    }
-
-    private static bool HasSameParameters(
-        ImmutableArray<IParameterSymbol> left,
-        ImmutableArray<IParameterSymbol> right)
-    {
-        if (left.Length != right.Length)
-            return false;
-
-        for (var i = 0; i < left.Length; i++)
-        {
-            if (left[i].RefKind != right[i].RefKind)
-                return false;
-
-            if (!SymbolEqualityComparer.Default.Equals(left[i].Type, right[i].Type))
-                return false;
-        }
-
-        return true;
     }
 
     private static void MarkReferences(
         Compilation compilation,
-        Dictionary<ISymbol, Candidate> candidatesBySymbol,
-        HashSet<ISymbol> referencedOutside,
-        HashSet<ISymbol> referencedAnywhere,
+        Dictionary<Symbol, Candidate> candidatesBySymbol,
+        HashSet<Symbol> referencedInside,
         CancellationToken cancellationToken)
     {
         var candidateNames = candidatesBySymbol.Keys
@@ -237,52 +155,42 @@ public sealed class MemberCanBePrivateAnalyzer : DiagnosticAnalyzer
 
             foreach (var node in root.DescendantNodesAndSelf())
             {
-                if (node is not (IdentifierNameSyntax or MemberAccessExpressionSyntax or InvocationExpressionSyntax))
+                if (node is not SimpleNameSyntax name || !candidateNames.Contains(name.Identifier.ValueText))
                     continue;
 
-                if (!CanReferenceCandidate(node, candidateNames))
-                    continue;
+                cancellationToken.ThrowIfCancellationRequested();
+                SyntaxNode reference = name.Parent is MemberAccessExpressionSyntax access && access.Name.Span == name.Span
+                    ? access : name;
 
-                ISymbol? referenced = null;
+                // Resolve the callee. Invoking a delegate field binds the call itself to Invoke.
+                Symbol? symbol;
                 try
                 {
-                    referenced = node switch
-                    {
-                        InvocationExpressionSyntax invocation => model.GetSymbolInfo(invocation.Expression).Symbol?.UnderlyingSymbol,
-                        _ => model.GetSymbolInfo(node).Symbol?.UnderlyingSymbol
-                    };
+                    symbol = model.GetSymbolInfo(reference, cancellationToken).Symbol;
                 }
-                catch (OperationCanceledException)
-                {
-                    throw;
-                }
-                catch
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     continue;
                 }
 
-                if (referenced is null || !candidatesBySymbol.TryGetValue(referenced, out var candidate))
+                if (symbol is null)
+                    continue;
+                var key = AnalyzerContractFacts.GetDeclaration(symbol);
+                if (!candidatesBySymbol.TryGetValue(key, out var candidate))
                     continue;
 
-                referencedAnywhere.Add(referenced);
+                if (IsInsideContainingType(node, model, candidate.ContainingType))
+                    referencedInside.Add(key);
+                else
+                    candidatesBySymbol.Remove(key);
 
-                if (!IsInsideContainingType(node, model, candidate.ContainingType))
-                    referencedOutside.Add(referenced);
+                if (candidatesBySymbol.Count == 0)
+                    return;
             }
         }
     }
 
-    private static bool CanReferenceCandidate(SyntaxNode node, HashSet<string> candidateNames)
-        => node switch
-        {
-            IdentifierNameSyntax identifier => candidateNames.Contains(identifier.Identifier.ValueText),
-            MemberAccessExpressionSyntax { Name: IdentifierNameSyntax name } => candidateNames.Contains(name.Identifier.ValueText),
-            InvocationExpressionSyntax { Expression: IdentifierNameSyntax identifier } => candidateNames.Contains(identifier.Identifier.ValueText),
-            InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name: IdentifierNameSyntax name } } => candidateNames.Contains(name.Identifier.ValueText),
-            _ => false
-        };
-
-    private static bool IsInsideContainingType(SyntaxNode node, SemanticModel model, INamedTypeSymbol containingType)
+    private static bool IsInsideContainingType(SyntaxNode node, SemanticModel model, NamedTypeSymbol containingType)
     {
         var ownerTypeSyntax = node.FirstAncestorOrSelf<TypeDeclarationSyntax>();
         if (ownerTypeSyntax is null)
@@ -292,17 +200,5 @@ public sealed class MemberCanBePrivateAnalyzer : DiagnosticAnalyzer
         return ownerType is not null && SymbolEqualityComparer.Default.Equals(ownerType, containingType);
     }
 
-    private readonly struct Candidate
-    {
-        public Candidate(ISymbol symbol, INamedTypeSymbol containingType, Location location)
-        {
-            Symbol = symbol;
-            ContainingType = containingType;
-            Location = location;
-        }
-
-        public ISymbol Symbol { get; }
-        public INamedTypeSymbol ContainingType { get; }
-        public Location Location { get; }
-    }
+    private readonly record struct Candidate(NamedTypeSymbol ContainingType, Location Location);
 }

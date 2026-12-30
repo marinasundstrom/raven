@@ -1,7 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.IO;
-
 using Raven.CodeAnalysis.Syntax;
 using Raven.CodeAnalysis.Text;
 
@@ -13,17 +9,11 @@ namespace Raven.CodeAnalysis;
 /// </summary>
 public class SyntaxTreeProvider
 {
-    private static readonly HashSet<string> s_sourceExtensions = new(RavenFileExtensions.All, StringComparer.OrdinalIgnoreCase);
-
     public ParseOptions ParseOptions { get; set; } = new ParseOptions();
 
     /// <summary>Determines whether the specified document supports a syntax tree.</summary>
     public virtual bool SupportsSyntaxTree(string name, string? filePath = null)
-    {
-        var path = filePath ?? name;
-        var ext = Path.GetExtension(path);
-        return s_sourceExtensions.Contains(ext);
-    }
+        => RavenFileExtensions.HasRavenExtension(filePath ?? name);
 
     /// <summary>Determines whether the specified document supports a semantic model.</summary>
     public virtual bool SupportsSemanticModel(string name, string? filePath = null)

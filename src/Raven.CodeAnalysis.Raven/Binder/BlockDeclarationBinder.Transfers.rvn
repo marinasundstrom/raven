@@ -1,0 +1,160 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+import Raven.CodeAnalysis.Targets.*
+
+internal abstract partial class BlockDeclarationBinder {
+    private field _loopDepth: int
+
+    protected abstract func GetAbruptExpressionType(expression: ExpressionSyntax) -> TypeSymbol
+
+    protected func BindLoopBody(syntax: StatementSyntax) -> BoundStatement {
+        _loopDepth++
+        try {
+            return BindStatement(syntax)
+        } finally {
+            _loopDepth--
+        }
+    }
+
+    private static func IsMissingControlFlowLabel(identifier: SyntaxToken) -> bool =>
+        identifier.IsMissing || identifier.Kind == SyntaxKind.None
+
+    private func BindControlFlowLabel(identifier: SyntaxToken, transfer: SyntaxNode) -> LabelSymbol? {
+        let symbol = LookupLabel(identifier, transfer, out let candidate)
+        let target: LabeledStatementSyntax = candidate else {
+            return null
+        }
+        var statement = target.Statement
+        while let labeled: LabeledStatementSyntax = statement {
+            statement = labeled.Statement
+        }
+        if target.Span.Contains(transfer.Span) &&
+            statement is WhileStatementSyntax or WhilePatternStatementSyntax or ForStatementSyntax or LoopStatementSyntax {
+            return symbol
+        }
+        DiagnosticBagExtensions.ReportLabelDoesNotIdentifyEnclosingLoop(_diagnostics, identifier.ValueText, identifier.GetLocation())
+        return null
+    }
+
+    protected func BindBreakStatement(statement: BreakStatementSyntax) -> BoundStatement {
+        let location = statement.BreakKeyword.GetLocation()
+        let targetLabel = BindControlFlowLabel(statement.Identifier, statement)
+        if _expressionContextDepth > 0 {
+            DiagnosticBagExtensions.ReportBreakStatementInExpression(_diagnostics, location)
+        } else if IsMissingControlFlowLabel(statement.Identifier) && _loopDepth == 0 {
+            DiagnosticBagExtensions.ReportBreakStatementNotWithinLoop(_diagnostics, location)
+        }
+        return BoundBreakStatement(targetLabel)
+    }
+
+    protected func BindBreakExpression(expression: BreakExpressionSyntax) -> BoundExpression {
+        let targetLabel = BindControlFlowLabel(expression.Identifier, expression)
+        if IsMissingControlFlowLabel(expression.Identifier) && _loopDepth == 0 {
+            DiagnosticBagExtensions.ReportBreakStatementNotWithinLoop(_diagnostics, expression.BreakKeyword.GetLocation())
+        }
+        return BoundBreakExpression(targetLabel, GetAbruptExpressionType(expression))
+    }
+
+    protected func BindContinueStatement(statement: ContinueStatementSyntax) -> BoundStatement {
+        let location = statement.ContinueKeyword.GetLocation()
+        let targetLabel = BindControlFlowLabel(statement.Identifier, statement)
+        if _expressionContextDepth > 0 {
+            DiagnosticBagExtensions.ReportContinueStatementInExpression(_diagnostics, location)
+        } else if IsMissingControlFlowLabel(statement.Identifier) && _loopDepth == 0 {
+            DiagnosticBagExtensions.ReportContinueStatementNotWithinLoop(_diagnostics, location)
+        }
+        return BoundContinueStatement(targetLabel)
+    }
+
+    protected func BindContinueExpression(expression: ContinueExpressionSyntax) -> BoundExpression {
+        let targetLabel = BindControlFlowLabel(expression.Identifier, expression)
+        if IsMissingControlFlowLabel(expression.Identifier) && _loopDepth == 0 {
+            DiagnosticBagExtensions.ReportContinueStatementNotWithinLoop(_diagnostics, expression.ContinueKeyword.GetLocation())
+        }
+        return BoundContinueExpression(targetLabel, GetAbruptExpressionType(expression))
+    }
+
+    protected func BindGotoStatement(statement: GotoStatementSyntax) -> BoundStatement {
+        if _expressionContextDepth > 0 {
+            DiagnosticBagExtensions.ReportGotoStatementInExpression(_diagnostics, statement.GotoKeyword.GetLocation())
+        }
+
+        let identifier = statement.Identifier
+        let label = LookupLabel(identifier, statement, out let candidate)
+        if candidate is not LabeledStatementSyntax target || label is not LabelSymbol resolved {
+            let name = if identifier.IsMissing || SyntaxFacts.IsReservedWordKind(identifier.Kind) { "" } else { identifier.ValueText }
+            return BoundGotoStatement(CreateLabelSymbol(name, identifier.GetLocation(), statement))
+        }
+
+        if DisposalServices.DisposalContract is { UseExceptionHandling: false } {
+            if DoesGotoSkipUseInitializer(statement, target) {
+                _diagnostics.Report(TargetDiagnostics.JumpSkipsResourceInitialization(identifier.GetLocation()))
+            }
+        } else if DoesGotoExitUseScope(statement, target) {
+            DiagnosticBagExtensions.ReportGotoCannotExitUseScope(_diagnostics, identifier.GetLocation())
+        }
+        SemanticModel?.RegisterGoto(statement, target)
+        return BoundGotoStatement(resolved, target.Span.Start < statement.Span.Start)
+    }
+
+    private static func DoesGotoSkipUseInitializer(source: GotoStatementSyntax, target: LabeledStatementSyntax) -> bool {
+        for scope in target.Ancestors() {
+            if IsLabelBoundary(scope) {
+                break
+            }
+            if scope is not (BlockStatementSyntax or BlockSyntax or CompilationUnitSyntax) {
+                continue
+            }
+            if scope.Parent is InBlockClauseSyntax && !scope.Span.Contains(source.Span) {
+                return true
+            }
+            for child in scope.ChildNodes() {
+                var statement: SyntaxNode = if let global: GlobalStatementSyntax = child { global.Statement } else { child }
+                if statement.Span.Start >= target.Span.Start {
+                    break
+                }
+                while let labeled: LabeledStatementSyntax = statement {
+                    statement = labeled.Statement
+                }
+                if statement is UseDeclarationStatementSyntax { InBlockClause: null } resource &&
+                    source.Span.Start < resource.Span.Start && resource.Span.Start < target.Span.Start {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private static func DoesGotoExitUseScope(source: GotoStatementSyntax, target: LabeledStatementSyntax) -> bool {
+        for scope in source.Ancestors() {
+            if IsLabelBoundary(scope) {
+                break
+            }
+            let block: BlockStatementSyntax = scope else {
+                continue
+            }
+            if block.Span.Contains(target.Span) {
+                break
+            }
+            if block.Parent is InBlockClauseSyntax {
+                return true
+            }
+            for child in block.Statements {
+                if child.Span.Contains(source.Span) {
+                    break
+                }
+                var statement = child
+                while let labeled: LabeledStatementSyntax = statement {
+                    statement = labeled.Statement
+                }
+                if statement is UseDeclarationStatementSyntax { InBlockClause: null } {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+}

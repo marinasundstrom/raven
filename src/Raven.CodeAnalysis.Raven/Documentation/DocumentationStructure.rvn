@@ -1,0 +1,19 @@
+namespace Raven.CodeAnalysis.Documentation
+
+import System.Collections.Immutable.*
+
+public record class DocumentationStructure(
+    SourceFormat: DocumentationFormat,
+    Summary: string,
+    Body: string,
+    AdditionalBody: string,
+    Returns: string?,
+    Value: string?,
+    Remarks: string?,
+    Example: string?,
+    InheritDocReference: string?,
+    TypeParameters: ImmutableArray<DocumentationEntry>,
+    Parameters: ImmutableArray<DocumentationEntry>,
+    Exceptions: ImmutableArray<DocumentationEntry>,
+    See: ImmutableArray<DocumentationEntry>,
+    SeeAlso: ImmutableArray<DocumentationEntry>)

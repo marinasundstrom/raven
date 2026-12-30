@@ -10,6 +10,30 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class ReturnExpressionSemanticTests : DiagnosticTestBase
 {
+    [Theory]
+    [InlineData("")]
+    [InlineData("func Nested() -> IEnumerable<int> { yield 1 }")]
+    public void BareReturnExpression_EnumerableWithoutOwnYield_RequiresValue(string nested)
+    {
+        var source = $$"""
+            import System.Collections.Generic.*
+
+            func Main() {}
+
+            func Read(input: string?) -> IEnumerable<int> {
+                {{nested}}
+                let text = input ?? return
+                return [text.Length]
+            }
+            """;
+        var compilation = CreateVerifier(source).GetResult().Compilation;
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error);
+        var error = Assert.Single(errors);
+        Assert.Equal("RAV1503", error.Id);
+        var syntax = compilation.SyntaxTrees.Single().GetRoot().DescendantNodes().OfType<ReturnExpressionSyntax>().Single();
+        Assert.Equal(syntax.Span, error.Location.SourceSpan);
+    }
+
     [Fact]
     public void NullCoalesce_WithReturnExpressionInResultMethod_BindsWithoutDiagnostics()
     {
@@ -35,7 +59,7 @@ func Foo(name: string?) -> MyResult {
             .OfType<VariableDeclaratorSyntax>()
             .Single(v => v.Identifier.Text == "required");
 
-        var local = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(variable));
+        var local = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(variable));
         Assert.Equal(SpecialType.System_String, local.Type.SpecialType);
 
         verifier.Verify();
@@ -69,7 +93,7 @@ func Foo(name: string?) -> MyResult {
             .OfType<VariableDeclaratorSyntax>()
             .Single(v => v.Identifier.Text == "required");
 
-        var local = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(variable));
+        var local = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(variable));
         Assert.Equal(SpecialType.System_String, local.Type.SpecialType);
 
         verifier.Verify();
@@ -101,7 +125,7 @@ func Foo(name: string?) -> int {
         Assert.Equal(SpecialType.System_String, initializerType.SpecialType);
         Assert.False(initializerType.IsNullable);
 
-        var local = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(variable));
+        var local = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(variable));
         Assert.Equal(SpecialType.System_String, local.Type.SpecialType);
         Assert.False(local.Type.IsNullable);
 
@@ -128,7 +152,7 @@ func Foo(value: int?) -> int {
             .OfType<VariableDeclaratorSyntax>()
             .Single(v => v.Identifier.Text == "required");
 
-        var local = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(variable));
+        var local = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(variable));
         Assert.Equal(SpecialType.System_Int32, local.Type.SpecialType);
         Assert.False(local.Type.IsNullable);
 

@@ -1,0 +1,130 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal abstract class AsyncBodyPreparation(owner: MethodSymbol, disposal: UseLoweringServices) : BoundTreeRewriter {
+    private var _rewriteOrdinal = 0
+
+    private var _awaitCount = 0
+
+    private var _labels: LoweredLabelUniquifier? = null
+
+    protected val Owner: MethodSymbol = owner
+
+    protected abstract func LowerStatement(statement: BoundStatement) -> BoundStatement
+
+    protected abstract func LowerExpression(expression: BoundExpression) -> BoundExpression
+
+    protected abstract func LowerBlock(block: BoundBlockStatement) -> BoundBlockStatement
+
+    internal func Rewrite(body: BoundBlockStatement, operators: BinaryOperatorServices,
+        runtimeAsync: bool, useExceptionHandling: bool) -> BoundBlockStatement {
+        ArgumentNullException.ThrowIfNull(body)
+        let calls = ConditionalCallRewriter.Rewrite(body)
+        var current = AsyncForLowerer.Rewrite(Owner, calls, operators, disposal, useExceptionHandling)
+
+        // Classic machines keep use declarations until awaits have been rewritten.
+        // Runtime async can expose the protected regions before lowering expressions.
+        let hasUse = AsyncCleanupAnalysis.Inspect(current).HasUsingDeclaration
+        if runtimeAsync && hasUse {
+            current = AsyncUseDeclarationLowerer(disposal).Rewrite(current)
+        }
+
+        current = (BoundBlockStatement)VisitStatement(current)!
+        if !runtimeAsync {
+            current = ImplicitReturnRewriter.RewriteIfNeeded(Owner.ReturnType, disposal.UnitTypeSymbol, current)
+        }
+
+        return if hasUse { current } else { LowerBlock(current) }
+    }
+
+    override func VisitFunctionExpression(node: BoundFunctionExpression) -> BoundNode => node
+
+    override func VisitAwaitExpression(node: BoundAwaitExpression) -> BoundNode? {
+        _awaitCount += 1
+        return base.VisitAwaitExpression(node)
+    }
+
+    override func VisitBinaryExpression(node: BoundBinaryExpression) -> BoundNode {
+        let left = VisitExpression(node.Left) ?? node.Left
+        let beforeRight = _awaitCount
+        let right = VisitExpression(node.Right) ?? node.Right
+        if beforeRight == _awaitCount ||
+            node.Operator.OperatorKind is BinaryOperatorKind.LogicalAnd or BinaryOperatorKind.LogicalOr {
+            return node.Update(left, node.Operator, right)
+        }
+        let leftType: TypeSymbol = left.Type else {
+            return node.Update(left, node.Operator, right)
+        }
+        let rightType: TypeSymbol = right.Type else {
+            return node.Update(left, node.Operator, right)
+        }
+
+        // MoveNext resumes with an empty evaluation stack. Snapshot even local
+        // reads before the right side can mutate them, then let capture analysis
+        // hoist only the values that live across suspension.
+        let first = Temporary("left", leftType)
+        let second = Temporary("right", rightType)
+        return BoundBlockExpression([
+            BoundLocalDeclarationStatement([BoundVariableDeclarator(first, left)]),
+            BoundLocalDeclarationStatement([BoundVariableDeclarator(second, right)]),
+            BoundExpressionStatement(node.Update(BoundLocalAccess(first), node.Operator, BoundLocalAccess(second)))
+        ], disposal.UnitTypeSymbol)
+    }
+
+    private func Temporary(name: string, type: TypeSymbol) -> SourceLocalSymbol {
+        let localName = "<${name}>__async${_rewriteOrdinal}"
+        _rewriteOrdinal += 1
+        return SourceLocalSymbol(localName, type, false, Owner,
+            Owner.ContainingType, Owner.ContainingNamespace, [Location.None], [])
+    }
+
+    override func VisitMatchStatement(node: BoundMatchStatement) -> BoundNode {
+        let rewritten = (base.VisitMatchStatement(node) as BoundMatchStatement) ?? node
+        return RewriteLoweredLabels(LowerStatement(rewritten))
+    }
+
+    override func VisitMatchExpression(node: BoundMatchExpression) -> BoundNode {
+        let rewritten = (base.VisitMatchExpression(node) as BoundMatchExpression) ?? node
+        return RewriteLoweredLabels(LowerExpression(rewritten))
+    }
+
+    override func VisitPropagateExpression(node: BoundPropagateExpression) -> BoundNode {
+        // Expose early returns and protected regions before planning dispatch and cleanup.
+        let rewritten = (base.VisitPropagateExpression(node) as BoundPropagateExpression) ?? node
+        return RewriteLoweredLabels(LowerExpression(rewritten))
+    }
+
+    private func RewriteLoweredLabels(lowered: BoundNode) -> BoundNode {
+        let labels = _labels ?? LoweredLabelUniquifier(Owner)
+        _labels = labels
+        let ordinal = _rewriteOrdinal
+        _rewriteOrdinal += 1
+        return labels.Rewrite(lowered, ordinal)
+    }
+
+    private class LoweredLabelUniquifier(owner: MethodSymbol) : BoundTreeRewriter {
+        private var _ordinal = 0
+
+        private val _labelMap = Dictionary<LabelSymbol, LabelSymbol>(SymbolEqualityComparer.Default)
+
+        internal func Rewrite(lowered: BoundNode, ordinal: int) -> BoundNode {
+            _labelMap.Clear()
+            _ordinal = ordinal
+            return Visit(lowered) ?? lowered
+        }
+
+        override func VisitLabel(label: LabelSymbol) -> LabelSymbol {
+            if _labelMap.TryGetValue(label, out let mapped) {
+                return mapped
+            }
+
+            let renamed = LabelSymbolImplementation("${label.Name}__async${_ordinal}",
+                label.ContainingSymbol ?? owner, label.ContainingType, label.ContainingNamespace, [Location.None], [])
+            _labelMap[label] = renamed
+            return renamed
+        }
+    }
+}

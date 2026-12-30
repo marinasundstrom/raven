@@ -1,0 +1,165 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    internal func TryGetAvailableTypeInfo(expression: ExpressionSyntax, out typeInfo: TypeInfo) -> bool {
+        if TryGetCachedTypeInfo(expression, out let cached) && cached is TypeInfo info && HasNonErrorTypeInfo(info) {
+            var current = info
+            if expression.Kind == SyntaxKind.SuppressNullableWarningExpression {
+                if let suppressed: TypeSymbol = current.Type ?? current.ConvertedType {
+                    current = AvailableIdentity(suppressed.GetNonNullableType())
+                }
+            }
+
+            if TryGetContextualConvertedType(expression, current.Type, out let contextual) &&
+                !SymbolEqualityComparer.Default.Equals(current.ConvertedType, contextual) {
+                current = TypeInfo(current.Type, contextual, ComputeConversion(current.Type, contextual))
+                StoreTypeMapping(expression, current)
+            }
+
+            typeInfo = current
+            return true
+        }
+
+        let available: TypeInfo = GetAvailableSyntaxType(expression) ?? GetAvailableBoundType(expression) ??
+            GetAvailableReferenceType(expression) else {
+            typeInfo = TypeInfo(null, null)
+            return false
+        }
+
+        typeInfo = available
+        StoreTypeMapping(expression, available)
+        return true
+    }
+
+    private func AvailableIdentity(type: TypeSymbol) -> TypeInfo =>
+        TypeInfo(type, type, ComputeConversion(type, type))
+
+    private func AvailableTargetConversion(expression: ExpressionSyntax, type: TypeSymbol) -> TypeInfo {
+        let converted = if TryGetTargetTypeForExpression(expression, out let target) &&
+            target is TypeSymbol { TypeKind: not TypeKind.Error } valid then valid else type
+        return TypeInfo(type, converted, ComputeConversion(type, converted))
+    }
+
+    private func GetAvailableSyntaxType(expression: ExpressionSyntax) -> TypeInfo? {
+        if TryGetAvailableLiteralType(expression, out let literal) &&
+            literal is TypeSymbol { TypeKind: not TypeKind.Error } literalType {
+            return AvailableTargetConversion(expression, literalType)
+        }
+
+        expression match {
+            IdentifierNameSyntax identifier when TryGetAvailableVisibleLocalType(identifier, out let local) &&
+                local is TypeSymbol localType => return AvailableIdentity(localType)
+            WithExpressionSyntax update when TryGetWithReceiverType(update.Expression, out let receiver) &&
+                receiver is TypeSymbol { TypeKind: not TypeKind.Error } receiverType => return AvailableIdentity(receiverType)
+            PrefixOperatorExpressionSyntax { Kind: SyntaxKind.AwaitExpression } awaited
+                when TryGetAvailableAwaitExpressionType(awaited, out let result) &&
+                result is TypeSymbol { TypeKind: not TypeKind.Error } resultType => return AvailableIdentity(resultType)
+            PostfixOperatorExpressionSyntax { Kind: SyntaxKind.SuppressNullableWarningExpression } suppression
+                when TryGetAvailableTypeInfo(suppression.Expression, out let operand) &&
+                (operand.Type ?? operand.ConvertedType) is TypeSymbol { TypeKind: not TypeKind.Error, IsNullable: true } nullable => {
+                // A non-nullable operand may be a carrier whose output requires binding.
+                return AvailableIdentity(nullable.GetNonNullableType())
+            }
+            PropagateExpressionSyntax propagation when TryGetAvailablePropagationExpressionType(propagation, out let payload) &&
+                payload is TypeSymbol { TypeKind: not TypeKind.Error } payloadType => return AvailableIdentity(payloadType)
+            TryExpressionSyntax attempt when TryGetAvailableTryExpressionType(attempt, out let carrier) &&
+                carrier is TypeSymbol { TypeKind: not TypeKind.Error } carrierType => return AvailableIdentity(carrierType)
+            InfixOperatorExpressionSyntax infix => return GetAvailableInfixExpressionType(infix)
+            FunctionExpressionSyntax function when TryGetAvailableOrCachedFunctionExpressionDelegateType(function, out let callable) &&
+                callable is TypeSymbol { TypeKind: not TypeKind.Error } delegateType => return AvailableIdentity(delegateType)
+            _ => return null
+        }
+    }
+
+    private func GetAvailableBoundType(expression: ExpressionSyntax) -> TypeInfo? {
+        let bound: BoundExpression = TryGetCachedBoundNode(expression) else {
+            return null
+        }
+        if IsLikelyStaleFunctionBodyNode(bound) {
+            return null
+        }
+
+        let type = bound.Type
+        var converted = bound.GetConvertedType() ?? type
+        if TryGetContextualConvertedType(expression, type, out let contextual) {
+            converted = contextual
+        }
+
+        if type is not TypeSymbol { TypeKind: not TypeKind.Error } && converted is not TypeSymbol { TypeKind: not TypeKind.Error } {
+            return null
+        }
+
+        let conversion = bound match {
+            BoundConversionExpression cast => cast.Conversion
+            BoundAsExpression asExpression => asExpression.Conversion
+            _ => ComputeConversion(type, converted)
+        }
+        return TypeInfo(type, converted, conversion)
+    }
+
+    private func GetAvailableReferenceType(expression: ExpressionSyntax) -> TypeInfo? {
+        if let member: MemberAccessExpressionSyntax = expression {
+            if let info: TypeInfo = GetAvailableMemberAccessTypeInfo(member) {
+                return info
+            }
+        }
+
+        if let invocation: InvocationExpressionSyntax = expression {
+            if let inferred: TypeSymbol = GetAvailableInvocationType(invocation) {
+                let converted = if TryGetContextualConvertedType(expression, inferred, out let contextual) then contextual else inferred
+                return TypeInfo(inferred, converted, ComputeConversion(inferred, converted))
+            }
+        }
+
+        if expression is InfixOperatorExpressionSyntax { Right: InvocationExpressionSyntax pipeInvocation } pipe &&
+            pipe.OperatorToken.Kind == SyntaxKind.PipeToken &&
+            TryGetAvailablePipeInvocationCandidates(pipeInvocation, out let candidates) &&
+            TryGetAvailableTypeInfo(pipe.Left, out let receiver) &&
+            (receiver.Type ?? receiver.ConvertedType) is TypeSymbol { TypeKind: not TypeKind.Error } receiverType {
+            // Candidates are ranked. An open result must wait for full inference.
+            let result: TypeSymbol = GetAvailablePipeInvocationReturnType(candidates[0], receiverType) else {
+                return null
+            }
+            return if IsUsefulAvailableExpressionType(result) then AvailableIdentity(result) else null
+        }
+
+        if expression is IdentifierNameSyntax identifier && TryGetEnclosingParameterTypeFromSyntax(identifier, out let parameter) &&
+            parameter is TypeSymbol parameterType {
+            return AvailableIdentity(parameterType)
+        }
+
+        if TryGetAvailableSymbolInfo(expression, out let symbolInfo) &&
+            GetTypeFromSymbol(symbolInfo.Symbol?.UnderlyingSymbol ?? symbolInfo.Symbol) is TypeSymbol { TypeKind: not TypeKind.Error } symbolType {
+            return AvailableIdentity(symbolType)
+        }
+
+        return null
+    }
+
+    private func GetAvailableInvocationType(invocation: InvocationExpressionSyntax) -> TypeSymbol? {
+        if !TryGetAvailableInvocationCandidates(invocation, out let candidates) {
+            return null
+        }
+
+        if TryGetBestAvailableInvocationReturnType(invocation, candidates, out let best) && best is not null {
+            return best
+        }
+
+        if TryGetCommonAvailableInvocationReturnType(candidates, out let common) && common is not null {
+            return common
+        }
+
+        if TryGetAvailableInvocationSymbolInfo(invocation, out let info) && info.Symbol is MethodSymbol method {
+            if let selected: TypeSymbol = GetInvocationReturnType(method) {
+                if IsUsefulAvailableExpressionType(selected) {
+                    return selected
+                }
+            }
+        }
+
+        return null
+    }
+}

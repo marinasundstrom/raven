@@ -1,0 +1,10 @@
+namespace Raven.CodeAnalysis.Symbols
+
+// Source declaration facts used by lookup and constructed-type substitution.
+internal interface SourceNamedTypeIdentity : NamedTypeSymbol {
+    val ExtensionReceiverType: TypeSymbol? { get; }
+
+    val IsExtensionDeclaration: bool { get; }
+
+    val HasMutableMemberShape: bool { get; }
+}

@@ -76,6 +76,15 @@ does not already declare that property, so an authored implementation always
 takes precedence. `ErrorMessage` is valid only on a case nested in an
 `#[Error]` union and accepts a string literal or interpolated string.
 
+## Source locations in expansions
+
+`SyntaxNode.GetLocation()` and `SyntaxToken.GetLocation()` use an authored
+origin when it points into the same source file. When the original and
+expanded node have equal lengths, a token keeps its offset within the
+node. When their lengths differ, the location covers the entire authored
+fragment. The node's `Span` still describes its position in the expansion.
+Detached syntax returns `Location.None`.
+
 ## `stopwatch!`
 
 This standard macro targets .NET. For neoCLR, the framework's
@@ -300,3 +309,245 @@ debugger/expression-body/naming checks, and 65 language-server macro checks pass
 Three lookup checks also pass against the saved pre-change Raven.Macros assembly,
 including coexistence with a type named System.Error. The same changes are carried
 to codex/neoclr; these results do not establish neoCLR runtime execution.
+
+## Token-tree context implementation boundary
+
+`TokenTreeMacroContext` keeps parsing, source spans, diagnostic mapping, token
+metadata, file dependencies and fragment construction in a shared core, translated
+alongside the C# source. Internal `MacroFragmentServices` supplies invocation-scoped
+expression types, type/symbol information, macro argument services and canonical
+sequence identities. The core retains the invocation syntax and passes it with
+each fragment query. Syntax-only parsing does not request semantic binding.
+
+The C# host partial preserves the public `Compilation`/`SemanticModel`
+constructors and properties. Its adapter delegates to the existing semantic model
+and compilation, including configured runtime sequence contracts; it does not
+cache or approximate semantic results. Service-only construction is internal.
+Such internally constructed contexts cannot expose a concrete semantic-model
+host through those compatibility properties. All public constructors install
+the host adapter.
+
+The Raven core currently uses the internal service constructor. The host partial
+must be translated when `Compilation` and `SemanticModel` are ported; this slice
+does not claim complete public host API parity. C# tests share the parsing and
+service-contract cases across implementations. Real semantic-model integration
+cases remain in the C# host test project until those dependencies are translated.
+
+### Literal construction and inspection
+
+`MacroSyntax.StringLiteral(value)` preserves the input value and produces source
+that reparses as an ordinary string literal. It escapes quotes, backslashes,
+control characters and dollar signs (as `\u0024`) so interpolation-looking text
+is not evaluated. The C# and Raven implementations share round-trip tests,
+including shorthand/braced interpolation text and non-ASCII content.
+`GetStructure` and `GetFactoryForm` delegate to the existing syntax printer and
+quoter, preserving caller options and null validation.
+
+### Expansion result ownership
+
+`MacroExpansionResult` and `FreestandingMacroExpansionResult` remain sealed,
+mutable reference objects in both compiler sources. Their builder accumulates
+contributions in execution order and returns immutable-array snapshots; later
+contributions do not change an earlier snapshot. The latest node/member-list
+selection wins, and an explicitly empty member list remains distinct from no
+expansion. Existing shared empty-result objects retain their current identity.
+
+`FreestandingMacroExpansionCacheEntry` remains a positional record wrapping the
+result identity. It checks the result's observed file dependencies for freshness;
+it does not deep-copy or structurally compare mutable result objects. Shared
+C# tests cover result selection, snapshots, cache invalidation, record metadata
+and the private member-selection setter against both implementations.
+
+### Executor metadata parity
+
+`MacroExecutorMetadata` reads non-inherited executor attributes and orders type
+parameters by ordinal and parameters by declaration ordinal. The C# and Raven
+implementations retain a `ConditionalWeakTable<Type, ...>` cache, so the helper
+does not keep executor types alive through ordinary strong dictionary keys.
+Creation helpers copy the supplied arrays into immutable arrays.
+
+`MacroExecutorParameter` is an immutable sealed record class in both sources.
+Negative invocation ordinals normalize to null before value equality; otherwise
+its constructor and getter-only properties remain unchanged. Attribute types
+remain ordinary classes. Shared tests cover ordering, normalization, cache
+reuse, non-inheritance, array isolation, null guards and parameter equality.
+
+### Execution value wrappers
+
+`MacroExecutionArgument` and `MacroExecutionResult` are sealed record wrappers
+in both sources. An argument wrapper compares its ordinal and authored argument
+identity. A result wrapper compares its selected attached/freestanding result
+identity. The underlying argument and expansion result objects retain reference
+equality; changing their state does not change a wrapper's stored identity.
+
+Result factories still normalize null to the corresponding existing empty result
+and leave the other result alternative null. Constructors retain their original
+internal/private visibility and public stored properties remain getter-only.
+Reading an argument wrapper's name does not trigger semantic evaluation.
+
+### Base definition defaults
+
+`IMacroDefinition` is translated with its default interface implementations.
+Default identity uses the implementing runtime type: generic arity is removed,
+and a trailing `Macro` suffix is removed only when a nonempty name remains.
+Namespace, optional documentation/alias/result constraints and expression-position
+compatibility defaults are unchanged. Carrier flags and body requirements keep
+their existing numeric values. C# implementations of the emitted Raven interface
+exercise these default members directly in shared tests.
+
+### Editor provider contracts
+
+The token-kind, token-classification, token-symbol, fragment, embedded-language
+and completion provider interfaces are translated alongside the expansion-metadata
+marker. Providers receive the same token-tree context and authored body-relative
+positions; optional names, symbols and projections retain nullable results.
+
+`MacroCompletionItem` remains a positional record with init-only properties.
+Its replacement span is body-relative, while fragment regions expose both
+body-relative and absolute authored spans. Shared C# implementations exercise
+the Raven provider interfaces and completion-record copy/value behavior.
+The Raven compilation and semantic model expose token, fragment, snapshot
+and projection queries for expression, declaration and member invocations.
+Nested queries retain the outer resolution context so fragment syntax can
+resolve imports from the authored tree.
+
+### Input snapshot lookup
+
+`MacroInputSnapshot` is an immutable record containing the authored body span,
+token metadata and fragment regions. Its array fields retain `ImmutableArray`
+equality semantics; the record does not introduce deep sequence comparison.
+
+The body starts immediately after the opening brace and ends just before
+the closing brace. During editing, a missing closing brace leaves the end
+at the end of the body token. An invocation without a token tree has an
+empty span at the end of the invocation. Compilation and semantic model
+queries for the same invocation in the same model share one snapshot.
+
+Token lookup excludes a nonempty token's end position. A zero-width token can
+match its exact position, including the body end. Fragment lookup includes both
+ends and chooses the shortest matching region; equally short regions retain
+provider order. Positions outside the authored body are rejected before either
+search. The C# and Raven implementations share boundary and ordering tests.
+
+## Managed plugin image lifetime
+
+The .NET compiler host loads file and in-memory macro plugins into collectible
+assembly load contexts. Each `MacroReference` publishes one lazy immutable
+snapshot and retains its provider instances; separate references create fresh
+instances even when they share cached export types. File export cache identity
+includes file content and explicitly supplied dependency content.
+
+File loads read current bytes through a stream. Creating a new context and
+calling `LoadFromAssemblyPath` alone can reuse a CLR path-based PE image after
+atomic replacement, despite a changed content hash. Stream loading lets new
+references observe replaced plugins and explicitly listed dependencies while
+existing references retain their snapshots. Dependency resolution still uses
+the original main-assembly path, adjacent files and supplied dependency paths.
+
+Consequently, a provider's `Assembly.Location` is empty for both file and image
+references. Use `MacroReference.Display` for the original file path or supplied
+label, and `SourceProjectFilePath` for source-project provenance. In-memory
+contexts start with an empty dependency list, so an unresolved dependency falls
+through to ordinary missing-assembly reporting rather than failing while
+enumerating an uninitialized immutable array.
+
+### Compiler validation boundary
+
+Macro validation consumes the internal `MacroResolutionServices` contract for
+imported descriptors and local declaration kind/ambiguity. `Compilation` retains
+registry ownership and real local-symbol lookup. This boundary is shared by the
+C# bootstrap and Raven validator; it does not change public macro APIs or target
+semantics. Validation preserves authored context, generic arity and the existing
+carrier/body/target rules. Argument rejection uses a parenthesized argument-list
+location when present, otherwise the expression-header argument location, with
+the invocation as a recovery fallback.
+
+Expansion uses the internal `MacroExpansionServices` host contract for context
+creation, type arguments, instrumentation and generated-tree registration. The
+existing compilation/semantic-model entry points retain their behavior through
+a host adapter. Execution, category validation, diagnostics and contextualization
+remain shared compiler logic. Statement and namespace-member position checks use
+immutable syntax identity and position; callers need not retain a particular red
+wrapper returned by a traversal or property getter.
+
+Fragment-region discovery uses `MacroToolingServices` for freestanding resolution,
+token-context creation and cached expansion lookup. The semantic-model adapter
+retains the existing public query path. The shared C#/Raven core prefers an
+explicit fragment provider over expansion metadata, filters null entries, sorts
+by source start and length, and isolates optional-provider failures. Requested
+cancellation still propagates. This boundary does not bypass semantic-model
+caches or introduce a separate source of semantic truth.
+
+Macro completion uses the same tooling host contract for resolution and context
+creation, without expanding the macro. The core accepts both body boundaries,
+maps body-relative replacement spans to authored source positions, filters invalid
+entries, deduplicates by completion value and applies deterministic case-insensitive
+then ordinal ordering. An available provider owns the position even when it returns
+no items or fails; requested cancellation propagates. `CompletionItem` is an open
+record in both implementations, preserving .NET record copying and derived records.
+
+Token information uses `MacroTokenInfoServices` to retain semantic-model fragment
+cache lookup and source-local creation in the host adapter. The shared core owns
+contributed-token validation, authored-span matching, ordering, token streaming,
+optional provider fallbacks, keyword classification and declaration-span lookup.
+Provider symbols take precedence over fragment-local fallback symbols. A nested
+resolution context uses the fragment service instead of the owning-tree cache.
+Both contributed and streamed snapshots check cancellation before returning;
+optional-provider error isolation must not publish a canceled successful snapshot.
+
+
+### Embedded-language projection host boundary
+
+`MacroEmbeddedLanguageProjectionService` is maintained in C# and Raven. Its core
+owns projection-provider selection, validation of language ID/body span/text
+length, inclusive body-position lookup and nested fragment traversal (bounded to
+16 iterations). The authored outer invocation remains the resolution context
+while nested syntax comes from parsed fragments. Calling the projection provider does not itself request macro expansion.
+Nested lookup may use expansion-provided fragment metadata through the existing
+snapshot or fragment-region service.
+
+`MacroProjectionServices` supplies the host syntax tree, cached input-fragment
+regions and fragment parser contexts, extending the shared macro tooling service
+contract. The semantic-model adapter retains snapshot/cache ownership and existing
+public entry points. Native hosts must eventually provide equivalent services;
+this abstraction alone does not establish native macro execution. Requested
+cancellation propagates; optional provider failures return no projection.
+
+
+### Signature-help host boundary
+
+`MacroSignatureHelpService` is maintained in C# and Raven. `MacroSignatureServices`
+provides the syntax tree, loaded-macro resolution and invocation-specific local
+parameter bindings. The semantic-model adapter checks declaration kind and
+constructs local macro symbols using the invocation's type arguments; local
+bindings take precedence over loaded definitions. The shared core filters and
+orders invocation parameters, retains token-body information, formats local types
+and loaded generic metadata, and selects named or positional active arguments.
+
+Both `Compilation.GetMacroSignatureHelp` and `SemanticModel.GetMacroSignatureHelp`
+accept positions through the end of the tree. Lookup checks the innermost
+argument list at the caret first, then the previous character if no list
+was found. An ordinary nested call keeps its own argument context. The
+outer macro signature is available again after the nested argument list.
+
+Missing loaded definitions are represented explicitly as nullable results in
+both sources. Carrier selection dispatches directly to signature construction,
+avoiding partially initialized routing state. These local cleanups preserve the
+public signature-help API and do not execute macros. Native hosting must supply
+compatible resolution/construction services separately from the output target.
+
+
+### Macro-lowering syntax helpers
+
+`MacroLoweringSyntax` separates syntax-only source rewriting from semantic macro
+analysis. Both C# and Raven implementations preserve attribute recognition,
+namespace composition, generated-name reservation, type-parameter token erasure,
+string escaping, capability forwarding, target binding and contribution rewriting.
+Contributions are replaced from right to left so earlier authored spans remain
+valid; terminal `expand` contributions retain their result-building return.
+The internal contribution descriptor remains a readonly record struct.
+
+`MacroLowering` currently supplies semantic parameter and result-type analysis
+and calls these helpers. Its existing alias/carrier entry points remain available
+to compiler callers. The extraction preserves generated source; it does not
+replace the remaining semantic lowering or establish native macro execution.

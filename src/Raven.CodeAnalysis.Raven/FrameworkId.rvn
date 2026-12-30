@@ -1,0 +1,8 @@
+namespace Raven.CodeAnalysis
+
+public enum FrameworkId {
+    NetCoreApp // .NET 5+ and .NET Core 1.x–3.x share the framework identity.
+    NetStandard
+    NetFramework
+    NetNanoFramework
+}

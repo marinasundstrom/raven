@@ -20,12 +20,15 @@ public static class EditorConfigDiagnosticOptions
         IEnumerable<string?> sourceFilePaths)
     {
         ArgumentNullException.ThrowIfNull(options);
+        return ApplySeverities(options, LoadDiagnosticSeverityOptions(projectOrSourcePath, sourceFilePaths));
+    }
 
-        var diagnostics = LoadDiagnosticSeverityOptions(projectOrSourcePath, sourceFilePaths);
-        return diagnostics.Count == 0
+    private static CompilationOptions ApplySeverities(
+        CompilationOptions options,
+        ImmutableDictionary<string, ReportDiagnostic> diagnostics)
+        => diagnostics.Count == 0
             ? options
             : options.WithExactSpecificDiagnosticOptions(options.SpecificDiagnosticOptions.SetItems(diagnostics));
-    }
 
     public static CompilationOptions ApplyOptions(
         CompilationOptions options,
@@ -33,86 +36,103 @@ public static class EditorConfigDiagnosticOptions
         IEnumerable<string?> sourceFilePaths)
     {
         ArgumentNullException.ThrowIfNull(options);
-
-        var sourcePaths = sourceFilePaths.ToArray();
-        var generatedCode = LoadGeneratedCodeOptions(projectOrSourcePath, sourcePaths);
-        var result = ApplyDiagnosticSeverityOptions(options, projectOrSourcePath, sourcePaths);
-        if (!GeneratedCodeOptionsEqual(result.GeneratedCodeOptions, generatedCode))
-            result = result.WithGeneratedCodeOptions(generatedCode);
-
-        return result;
+        var generated = ImmutableDictionary.CreateBuilder<string, bool>(StringComparer.OrdinalIgnoreCase);
+        var diagnostics = LoadOptions(projectOrSourcePath, sourceFilePaths, generated, loadSeverity: true);
+        var result = ApplySeverities(options, diagnostics);
+        var generatedCode = generated.ToImmutable();
+        return GeneratedCodeOptionsEqual(result.GeneratedCodeOptions, generatedCode)
+            ? result
+            : result.WithGeneratedCodeOptions(generatedCode);
     }
 
     public static ImmutableDictionary<string, ReportDiagnostic> LoadDiagnosticSeverityOptions(
         string? projectOrSourcePath,
         IEnumerable<string?> sourceFilePaths)
-    {
-        ArgumentNullException.ThrowIfNull(sourceFilePaths);
-
-        var normalizedSourcePaths = sourceFilePaths
-            .Where(static path => !string.IsNullOrWhiteSpace(path))
-            .Select(static path => Path.GetFullPath(path!))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-
-        if (normalizedSourcePaths.Length == 0 && !string.IsNullOrWhiteSpace(projectOrSourcePath))
-        {
-            var anchorPath = Path.GetFullPath(projectOrSourcePath!);
-            var directory = Directory.Exists(anchorPath)
-                ? anchorPath
-                : Path.GetDirectoryName(anchorPath);
-            if (!string.IsNullOrWhiteSpace(directory))
-                normalizedSourcePaths = [Path.Combine(directory!, $"__editorconfig__{RavenFileExtensions.Raven}")];
-        }
-
-        if (normalizedSourcePaths.Length == 0)
-            return ImmutableDictionary<string, ReportDiagnostic>.Empty;
-
-        var merged = ImmutableDictionary.Create<string, ReportDiagnostic>(StringComparer.OrdinalIgnoreCase);
-        foreach (var sourcePath in normalizedSourcePaths)
-        {
-            foreach (var (key, value) in LoadPropertiesForSourcePath(sourcePath))
-            {
-                if (TryParseDiagnosticOption(key, value, out var id, out var option))
-                    merged = merged.SetItem(id, option);
-            }
-        }
-
-        return merged;
-    }
+        => LoadOptions(projectOrSourcePath, sourceFilePaths, null, loadSeverity: true);
 
     public static ImmutableDictionary<string, bool> LoadGeneratedCodeOptions(
         string? projectOrSourcePath,
         IEnumerable<string?> sourceFilePaths)
     {
-        ArgumentNullException.ThrowIfNull(sourceFilePaths);
-        _ = projectOrSourcePath;
-
-        var result = ImmutableDictionary.CreateBuilder<string, bool>(StringComparer.OrdinalIgnoreCase);
-        foreach (var sourcePath in sourceFilePaths
-                     .Where(static path => !string.IsNullOrWhiteSpace(path))
-                     .Select(static path => Path.GetFullPath(path!))
-                     .Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            var properties = LoadPropertiesForSourcePath(sourcePath);
-            if (properties.TryGetValue("generated_code", out var value) && bool.TryParse(value, out var isGenerated))
-                result[sourcePath] = isGenerated;
-        }
-
-        return result.ToImmutable();
+        var generated = ImmutableDictionary.CreateBuilder<string, bool>(StringComparer.OrdinalIgnoreCase);
+        LoadOptions(projectOrSourcePath, sourceFilePaths, generated, loadSeverity: false);
+        return generated.ToImmutable();
     }
 
-    private static ImmutableDictionary<string, string> LoadPropertiesForSourcePath(string sourcePath)
+    private static ImmutableDictionary<string, ReportDiagnostic> LoadOptions(
+        string? projectOrSourcePath,
+        IEnumerable<string?> sourceFilePaths,
+        IDictionary<string, bool>? generated,
+        bool loadSeverity)
     {
-        var applicableFiles = DiscoverApplicableEditorConfigs(sourcePath);
+        ArgumentNullException.ThrowIfNull(sourceFilePaths);
+        var paths = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in sourceFilePaths)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                continue;
+
+            var fullPath = Path.GetFullPath(path);
+            if (seen.Add(fullPath))
+                paths.Add(fullPath);
+        }
+
+        var hasSources = paths.Count != 0;
+        if (!hasSources)
+        {
+            if (!loadSeverity || string.IsNullOrWhiteSpace(projectOrSourcePath))
+                return ImmutableDictionary<string, ReportDiagnostic>.Empty;
+
+            var anchor = Path.GetFullPath(projectOrSourcePath);
+            var directory = Directory.Exists(anchor) ? anchor : Path.GetDirectoryName(anchor);
+            if (string.IsNullOrWhiteSpace(directory))
+                return ImmutableDictionary<string, ReportDiagnostic>.Empty;
+
+            paths.Add(Path.Combine(directory, "__editorconfig__" + RavenFileExtensions.Raven));
+        }
+
+        var merged = loadSeverity ? ImmutableDictionary.CreateBuilder<string, ReportDiagnostic>(StringComparer.OrdinalIgnoreCase) : null;
+        var directories = new Dictionary<string, List<ParsedEditorConfig>>(StringComparer.Ordinal);
+        foreach (var sourcePath in paths)
+        {
+            var directory = Path.GetDirectoryName(sourcePath) ?? string.Empty;
+            if (!directories.TryGetValue(directory, out var files))
+            {
+                files = DiscoverApplicableEditorConfigs(directory);
+                directories.Add(directory, files);
+            }
+
+            var properties = LoadPropertiesForSourcePath(sourcePath, files);
+            // The synthetic path supplies project defaults but is never a source file.
+            if (hasSources && generated is not null &&
+                properties.TryGetValue("generated_code", out var value) &&
+                bool.TryParse(value, out var isGenerated))
+                generated[sourcePath] = isGenerated;
+
+            if (merged is null)
+                continue;
+
+            foreach (var pair in properties)
+            {
+                if (TryParseDiagnosticOption(pair.Key, pair.Value, out var id, out var option))
+                    merged[id] = option;
+            }
+        }
+
+        return merged?.ToImmutable() ?? ImmutableDictionary<string, ReportDiagnostic>.Empty;
+    }
+
+    private static ImmutableDictionary<string, string> LoadPropertiesForSourcePath(string sourcePath, List<ParsedEditorConfig> applicableFiles)
+    {
         if (applicableFiles.Count == 0)
             return ImmutableDictionary<string, string>.Empty;
 
         var result = ImmutableDictionary.CreateBuilder<string, string>(StringComparer.OrdinalIgnoreCase);
+        var fileName = Path.GetFileName(sourcePath);
         foreach (var file in applicableFiles)
         {
             var relativePath = NormalizePath(Path.GetRelativePath(file.DirectoryPath, sourcePath));
-            var fileName = Path.GetFileName(sourcePath);
 
             foreach (var section in file.Sections)
             {
@@ -133,13 +153,19 @@ public static class EditorConfigDiagnosticOptions
     {
         if (left.Count != right.Count)
             return false;
-        return left.All(pair => right.TryGetValue(pair.Key, out var value) && value == pair.Value);
+
+        foreach (var pair in left)
+        {
+            if (!right.TryGetValue(pair.Key, out var value) || value != pair.Value)
+                return false;
+        }
+
+        return true;
     }
 
-    private static List<ParsedEditorConfig> DiscoverApplicableEditorConfigs(string sourcePath)
+    private static List<ParsedEditorConfig> DiscoverApplicableEditorConfigs(string? directory)
     {
         var files = new List<ParsedEditorConfig>();
-        var directory = Path.GetDirectoryName(sourcePath);
         while (!string.IsNullOrWhiteSpace(directory))
         {
             var filePath = Path.Combine(directory, EditorConfigFileName);
@@ -301,22 +327,29 @@ public static class EditorConfigDiagnosticOptions
 
     private sealed class EditorConfigSection
     {
-        private readonly string _pattern;
+        private readonly bool _matchRelativePath;
         private readonly ImmutableArray<Regex> _matchers;
 
         public EditorConfigSection(string pattern, ImmutableDictionary<string, string> properties)
         {
-            _pattern = NormalizePath(pattern.Trim());
+            var normalized = NormalizePath(pattern.Trim());
+            _matchRelativePath = normalized.Contains('/');
             Properties = properties;
-            _matchers = BuildMatchers(_pattern);
+            _matchers = BuildMatchers(normalized);
         }
 
         public ImmutableDictionary<string, string> Properties { get; }
 
         public bool IsMatch(string relativePath, string fileName)
         {
-            var target = _pattern.Contains('/') ? relativePath : fileName;
-            return _matchers.Any(regex => regex.IsMatch(target));
+            var target = _matchRelativePath ? relativePath : fileName;
+            foreach (var regex in _matchers)
+            {
+                if (regex.IsMatch(target))
+                    return true;
+            }
+
+            return false;
         }
 
         private static ImmutableArray<Regex> BuildMatchers(string pattern)

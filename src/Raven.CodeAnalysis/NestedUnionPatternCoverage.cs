@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
 
 using Raven.CodeAnalysis.Symbols;
 
@@ -6,16 +7,17 @@ namespace Raven.CodeAnalysis;
 
 internal static class NestedUnionPatternCoverage
 {
-    internal static bool RequiresNeverPayload(IUnionCaseTypeSymbol caseType) =>
+    internal static bool RequiresNeverPayload(UnionCaseTypeSymbol caseType) =>
         caseType.ConstructorParameters.Any(parameter => parameter.Type.IsNever());
 
     public static bool TryAreFiniteValuesCovered(
-        ITypeSymbol type,
+        TypeSymbol type,
         IEnumerable<BoundPattern> patterns,
-        Func<ITypeSymbol, BoundPattern, bool> isTotalPattern,
-        out bool areCovered)
+        Func<TypeSymbol, BoundPattern, bool> isTotalPattern,
+        out bool areCovered,
+        bool includeUnnamedEnumValues = false)
     {
-        if (!TryEnumerateFiniteValues(type, depth: 0, out var values))
+        if (!TryEnumerateFiniteValues(type, depth: 0, out var values, includeUnnamedEnumValues))
         {
             areCovered = false;
             return false;
@@ -28,11 +30,12 @@ internal static class NestedUnionPatternCoverage
     }
 
     public static void AccumulateAndRemoveCoveredCase(
-        HashSet<IUnionCaseTypeSymbol> remaining,
+        HashSet<UnionCaseTypeSymbol> remaining,
         BoundPattern pattern,
-        IUnionSymbol union,
-        Dictionary<IUnionCaseTypeSymbol, List<BoundCasePattern>> patternsByCase,
-        Func<ITypeSymbol, BoundPattern, bool> isTotalPattern)
+        UnionSymbol union,
+        Dictionary<UnionCaseTypeSymbol, List<BoundCasePattern>> patternsByCase,
+        Func<TypeSymbol, BoundPattern, bool> isTotalPattern,
+        bool includeUnnamedEnumValues = false)
     {
         foreach (var casePattern in EnumerateCasePatterns(pattern))
         {
@@ -42,9 +45,11 @@ internal static class NestedUnionPatternCoverage
                 continue;
 
             var entry = patternsByCase.FirstOrDefault(pair => AreSameCase(pair.Key, matchedCase));
-            if (entry.Key is null)
+            // FirstOrDefault can return a default pair with a null reference key.
+            UnionCaseTypeSymbol? existingKey = entry.Key;
+            if (existingKey is null)
             {
-                entry = new KeyValuePair<IUnionCaseTypeSymbol, List<BoundCasePattern>>(
+                entry = new KeyValuePair<UnionCaseTypeSymbol, List<BoundCasePattern>>(
                     matchedCase,
                     []);
                 patternsByCase.Add(entry.Key, entry.Value);
@@ -52,15 +57,16 @@ internal static class NestedUnionPatternCoverage
 
             entry.Value.Add(casePattern);
 
-            if (CaseArgumentsAreCollectivelyCovered(matchedCase, entry.Value, isTotalPattern))
+            if (CaseArgumentsAreCollectivelyCovered(matchedCase, entry.Value, isTotalPattern, includeUnnamedEnumValues))
                 remaining.RemoveWhere(candidate => AreSameCase(candidate, matchedCase));
         }
     }
 
     private static bool CaseArgumentsAreCollectivelyCovered(
-        IUnionCaseTypeSymbol caseSymbol,
+        UnionCaseTypeSymbol caseSymbol,
         IReadOnlyList<BoundCasePattern> patterns,
-        Func<ITypeSymbol, BoundPattern, bool> isTotalPattern)
+        Func<TypeSymbol, BoundPattern, bool> isTotalPattern,
+        bool includeUnnamedEnumValues)
     {
         var parameters = caseSymbol.ConstructorParameters;
         if (parameters.Length == 0)
@@ -69,7 +75,7 @@ internal static class NestedUnionPatternCoverage
         if (patterns.Any(pattern => ArgumentsAreTotal(parameters, pattern.Arguments, isTotalPattern)))
             return true;
 
-        if (FiniteArgumentCombinationsAreCovered(parameters, patterns, isTotalPattern))
+        if (FiniteArgumentCombinationsAreCovered(parameters, patterns, isTotalPattern, includeUnnamedEnumValues))
             return true;
 
         // Combining constrained patterns is currently supported for the common
@@ -83,20 +89,21 @@ internal static class NestedUnionPatternCoverage
             .SelectMany(pattern => ExpandOrPatterns(pattern.Arguments[0]))
             .ToImmutableArray();
 
-        return PatternsCoverType(parameters[0].Type, arguments, isTotalPattern);
+        return PatternsCoverType(parameters[0].Type, arguments, isTotalPattern, includeUnnamedEnumValues);
     }
 
     private static bool FiniteArgumentCombinationsAreCovered(
-        ImmutableArray<IParameterSymbol> parameters,
+        ImmutableArray<ParameterSymbol> parameters,
         IReadOnlyList<BoundCasePattern> patterns,
-        Func<ITypeSymbol, BoundPattern, bool> isTotalPattern)
+        Func<TypeSymbol, BoundPattern, bool> isTotalPattern,
+        bool includeUnnamedEnumValues)
     {
         var domains = new ImmutableArray<FiniteValue>[parameters.Length];
         var combinationCount = 1;
 
         for (var i = 0; i < parameters.Length; i++)
         {
-            if (!TryEnumerateFiniteValues(parameters[i].Type, depth: 0, out domains[i]))
+            if (!TryEnumerateFiniteValues(parameters[i].Type, depth: 0, out domains[i], includeUnnamedEnumValues))
                 return false;
 
             if (domains[i].Length == 0 || combinationCount > 256 / domains[i].Length)
@@ -129,10 +136,10 @@ internal static class NestedUnionPatternCoverage
     }
 
     private static bool ArgumentsCoverValues(
-        ImmutableArray<IParameterSymbol> parameters,
+        ImmutableArray<ParameterSymbol> parameters,
         ImmutableArray<BoundPattern> arguments,
         IReadOnlyList<FiniteValue> values,
-        Func<ITypeSymbol, BoundPattern, bool> isTotalPattern)
+        Func<TypeSymbol, BoundPattern, bool> isTotalPattern)
     {
         for (var i = 0; i < parameters.Length; i++)
         {
@@ -144,10 +151,10 @@ internal static class NestedUnionPatternCoverage
     }
 
     private static bool PatternCoversFiniteValue(
-        ITypeSymbol type,
+        TypeSymbol type,
         BoundPattern pattern,
         FiniteValue value,
-        Func<ITypeSymbol, BoundPattern, bool> isTotalPattern)
+        Func<TypeSymbol, BoundPattern, bool> isTotalPattern)
     {
         if (isTotalPattern(type, pattern))
             return true;
@@ -248,9 +255,10 @@ internal static class NestedUnionPatternCoverage
     }
 
     private static bool TryEnumerateFiniteValues(
-        ITypeSymbol type,
+        TypeSymbol type,
         int depth,
-        out ImmutableArray<FiniteValue> values)
+        out ImmutableArray<FiniteValue> values,
+        bool includeUnnamedEnumValues)
     {
         if (depth > 16)
         {
@@ -265,11 +273,19 @@ internal static class NestedUnionPatternCoverage
             return true;
         }
 
-        if (type is INamedTypeSymbol { TypeKind: TypeKind.Enum } enumType)
+        if (type is NamedTypeSymbol { TypeKind: TypeKind.Enum } enumType)
         {
+            // Named fields do not enumerate the runtime domain. Treat enum
+            // payloads like other integral payloads in reachability proofs.
+            if (includeUnnamedEnumValues)
+            {
+                values = default;
+                return false;
+            }
+
             values = enumType
                 .GetMembers()
-                .OfType<IFieldSymbol>()
+                .OfType<FieldSymbol>()
                 .Where(field =>
                     field.IsConst &&
                     SymbolEqualityComparer.Default.Equals(UnwrapAlias(field.Type), enumType))
@@ -285,7 +301,7 @@ internal static class NestedUnionPatternCoverage
             var combinationCount = 1;
             for (var i = 0; i < tupleElementTypes.Length; i++)
             {
-                if (!TryEnumerateFiniteValues(tupleElementTypes[i], depth + 1, out domains[i]) ||
+                if (!TryEnumerateFiniteValues(tupleElementTypes[i], depth + 1, out domains[i], includeUnnamedEnumValues) ||
                     domains[i].Length == 0 ||
                     combinationCount > 256 / domains[i].Length)
                 {
@@ -328,9 +344,9 @@ internal static class NestedUnionPatternCoverage
         var builder = ImmutableArray.CreateBuilder<FiniteValue>();
         foreach (var caseSymbol in union.DeclaredCaseTypes)
         {
-            var parameters = caseSymbol.ConstructorParameters;
             if (RequiresNeverPayload(caseSymbol))
                 continue;
+            var parameters = caseSymbol.ConstructorParameters;
             if (parameters.Length == 0)
             {
                 builder.Add(new UnionCaseFiniteValue(caseSymbol, []));
@@ -341,7 +357,7 @@ internal static class NestedUnionPatternCoverage
             var caseCombinationCount = 1;
             for (var i = 0; i < parameters.Length; i++)
             {
-                if (!TryEnumerateFiniteValues(parameters[i].Type, depth + 1, out domains[i]))
+                if (!TryEnumerateFiniteValues(parameters[i].Type, depth + 1, out domains[i], includeUnnamedEnumValues))
                 {
                     values = default;
                     return false;
@@ -380,14 +396,15 @@ internal static class NestedUnionPatternCoverage
     }
 
     private static bool PatternsCoverType(
-        ITypeSymbol type,
+        TypeSymbol type,
         ImmutableArray<BoundPattern> patterns,
-        Func<ITypeSymbol, BoundPattern, bool> isTotalPattern)
+        Func<TypeSymbol, BoundPattern, bool> isTotalPattern,
+        bool includeUnnamedEnumValues)
     {
         if (patterns.Any(pattern => isTotalPattern(type, pattern)))
             return true;
 
-        if (TryEnumerateFiniteValues(type, depth: 0, out var values))
+        if (TryEnumerateFiniteValues(type, depth: 0, out var values, includeUnnamedEnumValues))
         {
             return values.All(value =>
                 patterns.Any(pattern => PatternCoversFiniteValue(type, pattern, value, isTotalPattern)));
@@ -425,7 +442,7 @@ internal static class NestedUnionPatternCoverage
                 .ToArray();
 
             if (matchingPatterns.Length == 0 ||
-                !CaseArgumentsAreCollectivelyCovered(nestedCase, matchingPatterns, isTotalPattern))
+                !CaseArgumentsAreCollectivelyCovered(nestedCase, matchingPatterns, isTotalPattern, includeUnnamedEnumValues))
             {
                 return false;
             }
@@ -467,28 +484,28 @@ internal static class NestedUnionPatternCoverage
         }
     }
 
-    private static bool TryGetEnumField(BoundExpression? expression, out IFieldSymbol field)
+    private static bool TryGetEnumField(BoundExpression? expression, [NotNullWhen(true)] out FieldSymbol? field)
     {
         switch (expression)
         {
             case BoundFieldAccess fieldAccess when fieldAccess.Field.IsConst:
                 field = fieldAccess.Field;
                 return true;
-            case BoundMemberAccessExpression { Member: IFieldSymbol memberField } when memberField.IsConst:
+            case BoundMemberAccessExpression { Member: FieldSymbol memberField } when memberField.IsConst:
                 field = memberField;
                 return true;
             case BoundConversionExpression conversion:
                 return TryGetEnumField(conversion.Expression, out field);
             default:
-                field = null!;
+                field = null;
                 return false;
         }
     }
 
     private static bool ArgumentsAreTotal(
-        ImmutableArray<IParameterSymbol> parameters,
+        ImmutableArray<ParameterSymbol> parameters,
         ImmutableArray<BoundPattern> arguments,
-        Func<ITypeSymbol, BoundPattern, bool> isTotalPattern)
+        Func<TypeSymbol, BoundPattern, bool> isTotalPattern)
     {
         if (parameters.Length != arguments.Length)
             return false;
@@ -532,12 +549,12 @@ internal static class NestedUnionPatternCoverage
             yield return nested;
     }
 
-    private static IUnionCaseTypeSymbol Normalize(IUnionCaseTypeSymbol caseSymbol)
-        => caseSymbol.OriginalDefinition as IUnionCaseTypeSymbol ?? caseSymbol;
+    private static UnionCaseTypeSymbol Normalize(UnionCaseTypeSymbol caseSymbol)
+        => caseSymbol.OriginalDefinition as UnionCaseTypeSymbol ?? caseSymbol;
 
     public static bool TryGetParameterlessUnionCaseValue(
         BoundPattern pattern,
-        out IUnionCaseTypeSymbol caseSymbol)
+        [NotNullWhen(true)] out UnionCaseTypeSymbol? caseSymbol)
     {
         if (pattern is BoundConstantPattern { Expression: { } expression } &&
             TryGetUnionCaseExpression(expression, out var unionCase) &&
@@ -547,13 +564,13 @@ internal static class NestedUnionPatternCoverage
             return true;
         }
 
-        caseSymbol = null!;
+        caseSymbol = null;
         return false;
     }
 
     private static bool TryGetUnionCaseExpression(
         BoundExpression expression,
-        out BoundUnionCaseExpression unionCase)
+        [NotNullWhen(true)] out BoundUnionCaseExpression? unionCase)
     {
         if (expression is BoundUnionCaseExpression directUnionCase)
         {
@@ -564,38 +581,38 @@ internal static class NestedUnionPatternCoverage
         if (expression is BoundConversionExpression conversion)
             return TryGetUnionCaseExpression(conversion.Expression, out unionCase);
 
-        unionCase = null!;
+        unionCase = null;
         return false;
     }
 
-    public static bool AreSameCase(IUnionCaseTypeSymbol left, IUnionCaseTypeSymbol right)
+    public static bool AreSameCase(UnionCaseTypeSymbol left, UnionCaseTypeSymbol right)
     {
         left = Normalize(left);
         right = Normalize(right);
         return left.Ordinal == right.Ordinal && AreSameUnion(left.Union, right.Union);
     }
 
-    private static bool AreSameUnion(IUnionSymbol left, IUnionSymbol right)
+    private static bool AreSameUnion(UnionSymbol left, UnionSymbol right)
         => SymbolEqualityComparer.Default.Equals(
-            UnwrapAlias((ITypeSymbol)left),
-            UnwrapAlias((ITypeSymbol)right));
+            UnwrapAlias((TypeSymbol)left),
+            UnwrapAlias((TypeSymbol)right));
 
-    private static ITypeSymbol UnwrapAlias(ITypeSymbol type)
+    private static TypeSymbol UnwrapAlias(TypeSymbol type)
     {
-        while (type.IsAlias && type.UnderlyingSymbol is ITypeSymbol alias)
+        while (type.IsAlias && type.UnderlyingSymbol is TypeSymbol alias)
             type = alias;
 
         return type;
     }
 
-    private static ImmutableArray<ITypeSymbol> GetTupleElementTypes(ITypeSymbol type)
+    private static ImmutableArray<TypeSymbol> GetTupleElementTypes(TypeSymbol type)
     {
         type = UnwrapAlias(type);
 
-        if (type is INamedTypeSymbol { IsTupleType: true } namedTuple)
+        if (type is NamedTypeSymbol { IsTupleType: true } namedTuple)
             return namedTuple.TupleElements.Select(element => element.Type).ToImmutableArray();
 
-        if (type is ITupleTypeSymbol tuple)
+        if (type is TupleTypeSymbol tuple)
             return tuple.TupleElements.Select(element => element.Type).ToImmutableArray();
 
         return [];
@@ -605,11 +622,11 @@ internal static class NestedUnionPatternCoverage
 
     private sealed record BooleanFiniteValue(bool Value) : FiniteValue;
 
-    private sealed record EnumFiniteValue(IFieldSymbol Field) : FiniteValue;
+    private sealed record EnumFiniteValue(FieldSymbol Field) : FiniteValue;
 
     private sealed record TupleFiniteValue(ImmutableArray<FiniteValue> Elements) : FiniteValue;
 
     private sealed record UnionCaseFiniteValue(
-        IUnionCaseTypeSymbol CaseSymbol,
+        UnionCaseTypeSymbol CaseSymbol,
         ImmutableArray<FiniteValue> Arguments) : FiniteValue;
 }

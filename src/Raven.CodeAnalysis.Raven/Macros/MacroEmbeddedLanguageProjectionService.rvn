@@ -1,0 +1,118 @@
+namespace Raven.CodeAnalysis.Macros
+
+import System.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal static class MacroEmbeddedLanguageProjectionService {
+    static func TryFindInvocationAtPosition(services: MacroProjectionServices, position: int, cancellationToken: CancellationToken, out syntax: SyntaxNode?, out resolutionContext: SyntaxNode?) -> bool {
+        syntax = null
+        resolutionContext = null
+        cancellationToken.ThrowIfCancellationRequested()
+        let root = services.SyntaxTree.GetRoot(cancellationToken)
+        let searchPosition = Math.Clamp(position - 1, 0, root.FullSpan.End)
+        let token = root.FindToken(searchPosition)
+        let initial: SyntaxNode = token.Parent?.AncestorsAndSelf()
+            .FirstOrDefault(static func(node) => node is FreestandingMacroExpressionSyntax { TokenTree: not null } or
+                FreestandingMacroDeclarationSyntax { TokenTree: not null } or
+                FreestandingMacroMemberDeclarationSyntax { TokenTree: not null }) else {
+            return false
+        }
+        var invocation = initial
+        resolutionContext = invocation
+        var nestingDepth = 0
+        while nestingDepth < 16 {
+            let regions = if ReferenceEquals(invocation.SyntaxTree, services.SyntaxTree) {
+                services.GetInputFragmentRegions(invocation, cancellationToken)
+            } else {
+                MacroFragmentRegionService.GetFragmentRegions(services, invocation, initial, cancellationToken)
+            }
+            let region = regions
+                .Where((candidate) => if candidate.Span.Length == 0 {
+                    position == candidate.Span.Start
+                } else {
+                    position >= candidate.Span.Start && position <= candidate.Span.End
+                })
+                .OrderBy(static func(candidate) => candidate.Span.Length)
+                .FirstOrDefault()
+            let selected: MacroFragmentRegion = region else {
+                if CanProvideProjectionAtPosition(services, invocation, initial, position, cancellationToken) {
+                    syntax = invocation
+                    return true
+                }
+                return false
+            }
+            let context = services.CreateFragmentContext(invocation, cancellationToken)
+            let fragment = ParseFragment(context, selected)
+            let nestedSearchPosition = Math.Clamp(position - 1, fragment.FullSpan.Start, fragment.FullSpan.End)
+            let nestedToken = fragment.FindToken(nestedSearchPosition)
+            let nestedInvocation: FreestandingMacroExpressionSyntax = nestedToken.Parent?.AncestorsAndSelf()
+                .OfType<FreestandingMacroExpressionSyntax>()
+                .FirstOrDefault((candidate) => candidate.TokenTree?.Span.Contains(nestedSearchPosition) == true) else {
+                return false
+            }
+            invocation = nestedInvocation
+            nestingDepth++
+        }
+        return false
+    }
+
+    static func GetProjection(services: MacroProjectionServices, syntax: SyntaxNode, resolutionContext: SyntaxNode, cancellationToken: CancellationToken) -> MacroEmbeddedLanguageProjection? {
+        cancellationToken.ThrowIfCancellationRequested()
+        if !FreestandingMacroInvocation.TryCreate(syntax, out let invocation) ||
+            invocation.TokenTree is null ||
+            !invocation.TryGetMacroName(out let name) ||
+            !services.TryResolveFreestandingMacro(resolutionContext, name, out let loaded, out _) ||
+            !loaded.Descriptor.HasTokenBody {
+            return null
+        }
+        let provider: IMacroEmbeddedLanguageProvider = loaded.Macro else {
+            return null
+        }
+        try {
+            let context = services.CreateTokenTreeContext(invocation, loaded.Macro, cancellationToken)
+            let projection = provider.GetEmbeddedLanguageProjection(context)
+            cancellationToken.ThrowIfCancellationRequested()
+            let value: MacroEmbeddedLanguageProjection = projection else {
+                return null
+            }
+            if string.IsNullOrWhiteSpace(value.LanguageId) ||
+                value.Span != context.BodySpan ||
+                value.Text.Length != context.BodySpan.Length {
+                return null
+            }
+            return value
+        } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
+            throw
+        } catch {
+            // Optional macro tooling must not break ordinary editor requests.
+            return null
+        }
+    }
+
+    private static func CanProvideProjectionAtPosition(services: MacroProjectionServices, syntax: SyntaxNode, resolutionContext: SyntaxNode, position: int, cancellationToken: CancellationToken) -> bool {
+        cancellationToken.ThrowIfCancellationRequested()
+        if !FreestandingMacroInvocation.TryCreate(syntax, out let invocation) ||
+            invocation.TokenTree is null ||
+            !invocation.TryGetMacroName(out let name) ||
+            !services.TryResolveFreestandingMacro(resolutionContext, name, out let loaded, out _) ||
+            !loaded.Descriptor.HasTokenBody ||
+            loaded.Macro is not IMacroEmbeddedLanguageProvider {
+            return false
+        }
+        let context = services.CreateTokenTreeContext(invocation, loaded.Macro, cancellationToken)
+        return context.BodySpan.Contains(position) || context.BodySpan.End == position
+    }
+
+    private static func ParseFragment(context: TokenTreeMacroContext, region: MacroFragmentRegion) -> SyntaxNode => region.Kind match {
+        MacroFragmentKind.Expression => context.ParseExpression(region.BodyRelativeSpan)
+        MacroFragmentKind.Statement => context.ParseStatement(region.BodyRelativeSpan)
+        MacroFragmentKind.Type => context.ParseType(region.BodyRelativeSpan)
+        MacroFragmentKind.Pattern => context.ParsePattern(region.BodyRelativeSpan)
+        MacroFragmentKind.MemberDeclaration => context.ParseMemberDeclaration(region.BodyRelativeSpan)
+        MacroFragmentKind.Block => context.ParseBlock(region.BodyRelativeSpan)
+        _ => throw InvalidOperationException("Unsupported macro fragment kind '${region.Kind}'.")
+    }
+}

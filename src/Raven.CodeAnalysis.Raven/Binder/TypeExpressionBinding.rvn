@@ -1,0 +1,242 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface TypeExpressionServices {
+    val Scope: Binder { get; }
+
+    val UnsafeEnabled: bool { get; }
+
+    func Accessible(type: TypeSymbol, location: Location) -> TypeSymbol
+
+    func Find(name: string, arity: int) -> NamedTypeSymbol?
+
+    func Canonical(owner: NamespaceSymbol, name: string, arity: int) -> NamedTypeSymbol?
+
+    func Construct(definition: NamedTypeSymbol, syntax: GenericNameSyntax, arguments: ImmutableArray<TypeSymbol>) -> TypeSymbol?
+}
+
+internal static class TypeExpressionBinding {
+    internal static func Bind(host: TypeExpressionServices, syntax: TypeSyntax) -> BoundExpression {
+        var current = syntax
+        while let group: ParenthesizedTypeSyntax = current {
+            current = group.Type
+        }
+
+        let scope = host.Scope
+        let compilation = scope.Compilation
+        let expression: BoundExpression = match current {
+            NullTypeSyntax => BoundTypeExpression(compilation.NullTypeSymbol)
+            UnitTypeSyntax => BoundTypeExpression(compilation.GetSpecialType(SpecialType.System_Unit))
+            PredefinedTypeSyntax predefined => BoundTypeExpression(compilation.ResolvePredefinedType(predefined))
+            FunctionTypeSyntax or UnionTypeSyntax or NullableTypeSyntax or IntersectionTypeSyntax or AssociatedTypeSyntax =>
+                BoundTypeExpression(scope.BindTypeSyntaxAndReport(current))
+            IdentifierNameSyntax id => Identifier(host, id)
+            GenericNameSyntax generic => Name(host, generic, Arguments(host, generic))
+            QualifiedNameSyntax qualified => Qualified(host, qualified)
+            PointerTypeSyntax pointer => Element(host, pointer.ElementType, pointer)
+            ArrayTypeSyntax array => Element(host, array.ElementType, array)
+            TupleTypeSyntax tuple => Tuple(host, tuple)
+            _ => Error(host, BoundExpressionReason.NotFound)
+        }
+
+        if expression is BoundTypeExpression type && compilation.Options.RuntimeUnitContract is { MapClrVoidToUnit: true } &&
+            type.TypeSymbol.SpecialType == SpecialType.System_Void {
+            return BoundTypeExpression(compilation.GetSpecialType(SpecialType.System_Unit))
+        }
+
+        return expression
+    }
+
+    private static func Error(host: TypeExpressionServices, reason: BoundExpressionReason = BoundExpressionReason.TypeMismatch) -> BoundExpression =>
+        BoundErrorExpression(host.Scope.Compilation.ErrorTypeSymbol, null, reason)
+
+    private static func Element(host: TypeExpressionServices, element: TypeSyntax, syntax: TypeSyntax) -> BoundExpression {
+        if syntax is PointerTypeSyntax && !host.UnsafeEnabled {
+            host.Scope.Diagnostics.ReportPointerTypeRequiresUnsafe(syntax.GetLocation())
+            return Error(host)
+        }
+
+        let bound: BoundTypeExpression = Bind(host, element) else {
+            return Error(host)
+        }
+        if bound.TypeSymbol.ContainsErrorType() {
+            return bound
+        }
+
+        let compilation = host.Scope.Compilation
+        return BoundTypeExpression(if let array: ArrayTypeSyntax = syntax {
+            Binder.ApplyArrayRanks(compilation, array, bound.TypeSymbol)
+        } else {
+            compilation.CreatePointerTypeForTarget(bound.TypeSymbol)
+        })
+    }
+
+    private static func Tuple(host: TypeExpressionServices, syntax: TupleTypeSyntax) -> BoundExpression {
+        let elements = syntax.Elements
+        let types = (string?, TypeSymbol)[](elements.Count)
+        for i in 0..elements.Count {
+            let element = elements[i]
+            let bound: BoundTypeExpression = Bind(host, element.Type) else {
+                return Error(host)
+            }
+            types[i] = (element.NameColon?.Name.Identifier.ValueText, bound.TypeSymbol)
+        }
+        return BoundTypeExpression(host.Scope.Compilation.CreateTupleTypeSymbol(types))
+    }
+
+    internal static func Arguments(host: TypeExpressionServices, generic: GenericNameSyntax) -> ImmutableArray<TypeSymbol> {
+        let list = generic.TypeArgumentList
+        if TypeNameSyntaxFacts.HasOmittedTypeArguments(list) {
+            return []
+        }
+
+        let inputs = list.Arguments
+        if inputs.Count != TypeNameSyntaxFacts.Arity(generic) {
+            return default
+        }
+
+        let builder = ImmutableArray.CreateBuilder<TypeSymbol>(inputs.Count)
+        for input in inputs {
+            if input.Type.IsMissing {
+                return default
+            }
+            let bound: BoundTypeExpression = Bind(host, input.Type) else {
+                return default
+            }
+            builder.Add(bound.TypeSymbol)
+        }
+        return builder.MoveToImmutable()
+    }
+
+    private static func Identifier(host: TypeExpressionServices, syntax: IdentifierNameSyntax) -> BoundExpression {
+        let resolution = host.Scope.BindTypeSyntax(syntax)
+        if resolution.Success {
+            return BoundTypeExpression(host.Accessible(resolution.ResolvedType!, syntax.GetLocation()))
+        }
+        if resolution.IsAmbiguous {
+            host.Scope.ReportResolveTypeResultDiagnostics(resolution, syntax)
+            return BoundTypeExpression(host.Scope.Compilation.ErrorTypeSymbol)
+        }
+        return Name(host, syntax, [])
+    }
+
+    internal static func Name(host: TypeExpressionServices, syntax: SimpleNameSyntax, arguments: ImmutableArray<TypeSymbol>) -> BoundExpression {
+        if arguments.IsDefault {
+            return Error(host)
+        }
+
+        let name = syntax.Identifier.ValueText
+        let generic: GenericNameSyntax? = syntax as GenericNameSyntax
+        let arity = if let applied: GenericNameSyntax = generic then TypeNameSyntaxFacts.Arity(applied) else 0
+        let symbol = host.Scope.LookupType(name)
+        if symbol is null && generic is null {
+            if let ns: NamespaceSymbol = host.Scope.LookupNamespace(name) {
+                return BoundNamespaceExpression(ns)
+            }
+        }
+
+        let location = syntax.GetLocation()
+        if let named: NamedTypeSymbol = symbol {
+            // A constructed alias already supplies its arguments.
+            let original = named.ConstructedFrom
+            if original is not null && !SymbolEqualityComparer.Default.Equals(original, named) {
+                if arguments.IsEmpty {
+                    return BoundTypeExpression(host.Accessible(named, location))
+                }
+                host.Scope.Diagnostics.ReportTypeRequiresTypeArguments(name, 0, location)
+                return Error(host)
+            }
+            let definition = original as NamedTypeSymbol ?? named
+            if definition.Arity == arity {
+                return Finish(host, definition, syntax, arguments)
+            }
+        } else if let otherType: TypeSymbol = symbol {
+            return BoundTypeExpression(host.Accessible(otherType, location))
+        }
+
+        if let alternate: NamedTypeSymbol = host.Find(name, arity) {
+            return Finish(host, alternate, syntax, arguments)
+        }
+        if let other: NamedTypeSymbol = symbol {
+            host.Scope.Diagnostics.ReportTypeRequiresTypeArguments(name, other.Arity, location)
+            return Error(host)
+        }
+
+        host.Scope.Diagnostics.ReportTheNameDoesNotExistInTheCurrentContext(name, location)
+        return Error(host, BoundExpressionReason.NotFound)
+    }
+
+    private static func Qualified(host: TypeExpressionServices, syntax: QualifiedNameSyntax) -> BoundExpression {
+        let left = Bind(host, syntax.Left)
+        let owner: NamespaceOrTypeSymbol = match left {
+            BoundNamespaceExpression ns => ns.Namespace
+            BoundTypeExpression type => type.TypeSymbol
+            _ => return Error(host, BoundExpressionReason.NotFound)
+        }
+        if owner is TypeSymbol parent && parent.ContainsErrorType() {
+            return Error(host, BoundExpressionReason.NotFound)
+        }
+
+        let right: SimpleNameSyntax = syntax.Right else {
+            return Error(host, BoundExpressionReason.NotFound)
+        }
+        let name = right.Identifier.ValueText
+        let generic: GenericNameSyntax? = right as GenericNameSyntax
+        let arguments = if let explicitName: GenericNameSyntax = generic then Arguments(host, explicitName) else ImmutableArray<TypeSymbol>.Empty
+        if arguments.IsDefault {
+            return Error(host)
+        }
+        let arity = if let applied: GenericNameSyntax = generic then TypeNameSyntaxFacts.Arity(applied) else 0
+        for member in owner.GetMembers(name) {
+            if owner is NamespaceSymbol && generic is null && member is NamespaceSymbol child {
+                return BoundNamespaceExpression(child)
+            }
+            if member is NamedTypeSymbol type && type.Arity == arity {
+                return Finish(host, type, right, arguments)
+            }
+        }
+
+        if let space: NamespaceSymbol = owner {
+            if arguments.IsEmpty && host.Canonical(space, name, arity) is NamedTypeSymbol { TypeKind: not TypeKind.Error } metadata {
+                return Finish(host, metadata, right, arguments)
+            }
+            host.Scope.Diagnostics.ReportTypeOrNamespaceNameDoesNotExistInTheNamespace(name, space.Name, right.GetLocation())
+        } else {
+            host.Scope.Diagnostics.ReportMemberDoesNotContainDefinition(owner.Name, name, right.GetLocation())
+        }
+        return Error(host, BoundExpressionReason.NotFound)
+    }
+
+    private static func Finish(host: TypeExpressionServices, definition: NamedTypeSymbol, syntax: SimpleNameSyntax,
+        arguments: ImmutableArray<TypeSymbol>) -> BoundExpression {
+        if host.Accessible(definition, syntax.GetLocation()).TypeKind == TypeKind.Error {
+            return Error(host)
+        }
+        if arguments.IsEmpty {
+            return BoundTypeExpression(definition)
+        }
+
+        let generic: GenericNameSyntax = syntax else {
+            return Error(host)
+        }
+        let type: TypeSymbol = host.Construct(definition, generic, arguments) else {
+            return Error(host)
+        }
+
+        if syntax.Parent is QualifiedNameSyntax && type is ConstructedNamedTypeSymbol nested {
+            for argument in nested.TypeArguments {
+                if argument is TypeParameterSymbol {
+                    if let substituted: NamedTypeSymbol = nested.Construct(arguments.ToArray()) {
+                        return BoundTypeExpression(substituted)
+                    }
+                    break
+                }
+            }
+        }
+        return BoundTypeExpression(type)
+    }
+}

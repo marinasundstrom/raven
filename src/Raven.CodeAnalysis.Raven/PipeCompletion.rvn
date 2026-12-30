@@ -1,0 +1,88 @@
+namespace Raven.CodeAnalysis
+
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal readonly record struct PipeCompletion(Pipe: InfixOperatorExpressionSyntax, Prefix: string, ReplacementSpan: TextSpan) {
+    static func Create(token: SyntaxToken, position: int) -> PipeCompletion? {
+        if token.Kind == SyntaxKind.PipeToken && token.Parent is InfixOperatorExpressionSyntax pipe &&
+            pipe.OperatorToken == token && position >= token.Span.End {
+            return PipeCompletion(pipe, string.Empty, TextSpan(position, 0))
+        }
+
+        let name: IdentifierNameSyntax = token.Parent else {
+            return null
+        }
+
+        // Only the callee can name a stage. Arguments belong to the call.
+        var stage: SyntaxNode = name
+        if name.Parent is InvocationExpressionSyntax invocation && invocation.Expression.Span == name.Span {
+            stage = invocation
+        }
+
+        let candidate: InfixOperatorExpressionSyntax = stage.Parent else {
+            return null
+        }
+        if candidate.OperatorToken.Kind != SyntaxKind.PipeToken ||
+            position < candidate.OperatorToken.Span.End || candidate.Right.Span != stage.Span {
+            return null
+        }
+
+        return PipeCompletion(candidate, CompletionText.GetPrefix(token, position), token.Span)
+    }
+
+    private func GetInputType(symbol: Symbol) -> TypeSymbol? {
+        if let method: MethodSymbol = symbol {
+            if method.IsExtensionMethod || CompletionMembers.IsSuppressedCompletionMethod(method) {
+                return null
+            }
+
+            let parameters = method.Parameters
+            if parameters.IsDefaultOrEmpty || parameters[0].RefKind is RefKind.Ref or RefKind.Out {
+                return null
+            }
+
+            return parameters[0].Type
+        }
+
+        if symbol is PropertySymbol { IsMutable: true, IsIndexer: false } property &&
+            Pipe.Right is not InvocationExpressionSyntax {
+            return NullableMetadataFacts.GetInputType(property, property.Type)
+        }
+
+        return null
+    }
+
+    func Accepts(compilation: Compilation, receiver: TypeSymbol, symbol: Symbol) -> bool {
+        let input: TypeSymbol = GetInputType(symbol) else {
+            return false
+        }
+        let target = input.UnwrapLiteralType() ?? input
+        if receiver.TypeKind == TypeKind.Error || target.TypeKind == TypeKind.Error {
+            return false
+        }
+
+        // Binding performs full inference after the user supplies the remaining arguments.
+        let conversion = compilation.ClassifyConversion(receiver, target)
+        return (conversion.Exists && conversion.IsImplicit) || ContainsTypeParameter(target)
+    }
+
+    private static func ContainsTypeParameter(input: TypeSymbol) -> bool {
+        let type = input.UnwrapLiteralType() ?? input
+        if let named: NamedTypeSymbol = type {
+            let arguments = TypeSubstitution.GetShallowTypeArguments(named)
+            return !arguments.IsDefaultOrEmpty && arguments.Any(ContainsTypeParameter)
+        }
+
+        return match type {
+            TypeParameterSymbol => true
+            ArrayTypeSymbol array => ContainsTypeParameter(array.ElementType)
+            PointerTypeSymbol pointer => ContainsTypeParameter(pointer.PointedAtType)
+            AddressTypeSymbol address => ContainsTypeParameter(address.ReferencedType)
+            NullableTypeSymbol nullable => ContainsTypeParameter(nullable.UnderlyingType)
+            _ => false
+        }
+    }
+}

@@ -1,0 +1,11 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import System.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+
+// CLI layout/visibility flags remain owned by TypeGenerator, as do base types,
+// attributes, member definitions and completion after creating the type identity.
+internal class ReflectionEmitTypeDefinitionBuilder(module: ModuleBuilder, attributes: TypeAttributes) : ITypeDefinitionBuilder<TypeBuilder> {
+    func DefineType(plan: SourceTypePlan) -> TypeBuilder => module.DefineType(plan.FullName, attributes)
+}

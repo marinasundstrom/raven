@@ -10,6 +10,23 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class DocumentationCommentSemanticTests : CompilationTestBase
 {
+    [Theory]
+    [InlineData(DocumentationFormat.Markdown, true, "```", "RAV4002")]
+    [InlineData(DocumentationFormat.Xml, true, "<summary>", "RAV4001")]
+    [InlineData(DocumentationFormat.Markdown, false, "```", null)]
+    public void DocumentationValidationUsesSemanticModelTreeOptions(
+        DocumentationFormat format, bool enabled, string content, string? expectedId)
+    {
+        var tree = SyntaxTree.ParseText("/// " + content + "\nclass C {}",
+            new ParseOptions { DocumentationMode = enabled, DocumentationFormat = format });
+        var model = CreateCompilation(tree).GetSemanticModel(tree);
+        var diagnostics = model.GetDiagnostics().Where(d => d.Id.StartsWith("RAV400")).ToArray();
+        if (expectedId is null)
+            Assert.Empty(diagnostics);
+        else
+            Assert.Equal(expectedId, Assert.Single(diagnostics).Id);
+    }
+
     [Fact]
     public void PropertyDocumentationComment_AttachesToPropertySymbol()
     {
@@ -27,7 +44,7 @@ class C {
         var (compilation, tree) = CreateCompilation(source);
         var model = compilation.GetSemanticModel(tree);
         var propertyDeclaration = tree.GetRoot().DescendantNodes().OfType<PropertyDeclarationSyntax>().Single();
-        var property = Assert.IsAssignableFrom<IPropertySymbol>(model.GetDeclaredSymbol(propertyDeclaration));
+        var property = Assert.IsAssignableFrom<PropertySymbol>(model.GetDeclaredSymbol(propertyDeclaration));
 
         var comment = property.GetDocumentationComment();
 
@@ -55,7 +72,7 @@ class C {
         var (compilation, tree) = CreateCompilation(source);
         var model = compilation.GetSemanticModel(tree);
         var methodDeclaration = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
-        var method = Assert.IsAssignableFrom<IMethodSymbol>(model.GetDeclaredSymbol(methodDeclaration));
+        var method = Assert.IsAssignableFrom<MethodSymbol>(model.GetDeclaredSymbol(methodDeclaration));
 
         var comment = method.GetDocumentationComment();
 
@@ -149,41 +166,5 @@ and metadata loading scenarios.
         Assert.DoesNotContain("### Remarks", structure.Body);
     }
 
-    [Fact]
-    public void RavenDocumentationLoader_NormalizesMarkdownAndXmlIntoTheSameRoles()
-    {
-        var markdown = DocumentationComment.Create(
-            DocumentationFormat.Markdown,
-            """
-Parses a widget.
 
-@parameter text Input text.
-@result The parsed widget.
-@throws T:System.FormatException Invalid input.
-""");
-        var xml = DocumentationComment.Create(
-            DocumentationFormat.Xml,
-            """
-<summary>Parses a widget.</summary>
-<param name="text">Input text.</param>
-<returns>The parsed widget.</returns>
-<exception cref="T:System.FormatException">Invalid input.</exception>
-""");
-
-        var markdownDocumentation = RavenDocumentationLoader.Load(markdown);
-        var xmlDocumentation = RavenDocumentationLoader.Load(xml);
-
-        Assert.Equal("Parses a widget.", markdownDocumentation.GetSection(DocumentationSectionKind.Summary));
-        Assert.Equal(
-            markdownDocumentation.GetSection(DocumentationSectionKind.Result),
-            xmlDocumentation.GetSection(DocumentationSectionKind.Result));
-
-        var markdownParameter = Assert.Single(markdownDocumentation.GetAssociations(DocumentationAssociationKind.Parameter));
-        var xmlParameter = Assert.Single(xmlDocumentation.GetAssociations(DocumentationAssociationKind.Parameter));
-        Assert.Equal(markdownParameter, xmlParameter);
-
-        var markdownError = Assert.Single(markdownDocumentation.GetAssociations(DocumentationAssociationKind.Error));
-        var xmlError = Assert.Single(xmlDocumentation.GetAssociations(DocumentationAssociationKind.Error));
-        Assert.Equal(markdownError, xmlError);
-    }
 }

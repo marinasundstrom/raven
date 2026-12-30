@@ -1,0 +1,214 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private readonly field _attributeCache = Dictionary<AttributeSyntax, AttributeData?>()
+
+    internal func BindAttribute(attribute: AttributeSyntax) -> AttributeData? {
+        ArgumentNullException.ThrowIfNull(attribute)
+        if attribute.IsMacroAttribute() {
+            return null
+        }
+
+        if _attributeCache.TryGetValue(attribute, out let cached) {
+            return cached
+        }
+
+        EnsureDeclarations()
+        var data = AttributeDataFactory.Create(BindAttributeExpression(attribute), attribute)
+        if data?.AttributeConstructor is null && !MemberSignaturesDeclared {
+            RemoveCachedBoundNode(attribute)
+            EnsureMemberSignaturesDeclared()
+            data = AttributeDataFactory.Create(BindAttributeExpression(attribute), attribute)
+        }
+
+        _attributeCache[attribute] = data
+        return data
+    }
+
+    private func GetAttributeBinder(binder: Binder) -> AttributeBinder =>
+        (binder as AttributeBinder) ?? AttributeBinder(binder.ContainingSymbol ?? Compilation.Assembly, binder)
+
+    private func BindAttributeExpression(attribute: AttributeSyntax) -> BoundExpression? {
+        if let cached: BoundExpression = TryGetCachedBoundNode(attribute) {
+            return cached
+        }
+
+        let binder = GetBinderForIncrementalSemanticQuery(attribute.Parent ?? attribute)
+        return GetAttributeBinder(binder).GetOrBindForSemanticQuery(attribute) as BoundExpression
+    }
+
+    private func BindDeclarationAttributeDiagnostics(declaration: SyntaxNode, currentBinder: Binder,
+        requireCompleteDeclarations: bool, cancellationToken: CancellationToken,
+        diagnosticSink: ImmutableArray<Diagnostic>.Builder?) {
+        for child in declaration.ChildNodes() {
+            if let list: TypeParameterListSyntax = child {
+                for parameter in list.Parameters {
+                    GetDeclaredSymbol(parameter)?.GetAttributes()
+                }
+            }
+        }
+
+        let attributeLists = GetDeclarationAttributeLists(declaration)
+        if attributeLists.Count == 0 {
+            return
+        }
+
+        let seenAttributes = Dictionary<AttributeTargets, HashSet<NamedTypeSymbol>>()
+        for attributeList in attributeLists {
+            cancellationToken.ThrowIfCancellationRequested()
+            let attributeListBinder = SelectDiagnosticBinder(attributeList, currentBinder, requireCompleteDeclarations)
+            let owner = ResolveAttributeOwner(declaration, attributeList, currentBinder, attributeListBinder)
+            if let container: SynthesizedNamespaceMembersClassSymbol = owner {
+                container.GetAttributes()
+                continue
+            }
+
+            let defaultTarget = AttributeUsageHelper.GetDefaultTargetForOwner(owner)
+            for attribute in attributeList.Attributes {
+                cancellationToken.ThrowIfCancellationRequested()
+                if attribute.IsMacroAttribute() {
+                    GetMacroExpansion(attribute)
+                    continue
+                }
+
+                let binder = SelectDiagnosticBinder(attribute, attributeListBinder, requireCompleteDeclarations)
+                let attributeBinder = if let existing: AttributeBinder = binder {
+                    existing
+                } else {
+                    AttributeBinder(owner, attributeListBinder)
+                }
+
+                RemoveCachedBoundNode(attribute)
+                let boundAttribute = attributeBinder.BindAttribute(attribute)
+                if let data: AttributeData = AttributeDataFactory.Create(boundAttribute, attribute) {
+                    AttributeUsageHelper.TryValidateAttribute(Compilation, attributeBinder.Diagnostics,
+                        owner, attribute, data, defaultTarget, seenAttributes)
+                }
+
+                diagnosticSink?.AddRange(attributeBinder.Diagnostics.AsEnumerable())
+            }
+        }
+    }
+
+    private static func GetDeclarationAttributeLists(declaration: SyntaxNode) -> SyntaxList<AttributeListSyntax> =>
+        declaration match {
+            CompilationUnitSyntax compilationUnit => compilationUnit.AttributeLists
+            BaseNamespaceDeclarationSyntax namespaceDeclaration => namespaceDeclaration.AttributeLists
+            BaseTypeDeclarationSyntax typeDeclaration => typeDeclaration.AttributeLists
+            DelegateDeclarationSyntax delegateDeclaration => delegateDeclaration.AttributeLists
+            CaseDeclarationSyntax caseDeclaration => caseDeclaration.AttributeLists
+            EnumMemberDeclarationSyntax enumMember => enumMember.AttributeLists
+            MethodDeclarationSyntax methodDeclaration => methodDeclaration.AttributeLists
+            FunctionStatementSyntax functionStatement => functionStatement.AttributeLists
+            MacroDeclarationSyntax macro => macro.AttributeLists
+            ConstructorDeclarationSyntax constructorDeclaration => constructorDeclaration.AttributeLists
+            ParameterlessConstructorDeclarationSyntax initDeclaration => initDeclaration.AttributeLists
+            InitializerBlockDeclarationSyntax initBlockDeclaration => initBlockDeclaration.AttributeLists
+            FinallyDeclarationSyntax finallyDeclaration => finallyDeclaration.AttributeLists
+            PropertyDeclarationSyntax propertyDeclaration => propertyDeclaration.AttributeLists
+            IndexerDeclarationSyntax indexerDeclaration => indexerDeclaration.AttributeLists
+            EventDeclarationSyntax eventDeclaration => eventDeclaration.AttributeLists
+            AccessorDeclarationSyntax accessorDeclaration => accessorDeclaration.AttributeLists
+            FieldDeclarationSyntax fieldDeclaration => fieldDeclaration.AttributeLists
+            ConstDeclarationSyntax constDeclaration => constDeclaration.AttributeLists
+            TypeParameterSyntax typeParameter => typeParameter.AttributeLists
+            ParameterSyntax parameter => parameter.AttributeLists
+            ArrowTypeClauseSyntax arrowTypeClause => arrowTypeClause.AttributeLists
+            _ => SyntaxList<AttributeListSyntax>.Empty
+        }
+
+    private func ResolveAttributeOwner(declaration: SyntaxNode, attributeList: AttributeListSyntax,
+        currentBinder: Binder, attributeListBinder: Binder) -> Symbol {
+        if declaration is TypeParameterSyntax or ParameterSyntax {
+            if let parameter: Symbol = GetDeclaredSymbol(declaration) {
+                return parameter
+            }
+        }
+
+        if declaration is CompilationUnitSyntax {
+            if AttributeOwnerLookup.HasExplicitAttributeTarget(attributeList, "module") {
+                return Compilation.Module
+            }
+
+            return Compilation.Assembly
+        }
+
+        if AttributeOwnerLookup.HasExplicitAttributeTarget(attributeList, "class") &&
+            AttributeUsageHelper.IsNamespaceContainerAttributeDeclaration(attributeList) &&
+            declaration.Parent is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax or GlobalStatementSyntax {
+            let namespaceName = string.Join(".", declaration.Ancestors().OfType<BaseNamespaceDeclarationSyntax>()
+                .Reverse().Select(static func(current) => current.Name.ToValueString()))
+            let namespaceSymbol = if string.IsNullOrEmpty(namespaceName) {
+                Compilation.SourceGlobalNamespace
+            } else {
+                Compilation.GetOrCreateNamespaceSymbol(namespaceName)?.AsSourceNamespace()
+            }
+
+            if let source: SourceNamespaceSymbol = namespaceSymbol {
+                return Compilation.GetOrCreateNamespaceMembersContainer(source, declaration)
+            }
+        }
+
+        if declaration is TypeDeclarationSyntax { ParameterList: not null } typeDeclaration &&
+            AttributeOwnerLookup.HasExplicitAttributeTarget(attributeList, "method") {
+            if let constructor: MethodSymbol = AttributeOwnerLookup.ResolvePrimaryConstructor(typeDeclaration, currentBinder) {
+                return constructor
+            }
+        }
+
+        if declaration is BaseTypeDeclarationSyntax or InterfaceDeclarationSyntax or ExtensionDeclarationSyntax or
+            UnionDeclarationSyntax or EnumDeclarationSyntax or DelegateDeclarationSyntax {
+            return GetDeclaredTypeSymbol(declaration)
+        }
+
+        if let caseDeclaration: CaseDeclarationSyntax = declaration {
+            return GetUnionCaseSymbol(caseDeclaration)
+        }
+
+        // Use the replacement member for ownership, retaining the authored attributes.
+        TryGetMacroReplacementSyntax(declaration, out let replacement)
+        let member = replacement ?? declaration
+        if member is PropertyDeclarationSyntax && AttributeOwnerLookup.HasExplicitAttributeTarget(attributeList, "field") &&
+            currentBinder.BindDeclaredSymbol(member) is SourcePropertySymbol { BackingField: { } backingField } {
+            return backingField
+        }
+
+        if member is EventDeclarationSyntax && AttributeOwnerLookup.HasExplicitAttributeTarget(attributeList, "field") &&
+            currentBinder.BindDeclaredSymbol(member) is SourceEventSymbol { BackingField: { } eventBackingField } {
+            return eventBackingField
+        }
+
+        if let fieldDeclaration: FieldDeclarationSyntax = member {
+            if let declarator: VariableDeclaratorSyntax = fieldDeclaration.Declaration.Declarators.FirstOrDefault() {
+                if let fieldSymbol: Symbol = currentBinder.BindDeclaredSymbol(declarator) {
+                    return fieldSymbol
+                }
+            }
+        }
+
+        if let constDeclaration: ConstDeclarationSyntax = member {
+            if let declarator: VariableDeclaratorSyntax = constDeclaration.Declaration.Declarators.FirstOrDefault() {
+                if let constant: Symbol = currentBinder.BindDeclaredSymbol(declarator) {
+                    return constant
+                }
+            }
+        }
+
+        return currentBinder.BindDeclaredSymbol(member) ??
+            attributeListBinder.ContainingSymbol ??
+            currentBinder.ContainingSymbol ??
+            Compilation.Assembly
+    }
+
+    private func SelectDiagnosticBinder(node: SyntaxNode, parentBinder: Binder, requireCompleteDeclarations: bool) -> Binder =>
+        if requireCompleteDeclarations then GetBinder(node, parentBinder) else GetBinderForIncrementalSemanticQuery(node, parentBinder)
+}

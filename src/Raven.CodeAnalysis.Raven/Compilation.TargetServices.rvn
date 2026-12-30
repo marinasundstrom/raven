@@ -1,0 +1,17 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Metadata.*
+import Raven.CodeAnalysis.Targets.*
+
+public open partial class Compilation : CompilationTargetServices {
+    func CompilationTargetServices.EnsureSetup() => EnsureSetup()
+
+    val CompilationTargetServices.Owner: Compilation => self
+
+    val CompilationTargetServices.ReflectionServices: ReflectionTypeServices => self
+
+    val CompilationTargetServices.RuntimeServices: RuntimeContractServices => self
+
+    func CompilationTargetServices.CreateEmissionServices() -> DotNetEmissionServices =>
+        DotNetCompilationEmissionServices(self)
+}

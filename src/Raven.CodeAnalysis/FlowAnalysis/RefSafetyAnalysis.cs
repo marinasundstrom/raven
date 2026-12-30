@@ -4,376 +4,215 @@ namespace Raven.CodeAnalysis;
 
 internal sealed class RefSafetyAnalysis : BoundTreeWalker
 {
-    private readonly HashSet<ILocalSymbol> _stackAllocBackedLocals =
-        new(SymbolEqualityComparer.Default);
-    private readonly HashSet<ILocalSymbol> _localReferenceBackedLocals =
-        new(SymbolEqualityComparer.Default);
-    private readonly Dictionary<ILocalSymbol, ISymbol> _scopedBackedLocals =
-        new(SymbolEqualityComparer.Default);
-    private readonly List<BoundExpression> _escapingExpressions = [];
-    private readonly List<BoundExpression> _escapingLocalReferenceExpressions = [];
-    private readonly List<(BoundExpression Expression, ISymbol Origin)>
-        _escapingScopedExpressions = [];
+    private readonly Dictionary<LocalSymbol, Origins> _locals = new(SymbolEqualityComparer.Default);
+    private readonly List<BoundExpression> _stackEscapes = [];
+    private readonly List<BoundExpression> _referenceEscapes = [];
+    private readonly List<RefSafetyViolation> _scopedEscapes = [];
 
-    public static RefSafetyAnalysisResult Analyze(
-        BoundNode body,
-        bool expressionResultEscapes = false)
+    private readonly record struct Origins(bool Stack, bool LocalReference, Symbol? Scoped)
+    {
+        public Origins Combine(Origins other) =>
+            new(Stack || other.Stack, LocalReference || other.LocalReference, Scoped ?? other.Scoped);
+    }
+
+    public static RefSafetyAnalysisResult Analyze(BoundNode body, bool expressionResultEscapes = false)
     {
         var analysis = new RefSafetyAnalysis();
         analysis.Visit(body);
-
         if (expressionResultEscapes && TryGetResultExpression(body) is { } expression)
-        {
-            if (analysis.IsStackAllocBacked(expression))
-                analysis.AddEscape(expression);
-            if (analysis.IsLocalReferenceBacked(expression))
-                analysis.AddLocalReferenceEscape(expression);
-            if (SemanticFacts.MayBeRefLike(expression.Type) &&
-                analysis.TryGetScopedOrigin(expression) is { } scopedOrigin)
-            {
-                analysis.AddScopedEscape(expression, scopedOrigin);
-            }
-        }
+            analysis.CheckReturn(expression);
 
         return analysis.ToResult();
     }
 
-    public IReadOnlyList<BoundExpression> EscapingExpressions => _escapingExpressions;
-    public IReadOnlyList<BoundExpression> EscapingLocalReferenceExpressions =>
-        _escapingLocalReferenceExpressions;
-    public IReadOnlyList<(BoundExpression Expression, ISymbol Origin)>
-        EscapingScopedExpressions => _escapingScopedExpressions;
-
-    public RefSafetyAnalysisResult ToResult()
+    private RefSafetyAnalysisResult ToResult()
     {
         var violations = ImmutableArray.CreateBuilder<RefSafetyViolation>(
-            _escapingExpressions.Count +
-            _escapingLocalReferenceExpressions.Count +
-            _escapingScopedExpressions.Count);
-        violations.AddRange(
-            _escapingExpressions.Select(static expression =>
-                new RefSafetyViolation(
-                    RefSafetyViolationKind.StackAllocationEscape,
-                    expression)));
-        violations.AddRange(
-            _escapingLocalReferenceExpressions.Select(static expression =>
-                new RefSafetyViolation(
-                    RefSafetyViolationKind.LocalReferenceEscape,
-                    expression)));
-        violations.AddRange(
-            _escapingScopedExpressions.Select(static item =>
-                new RefSafetyViolation(
-                    RefSafetyViolationKind.ScopedValueEscape,
-                    item.Expression,
-                    item.Origin)));
-        return new RefSafetyAnalysisResult(violations.ToImmutable());
+            _stackEscapes.Count + _referenceEscapes.Count + _scopedEscapes.Count);
+        foreach (var expression in _stackEscapes)
+            violations.Add(new RefSafetyViolation(RefSafetyViolationKind.StackAllocationEscape, expression));
+        foreach (var expression in _referenceEscapes)
+            violations.Add(new RefSafetyViolation(RefSafetyViolationKind.LocalReferenceEscape, expression));
+        violations.AddRange(_scopedEscapes);
+        return new RefSafetyAnalysisResult(violations.MoveToImmutable());
     }
 
     public override void VisitVariableDeclarator(BoundVariableDeclarator node)
     {
-        if (node.Initializer is { } initializer && IsStackAllocBacked(initializer))
-            _stackAllocBackedLocals.Add(node.Local);
-        if (node.Initializer is { } localReferenceInitializer &&
-            IsLocalReferenceBacked(localReferenceInitializer))
-        {
-            _localReferenceBackedLocals.Add(node.Local);
-        }
-        if (node.Initializer is { } scopedInitializer &&
-            TryGetScopedOrigin(scopedInitializer) is { } scopedOrigin)
-        {
-            _scopedBackedLocals[node.Local] = scopedOrigin;
-        }
-
         base.VisitVariableDeclarator(node);
+        if (node.Initializer is { } initializer)
+            Track(node.Local, GetOrigins(initializer));
     }
 
-    public override void VisitExpression(BoundExpression node)
+    public override void VisitLocalAssignmentExpression(BoundLocalAssignmentExpression node)
     {
-        if (node is BoundLocalAssignmentExpression assignment &&
-            IsStackAllocBacked(assignment.Right))
-        {
-            _stackAllocBackedLocals.Add(assignment.Local);
-        }
-        if (node is BoundLocalAssignmentExpression localAssignment &&
-            IsLocalReferenceBacked(localAssignment.Right))
-        {
-            _localReferenceBackedLocals.Add(localAssignment.Local);
-        }
-        if (node is BoundLocalAssignmentExpression scopedAssignment &&
-            TryGetScopedOrigin(scopedAssignment.Right) is { } scopedOrigin)
-        {
-            _scopedBackedLocals[scopedAssignment.Local] = scopedOrigin;
-        }
-        if (node is BoundParameterAssignmentExpression
-            {
-                Parameter.RefKind: not RefKind.None,
-                Right: { } parameterValue,
-            } &&
-            TryGetScopedOrigin(parameterValue) is { } parameterScopedOrigin)
-        {
-            AddScopedEscape(parameterValue, parameterScopedOrigin);
-        }
-        if (node is BoundByRefAssignmentExpression
-            {
-                Right: { } byRefValue,
-            } &&
-            TryGetScopedOrigin(byRefValue) is { } byRefScopedOrigin)
-        {
-            AddScopedEscape(byRefValue, byRefScopedOrigin);
-        }
-        if (node is BoundFieldAssignmentExpression
-            {
-                Field.RefKind: not RefKind.None,
-                Receiver: { } receiver,
-                Right: { } right,
-            } &&
-            IsMethodLocalReference(right) &&
-            TryGetLocal(receiver) is { } receiverLocal)
-        {
-            _localReferenceBackedLocals.Add(receiverLocal);
-        }
-        if (node is BoundFieldAssignmentExpression
-            {
-                Field.Type: { } fieldType,
-                Receiver: { } refLikeReceiver,
-                Right: { } refLikeValue,
-            } &&
-            SemanticFacts.MayBeRefLike(fieldType) &&
-            IsStackAllocBacked(refLikeValue) &&
-            TryGetLocal(refLikeReceiver) is { } stackAllocReceiverLocal)
-        {
-            _stackAllocBackedLocals.Add(stackAllocReceiverLocal);
-        }
-        if (node is BoundFieldAssignmentExpression
-            {
-                Field.Type: { } scopedFieldType,
-                Receiver: { } scopedReceiver,
-                Right: { } scopedValue,
-            } &&
-            SemanticFacts.MayBeRefLike(scopedFieldType) &&
-            TryGetScopedOrigin(scopedValue) is { } fieldScopedOrigin &&
-            TryGetLocal(scopedReceiver) is { } scopedReceiverLocal)
-        {
-            _scopedBackedLocals[scopedReceiverLocal] = fieldScopedOrigin;
-        }
-        if (node is BoundFieldAssignmentExpression
-            {
-                Field.Type: { } escapingFieldType,
-                Receiver: { } escapingReceiver,
-                Right: { } escapingFieldValue,
-            } &&
-            SemanticFacts.MayBeRefLike(escapingFieldType) &&
-            (escapingReceiver is BoundSelfExpression ||
-             TryGetParameter(escapingReceiver) is { RefKind: not RefKind.None }) &&
-            TryGetScopedOrigin(escapingFieldValue) is { } escapingFieldOrigin)
-        {
-            AddScopedEscape(escapingFieldValue, escapingFieldOrigin);
-        }
+        base.VisitLocalAssignmentExpression(node);
+        Track(node.Local, GetOrigins(node.Right));
+    }
 
-        base.VisitExpression(node);
+    private void Track(LocalSymbol local, Origins origins)
+    {
+        if (origins.Stack || origins.LocalReference || origins.Scoped is not null)
+            _locals[local] = origins.Combine(_locals.GetValueOrDefault(local));
+    }
+
+    public override void VisitParameterAssignmentExpression(BoundParameterAssignmentExpression node)
+    {
+        base.VisitParameterAssignmentExpression(node);
+        if (node.Parameter.RefKind != RefKind.None)
+            CheckReferenceWrite(node.Right);
+    }
+
+    public override void VisitByRefAssignmentExpression(BoundByRefAssignmentExpression node)
+    {
+        base.VisitByRefAssignmentExpression(node);
+        CheckReferenceWrite(node.Right);
+    }
+
+    // Ordinary value copies through a reference do not carry the scoped lifetime.
+    private void CheckReferenceWrite(BoundExpression value)
+    {
+        if (value.Type is { } type && SemanticFacts.MayBeRefLike(type) && GetOrigins(value).Scoped is { } origin)
+            AddScopedEscape(value, origin);
+    }
+
+    public override void VisitFieldAssignmentExpression(BoundFieldAssignmentExpression node)
+    {
+        base.VisitFieldAssignmentExpression(node);
+        if (node.Receiver is not { } receiver)
+            return;
+
+        var target = Unwrap(receiver);
+        var refLike = SemanticFacts.MayBeRefLike(node.Field.Type);
+        var local = target switch
+        {
+            BoundLocalAccess access => access.Local,
+            BoundVariableExpression variable => variable.Variable,
+            _ => null
+        };
+        if (local is not null)
+        {
+            var refersToLocal = node.Field.RefKind != RefKind.None &&
+                Unwrap(node.Right) is BoundAddressOfExpression { Storage: BoundLocalAccess or BoundVariableExpression };
+            var value = refLike ? GetOrigins(node.Right) : default;
+            Track(local, new Origins(value.Stack, refersToLocal, value.Scoped));
+        }
+        else if (refLike && (receiver is BoundSelfExpression ||
+            target is BoundParameterAccess { Parameter.RefKind: not RefKind.None }) &&
+            GetOrigins(node.Right).Scoped is { } origin)
+        {
+            AddScopedEscape(node.Right, origin);
+        }
     }
 
     public override void VisitReturnStatement(BoundReturnStatement node)
     {
-        if (node.Expression is { } expression && IsStackAllocBacked(expression))
-            AddEscape(expression);
-        if (node.Expression is { } localReferenceExpression &&
-            IsLocalReferenceBacked(localReferenceExpression))
-        {
-            AddLocalReferenceEscape(localReferenceExpression);
-        }
-        if (node.Expression is { } scopedExpression &&
-            SemanticFacts.MayBeRefLike(scopedExpression.Type) &&
-            TryGetScopedOrigin(scopedExpression) is { } scopedOrigin)
-        {
-            AddScopedEscape(scopedExpression, scopedOrigin);
-        }
-
         base.VisitReturnStatement(node);
+        if (node.Expression is { } expression)
+            CheckReturn(expression);
     }
 
     public override void VisitReturnExpression(BoundReturnExpression node)
     {
-        if (node.Expression is { } expression && IsStackAllocBacked(expression))
-            AddEscape(expression);
-        if (node.Expression is { } localReferenceExpression &&
-            IsLocalReferenceBacked(localReferenceExpression))
-        {
-            AddLocalReferenceEscape(localReferenceExpression);
-        }
-        if (node.Expression is { } scopedExpression &&
-            SemanticFacts.MayBeRefLike(scopedExpression.Type) &&
-            TryGetScopedOrigin(scopedExpression) is { } scopedOrigin)
-        {
-            AddScopedEscape(scopedExpression, scopedOrigin);
-        }
-
         base.VisitReturnExpression(node);
+        if (node.Expression is { } expression)
+            CheckReturn(expression);
     }
 
-    public override void VisitFunctionExpression(BoundFunctionExpression node)
+    public override void VisitFunctionExpression(BoundFunctionExpression node) { }
+    public override void VisitFunctionStatement(BoundFunctionStatement node) { }
+
+    private void CheckReturn(BoundExpression expression)
     {
+        var origins = GetOrigins(expression);
+        if (origins.Stack && !_stackEscapes.Contains(expression))
+            _stackEscapes.Add(expression);
+        if (origins.LocalReference && !_referenceEscapes.Contains(expression))
+            _referenceEscapes.Add(expression);
+        if (origins.Scoped is { } origin && expression.Type is { } type && SemanticFacts.MayBeRefLike(type))
+            AddScopedEscape(expression, origin);
     }
 
-    public override void VisitFunctionStatement(BoundFunctionStatement node)
+    private void AddScopedEscape(BoundExpression expression, Symbol origin)
     {
-    }
-
-    public bool IsStackAllocBacked(BoundExpression expression)
-    {
-        return expression switch
+        foreach (var item in _scopedEscapes)
         {
-            BoundStackAllocExpression => true,
-            BoundConversionExpression conversion => IsStackAllocBacked(conversion.Expression),
-            BoundParenthesizedExpression parenthesized => IsStackAllocBacked(parenthesized.Expression),
-            BoundLocalAccess localAccess => _stackAllocBackedLocals.Contains(localAccess.Local),
-            BoundVariableExpression variable => _stackAllocBackedLocals.Contains(variable.Variable),
-            BoundIfExpression conditional =>
-                IsStackAllocBacked(conditional.ThenBranch) ||
-                conditional.ElseBranch is { } elseBranch && IsStackAllocBacked(elseBranch),
-            _ => false,
-        };
-    }
-
-    public void AddEscape(BoundExpression expression)
-    {
-        if (!_escapingExpressions.Contains(expression))
-            _escapingExpressions.Add(expression);
-    }
-
-    public bool IsLocalReferenceBacked(BoundExpression expression)
-    {
-        return expression switch
-        {
-            BoundConversionExpression conversion => IsLocalReferenceBacked(conversion.Expression),
-            BoundParenthesizedExpression parenthesized => IsLocalReferenceBacked(parenthesized.Expression),
-            BoundLocalAccess localAccess => _localReferenceBackedLocals.Contains(localAccess.Local),
-            BoundVariableExpression variable => _localReferenceBackedLocals.Contains(variable.Variable),
-            BoundIfExpression conditional =>
-                IsLocalReferenceBacked(conditional.ThenBranch) ||
-                conditional.ElseBranch is { } elseBranch && IsLocalReferenceBacked(elseBranch),
-            _ => false,
-        };
-    }
-
-    private static bool IsMethodLocalReference(BoundExpression expression)
-    {
-        return expression switch
-        {
-            BoundAddressOfExpression
-            {
-                Storage: BoundLocalAccess or BoundVariableExpression,
-            } => true,
-            BoundConversionExpression conversion => IsMethodLocalReference(conversion.Expression),
-            BoundParenthesizedExpression parenthesized => IsMethodLocalReference(parenthesized.Expression),
-            _ => false,
-        };
-    }
-
-    private static ILocalSymbol? TryGetLocal(BoundExpression expression)
-    {
-        return expression switch
-        {
-            BoundLocalAccess localAccess => localAccess.Local,
-            BoundVariableExpression variable => variable.Variable,
-            BoundConversionExpression conversion => TryGetLocal(conversion.Expression),
-            BoundParenthesizedExpression parenthesized => TryGetLocal(parenthesized.Expression),
-            _ => null,
-        };
-    }
-
-    private static IParameterSymbol? TryGetParameter(BoundExpression expression)
-    {
-        return expression switch
-        {
-            BoundParameterAccess parameterAccess => parameterAccess.Parameter,
-            BoundConversionExpression conversion => TryGetParameter(conversion.Expression),
-            BoundParenthesizedExpression parenthesized => TryGetParameter(parenthesized.Expression),
-            _ => null,
-        };
-    }
-
-    public void AddLocalReferenceEscape(BoundExpression expression)
-    {
-        if (!_escapingLocalReferenceExpressions.Contains(expression))
-            _escapingLocalReferenceExpressions.Add(expression);
-    }
-
-    public ISymbol? TryGetScopedOrigin(BoundExpression expression)
-    {
-        return expression switch
-        {
-            BoundParameterAccess { Parameter.ScopedKind: not ScopedKind.None } parameterAccess =>
-                parameterAccess.Parameter,
-            BoundLocalAccess { Local.ScopedKind: not ScopedKind.None } localAccess =>
-                localAccess.Local,
-            BoundVariableExpression { Variable.ScopedKind: not ScopedKind.None } variable =>
-                variable.Variable,
-            BoundConversionExpression conversion => TryGetScopedOrigin(conversion.Expression),
-            BoundParenthesizedExpression parenthesized => TryGetScopedOrigin(parenthesized.Expression),
-            BoundLocalAccess localAccess =>
-                _scopedBackedLocals.GetValueOrDefault(localAccess.Local),
-            BoundVariableExpression variable =>
-                _scopedBackedLocals.GetValueOrDefault(variable.Variable),
-            BoundIfExpression conditional =>
-                TryGetScopedOrigin(conditional.ThenBranch) ??
-                (conditional.ElseBranch is { } elseBranch ? TryGetScopedOrigin(elseBranch) : null),
-            BoundInvocationExpression invocation => TryGetScopedInvocationOrigin(invocation),
-            _ => null,
-        };
-    }
-
-    private ISymbol? TryGetScopedInvocationOrigin(BoundInvocationExpression invocation)
-    {
-        if (!SemanticFacts.MayBeRefLike(invocation.Type))
-            return null;
-
-        if (invocation.Receiver is { } receiver &&
-            TryGetScopedOrigin(receiver) is { } receiverOrigin)
-        {
-            return receiverOrigin;
+            if (ReferenceEquals(item.Expression, expression) && SymbolEqualityComparer.Default.Equals(item.Origin, origin))
+                return;
         }
 
-        if (invocation.ExtensionReceiver is { } extensionReceiver &&
-            TryGetScopedOrigin(extensionReceiver) is { } extensionReceiverOrigin)
-        {
-            return extensionReceiverOrigin;
-        }
-
-        foreach (var (argument, parameter) in invocation.Arguments.Zip(invocation.Method.Parameters))
-        {
-            if (parameter.ScopedKind != ScopedKind.None)
-                continue;
-
-            if (TryGetScopedOrigin(argument) is { } argumentOrigin)
-                return argumentOrigin;
-        }
-
-        return null;
+        _scopedEscapes.Add(new RefSafetyViolation(RefSafetyViolationKind.ScopedValueEscape, expression, origin));
     }
 
-    public void AddScopedEscape(
-        BoundExpression expression,
-        ISymbol origin)
+    private static BoundExpression Unwrap(BoundExpression expression) => expression switch
     {
-        if (!_escapingScopedExpressions.Any(item =>
-                ReferenceEquals(item.Expression, expression) &&
-                SymbolEqualityComparer.Default.Equals(item.Origin, origin)))
+        BoundRequiredResultExpression required => Unwrap(required.Operand),
+        BoundConversionExpression conversion => Unwrap(conversion.Expression),
+        BoundParenthesizedExpression parenthesized => Unwrap(parenthesized.Expression),
+        _ => expression
+    };
+
+    private Origins GetOrigins(BoundExpression expression)
+    {
+        switch (Unwrap(expression))
         {
-            _escapingScopedExpressions.Add((expression, origin));
+            case BoundStackAllocExpression:
+                return new Origins(true, false, null);
+            case BoundParameterAccess parameter when parameter.Parameter.ScopedKind != ScopedKind.None:
+                return new Origins(false, false, parameter.Parameter);
+            case BoundLocalAccess access:
+                return GetLocalOrigins(access.Local);
+            case BoundVariableExpression variable:
+                return GetLocalOrigins(variable.Variable);
+            case BoundIfExpression conditional:
+                var first = GetOrigins(conditional.ThenBranch);
+                return conditional.ElseBranch is { } alternative ? first.Combine(GetOrigins(alternative)) : first;
+            case BoundMatchExpression match:
+                var origins = default(Origins);
+                foreach (var arm in match.Arms)
+                    origins = origins.Combine(GetOrigins(arm.Expression));
+                return origins;
+            case BoundBlockExpression block when TryGetResultExpression(block) is { } result:
+                return GetOrigins(result);
+            case BoundInvocationExpression invocation when invocation.Type is { } type && SemanticFacts.MayBeRefLike(type):
+                return GetInvocationOrigins(invocation);
+            default:
+                return default;
         }
     }
 
-    private static BoundExpression? TryGetResultExpression(BoundNode node)
+    private Origins GetLocalOrigins(LocalSymbol local)
     {
-        return node switch
-        {
-            BoundBlockStatement block =>
-                (block.Statements.LastOrDefault() as BoundExpressionStatement)?.Expression,
-            BoundBlockExpression block =>
-                (block.Statements.LastOrDefault() as BoundExpressionStatement)?.Expression,
-            BoundExpression expression => expression,
-            _ => null,
-        };
+        var value = _locals.GetValueOrDefault(local);
+        return local.ScopedKind == ScopedKind.None ? value : new Origins(value.Stack, value.LocalReference, local);
     }
+
+    // A ref-like result can retain its receiver or any unscoped argument.
+    private Origins GetInvocationOrigins(BoundInvocationExpression invocation)
+    {
+        var result = invocation.Receiver is { } receiver ? GetOrigins(receiver) : default;
+        if (invocation.ExtensionReceiver is { } extension && !ReferenceEquals(extension, invocation.Receiver))
+            result = result.Combine(GetOrigins(extension));
+
+        var parameters = invocation.Method.Parameters;
+        var index = 0;
+        foreach (var argument in invocation.Arguments)
+        {
+            if (index >= parameters.Length)
+                break;
+            if (parameters[index].ScopedKind == ScopedKind.None)
+                result = result.Combine(GetOrigins(argument));
+            index++;
+        }
+
+        return result;
+    }
+
+    private static BoundExpression? TryGetResultExpression(BoundNode node) => node switch
+    {
+        BoundBlockStatement block => (block.Statements.LastOrDefault() as BoundExpressionStatement)?.Expression,
+        BoundBlockExpression block => (block.Statements.LastOrDefault() as BoundExpressionStatement)?.Expression,
+        BoundExpression expression => expression,
+        _ => null
+    };
 }

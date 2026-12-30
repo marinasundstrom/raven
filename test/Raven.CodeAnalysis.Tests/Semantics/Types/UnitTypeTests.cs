@@ -10,6 +10,22 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class UnitTypeTests : CompilationTestBase
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [Trait("Target", "DotNet")]
+    public void DotNetDefaultUnitIsRegisteredOnce(bool requestEmptyTupleFirst)
+    {
+        var compilation = CreateCompilation(SyntaxTree.ParseText(""));
+        var unit = requestEmptyTupleFirst
+            ? compilation.CreateTupleTypeSymbol([])
+            : compilation.UnitTypeSymbol;
+        Assert.Same(compilation.UnitTypeSymbol, unit);
+        Assert.Equal(SpecialType.System_Unit, unit.SpecialType);
+        var system = Assert.Single(compilation.SourceGlobalNamespace.GetMembers("System").OfType<NamespaceSymbol>());
+        Assert.Same(unit, Assert.Single(system.GetMembers("Unit")));
+    }
+
     [Fact]
     public void FunctionWithoutReturnType_DefaultsToUnit()
     {
@@ -21,7 +37,7 @@ let u = ping()
         var compilation = CreateCompilation(tree);
         var model = compilation.GetSemanticModel(tree);
         var ping = tree.GetRoot().DescendantNodes().OfType<FunctionStatementSyntax>().Single();
-        var pingSymbol = (IMethodSymbol)model.GetDeclaredSymbol(ping)!;
+        var pingSymbol = (MethodSymbol)model.GetDeclaredSymbol(ping)!;
         Assert.Equal(SpecialType.System_Unit, pingSymbol.ReturnType.SpecialType);
         var declarator = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().Single();
         var initializer = declarator.Initializer!;
@@ -60,7 +76,7 @@ let u = ping()
             .DescendantNodes()
             .OfType<VariableDeclaratorSyntax>()
             .Single();
-        var local = Assert.IsAssignableFrom<ILocalSymbol>(model.GetDeclaredSymbol(declarator));
+        var local = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(declarator));
 
         Assert.True(
             local.Type.SpecialType == expectedType,
@@ -93,7 +109,7 @@ let x: () = ping()
         var compilation = CreateCompilation(tree);
         var model = compilation.GetSemanticModel(tree);
         var ping = tree.GetRoot().DescendantNodes().OfType<FunctionStatementSyntax>().Single();
-        var pingSymbol = (IMethodSymbol)model.GetDeclaredSymbol(ping)!;
+        var pingSymbol = (MethodSymbol)model.GetDeclaredSymbol(ping)!;
         Assert.Equal(SpecialType.System_Unit, pingSymbol.ReturnType.SpecialType);
         var declarator = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().Single();
         var initializer = declarator.Initializer!;
@@ -121,9 +137,9 @@ let x: () = ping()
         var compilation = CreateCompilation();
         compilation.EnsureSetup();
 
-        var console = Assert.IsAssignableFrom<INamedTypeSymbol>(compilation.GetTypeByMetadataName("System.Console"));
+        var console = Assert.IsAssignableFrom<NamedTypeSymbol>(compilation.GetTypeByMetadataName("System.Console"));
         var writeLineMethods = console.GetMembers("WriteLine")
-            .OfType<IMethodSymbol>()
+            .OfType<MethodSymbol>()
             .ToArray();
         var writeLine = writeLineMethods.First(method => method.Parameters is [{ Type: var parameterType }] &&
                 (parameterType.SpecialType == SpecialType.System_String ||
@@ -144,7 +160,7 @@ let x: () = ping()
         var model = compilation.GetSemanticModel(tree);
         var invocation = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
 
-        var method = Assert.IsAssignableFrom<IMethodSymbol>(model.GetSymbolInfo(invocation).Symbol);
+        var method = Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(invocation).Symbol);
 
         Assert.Equal(SpecialType.System_Unit, method.ReturnType.SpecialType);
         Assert.Same(compilation.UnitTypeSymbol, method.ReturnType);

@@ -26,10 +26,10 @@ public class CheckedExpressionTests
         var method = loaded.Assembly.GetType("Runner")!.GetMethod("Run")!;
         Assert.IsType<OverflowException>(Assert.Throws<TargetInvocationException>(() => method.Invoke(null, [left, right])).InnerException);
         var syntax = compilation.SyntaxTrees.Single().GetRoot().DescendantNodes().OfType<InfixOperatorExpressionSyntax>().Single();
-        var operation = Assert.IsAssignableFrom<IBinaryOperation>(compilation.GetSemanticModel(syntax.SyntaxTree).GetOperation(syntax));
+        var operation = Assert.IsAssignableFrom<BinaryOperation>(compilation.GetSemanticModel(syntax.SyntaxTree).GetOperation(syntax));
         Assert.True(operation.IsChecked);
         var context = syntax.Parent!;
-        var parenthesized = Assert.IsAssignableFrom<IParenthesizedOperation>(compilation.GetSemanticModel(syntax.SyntaxTree).GetOperation(context));
+        var parenthesized = Assert.IsAssignableFrom<ParenthesizedOperation>(compilation.GetSemanticModel(syntax.SyntaxTree).GetOperation(context));
         Assert.NotNull(parenthesized.Operand);
     }
 
@@ -120,7 +120,7 @@ public class CheckedExpressionTests
         Assert.DoesNotContain(consumer.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
         var tree = consumer.SyntaxTrees.Single();
         var binary = tree.GetRoot().DescendantNodes().OfType<InfixOperatorExpressionSyntax>().Single();
-        var method = Assert.IsAssignableFrom<IMethodSymbol>(consumer.GetSemanticModel(tree).GetSymbolInfo(binary).Symbol);
+        var method = Assert.IsAssignableFrom<MethodSymbol>(consumer.GetSemanticModel(tree).GetSymbolInfo(binary).Symbol);
         Assert.Equal("op_CheckedAddition", method.MetadataName);
         using var emittedConsumer = Emit(consumer);
     }
@@ -159,7 +159,54 @@ public class CheckedExpressionTests
             loaded.Assembly.GetType("Runner")!.GetMethod("Run")!.Invoke(null, [minimum])).InnerException);
         var tree = compilation.SyntaxTrees.Single();
         var syntax = tree.GetRoot().DescendantNodes().OfType<PrefixOperatorExpressionSyntax>().Single();
-        Assert.True(Assert.IsAssignableFrom<IUnaryOperation>(compilation.GetSemanticModel(tree).GetOperation(syntax)).IsChecked);
+        Assert.True(Assert.IsAssignableFrom<UnaryOperation>(compilation.GetSemanticModel(tree).GetOperation(syntax)).IsChecked);
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void BinaryOperandReturnPreservesLeftSideEffectsAndOrder()
+    {
+        using var image = Emit(Create("""
+            class Runner {
+                public var Visits: int = 0
+                func Left() -> int {
+                    Visits += 1
+                    return 20
+                }
+                func Run(stop: bool) -> int {
+                    return Left() - (if stop { if stop { return 42 }; 1 } else { Visits + 3 })
+                }
+            }
+            """));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, TestMetadataReferences.Default);
+        var type = loaded.Assembly.GetType("Runner")!;
+        var runner = Activator.CreateInstance(type)!;
+        var method = type.GetMethod("Run")!;
+        Assert.Equal(42, method.Invoke(runner, [true]));
+        Assert.Equal(1, type.GetProperty("Visits")!.GetValue(runner));
+        Assert.Equal(15, method.Invoke(runner, [false]));
+        Assert.Equal(2, type.GetProperty("Visits")!.GetValue(runner));
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("int", int.MinValue, 42, 7, -7)]
+    [InlineData("long", long.MinValue, 42L, 7L, -7L)]
+    public void CheckedNegationAllowsEarlyReturnFromOperand(string type, object minimum, object early, object input, object expected)
+    {
+        using var image = Emit(Create($$"""
+            class Runner {
+                static func Run(stop: bool, value: {{type}}) -> {{type}} {
+                    return checked(-(if stop { if stop { return 42 }; value } else { value }))
+                }
+            }
+            """));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, TestMetadataReferences.Default);
+        var method = loaded.Assembly.GetType("Runner")!.GetMethod("Run")!;
+        Assert.Equal(early, method.Invoke(null, [true, minimum]));
+        Assert.Equal(expected, method.Invoke(null, [false, input]));
+        Assert.IsType<OverflowException>(Assert.Throws<TargetInvocationException>(() =>
+            method.Invoke(null, [false, minimum])).InnerException);
     }
 
     [Theory]
@@ -214,7 +261,7 @@ public class CheckedExpressionTests
             .AddReferences(MetadataReference.CreateFromImage(provider.ToArray()));
         var tree = consumer.SyntaxTrees.Single();
         var syntax = tree.GetRoot().DescendantNodes().OfType<PrefixOperatorExpressionSyntax>().Single();
-        var method = Assert.IsAssignableFrom<IMethodSymbol>(consumer.GetSemanticModel(tree).GetSymbolInfo(syntax).Symbol);
+        var method = Assert.IsAssignableFrom<MethodSymbol>(consumer.GetSemanticModel(tree).GetSymbolInfo(syntax).Symbol);
         Assert.Equal("op_CheckedUnaryNegation", method.MetadataName);
         using var image = Emit(consumer);
     }
@@ -245,7 +292,36 @@ public class CheckedExpressionTests
         Assert.Equal(long.MinValue, BitConverter.DoubleToInt64Bits(result));
         var tree = compilation.SyntaxTrees.Single();
         var syntax = tree.GetRoot().DescendantNodes().OfType<PrefixOperatorExpressionSyntax>().Single();
-        Assert.False(Assert.IsAssignableFrom<IUnaryOperation>(compilation.GetSemanticModel(tree).GetOperation(syntax)).IsChecked);
+        Assert.False(Assert.IsAssignableFrom<UnaryOperation>(compilation.GetSemanticModel(tree).GetOperation(syntax)).IsChecked);
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("checked(a + b)", "AddChecked", int.MaxValue, 1, 9)]
+    [InlineData("checked(a - b)", "SubtractChecked", int.MinValue, 1, 3)]
+    [InlineData("checked(a * b)", "MultiplyChecked", int.MaxValue, 2, 18)]
+    [InlineData("unchecked(checked(a + b))", "AddChecked", int.MaxValue, 1, 9)]
+    [InlineData("checked(unchecked(a + b))", "Add", int.MaxValue, 1, 9)]
+    public void DotNet_BinaryExpressionTreesPreserveTheNearestOverflowContext(
+        string expression, string operation, int left, int right, int expected)
+    {
+        var compilation = Create($$"""
+            import System.Linq.Expressions.*
+            class Runner {
+                static func Run() -> Expression<System.Func<int, int, int>> => (a: int, b: int) => {{expression}}
+            }
+            """);
+        using var image = Emit(compilation);
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, TestMetadataReferences.Default);
+        var tree = Assert.IsAssignableFrom<System.Linq.Expressions.Expression<Func<int, int, int>>>(
+            loaded.Assembly.GetType("Runner")!.GetMethod("Run")!.Invoke(null, null));
+        Assert.Equal(operation, tree.Body.NodeType.ToString());
+        var function = tree.Compile();
+        Assert.Equal(expected, function(6, 3));
+        if (operation == "Add")
+            Assert.Equal(int.MinValue, function(left, right));
+        else
+            Assert.Throws<OverflowException>(() => function(left, right));
     }
 
     [Fact]

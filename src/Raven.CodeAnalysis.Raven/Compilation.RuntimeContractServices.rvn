@@ -1,0 +1,11 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Targets.*
+
+public open partial class Compilation : RuntimeContractServices {
+    func RuntimeContractServices.GetSourceObjectRootError() -> string? => GetSourceObjectRootError()
+
+    func RuntimeContractServices.ResolveRuntimeSelfType() -> NamedTypeSymbol? => ResolveRuntimeSelfType()
+
+    func RuntimeContractServices.EnsureSourceDeclarationsComplete() => EnsureSourceDeclarationsComplete()
+}

@@ -1,0 +1,86 @@
+namespace Raven.CodeAnalysis.Operations
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal class ReturnOperationImplementation(
+    semanticModel: SemanticModel,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.Return, syntax, null, isImplicit), ReturnOperation {
+    val ReturnedValue: Operation? => OperationUtilities.FirstChild(ChildOperations)
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        OperationUtilities.ExpressionChild(SemanticModel, (Syntax as ReturnStatementSyntax)?.Expression)
+}
+
+internal class ReturnExpressionOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundReturnExpression,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.ReturnExpression, syntax, bound.Type, isImplicit), ReturnOperation {
+    val ReturnedValue: Operation? => OperationUtilities.FirstChild(ChildOperations)
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        OperationUtilities.ExpressionChild(SemanticModel, Syntax match {
+            ReturnExpressionSyntax value => value.Expression
+            MacroExpansionExpressionSyntax expansion => expansion.Expression
+            _ => null
+        })
+}
+
+internal class YieldOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundYieldStatement,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.Yield, syntax, null, isImplicit), YieldOperation {
+    val ReturnedValue: Operation? => OperationUtilities.FirstChild(ChildOperations)
+
+    val IsDelegating: bool => bound.Iteration is not null
+
+    val ElementType: TypeSymbol => bound.ElementType
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        OperationUtilities.ExpressionChild(SemanticModel, (Syntax as YieldStatementSyntax)?.Expression)
+}
+
+internal class YieldExpressionOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundYieldExpression,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.YieldExpression, syntax, bound.Type, isImplicit), YieldOperation {
+    val ReturnedValue: Operation? => OperationUtilities.FirstChild(ChildOperations)
+
+    val IsDelegating: bool => bound.Iteration is not null
+
+    val ElementType: TypeSymbol => bound.ElementType
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        OperationUtilities.ExpressionChild(SemanticModel, (Syntax as YieldExpressionSyntax)?.Expression)
+}
+
+internal class ThrowOperationImplementation(
+    semanticModel: SemanticModel,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.Throw, syntax, null, isImplicit), ThrowOperation {
+    val Exception: Operation? => OperationUtilities.FirstChild(ChildOperations)
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        OperationUtilities.ExpressionChild(SemanticModel, (Syntax as ThrowStatementSyntax)?.Expression)
+}
+
+internal class ThrowExpressionOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundThrowExpression,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : OperationBase(semanticModel, OperationKind.ThrowExpression, syntax, bound.Type, isImplicit), ThrowOperation {
+    val Exception: Operation? => OperationUtilities.FirstChild(ChildOperations)
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> =>
+        OperationUtilities.ExpressionChild(SemanticModel, (Syntax as ThrowExpressionSyntax)?.Expression)
+}

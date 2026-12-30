@@ -1,0 +1,244 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.Reflection.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class ConstructedMethodProjection {
+    internal static func Arguments(construction: ConstructedMethodSymbol, codeGen: CodeGenerator) -> Type[] {
+        let symbols = construction.TypeArguments
+        if symbols.IsDefaultOrEmpty {
+            return Type.EmptyTypes
+        }
+
+        // Arguments are in the caller's scope. Reapplying callee substitutions
+        // can turn the caller's T inside T? back into T?.
+        let visiting = HashSet<TypeSymbol>(ReferenceEqualityComparer.Instance)
+        let arguments = Type[](symbols.Length)
+        for i in 0..arguments.Length {
+            arguments[i] = Project(null, symbols[i], codeGen, visiting)
+        }
+
+        for i in 0..arguments.Length {
+            arguments[i] = NormalizeStateMachineRuntimeType(symbols[i], arguments[i], codeGen)
+        }
+
+        return arguments
+    }
+
+    internal static func MethodParameter(method: MethodSymbol, ordinal: int, codeGen: CodeGenerator) -> Type? {
+        let source: SourceMethodSymbol = SourceMethod(method) else {
+            return null
+        }
+        if !codeGen.TryGetMemberBuilder(source, out let member) {
+            return null
+        }
+        let info: MethodInfo = member else {
+            return null
+        }
+        if !info.IsGenericMethod {
+            return null
+        }
+
+        let definition = if info.IsGenericMethodDefinition {
+            info
+        } else {
+            info.GetGenericMethodDefinition()
+        }
+        let arguments = definition.GetGenericArguments()
+        return if ordinal >= 0 && ordinal < arguments.Length {
+            arguments[ordinal]
+        } else {
+            null
+        }
+    }
+
+    private static func SourceMethod(method: MethodSymbol) -> SourceMethodSymbol? {
+        if let source: SourceMethodSymbol = method {
+            return source
+        }
+
+        let underlying = method.UnderlyingSymbol as MethodSymbol
+        if underlying is MethodSymbol candidate && !ReferenceEquals(underlying, method) {
+            if let unwrapped: SourceMethodSymbol = SourceMethod(candidate) {
+                return unwrapped
+            }
+        }
+
+        let original = method.OriginalDefinition
+        if original is MethodSymbol originalMethod && !ReferenceEquals(original, method) && !ReferenceEquals(original, underlying) {
+            if let definition: SourceMethodSymbol = SourceMethod(originalMethod) {
+                return definition
+            }
+        }
+
+        let constructed = method.ConstructedFrom
+        if constructed is MethodSymbol definitionMethod && !ReferenceEquals(constructed, method) && !ReferenceEquals(constructed, original) {
+            return SourceMethod(definitionMethod)
+        }
+
+        return null
+    }
+
+    private static func NormalizeStateMachineRuntimeType(symbolArgument: TypeSymbol, runtimeArgument: Type, codeGen: CodeGenerator) -> Type {
+        var runtime = runtimeArgument
+        if symbolArgument is NamedTypeSymbol named &&
+            named.ConstructedFrom is SynthesizedAsyncStateMachineTypeSymbol stateMachine &&
+            runtime.IsGenericType {
+            let slots = Type?[](stateMachine.TypeParameters.Length)
+            for mapping in stateMachine.TypeParameterMappings {
+                let ordinal = mapping.StateMachineParameter.Ordinal
+                if let parameter: Type = MethodParameter(stateMachine.AsyncMethod, mapping.AsyncParameter.Ordinal, codeGen) {
+                    slots[ordinal] = parameter
+                } else if codeGen.TryGetRuntimeTypeForTypeParameter(mapping.AsyncParameter, out let resolved) {
+                    slots[ordinal] = resolved
+                }
+            }
+
+            runtime = RuntimeTypeSubstitution.ApplyStateMachine(runtime, slots)
+        }
+
+        return SubstituteRuntimeTypeUsingSymbol(runtime, symbolArgument, codeGen)
+    }
+
+    private static func SubstituteRuntimeTypeUsingSymbol(runtimeType: Type, symbolArgument: TypeSymbol, codeGen: CodeGenerator) -> Type {
+        if runtimeType.IsByRef || runtimeType.IsPointer || runtimeType.IsArray {
+            let symbolElement = symbolArgument match {
+                RefTypeSymbol reference when runtimeType.IsByRef => reference.ElementType
+                PointerTypeSymbol pointer when runtimeType.IsPointer => pointer.PointedAtType
+                ArrayTypeSymbol array when runtimeType.IsArray => array.ElementType
+                _ => symbolArgument
+            }
+            let element = runtimeType.GetElementType()!
+            let result = SubstituteRuntimeTypeUsingSymbol(element, symbolElement, codeGen)
+            if ReferenceEquals(element, result) {
+                return runtimeType
+            }
+
+            return RuntimeTypeSubstitution.WithElement(runtimeType, result)
+        }
+
+        if runtimeType.IsGenericParameter {
+            return Project(null, symbolArgument, codeGen)
+        }
+
+        let named: NamedTypeSymbol = symbolArgument else {
+            return runtimeType
+        }
+        if !runtimeType.IsGenericType || !named.IsGenericType {
+            return runtimeType
+        }
+
+        let definition = if runtimeType.IsGenericTypeDefinition {
+            runtimeType
+        } else {
+            runtimeType.GetGenericTypeDefinition()
+        }
+        let arguments = runtimeType.GetGenericArguments()
+        let symbols = TypeSymbolExtensionsForCodeGen.GetRuntimeTypeArguments(named, definition)
+        var updated: Type[]? = null
+        for i in 0..Math.Min(arguments.Length, symbols.Length) {
+            let result = SubstituteRuntimeTypeUsingSymbol(arguments[i], symbols[i], codeGen)
+            if !ReferenceEquals(result, arguments[i]) {
+                let buffer = updated ?? (Type[])arguments.Clone()
+                buffer[i] = result
+                updated = buffer
+            }
+        }
+
+        let replacements: Type[] = updated else {
+            return runtimeType
+        }
+
+        return definition.MakeGenericType(replacements)
+    }
+
+    internal static func Project(construction: ConstructedMethodSymbol?, symbol: TypeSymbol, codeGen: CodeGenerator) -> Type =>
+        Project(construction, symbol, codeGen, HashSet<TypeSymbol>(ReferenceEqualityComparer.Instance))
+
+    private static func Project(construction: ConstructedMethodSymbol?, symbol: TypeSymbol, codeGen: CodeGenerator, visiting: HashSet<TypeSymbol>) -> Type {
+        if !visiting.Add(symbol) {
+            if symbol is TypeParameterSymbol cyclic && codeGen.TryGetRuntimeTypeForTypeParameter(cyclic, out let cached) && cached is Type runtime {
+                return runtime
+            }
+
+            throw InvalidOperationException("Detected cyclic type substitution while projecting runtime type for '${symbol}'.")
+        }
+
+        try {
+            if let parameter: TypeParameterSymbol = symbol {
+                if construction is ConstructedMethodSymbol active && active.TryGetTypeSubstitution(parameter, out let substitution) &&
+                    !ReferenceEquals(substitution, parameter) {
+                    return Project(null, substitution, codeGen, visiting)
+                }
+                if codeGen.TryResolveRuntimeTypeParameter(parameter, RuntimeTypeUsage.MethodBody, out let resolved) && resolved is Type runtime {
+                    return runtime
+                }
+                if parameter.OwnerKind == TypeParameterOwnerKind.Method &&
+                    parameter.DeclaringMethodParameterOwner is MethodSymbol owner {
+                    if let slot: Type = MethodParameter(owner, parameter.Ordinal, codeGen) {
+                        return slot
+                    }
+                }
+
+                throw InvalidOperationException("Unable to resolve runtime type for type parameter '${parameter.Name}'.")
+            }
+
+            if let reference: RefTypeSymbol = symbol {
+                return Project(construction, reference.ElementType, codeGen, visiting).MakeByRefType()
+            }
+
+            if let array: ArrayTypeSymbol = symbol {
+                return RuntimeTypeSubstitution.MakeArray(array, Project(construction, array.ElementType, codeGen, visiting))
+            }
+
+            if let nullable: NullableTypeSymbol = symbol {
+                let underlying = Project(construction, nullable.UnderlyingType, codeGen, visiting)
+                return if nullable.UnderlyingType.IsValueType {
+                    typeof(System.Nullable<>).MakeGenericType(underlying)
+                } else {
+                    underlying
+                }
+            }
+
+            if let literal: LiteralTypeSymbol = symbol {
+                return Project(construction, literal.UnderlyingType, codeGen, visiting)
+            }
+
+            if let tuple: TupleTypeSymbol = symbol {
+                let elements = tuple.TupleElements
+                let types = Type[](elements.Length)
+                for i in 0..types.Length {
+                    types[i] = Project(construction, elements[i].Type, codeGen, visiting)
+                }
+
+                return TypeSymbolExtensionsForCodeGen.GetValueTupleClrType(types, codeGen.Compilation)
+            }
+
+            if symbol is NamedTypeSymbol named && named.IsGenericType && !named.IsUnboundGenericType {
+                let runtimeDefinition: Type = if named.ConstructedFrom is NamedTypeSymbol definition && !SymbolEqualityComparer.Default.Equals(definition, named) {
+                    Project(construction, definition, codeGen, visiting)
+                } else {
+                    TypeSymbolExtensionsForCodeGen.GetClrType(named, codeGen)
+                }
+                if !runtimeDefinition.IsGenericTypeDefinition {
+                    return runtimeDefinition
+                }
+
+                let symbols = TypeSymbolExtensionsForCodeGen.GetRuntimeTypeArguments(named, runtimeDefinition)
+                let arguments = Type[](symbols.Length)
+                for i in 0..arguments.Length {
+                    arguments[i] = Project(construction, symbols[i], codeGen, visiting)
+                }
+
+                return runtimeDefinition.MakeGenericType(arguments)
+            }
+
+            return TypeSymbolExtensionsForCodeGen.GetClrType(symbol, codeGen)
+        } finally {
+            visiting.Remove(symbol)
+        }
+    }
+}

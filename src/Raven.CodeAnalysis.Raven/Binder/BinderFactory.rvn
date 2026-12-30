@@ -1,0 +1,185 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal class BinderFactory(private val compilation: Compilation) {
+    func GetBinder(node: SyntaxNode, parentBinder: Binder? = null) -> Binder? {
+        let parent: Binder = parentBinder else {
+            return null
+        }
+
+        return node match {
+            AttributeListSyntax list => CreateAttributeBinder(list, parent)
+            AttributeSyntax { Parent: AttributeListSyntax list } => CreateAttributeBinder(list, parent)
+            BaseNamespaceDeclarationSyntax ns => CreateNamespaceBinder(ns, parent)
+            ConstructorInitializerSyntax when parent is MethodBinder methodBinder &&
+                methodBinder.GetMethodSymbol() is SourceMethodSymbol constructor =>
+                ConstructorInitializerBinder(constructor, parent)
+            EqualsValueClauseSyntax { Parent: ParameterSyntax } => ParameterDefaultValueBinder(parent)
+            TypeSyntax when parent is FunctionBinder functionBinder &&
+                node.Ancestors().Any(static func(ancestor) => ancestor is TypeConstraintSyntax) =>
+                functionBinder.GetMethodBodyBinder()
+            BlockSyntax or BlockStatementSyntax or ArrowExpressionClauseSyntax => CreateBlockBinder(parent)
+            IfExpressionSyntax or IfPatternExpressionSyntax or IfStatementSyntax or IfPatternStatementSyntax or
+                ElseExpressionClauseSyntax => LocalScopeBinder(parent)
+            WhileStatementSyntax or WhilePatternStatementSyntax or LoopStatementSyntax or ForStatementSyntax =>
+                BlockBinder(parent.ContainingSymbol ?? compilation.Assembly, parent)
+            FunctionStatementSyntax function => FunctionBinder(parent, function)
+            MacroDeclarationSyntax macro => MacroBinder(parent, macro)
+            // SemanticModel owns declaration binders and caches them separately.
+            _ => parent
+        }
+    }
+
+    private func CreateAttributeBinder(list: AttributeListSyntax, parent: Binder) -> Binder {
+        let owner = ResolveAttributeOwner(list, parent) ?? parent.ContainingSymbol ?? compilation.Assembly
+        return AttributeBinder(owner, parent)
+    }
+
+    private func ResolveAttributeOwner(list: AttributeListSyntax, parent: Binder) -> Symbol? {
+        let declaration: SyntaxNode = list.Parent else {
+            return null
+        }
+
+        if AttributeUsageHelper.IsNamespaceContainerAttributeDeclaration(list) {
+            let name = string.Join(".", declaration.Ancestors().OfType<BaseNamespaceDeclarationSyntax>()
+                .Reverse().Select(static func(current) => current.Name.ToValueString()))
+            let scope = if string.IsNullOrEmpty(name) {
+                compilation.SourceGlobalNamespace
+            } else {
+                compilation.GetOrCreateNamespaceSymbol(name)?.AsSourceNamespace()
+            }
+
+            if let source: SourceNamespaceSymbol = scope {
+                return compilation.GetOrCreateNamespaceMembersContainer(source, declaration)
+            }
+        }
+
+        if declaration is CompilationUnitSyntax {
+            return compilation.Assembly
+        }
+
+        if declaration is TypeDeclarationSyntax { ParameterList: not null } typeDeclaration &&
+            AttributeOwnerLookup.HasExplicitAttributeTarget(list, "method") {
+            if let constructor: MethodSymbol = AttributeOwnerLookup.ResolvePrimaryConstructor(typeDeclaration, parent) {
+                return constructor
+            }
+        }
+
+        return parent.BindDeclaredSymbol(declaration)
+    }
+
+    private static func CreateBlockBinder(parent: Binder) -> Binder {
+        if let scope: MacroBinder = parent {
+            return MacroBodyBinder(scope.GetMacroSymbol(), parent)
+        }
+
+        // Only a block directly under a method introduces a method body scope.
+        let method: MethodSymbol? = parent match {
+            MethodBinder declaration => declaration.GetMethodSymbol()
+            FunctionBinder function => function.GetMethodSymbol()
+            FunctionExpressionBinder { ContainingSymbol: MethodSymbol lambda } => lambda
+            _ => null
+        }
+
+        if let symbol: MethodSymbol = method {
+            return MethodBodyBinder(symbol, parent)
+        }
+
+        return LocalScopeBinder(parent)
+    }
+
+    private func CreateNamespaceBinder(syntax: BaseNamespaceDeclarationSyntax, parent: Binder) -> Binder {
+        let name = if syntax is FileScopedNamespaceDeclarationSyntax {
+            syntax.Name.ToValueString()
+        } else {
+            parent.CurrentNamespace.QualifyName(syntax.Name.ToValueString())
+        }
+
+        let scope = compilation.GetOrCreateNamespaceSymbol(name)
+        let nsBinder = NamespaceBinder(parent, scope)
+        let namespaces = List<NamespaceOrTypeSymbol>()
+        let types = List<TypeSymbol>()
+        let aliases = Dictionary<string, IReadOnlyList<AliasSymbol>>()
+        let provisional = ImportBinder(nsBinder, namespaces, types, aliases)
+        let resolver = ImportTargetResolver(compilation, provisional, aliases, ImportLookupScope.Namespace)
+        let inherited = CollectInheritedImportKeys(syntax)
+        for directive in syntax.Imports {
+            let text = directive.Name.ToValueString()
+            if inherited.Contains(text) {
+                DiagnosticBagExtensions.ReportImportDirectiveRedundantWithGlobalImport(nsBinder.Diagnostics, text, directive.GetLocation())
+                continue
+            }
+
+            if directive.Name is QualifiedNameSyntax { Right: WildcardNameSyntax } wildcard {
+                if let target: NamespaceOrTypeSymbol = resolver.ResolveWildcardImportTarget(scope, wildcard.Left) {
+                    namespaces.Add(target)
+                } else {
+                    DiagnosticBagExtensions.ReportInvalidImportTarget(nsBinder.Diagnostics, wildcard.Left.GetLocation())
+                }
+
+                continue
+            }
+
+            if TypeNameSyntaxFacts.IsIncompleteImportName(directive.Name) {
+                continue
+            }
+
+            if resolver.ResolveNamespace(scope, text) is not null {
+                DiagnosticBagExtensions.ReportTypeExpectedWithoutWildcard(nsBinder.Diagnostics, directive.Name.GetLocation())
+                continue
+            }
+
+            let imported = if TypeNameSyntaxFacts.Terminal(directive.Name) is GenericNameSyntax {
+                resolver.ResolveGenericType(scope, directive.Name, true)
+            } else {
+                resolver.ResolveType(scope, text)
+            }
+
+            if let typeSymbol: TypeSymbol = imported {
+                types.Add(typeSymbol)
+            } else if let constant: FieldSymbol = resolver.TryResolveImportedConstant(scope, directive.Name) {
+                resolver.AddAliasImport(constant)
+            } else if let member: Symbol = resolver.TryResolveImportedNamespaceMember(scope, directive.Name) {
+                resolver.AddAliasImport(member)
+            } else {
+                DiagnosticBagExtensions.ReportInvalidImportTarget(nsBinder.Diagnostics, directive.Name.GetLocation())
+            }
+        }
+
+        for directive in syntax.Aliases {
+            if !resolver.TryBindAlias(scope, directive) {
+                DiagnosticBagExtensions.ReportInvalidAliasType(nsBinder.Diagnostics, directive.Target.GetLocation())
+            }
+        }
+
+        let result = ImportBinder(nsBinder, namespaces, types, aliases)
+        for diagnostic in nsBinder.Diagnostics.AsEnumerable() {
+            result.Diagnostics.Report(diagnostic)
+        }
+
+        return result
+    }
+
+    private func CollectInheritedImportKeys(syntax: BaseNamespaceDeclarationSyntax) -> HashSet<string> {
+        let keys = HashSet<string>(compilation.GlobalImportKeys, StringComparer.Ordinal)
+        if let root: CompilationUnitSyntax = syntax.SyntaxTree?.GetRoot() {
+            for directive in root.Imports {
+                keys.Add(directive.Name.ToValueString())
+            }
+        }
+
+        for ancestor in syntax.Ancestors().OfType<BaseNamespaceDeclarationSyntax>() {
+            for directive in ancestor.Imports {
+                keys.Add(directive.Name.ToValueString())
+            }
+        }
+
+        return keys
+    }
+
+}

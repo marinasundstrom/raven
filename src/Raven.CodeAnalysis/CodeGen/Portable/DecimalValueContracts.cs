@@ -4,22 +4,22 @@ namespace Raven.CodeAnalysis.CodeGen.Portable;
 // just as CLI decimal operations call System.Decimal methods rather than opcodes.
 internal static class DecimalValueContracts
 {
-    internal static BoundExpression? Rewrite(Compilation compilation, BoundExpression expression)
+    internal static BoundExpression? Rewrite(BinaryOperatorServices services, BoundExpression expression)
     {
-        var owner = compilation.GetSpecialType(SpecialType.System_Decimal) as INamedTypeSymbol;
+        var owner = services.GetSpecialType(SpecialType.System_Decimal) as NamedTypeSymbol;
         if (owner is null) return null;
-        IMethodSymbol? Method(string? name, ITypeSymbol result, params ITypeSymbol[] arguments) =>
-            name is null ? null : owner.GetMembers().OfType<IMethodSymbol>().SingleOrDefault(m =>
+        MethodSymbol? Method(string? name, TypeSymbol result, params TypeSymbol[] arguments) =>
+            name is null ? null : owner.GetMembers().OfType<MethodSymbol>().SingleOrDefault(m =>
                 m.IsStatic && m.DeclaredAccessibility == Accessibility.Public && m.MetadataName == name &&
                 m.Arity == 0 && m.Parameters.All(p => p.RefKind == RefKind.None) && SymbolEqualityComparer.Default.Equals(m.ReturnType, result) &&
                 m.Parameters.Length == arguments.Length && m.Parameters.Select(p => p.Type).SequenceEqual(arguments, SymbolEqualityComparer.Default));
         BoundExpression? Constant(decimal value)
         {
             var bits = decimal.GetBits(value);
-            var intType = compilation.GetSpecialType(SpecialType.System_Int32);
-            var boolType = compilation.GetSpecialType(SpecialType.System_Boolean);
-            var byteType = compilation.GetSpecialType(SpecialType.System_Byte);
-            var arguments = new ITypeSymbol[] { intType, intType, intType, boolType, byteType };
+            var intType = services.GetSpecialType(SpecialType.System_Int32);
+            var boolType = services.GetSpecialType(SpecialType.System_Boolean);
+            var byteType = services.GetSpecialType(SpecialType.System_Byte);
+            var arguments = new TypeSymbol[] { intType, intType, intType, boolType, byteType };
             var ctor = owner.Constructors.SingleOrDefault(m => !m.IsStatic && m.DeclaredAccessibility == Accessibility.Public &&
                 m.Parameters.Select(p => p.Type).SequenceEqual(arguments, SymbolEqualityComparer.Default));
             return ctor is null ? null : new BoundObjectCreationExpression(ctor,
@@ -62,7 +62,7 @@ internal static class DecimalValueContracts
             case BoundConversionExpression conversion when !conversion.IsUserDefined && conversion.Conversion.IsNumeric &&
                 conversion.Type.SpecialType == SpecialType.System_Decimal:
                 var source = conversion.Expression.Type.SpecialType;
-                var parameter = compilation.GetSpecialType(source switch
+                var parameter = services.GetSpecialType(source switch
                 {
                     SpecialType.System_SByte or SpecialType.System_Byte or SpecialType.System_Int16 or SpecialType.System_UInt16 => SpecialType.System_Int32,
                     _ => source,
@@ -70,7 +70,7 @@ internal static class DecimalValueContracts
                 if (Method("op_Implicit", owner, parameter) is not { } convert) return null;
                 var operand = SymbolEqualityComparer.Default.Equals(parameter, conversion.Expression.Type) ? conversion.Expression :
                     new BoundConversionExpression(conversion.Expression, parameter,
-                        compilation.ClassifyConversion(conversion.Expression.Type, parameter, includeUserDefined: false));
+                        services.ClassifyConversion(conversion.Expression.Type, parameter, includeUserDefined: false));
                 return new BoundInvocationExpression(convert, [operand]);
         }
         return null;

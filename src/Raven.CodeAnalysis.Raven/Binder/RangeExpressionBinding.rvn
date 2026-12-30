@@ -1,0 +1,44 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface RangeExpressionServices {
+    val IndexType: TypeSymbol { get; }
+
+    val RangeType: TypeSymbol { get; }
+
+    func Operand(syntax: ExpressionSyntax) -> BoundExpression
+
+    func ConvertOffset(value: BoundExpression, syntax: ExpressionSyntax) -> BoundExpression
+}
+
+internal static class RangeExpressionBinding {
+    internal static func Index(host: RangeExpressionServices, syntax: IndexExpressionSyntax) -> BoundExpression =>
+        BindIndex(host, syntax.Expression, fromEnd: true)
+
+    internal static func Range(host: RangeExpressionServices, syntax: RangeExpressionSyntax) -> BoundExpression {
+        let start = if let left: ExpressionSyntax = syntax.LeftExpression then BindIndex(host, left, fromEnd: false) else null
+        if let error: BoundErrorExpression = start {
+            return error
+        }
+
+        let end = if let right: ExpressionSyntax = syntax.RightExpression then BindIndex(host, right, fromEnd: false) else null
+        if let error: BoundErrorExpression = end {
+            return error
+        }
+
+        return BoundRangeExpression(start as BoundIndexExpression, end as BoundIndexExpression,
+            host.RangeType, syntax.EqualsToken.Kind != SyntaxKind.EqualsToken)
+    }
+
+    private static func BindIndex(host: RangeExpressionServices, syntax: ExpressionSyntax, fromEnd: bool) -> BoundExpression {
+        let value = host.Operand(syntax)
+        // A ^ endpoint already bound its offset. An outer ^ still requires an integer.
+        if value is BoundErrorExpression || (!fromEnd && value is BoundIndexExpression) {
+            return value
+        }
+
+        let offset = host.ConvertOffset(value, syntax)
+        return if offset is BoundErrorExpression then offset else BoundIndexExpression(offset, fromEnd, host.IndexType)
+    }
+}

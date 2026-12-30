@@ -175,6 +175,17 @@ project needs an explicit source list:
 Legacy `.rav` files are not implicitly included and must remain explicit while
 that extension is supported.
 
+The workspace helper `RavenProjectConventions.IsImplicitSourceFile`
+checks project-relative paths and skips dot-prefixed directories and
+`bin` or `obj` directory segments. A filename such as `..hidden.rvn`
+remains eligible. `SyntaxTreeProvider` accepts both source extensions
+when a document is supplied explicitly. Its file path takes precedence
+over its display name.
+
+For the generated source directory, the default conventions trim the
+configuration and remove invalid filename characters. Empty names and
+the directory segments `.` and `..` fall back to `Debug`.
+
 Conditional-compilation symbols use the standard MSBuild property:
 
 ```xml

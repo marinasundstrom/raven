@@ -1,0 +1,181 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class FieldAccessEmission {
+    internal static func Read(host: ExpressionGenerator, receiver: BoundExpression?, @field: FieldSymbol) -> EmitInfo {
+        Load(host, receiver, @field, alreadyLoaded: false, direct: true)
+        return EmitInfo.ForValue(@field)
+    }
+
+    internal static func ReadMember(host: ExpressionGenerator, receiver: BoundExpression?, @field: FieldSymbol,
+        alreadyLoaded: bool, discard: bool) {
+        Load(host, receiver, @field, alreadyLoaded, direct: false)
+        if discard {
+            host.ILGenerator.Emit(OpCodes.Pop)
+        }
+    }
+
+    internal static func Write(host: ExpressionGenerator, assignment: BoundFieldAssignmentExpression, preserveResult: bool) {
+        let @field = assignment.Field
+        let receiver = assignment.Receiver
+        let right = assignment.Right
+        let il = host.ILGenerator
+        let trace = AsyncInvestigationEmission.Label(host, @field)
+        let result = preserveResult && assignment.Type is { SpecialType: not (SpecialType.System_Unit or SpecialType.System_Void) }
+        if !result && right is BoundDefaultValueExpression && @field.Type.IsValueType {
+            if !@field.IsStatic {
+                EmitOwner(host, receiver, @field, alreadyLoaded: false, direct: false)
+            }
+            ReceiverAddressEmission.EmitFieldAddress(host, @field)
+            if trace is not null {
+                il.Emit(OpCodes.Dup)
+            }
+            il.Emit(OpCodes.Initobj, host.ResolveClrType(@field.Type))
+            if let label: string = trace {
+                AsyncInvestigationEmission.Log(host, label, "store")
+            }
+            return
+        }
+
+        var savedOwner: IILocal? = null
+        var savedValue: IILocal? = null
+        if !@field.IsStatic {
+            let owner = @field.ContainingType ?? throw InvalidOperationException("Field '${@field.Name}' has no owner.")
+            let stable = receiver is null or BoundSelfExpression or BoundBaseExpression
+            // A resume label can bypass earlier local stores. Reload self after the value.
+            let spill = trace is not null || result || (stable && owner.IsValueType) || BoundNodeFacts.RequiresEmptyStack(right)
+            if !spill || !stable {
+                EmitOwner(host, receiver, @field, alreadyLoaded: false, direct: false)
+                if spill {
+                    // Preserve the actual storage, not a copy of the struct, across RHS branches.
+                    let type = host.ResolveClrType(owner)
+                    let slot = il.DeclareLocal(if owner.IsValueType then type.MakeByRefType() else type)
+                    il.Emit(OpCodes.Stloc, slot)
+                    savedOwner = slot
+                }
+            }
+
+            if spill {
+                savedValue = il.DeclareLocal(host.ResolveClrType(@field.Type))
+            }
+        }
+
+        host.EmitRequiredValue(right)
+        if right.Type is TypeSymbol source && ValueConversionEmission.ShouldBoxForReferenceTarget(source, @field.Type) {
+            il.Emit(OpCodes.Box, host.ResolveClrType(source))
+        }
+        if @field.Type.SpecialType == SpecialType.System_Byte && UnionFieldUtilities.IsTagFieldName(@field.Name) {
+            il.Emit(OpCodes.Conv_U1)
+        }
+
+        if let value: IILocal = savedValue {
+            il.Emit(OpCodes.Stloc, value)
+            if let target: IILocal = savedOwner {
+                il.Emit(OpCodes.Ldloc, target)
+            } else {
+                EmitOwner(host, receiver, @field, alreadyLoaded: false, direct: false)
+            }
+            // The kickoff method can be static. Preserve the actual machine for the trace.
+            if trace is not null {
+                il.Emit(OpCodes.Dup)
+            }
+            il.Emit(OpCodes.Ldloc, value)
+        } else if result {
+            il.Emit(OpCodes.Dup)
+        }
+
+        let info = host.GetField(@field)
+        il.Emit(if @field.IsStatic then OpCodes.Stsfld else OpCodes.Stfld, info)
+        if let label: string = trace {
+            il.Emit(OpCodes.Ldflda, info)
+            AsyncInvestigationEmission.Log(host, label, "store")
+        }
+        if result && savedValue is IILocal stored {
+            il.Emit(OpCodes.Ldloc, stored)
+        }
+    }
+
+    private static func Load(host: ExpressionGenerator, receiver: BoundExpression?, @field: FieldSymbol,
+        alreadyLoaded: bool, direct: bool) {
+        if @field.IsConst {
+            LiteralEmission.Value(host, @field.GetConstantValue())
+            return
+        }
+
+        if !@field.IsStatic {
+            EmitOwner(host, receiver, @field, alreadyLoaded, direct)
+        }
+
+        let il = host.ILGenerator
+        let info = host.GetField(@field)
+        if direct && AsyncInvestigationEmission.Label(host, @field) is string label {
+            il.Emit(OpCodes.Dup)
+            il.Emit(OpCodes.Ldflda, info)
+            AsyncInvestigationEmission.Log(host, label, "load")
+        }
+
+        il.Emit(if @field.IsStatic then OpCodes.Ldsfld else OpCodes.Ldfld, info)
+    }
+
+    private static func EmitOwner(host: ExpressionGenerator, receiver: BoundExpression?, @field: FieldSymbol,
+        alreadyLoaded: bool, direct: bool) {
+        let owner = @field.ContainingType
+        if !alreadyLoaded && owner is NamedTypeSymbol declaring && TryLoadCapturedOwner(host, receiver, declaring, direct) {
+            return
+        }
+
+        if owner?.IsValueType != true {
+            ReceiverAddressEmission.EmitReferenceOwner(host, receiver, @field, alreadyLoaded)
+            return
+        }
+
+        if !alreadyLoaded {
+            if ReceiverAddressEmission.TryEmit(host, receiver) {
+                return
+            }
+            host.EmitPreservedValue(receiver ?? throw InvalidOperationException("Field '${@field.Name}' requires a receiver."))
+        }
+
+        ReceiverAddressEmission.SpillValue(host, receiver?.Type, owner)
+    }
+
+    private static func TryLoadCapturedOwner(host: ExpressionGenerator, receiver: BoundExpression?, owner: TypeSymbol, direct: bool) -> bool {
+        let generator = host.MethodGenerator
+        let container = if direct then generator.TypeGenerator.TypeSymbol else host.MethodSymbol.ContainingType
+        let machine = container as SynthesizedAsyncStateMachineTypeSymbol
+        if machine is null && (direct || receiver is not BoundSelfExpression || generator.LambdaClosure is null) {
+            return false
+        }
+
+        // A derived instance can access a base field without being a captured receiver.
+        let frame = owner.Name.StartsWith("<>c__DisplayClass", StringComparison.Ordinal)
+        if !frame && (!direct || receiver is not (null or BoundSelfExpression)) {
+            return false
+        }
+        if SymbolEqualityComparer.Default.Equals(receiver?.Type, owner) {
+            return false
+        }
+
+        if machine is SynthesizedAsyncStateMachineTypeSymbol state &&
+            state.GetConstructedMembers(state.AsyncMethod).ThisField is FieldSymbol storage &&
+            (frame || SymbolEqualityComparer.Default.Equals(storage.Type, owner)) {
+            host.ILGenerator.Emit(OpCodes.Ldarg_0)
+            host.ILGenerator.Emit(OpCodes.Ldfld, host.GetField(storage))
+            if owner.IsValueType {
+                ReceiverAddressEmission.SpillValue(host, owner)
+            }
+            return true
+        }
+
+        if !direct && frame && receiver is BoundSelfExpression && generator.LambdaClosure is not null {
+            host.MethodBodyGenerator.EmitLoadClosure()
+            return true
+        }
+
+        return false
+    }
+}

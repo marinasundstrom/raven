@@ -38,9 +38,9 @@ under [neoCLR-only language features](neoclr-features.md); see [target availabil
 <li data-reference-topic data-keywords="binding immutable mutable using dispose"><a href="local-declarations.md">Variables and constants: let, var, const</a><p>Declare values, shadow names, and manage resources with use.</p></li>
 <li data-reference-topic data-keywords="int string bool decimal tuple array where variance as"><a href="type-system.md">Types, generics, and conversions</a><p>Built-in types, type annotations, constraints, and casts.</p></li>
 <li data-reference-topic data-keywords="unwrap fail result optional option carrier ! chaining"><a href="async-and-error-propagation.md#unwrap-or-fail">Unwrap or fail: !</a><p>Extract a carrier payload or fail; chain access on the output value.</p></li>
-<li data-reference-topic data-keywords="null nullable nullability is not null null forgiving !"><a href="type-system.md#nullable-types">Nullable types and suppression: T? and !</a><p>Handle null, narrow with patterns, and suppress nullability.</p></li>
-<li data-reference-topic data-keywords="interpolation typeof nameof default literal"><a href="fundamental-expressions.md">Literals, tuples, and basic expressions</a><p>Write strings, numbers, tuples, default values, and type expressions.</p></li>
-<li data-reference-topic data-keywords="array list dictionary set [] spread .."><a href="collection-expressions.md">Collections and spread</a><p>Create collections and spread elements into them.</p></li>
+<li data-reference-topic data-keywords="null nullable nullability is not null null forgiving !"><a href="type-system.md#nullable-types">Nullable types and suppression: T? and !</a><p>Handle null, use short-circuit access chains, narrow with patterns, and suppress nullability. Nullable wrapper APIs are .NET only.</p></li>
+<li data-reference-topic data-keywords="interpolation typeof nameof default literal"><a href="fundamental-expressions.md">Literals, tuples, and basic expressions</a><p>Write strings, numbers, tuples with explicit or inferred names, default values, and type expressions.</p></li>
+<li data-reference-topic data-keywords="array list dictionary set [] spread .."><a href="collection-expressions.md">Collections and spread</a><p>Create collections, allocate arrays by length, and spread elements into them.</p></li>
 <li data-reference-topic data-keywords="infer target typing block expression"><a href="expressions-and-inference.md">Expressions and type inference</a><p>How expressions produce values and acquire their types.</p></li>
 <li data-reference-topic data-keywords="+ - * / == != &amp;&amp; || ?? .. ..&lt; ^ bitwise"><a href="operators.md">Operators, precedence, and ranges</a><p>Look up operator order, indexing, arithmetic, and comparisons.</p></li>
 </ul>
@@ -126,8 +126,10 @@ under [neoCLR-only language features](neoclr-features.md); see [target availabil
 <h2>neoCLR only</h2>
 <ul>
 <li data-reference-topic data-keywords="neoclr exclusive native target Self intersection structural constraint"><a href="neoclr-features.md">neoCLR-only language features</a><p>Opt-in native capabilities and their current implementation limits.</p></li>
+<li data-reference-topic data-keywords="associated type requirement projection :: T::Item neoCLR"><a href="neoclr-features.md#associated-types">Associated types</a><p>Refer to the type chosen by a conforming implementation.</p></li>
 <li data-reference-topic data-keywords="Self clone conformance neoclr"><a href="neoclr-features.md#native-self-contracts">Native Self contracts</a><p>Express the concrete conforming type in an interface.</p></li>
 <li data-reference-topic data-keywords="intersection &amp; neoclr"><a href="neoclr-features.md#intersection-types">Intersection types</a><p>Describe values satisfying multiple types.</p></li>
+<li data-reference-topic data-keywords="nominal callable type lambda neoclr"><a href="neoclr-features.md#nominal-callable-declarations">Nominal callable declarations</a><p>Give a function signature its own type identity.</p></li>
 <li data-reference-topic data-keywords="where func structural category neoclr"><a href="neoclr-features.md#structural-function-category-constraints">Structural function category constraints</a><p>Constrain a type parameter to native function types.</p></li>
 </ul>
 </section>

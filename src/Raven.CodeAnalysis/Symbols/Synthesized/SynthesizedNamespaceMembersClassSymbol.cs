@@ -1,39 +1,26 @@
-using System.Collections.Immutable;
-
-using Raven.CodeAnalysis;
+using Raven.CodeAnalysis.Metadata;
 
 namespace Raven.CodeAnalysis.Symbols;
 
-sealed partial class SynthesizedNamespaceMembersClassSymbol : SourceNamedTypeSymbol, ITypeSymbol
+sealed partial class SynthesizedNamespaceMembersClassSymbol(
+    IntrinsicTypeServices services,
+    NamespaceSymbol containingNamespace,
+    Location[] locations,
+    SyntaxReference[] syntaxReferences,
+    bool usesNativeMemberIdentity = false)
+    : SourceNamedTypeSymbol(MetadataTypeName, services.GetSpecialType(SpecialType.System_Object), TypeKind.Class,
+        containingNamespace, null, containingNamespace, locations, syntaxReferences,
+        isStatic: true, declaredAccessibility: Accessibility.Public), TypeSymbol, ICliRuntimeNamespaceContainer
 {
+    internal bool UsesNativeMemberIdentity { get; } = usesNativeMemberIdentity;
+
+    bool ICliRuntimeNamespaceContainer.IsRuntimeNamespaceContainer => true;
+
     public const string MetadataTypeName = "NamespaceMembers";
 
-    public SynthesizedNamespaceMembersClassSymbol(
-        Compilation compilation,
-        INamespaceSymbol @namespace,
-        Location[] locations,
-        SyntaxReference[] syntaxReferences)
-        : base(
-            MetadataTypeName,
-            @namespace,
-            null,
-            @namespace,
-            locations,
-            syntaxReferences,
-            isStatic: true,
-            declaredAccessibility: Accessibility.Public)
-    {
-        Compilation = compilation;
-    }
+    public override AssemblySymbol ContainingAssembly => ContainingSymbol!.ContainingAssembly!;
 
-    public Compilation Compilation { get; }
-
-    public override IAssemblySymbol ContainingAssembly => ContainingSymbol!.ContainingAssembly!;
-
-    public override IModuleSymbol ContainingModule => ContainingSymbol!.ContainingModule!;
+    public override ModuleSymbol ContainingModule => ContainingSymbol!.ContainingModule!;
 
     public override bool IsImplicitlyDeclared => true;
-
-    public override ImmutableArray<AttributeData> GetAttributes()
-        => base.GetAttributes();
 }

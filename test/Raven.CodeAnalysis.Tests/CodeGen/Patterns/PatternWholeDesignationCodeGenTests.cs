@@ -11,6 +11,188 @@ namespace Raven.CodeAnalysis.Tests;
 public class PatternWholeDesignationCodeGenTests
 {
     [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNetGuardedPatternChecksNestedCapturesOnlyAfterTheFirstTestSucceeds()
+    {
+        var output = CompileAndRun("""
+            import System.Console.*
+
+            union struct Choice {
+                case Pair(first: int, second: int)
+                case Empty
+            }
+
+            func Accept(first: int, second: int) -> bool {
+                WriteLine(first)
+                return second > first
+            }
+
+            func Read(value: Choice) -> int {
+                return match value {
+                    .Pair(let first when > 0, let second when Accept(first, second)) => first + second
+                    .Pair(_, _) => 0
+                    .Empty => 0
+                }
+            }
+
+            func Main() {
+                WriteLine(Read(.Pair(1, 41)))
+                WriteLine(Read(.Pair(0, 3)))
+                WriteLine(Read(.Pair(5, 2)))
+                WriteLine(Read(.Empty))
+            }
+            """);
+        Assert.Equal(["1", "42", "0", "5", "0", "0"], output);
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNetLogicalPatternsEvaluateInputOnceAndShortCircuitGetters()
+    {
+        var output = CompileAndRun("""
+            import System.Console.*
+
+            class Item(val Number: int) {
+                val Checked: int {
+                    get {
+                        WriteLine("read")
+                        return Number
+                    }
+                }
+            }
+
+            func Next(number: int) -> Item {
+                WriteLine("next")
+                return Item(number)
+            }
+
+            func Main() {
+                WriteLine(Next(0) is { Number: 1 } and { Checked: 1 })
+                WriteLine(Next(1) is { Number: 1 } or { Checked: 2 })
+                WriteLine(Next(2) is not { Number: 1 } and { Checked: 2 })
+            }
+            """);
+        Assert.Equal(["next", "False", "next", "True", "next", "read", "True"], output);
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("class")]
+    [InlineData("struct")]
+    public void DotNetUnionCasePatternCapturesWholeCaseAndNestedValue(string kind)
+    {
+        var output = CompileAndRun($$"""
+            import System.Console.*
+
+            union {{kind}} Choice {
+                case Pair(first: int, second: int)
+                case Empty
+            }
+
+            func Read(value: object) -> int {
+                if value is Choice.Pair(_, let second) whole {
+                    return whole.First + second
+                }
+                return -1
+            }
+
+            func Typed(value: Choice) -> int {
+                return match value {
+                    .Pair(1, let second) => second
+                    .Pair(_, _) => -2
+                    .Empty => -1
+                }
+            }
+
+            func Main() {
+                let pair: Choice = .Pair(1, 41)
+                let empty: Choice = .Empty
+                WriteLine(Read(pair))
+                WriteLine(Read(empty))
+                WriteLine(Read("other"))
+                WriteLine(Typed(pair))
+                WriteLine(Typed(.Pair(0, 42)))
+                WriteLine(Typed(empty))
+            }
+            """);
+        Assert.Equal(["42", "-1", "-1", "41", "-2", "-1"], output);
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void BareGenericPatternNameMatchesOnlyNonNullValues()
+    {
+        var output = CompileAndRun("""
+            import System.Console.*
+
+            class Box<T> {}
+
+            func Check(value: Box<int>?) -> bool {
+                return match value {
+                    Box => true
+                    _ => false
+                }
+            }
+
+            func Main() {
+                WriteLine(Check(Box<int>()))
+                WriteLine(Check(null))
+            }
+            """);
+
+        Assert.Equal(["True", "False"], output);
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("Guid.Empty")]
+    [InlineData(".Empty")]
+    public void TargetTypedValuePatternComparesStaticReadonlyFieldAtRuntime(string pattern)
+    {
+        var output = CompileAndRun($$"""
+            import System.*
+            import System.Console.*
+
+            func Check(value: Guid) -> bool {
+                return match value {
+                    {{pattern}} => true
+                    _ => false
+                }
+            }
+
+            func Main() {
+                WriteLine(Check(Guid.Empty))
+                WriteLine(Check(Guid("00000000-0000-0000-0000-000000000001")))
+            }
+            """);
+
+        Assert.Equal(["True", "False"], output);
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void ExplicitDeclarationPatternTestsTheMethodTypeArgumentAtRuntime()
+    {
+        var output = CompileAndRun("""
+            import System.Console.*
+
+            class Box<U> {}
+
+            func Check<T>(value: Box<int>) -> bool {
+                return value is Box<T> capture
+            }
+
+            func Main() {
+                let value = Box<int>()
+                WriteLine(Check<int>(value))
+                WriteLine(Check<string>(value))
+            }
+            """);
+
+        Assert.Equal(["True", "False"], output);
+    }
+
+    [Fact]
     public void IfPatternStatement_WithWholeDesignation_RunsWithMatchedTupleValue()
     {
         var code = """
@@ -95,13 +277,16 @@ class Program {
         Assert.Equal(["match", "miss"], output);
     }
 
-    [Fact]
-    public void IsDottedPropertyPattern_RunsLikeNestedPropertyPattern()
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("class")]
+    [InlineData("struct")]
+    public void IsDottedPropertyPattern_RunsLikeNestedPropertyPattern(string kind)
     {
-        var code = """
+        var code = $$"""
 import System.Console.*
 
-record class SizeInfo(Size: int)
+record {{kind}} SizeInfo(Size: int)
 record class Foo(Item: SizeInfo?)
 
 class Program {

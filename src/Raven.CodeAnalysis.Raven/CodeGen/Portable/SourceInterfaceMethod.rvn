@@ -1,0 +1,14 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Metadata.*
+
+// Interface signatures are separate from callable body plans. Concrete static
+// helpers are admitted only by an explicit target capability.
+internal record SourceInterfaceMethod(val Symbol: MethodSymbol, val Signature: CallableSignature)

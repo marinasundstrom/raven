@@ -1,0 +1,7 @@
+namespace Raven.CodeAnalysis.Metadata
+
+// Loaded symbols belong to one compilation; shared sessions contain metadata only.
+internal interface ISemanticDataLoader {
+    // Null preserves omission of inputs such as native files in an MSBuild reference list.
+    func LoadReference(reference: MetadataReference) -> AssemblySymbol?
+}

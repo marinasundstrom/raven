@@ -1,0 +1,14 @@
+namespace Raven.CodeAnalysis
+
+// Platform Optional names are independent of user unions and CLR optional parameters.
+internal static class OptionalFacts {
+    const TypeName: string = "Optional"
+
+    const QualifiedTypeName: string = "System." + TypeName
+
+    const MetadataName: string = QualifiedTypeName + "`1"
+
+    const SomeCaseName: string = "Some"
+
+    const NoneCaseName: string = "None"
+}

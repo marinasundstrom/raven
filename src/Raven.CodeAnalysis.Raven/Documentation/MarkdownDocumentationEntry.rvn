@@ -1,0 +1,6 @@
+namespace Raven.CodeAnalysis.Documentation
+
+public record class MarkdownDocumentationEntry(
+    Name: string?,
+    Reference: string?,
+    Content: string)

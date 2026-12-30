@@ -16,6 +16,35 @@ let s = obj as string
 `(T)expr` performs a runtime check and throws an `InvalidCastException` when the value cannot convert to `T`. Use this form for downcasts, numeric narrowing, or unboxing scenarios.
 `expr as T` attempts the conversion and returns `null` (or a nullable value type) instead of throwing on failure.
 
+Explicit casts also select applicable user-defined conversion operators. Nullable
+reference annotations do not hide operators declared on either underlying type;
+applicability still uses the annotated parameter and return types. For example,
+`(string?)attribute` can call the imported operator for an `XAttribute?` value,
+including null input. An applicable operator controls the conversion result;
+reference annotations do not turn that call into a null-short-circuit operation.
+The same rule applies to implicit conversions in arguments and returns.
+When both reference types have nullable annotations, the selected operator
+still runs for a null input. Nullable value types retain their lifting rules.
+
+When multiple conversion operators apply, Raven prefers implicit operators.
+Within the remaining set, a winner must be at least as good as each alternative
+on both the input and the result, and strictly better on at least one of them.
+An exact parameter or result type is preferred. If both the source and the
+destination declare the same exact implicit conversion, the conversion is
+ambiguous. Discovering the same declaration more than once counts only once.
+
+When a name in parentheses could also be a value, start the cast operand
+on the same line as the closing parenthesis. In `(T)value`, the parser reads
+a cast. A line break or closing brace after `(value)` leaves the name grouped.
+
+Parenthesized names joined by `|` or `&` can also be ordinary bitwise
+expressions. They form a composite-type cast only when followed on the same
+line by an expression operand. A following binary operator, member access,
+or statement on the next line keeps the parenthesized expression intact.
+For example, `value & ~(Flags.A | Flags.B)` does not consume the next
+statement as a cast operand. Intersection types remain neoCLR-only; this
+parsing rule also preserves ordinary bitwise expressions on .NET.
+
 For unions, an explicit cast from the carrier to a member/case type is also
 permitted as an assertion-style extraction:
 
@@ -79,6 +108,19 @@ The operand may refer to:
 * a qualified or member-accessed symbol
 
 The result of a `nameof` expression is always of type `string` and is a compile-time constant.
+Every segment must resolve. An overloaded method can end the chain, as in
+`nameof(Console.WriteLine)`. A method group cannot serve as the receiver
+of another segment, so `nameof(Console.WriteLine.Missing)` is invalid.
+
+An instance member may be named through its declaring type, for example
+`nameof(System.AttributeUsageAttribute.AllowMultiple)`. No instance is required
+because the operand is not evaluated. Ordinary accessibility and inherited-member
+lookup still apply; this does not permit reading instance members through a type
+in runtime expressions.
+
+A qualified operand may begin with a local or parameter, as in
+`nameof(value.Length)`. Its receiver resolves in the current lexical scope,
+including constructor initializer arguments, without evaluating that receiver.
 
 ```raven
 let x = 42

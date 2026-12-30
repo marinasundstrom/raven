@@ -6,10 +6,10 @@ public static class MarkdownDocumentationTextConverter
 {
     public static string ToPlainText(string? markdown)
     {
-        if (string.IsNullOrWhiteSpace(markdown))
+        if (markdown is not string content || string.IsNullOrWhiteSpace(content))
             return string.Empty;
 
-        var text = markdown.Replace("\r\n", "\n", StringComparison.Ordinal).Trim();
+        var text = content.Replace("\r\n", "\n", StringComparison.Ordinal).Trim();
 
         text = Regex.Replace(text, @"^\s{0,3}#{1,6}\s*", string.Empty, RegexOptions.Multiline);
         text = Regex.Replace(text, @"^\s*[-*+]\s+", string.Empty, RegexOptions.Multiline);

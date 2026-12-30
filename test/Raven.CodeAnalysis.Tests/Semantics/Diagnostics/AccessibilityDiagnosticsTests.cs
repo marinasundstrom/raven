@@ -11,6 +11,55 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class AccessibilityDiagnosticsTests : DiagnosticTestBase
 {
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData("class")]
+    [InlineData("struct")]
+    [InlineData("record class")]
+    [InlineData("record struct")]
+    public void PublicConcreteTypeMayImplementInternalInterface(string kind)
+    {
+        var source = "internal interface Hidden {}\npublic " + kind + " Visible : Hidden {}";
+        var verifier = CreateVerifier(source, [],
+            disabledDiagnostics: [CompilerDiagnostics.ConsoleApplicationRequiresEntryPoint.Id]);
+        verifier.Verify();
+    }
+
+    [Fact]
+    [Trait("Target", "Shared")]
+    public void AccessibleConstructorWinsOverPrivateExactMatch()
+    {
+        const string source = """
+            class Container {
+                private init(value: string) {}
+                init(value: object) {}
+            }
+
+            let instance = Container("value")
+            """;
+
+        CreateVerifier(source, [],
+            disabledDiagnostics: [CompilerDiagnostics.ConsoleApplicationRequiresEntryPoint.Id]).Verify();
+    }
+
+    [Fact]
+    [Trait("Target", "Shared")]
+    public void PrivateApplicableConstructorStillReportsInaccessibility()
+    {
+        const string source = """
+            class Container {
+                private init(value: string) {}
+                init() {}
+            }
+
+            let instance = Container("value")
+            """;
+
+        CreateVerifier(source,
+            [new DiagnosticResult(CompilerDiagnostics.SymbolIsInaccessible.Id).WithAnySpan().WithArguments("constructor", "init(value: string) -> ()")],
+            disabledDiagnostics: [CompilerDiagnostics.ConsoleApplicationRequiresEntryPoint.Id]).Verify();
+    }
+
     [Fact]
     public void PrivateConstructorInvocation_ReportsRAV0500()
     {
@@ -596,10 +645,10 @@ let value: Hidden = default(Hidden)
             [tree],
             TestMetadataReferences.Default.Append(metadataReference).ToArray());
 
-        var libNamespace = compilation.GlobalNamespace.LookupNamespace("Lib") as INamespaceSymbol;
+        var libNamespace = compilation.GlobalNamespace.LookupNamespace("Lib") as NamespaceSymbol;
         Assert.NotNull(libNamespace);
 
-        var hiddenType = libNamespace!.GetMembers("Hidden").OfType<INamedTypeSymbol>().First();
+        var hiddenType = libNamespace!.GetMembers("Hidden").OfType<NamedTypeSymbol>().First();
 
         Assert.Equal(Accessibility.Internal, hiddenType.DeclaredAccessibility);
         Assert.False(SymbolEqualityComparer.Default.Equals(hiddenType.ContainingAssembly, compilation.Assembly));

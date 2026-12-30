@@ -1,0 +1,101 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private static readonly field s_invalidLocalTypeDeclaration: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        "RAV7002", "Invalid local type declaration", "", "",
+        "Only class, struct, record, and enum declarations are valid local type declarations",
+        "compiler", DiagnosticSeverity.Error, true)
+
+    internal func EnsureLocalTypeDeclarationBound(declaration: BaseTypeDeclarationSyntax,
+        parentBinder: BlockBinder) -> SourceNamedTypeSymbol {
+        if Compilation.TryGetDeclaredTypeSymbol(declaration, out let existing) && existing is SourceNamedTypeSymbol declared {
+            return declared
+        }
+
+        let owner = parentBinder.ContainingSymbol!
+        let containingType: NamedTypeSymbol = (owner as NamedTypeSymbol) ?? owner.ContainingType else {
+            throw InvalidOperationException("Local type declarations require an enclosing containing type.")
+        }
+        let ns = NamespaceSymbolExtensions.AsSourceNamespace(containingType.ContainingNamespace) ??
+            NamespaceSymbolExtensions.AsSourceNamespace(owner.ContainingNamespace)
+        let name = declaration.Identifier.ValueText
+        let metadataName = CreateMangledTypeName("__local$", declaration, name)
+        ReportInvalidLocalTypeDeclaration(declaration, _declarationDiagnostics)
+        let modifiers = declaration.Modifiers
+        let accessibility = AccessibilityUtilities.DetermineAccessibility(modifiers,
+            AccessibilityUtilities.GetDefaultTypeAccessibility(containingType))
+
+        match declaration {
+            TypeDeclarationSyntax nominal when IsNominalTypeDeclaration(nominal) => {
+                ReportInvalidTypeModifiers(nominal, true, _declarationDiagnostics)
+                ReportRedundantTypeModifiers(nominal, _declarationDiagnostics)
+                let isStruct = IsStructLikeNominalType(nominal)
+                let kind = if isStruct then TypeKind.Struct else TypeKind.Class
+                let baseType = Compilation.GetSpecialType(if isStruct then SpecialType.System_ValueType else SpecialType.System_Object)
+                let isStatic = modifiers.Any(static func(m) => m.Kind == SyntaxKind.StaticKeyword)
+                let isAbstract = isStatic || modifiers.Any(static func(m) => m.Kind is SyntaxKind.AbstractKeyword or SyntaxKind.SealedKeyword)
+                let isSealed = isStatic || (!isAbstract && !modifiers.Any(static func(m) => m.Kind == SyntaxKind.OpenKeyword))
+                let symbol = SourceNamedTypeSymbol(name, baseType, kind, owner, containingType, ns,
+                    [nominal.GetLocation()], [nominal.GetReference()], isSealed, isAbstract, isStatic,
+                    declaredAccessibility: accessibility, metadataName: metadataName)
+                symbol.RegisterPartialModifier(modifiers.Any(static func(m) => m.Kind == SyntaxKind.PartialKeyword))
+                symbol.RegisterRecordModifier(nominal is RecordDeclarationSyntax ||
+                    modifiers.Any(static func(m) => m.Kind == SyntaxKind.RecordKeyword))
+                TypeParameterInitializer.InitializeTypeParameters(symbol, GetTypeParameterList(nominal), GetConstraintClauses(nominal))
+                RegisterDeclaredTypeSymbol(nominal, symbol)
+                BindContainedNominalType(nominal, parentBinder, symbol, null)
+                return symbol
+            }
+            EnumDeclarationSyntax enumeration => {
+                ReportInvalidTypeModifiers(enumeration, true, _declarationDiagnostics)
+                let symbol = SourceNamedTypeSymbol(name, Compilation.GetSpecialType(SpecialType.System_Enum),
+                    TypeKind.Enum, owner, containingType, ns, [enumeration.GetLocation()], [enumeration.GetReference()],
+                    isSealed: true, declaredAccessibility: accessibility, metadataName: metadataName)
+                RegisterDeclaredTypeSymbol(enumeration, symbol)
+                let binder = EnumDeclarationBinder(parentBinder, symbol, enumeration)
+                CacheBinder(enumeration, binder)
+                symbol.SetEnumUnderlyingType(ResolveEnumUnderlyingType(enumeration, parentBinder))
+                RegisterEnumMembers(enumeration, binder, symbol, ns)
+                return symbol
+            }
+            _ => {
+                _declarationDiagnostics.Report(Diagnostic.Create(s_invalidLocalTypeDeclaration, declaration.GetLocation()))
+                let placeholder = SourceNamedTypeSymbol(name, Compilation.GetSpecialType(SpecialType.System_Object),
+                    TypeKind.Class, owner, containingType, ns, [declaration.GetLocation()], [declaration.GetReference()],
+                    isSealed: true, declaredAccessibility: accessibility, metadataName: metadataName)
+                RegisterDeclaredTypeSymbol(declaration, placeholder)
+                return placeholder
+            }
+        }
+    }
+
+    private static func ReportInvalidLocalTypeDeclaration(declaration: BaseTypeDeclarationSyntax, diagnostics: DiagnosticBag) {
+        let typeKind: string? = declaration match {
+            ClassDeclarationSyntax _ => "local class"
+            RecordDeclarationSyntax _ => "local record"
+            StructDeclarationSyntax _ => "local struct"
+            EnumDeclarationSyntax _ => "local enum"
+            _ => null
+        }
+        if typeKind is null {
+            return
+        }
+
+        for modifier in declaration.Modifiers {
+            let allowed = modifier.Kind match {
+                SyntaxKind.StaticKeyword or SyntaxKind.AbstractKeyword or SyntaxKind.SealedKeyword or SyntaxKind.OpenKeyword =>
+                    declaration is ClassDeclarationSyntax or RecordDeclarationSyntax
+                SyntaxKind.RecordKeyword => declaration is RecordDeclarationSyntax
+                _ => false
+            }
+            if !allowed {
+                diagnostics.ReportModifierNotValidOnMember(modifier.Text, typeKind, declaration.Identifier.ValueText, modifier.GetLocation())
+            }
+        }
+    }
+}

@@ -1,0 +1,96 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+
+internal readonly struct WithExpressionLowering(
+    visitor: BoundTreeRewriter, services: ObjectCreationLoweringServices, errorType: TypeSymbol) {
+    internal func Lower(node: BoundWithExpression) -> BoundExpression {
+        // Binding retains the with node for semantic queries even when no method was selected.
+        if (node.Strategy == BoundWithStrategyKind.UpdateMethod || node.Strategy == BoundWithStrategyKind.WithMethod) &&
+            node.Method is null {
+            return BoundErrorExpression(errorType, reason: node.Reason)
+        }
+
+        let statements = List<BoundStatement>(node.Assignments.Length + 3)
+        let receiver = Store("withReceiver", visitor.VisitExpression(node.Receiver)!, statements)
+        let result: BoundExpression = match node.Strategy {
+            BoundWithStrategyKind.UpdateMethod or BoundWithStrategyKind.WithMethod =>
+                Convention(node, node.Method!, receiver, statements)
+            BoundWithStrategyKind.WithMemberMethods => MemberCalls(node, receiver)
+            BoundWithStrategyKind.RecordClone or BoundWithStrategyKind.Clone => Clone(node, receiver, statements)
+        }
+        statements.Add(BoundExpressionStatement(result))
+        return BoundBlockExpression(statements, services.UnitType)
+    }
+
+    private func Store(name: string, value: BoundExpression, statements: List<BoundStatement>) -> BoundLocalAccess {
+        let local = services.Temporary(name, value.Type ?? errorType, true)
+        statements.Add(BoundLocalDeclarationStatement([BoundVariableDeclarator(local, value)]))
+        return BoundLocalAccess(local)
+    }
+
+    private func Convention(node: BoundWithExpression, method: MethodSymbol, receiver: BoundLocalAccess,
+        statements: List<BoundStatement>) -> BoundExpression {
+        // Evaluate in source order before mapping values to parameter order.
+        let values = Dictionary<Symbol, BoundLocalAccess>(node.Assignments.Length, SymbolEqualityComparer.Default)
+        for assignment in node.Assignments {
+            values[assignment.Member] = Store("withValue", visitor.VisitExpression(assignment.Value)!, statements)
+        }
+
+        let parameters = method.Parameters
+        let arguments = BoundExpression[](parameters.Length)
+        for i in 0..arguments.Length {
+            let member = node.ParameterMembers[i]
+            let value: BoundExpression = if values.TryGetValue(member, out let stored) {
+                stored
+            } else {
+                BoundMemberAccessExpression(receiver, member)
+            }
+            arguments[i] = services.ConvertValue(value, parameters[i].Type)
+        }
+        return BoundInvocationExpression(method, arguments, receiver)
+    }
+
+    private func MemberCalls(node: BoundWithExpression, receiver: BoundExpression) -> BoundExpression {
+        var current = receiver
+        for i in 0..node.Assignments.Length {
+            let method = node.MemberMethods[i]
+            let value = visitor.VisitExpression(node.Assignments[i].Value)!
+            current = BoundInvocationExpression(method, [services.ConvertValue(value, method.Parameters[0].Type)], current)
+        }
+        return current
+    }
+
+    private func Clone(node: BoundWithExpression, receiver: BoundLocalAccess, statements: List<BoundStatement>) -> BoundExpression {
+        // Storing a value receiver already made the independent shallow copy.
+        var copy = receiver
+        let type = receiver.Local.Type
+        if !type.IsValueType {
+            var clone: BoundExpression = if let constructor: MethodSymbol = node.CopyConstructor {
+                BoundObjectCreationExpression(constructor, [receiver])
+            } else if let method: MethodSymbol = node.CloneMethod {
+                BoundInvocationExpression(method, [], receiver)
+            } else {
+                return BoundErrorExpression(errorType, reason: BoundExpressionReason.UnsupportedOperation)
+            }
+
+            if node.Strategy == BoundWithStrategyKind.RecordClone {
+                clone = services.ConvertValue(clone, type)
+            }
+            copy = Store("withClone", clone, statements)
+        }
+
+        for assignment in node.Assignments {
+            let value = visitor.VisitExpression(assignment.Value)!
+            let write: BoundExpression = match assignment.Member {
+                PropertySymbol property => BoundPropertyAssignmentExpression(copy, property, copy,
+                    services.ConvertValue(value, property.Type), services.UnitType)
+                FieldSymbol fieldSymbol => BoundFieldAssignmentExpression(copy, fieldSymbol,
+                    services.ConvertValue(value, fieldSymbol.Type), services.UnitType)
+                _ => value
+            }
+            statements.Add(BoundExpressionStatement(write))
+        }
+        return copy
+    }
+}

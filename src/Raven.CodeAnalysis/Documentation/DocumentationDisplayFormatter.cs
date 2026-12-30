@@ -8,14 +8,14 @@ public static class DocumentationDisplayFormatter
 {
     public static string? FormatForMarkdown(DocumentationComment? documentation, bool linkXrefs = false)
     {
-        if (documentation is null || string.IsNullOrWhiteSpace(documentation.Content))
+        if (documentation is not DocumentationComment comment || string.IsNullOrWhiteSpace(comment.Content))
             return null;
 
-        return documentation.Format switch
-        { 
-            DocumentationFormat.Markdown => FormatMarkdownForDisplay(documentation, linkXrefs),
-            DocumentationFormat.Xml => FormatXmlForMarkdown(documentation.Content),
-            _ => documentation.Content.Trim()
+        return comment.Format switch
+        {
+            DocumentationFormat.Markdown => FormatMarkdownForDisplay(comment, linkXrefs),
+            DocumentationFormat.Xml => FormatXmlForMarkdown(comment.Content),
+            _ => comment.Content.Trim()
         };
     }
 
@@ -57,25 +57,24 @@ public static class DocumentationDisplayFormatter
         try
         {
             var document = XDocument.Parse($"<doc>{content}</doc>", LoadOptions.PreserveWhitespace);
-            var root = document.Root;
-            if (root is null)
+            if (document.Root is not XElement root)
                 return false;
 
             var sections = new List<string>();
 
             var summary = GetFirstElementBody(root, "summary");
-            if (!string.IsNullOrWhiteSpace(summary))
-                sections.Add(summary);
+            if (summary is string summaryText && !string.IsNullOrWhiteSpace(summaryText))
+                sections.Add(summaryText);
 
             AppendNamedSection(root, "remarks", "Remarks", sections);
             AppendNamedSection(root, "returns", "Returns", sections);
             AppendNamedSection(root, "value", "Value", sections);
             AppendNamedSection(root, "example", "Example", sections);
 
-            var typeParameters = root.Elements("typeparam")
+            var typeParameters = root.Elements(XName.Get("typeparam"))
                 .Select(static element =>
                 {
-                    var name = (string?)element.Attribute("name");
+                    var name = (string?)element.Attribute(XName.Get("name"));
                     var body = RenderBlockContent(element);
                     return string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(body)
                         ? null
@@ -88,10 +87,10 @@ public static class DocumentationDisplayFormatter
             if (typeParameters.Count > 0)
                 sections.Add($"**Type Parameters**\n\n{string.Join("\n", typeParameters)}");
 
-            var parameters = root.Elements("param")
+            var parameters = root.Elements(XName.Get("param"))
                 .Select(static element =>
                 {
-                    var name = (string?)element.Attribute("name");
+                    var name = (string?)element.Attribute(XName.Get("name"));
                     var body = RenderBlockContent(element);
                     return string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(body)
                         ? null
@@ -104,10 +103,10 @@ public static class DocumentationDisplayFormatter
             if (parameters.Count > 0)
                 sections.Add($"**Parameters**\n\n{string.Join("\n", parameters)}");
 
-            var exceptions = root.Elements("exception")
+            var exceptions = root.Elements(XName.Get("exception"))
                 .Select(static element =>
                 {
-                    var cref = RenderCref((string?)element.Attribute("cref"));
+                    var cref = RenderCref((string?)element.Attribute(XName.Get("cref")));
                     var body = RenderBlockContent(element);
                     if (string.IsNullOrWhiteSpace(cref) && string.IsNullOrWhiteSpace(body))
                         return null;
@@ -144,8 +143,7 @@ public static class DocumentationDisplayFormatter
 
     private static string? GetFirstElementBody(XElement root, string elementName)
     {
-        var element = root.Element(elementName);
-        if (element is null)
+        if (root.Element(XName.Get(elementName)) is not XElement element)
             return null;
 
         var body = RenderBlockContent(element);
@@ -204,8 +202,8 @@ public static class DocumentationDisplayFormatter
             "code" => $"\n```text\n{body.Trim()}\n```\n",
             "see" => RenderSeeElement(element),
             "seealso" => RenderSeeElement(element),
-            "paramref" => $"`{(string?)element.Attribute("name") ?? NormalizeWhitespace(body)}`",
-            "typeparamref" => $"`{(string?)element.Attribute("name") ?? NormalizeWhitespace(body)}`",
+            "paramref" => $"`{(string?)element.Attribute(XName.Get("name")) ?? NormalizeWhitespace(body)}`",
+            "typeparamref" => $"`{(string?)element.Attribute(XName.Get("name")) ?? NormalizeWhitespace(body)}`",
             "br" => "\n",
             _ => body
         };
@@ -213,24 +211,24 @@ public static class DocumentationDisplayFormatter
 
     private static string RenderSeeElement(XElement element)
     {
-        var cref = (string?)element.Attribute("cref");
+        var cref = (string?)element.Attribute(XName.Get("cref"));
         if (!string.IsNullOrWhiteSpace(cref))
             return RenderCref(cref);
 
-        var href = (string?)element.Attribute("href");
+        var href = (string?)element.Attribute(XName.Get("href"));
         var body = NormalizeWhitespace(string.Concat(element.Nodes().Select(RenderInlineNode)));
-        if (!string.IsNullOrWhiteSpace(href))
-            return string.IsNullOrWhiteSpace(body) ? href : $"[{body}]({href})";
+        if (href is string target && !string.IsNullOrWhiteSpace(target))
+            return string.IsNullOrWhiteSpace(body) ? target : $"[{body}]({target})";
 
         return body;
     }
 
     private static string RenderCref(string? cref)
     {
-        if (string.IsNullOrWhiteSpace(cref))
+        if (cref is not string reference || string.IsNullOrWhiteSpace(reference))
             return string.Empty;
 
-        var value = cref.Trim();
+        var value = reference.Trim();
         var colon = value.IndexOf(':');
         if (colon >= 0 && colon < value.Length - 1)
             value = value[(colon + 1)..];
@@ -245,10 +243,10 @@ public static class DocumentationDisplayFormatter
 
     private static void AppendSingleSection(List<string> sections, string heading, string? content, bool linkXrefs)
     {
-        if (string.IsNullOrWhiteSpace(content))
+        if (content is not string value || string.IsNullOrWhiteSpace(value))
             return;
 
-        sections.Add($"**{heading}**\n\n{RewriteXrefsForDisplay(content.Trim(), linkXrefs)}");
+        sections.Add($"**{heading}**\n\n{RewriteXrefsForDisplay(value.Trim(), linkXrefs)}");
     }
 
     private static void AppendEntrySection(List<string> sections, string heading, IEnumerable<DocumentationEntry> entries, bool includeName, bool linkXrefs)
@@ -319,8 +317,8 @@ public static class DocumentationDisplayFormatter
         if (colon >= 0 && colon < value.Length - 1)
             value = value[(colon + 1)..];
 
-        if (!string.IsNullOrWhiteSpace(preserveLabel))
-            value = preserveLabel!;
+        if (preserveLabel is string label && !string.IsNullOrWhiteSpace(label))
+            value = label;
 
         return linkXrefs
             ? $"[{value}]({CreateDocumentationUri(target.Trim(), value)})"

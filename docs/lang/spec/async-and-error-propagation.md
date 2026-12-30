@@ -120,6 +120,9 @@ ordinary throwing CLR `int.Parse` member.
 * `try expr` does not accept `catch` or `finally` clauses; use statement-form
   `try` for structured exception handling.
 * Nested `try` expressions are invalid and produce `RAV1906`.
+* Exception capture (.NET only) requires `System.Exception` and the
+  `System.Result<T, E>` union supplied by Raven.Core. A local type named
+  `Result` cannot replace it. Missing runtime support produces `RAV1926`.
 * `try expr?` may be followed by `match`, like other propagated expressions.
 * The former `try? expr` syntax is rejected with `RAV1925`.
 * Each postfix `?` propagates one carrier layer. If `expr` already returns a
@@ -239,8 +242,10 @@ uses the same carrier recognition and output extraction as `?`, including custom
 func length(value: Result<string, string>) -> int => value!.Length
 ```
 
-`expr!.Member`, `expr![index]`, and `expr!(arguments)` operate on the extracted
-payload. Each `!` unwraps one carrier layer. On .NET a non-success result throws
+`expr!.Member`, `(expr!)[index]`, and `(expr!)(arguments)` operate on the extracted
+payload. Parenthesize explicit unwrap before indexing or invocation: bare
+identifier forms such as `foo![index]` and `foo!(arguments)` are macro-shaped
+syntax, regardless of the operand type. Each `!` unwraps one carrier layer. On .NET a non-success result throws
 `InvalidOperationException`; the residual is not rethrown or included in the
 exception. Targets with terminal failure use their configured failure mechanism.
 
@@ -324,6 +329,19 @@ does not form a conditional invocation or index.
 * `expr?[index]` and `expr?(args)` are not lifted for `Result` or `Optional`.
 * If indexing or invocation is required, unwrap first with `?`, pattern
   matching, or an explicit helper API.
+
+A conditional branch includes following member, invocation and index accesses.
+For example, `value?.Trim().Length` maps the complete `Trim().Length` expression
+over a carrier's success value, or returns null when a nullable receiver is null.
+Receiver evaluation occurs once; arguments and indexes within a skipped branch
+are not evaluated. Parentheses terminate the branch. Ordinary member access does
+not unwrap nullable intermediate results; use another conditional access when
+that intermediate receiver is nullable.
+
+Reference receivers may use defensive conditional access even when annotated
+non-nullable. Their annotations remain unchanged and the conditional result is
+nullable. Non-nullable value types do not support this form of access. This rule
+does not change the carrier-specific behavior described above.
 
 For nullable/reference receivers, Raven also supports null-conditional member
 assignment in statement position:

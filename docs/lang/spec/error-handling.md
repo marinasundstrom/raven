@@ -20,8 +20,8 @@ exception-capturing `try` expressions.
 ## Throwing an exception
 
 `throw expression` stops the current path and propagates an exception outward.
-The operand must derive from `System.Exception`; an incompatible operand reports
-`RAV1020`.
+On .NET, the operand must be implicitly convertible to `System.Exception`.
+An incompatible operand reports `RAV1020`.
 
 ```raven
 func requireName(name: string?) -> string {
@@ -33,6 +33,24 @@ Raven supports `throw` both as a statement and as an abrupt expression. The
 expression form can appear in an `if` or `match` branch, a null-coalescing
 operand, or another value position. It does not contribute a type because that
 path never completes normally.
+
+A bare `throw` inside a catch body rethrows the currently handled exception,
+preserving its identity and original stack. It also works after an `await` in an
+async catch body. A newline or statement terminator after `throw` ends the
+statement; put an explicit exception operand on the same line.
+
+```raven
+try {
+    run()
+} catch {
+    logFailure()
+    throw
+}
+```
+
+A bare throw outside a catch body, inside a nested function, or inside a nested
+`finally` block reports `RAV1029`. An inner catch establishes its own current
+exception. The expression form always requires an operand.
 
 ### Throw rules
 
@@ -46,9 +64,11 @@ path never completes normally.
 
 ## Handling exceptions with `try`
 
-A `try` statement protects a block and handles exceptions with one or more
-`catch` clauses. An optional `finally` clause runs whenever control leaves the
-statement.
+A `try` statement protects a block. A `finally` clause runs when control
+leaves the statement, even when there are no `catch` clauses.
+
+**.NET only.** Use `catch` clauses to handle exceptions. Native neoCLR
+plans to support `try` with `finally` for cleanup, without catch handlers.
 
 ```raven
 try {
@@ -65,21 +85,28 @@ A catch clause may use an exception type pattern and an optional `when` guard:
 ```raven
 try {
     operation()
-} catch (Exception ex) when ex.StatusCode == 2 {
-    Console.WriteLine($"Retriable failure: {ex.Message}")
+} catch (Exception ex) when ex.Message != "" {
+    Console.WriteLine(ex.Message)
 }
 ```
 
 Catch clauses are considered in source order. The first matching type pattern
 whose guard succeeds handles the exception. A bare `catch` is equivalent to
-`catch (System.Exception)`.
+`catch (System.Exception)`. A guard can follow `catch` directly. For example,
+`catch when retryAllowed { retry() }` handles the exception only when
+`retryAllowed` evaluates to true. If it evaluates to false, handler selection
+continues with the next catch clause.
 
 ### Try-statement rules
 
 * A `try` statement must contain at least one `catch` or a `finally`; omitting
   both reports `RAV1015`.
 * A catch type must be `System.Exception` or a derived type. An incompatible
-  type reports `RAV1016`.
+  type reports `RAV1016`. A conversion operator cannot make a type eligible
+  for a catch clause.
+* A `when` guard must satisfy the same Boolean condition rules as `if`.
+  An incompatible guard reports `RAV1503`. The exception binding is visible
+  in that guard and its handler body only.
 * Parentheses may group the catch pattern.
 * The supported runtime pattern is currently an exception type pattern such as
   `catch FormatException ex`. Richer non-type primary patterns are diagnosed

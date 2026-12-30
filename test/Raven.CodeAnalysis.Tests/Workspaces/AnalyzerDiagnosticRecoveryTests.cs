@@ -64,6 +64,9 @@ public sealed class AnalyzerDiagnosticRecoveryTests
     [InlineData("initialize", "projectCompilation")]
     [InlineData("callback", "projectCompilation")]
     [InlineData("cancel", "projectCompilation")]
+    [InlineData("initialize", "emittingCompilation")]
+    [InlineData("callback", "emittingCompilation")]
+    [InlineData("cancel", "emittingCompilation")]
     public void IncompleteAnalysis_IsRetriedAndOnlySuccessfulResultsAreCached(string failure, string scope)
     {
         var workspace = new AdhocWorkspace();
@@ -79,6 +82,7 @@ public sealed class AnalyzerDiagnosticRecoveryTests
         {
             "document" => workspace.GetDocumentAnalyzerDiagnostics(workspace.CurrentSolution.GetDocument(documentId)!, workspace.GetCompilation(projectId)),
             "project" or "projectCompilation" => workspace.GetDiagnostics(projectId),
+            "emittingCompilation" => workspace.GetDiagnostics(workspace.CurrentSolution.GetProject(projectId)!, workspace.GetCompilation(projectId)),
             _ => workspace.GetDocumentAnalyzerDiagnostics(projectId, documentId)
         }).Where(diagnostic => diagnostic.Id.StartsWith("AN", StringComparison.Ordinal)).ToArray();
 

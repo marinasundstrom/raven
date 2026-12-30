@@ -1,0 +1,308 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal class ExpressionGenerator(parent: Generator, root: BoundExpression, initialContext: EmitContext) : Generator(parent) {
+    private readonly field _expression: BoundExpression = Unwrap(root)
+
+    private field _preserveResult: bool = initialContext.ResultKind == EmitResultKind.Value
+
+    init(parent: Generator, expression: BoundExpression, preserveResult: bool = true)
+        : self(parent, expression, if preserveResult then EmitContext.Value else EmitContext.None) {
+    }
+
+    private static func Unwrap(expression: BoundExpression) -> BoundExpression {
+        var current = expression
+        while let grouped: BoundParenthesizedExpression = current {
+            current = grouped.Expression
+        }
+        return current
+    }
+
+    override func Emit() {
+        Emit2()
+    }
+
+    func Emit2() -> EmitInfo {
+        if !_preserveResult && _expression is BoundAssignmentExpression assignment {
+            AssignmentEmission.Emit(self, assignment, preserveResult: false)
+            return EmitInfo.None
+        }
+        return EmitExpression(_expression)
+    }
+
+    private func EmitNullableValueExpression(expr: BoundNullableValueExpression) {
+        let receiver = ResolveClrType(expr.Operand.Type!)
+        EmitExpression(expr.Operand, emitAddress: true)
+        ILGenerator.Emit(OpCodes.Call, ValueConversionEmission.GetNullableValueGetter(receiver))
+    }
+
+    internal func EmitExpression(expression: BoundExpression, emitAddress: bool = false) -> EmitInfo {
+        return EmitExpression(expression, if emitAddress then EmitContext.Address else EmitContext.Value)
+    }
+
+    private func EmitExpression(expression: BoundExpression, context: EmitContext) -> EmitInfo {
+        if CodeGenFlags.PrintDebug && CodeGenFlags.PrintEmittedBoundNodes {
+            DebugUtils.PrintDebug("Emitting bound expression: ${expression}")
+        }
+
+        if context.ResultKind == EmitResultKind.Address {
+            let address = StorageAddressEmission.TryEmit(self, expression)
+            if address.Kind != EmitValueKind.None {
+                return address
+            }
+
+            if expression is BoundTypeExpression {
+                let name = expression.Type?.ToDisplayString() ?? "<type>"
+                throw InvalidOperationException("Cannot take the address of type expression '${name}'.")
+            }
+
+            // Evaluate a non-addressable value once and take the address of its storage.
+            let tmp = ILGenerator.DeclareLocal(ResolveClrType(expression.Type!))
+            EmitExpression(expression, emitAddress: false)
+            ILGenerator.Emit(OpCodes.Stloc, tmp)
+            ILGenerator.Emit(OpCodes.Ldloca, tmp)
+            return EmitInfo.ForAddress(local: tmp, wasSpilledToLocal: true)
+        }
+
+        var info = EmitInfo.ForValue()
+        match expression {
+            BoundPropagateExpression propagateExpression => {
+                PropagationEmission.Emit(self, propagateExpression, _preserveResult)
+                if !_preserveResult {
+                    info = EmitInfo.None
+                }
+            }
+            BoundBinaryExpression binaryExpression => BinaryExpressionEmission.Emit(self, binaryExpression)
+            BoundUnaryExpression unaryExpression => UnaryExpressionEmission.Emit(self, unaryExpression)
+            BoundIndexExpression indexExpression => MethodGenerator.TypeGenerator.CodeGen.Ranges.EmitIndex(self, indexExpression)
+            BoundRangeExpression rangeExpression => MethodGenerator.TypeGenerator.CodeGen.Ranges.EmitRange(self, rangeExpression)
+            BoundAddressOfExpression addressOfExpression => StorageAddressEmission.Emit(self, addressOfExpression)
+            BoundStackAllocExpression stackAllocExpression => StackAllocationEmission.Emit(self, stackAllocExpression)
+            BoundDereferenceExpression dereferenceExpression => StorageAddressEmission.Load(self, dereferenceExpression)
+            BoundParameterAccess parameterAccess => {
+                info = VariableAccessEmission.EmitParameter(self, parameterAccess.Parameter)
+            }
+            BoundLocalAccess localAccess => {
+                info = VariableAccessEmission.EmitLocal(self, localAccess.Local)
+            }
+            BoundPropertyAccess propertyAccess => PropertyAccessEmission.Read(self, propertyAccess.Property, null, receiverAlreadyLoaded: false, discard: false)
+            BoundFieldAccess fieldAccess => {
+                info = FieldAccessEmission.Read(self, fieldAccess.Receiver, fieldAccess.Field)
+            }
+            BoundMemberAccessExpression memberAccessExpression => {
+                let discard = !_preserveResult && object.ReferenceEquals(expression, _expression)
+                MemberAccessEmission.Read(self, memberAccessExpression.Receiver, memberAccessExpression.Member, discard)
+                if discard {
+                    info = EmitInfo.None
+                }
+            }
+            BoundPointerMemberAccessExpression pointerMemberAccess => {
+                info = MemberAccessEmission.ReadPointer(self, pointerMemberAccess)
+            }
+            BoundConditionalAccessExpression conditionalAccess => {
+                ConditionalAccessEmission.EmitAccess(self, conditionalAccess, _preserveResult)
+                if !_preserveResult {
+                    info = EmitInfo.None
+                }
+            }
+            BoundConditionalReceiverExpression => ConditionalAccessEmission.ReadReceiver(self)
+            BoundCarrierConditionalAccessExpression carrier => CarrierConditionalAccessEmission.Emit(self, carrier)
+            BoundInvocationExpression invocationExpression => {
+                InvocationEmission.Emit(self, invocationExpression, receiverAlreadyLoaded: false, preserveResult: _preserveResult)
+                let result = invocationExpression.Type!.SpecialType
+                if result == SpecialType.System_Void || !_preserveResult && result == SpecialType.System_Unit {
+                    info = EmitInfo.None
+                }
+            }
+            BoundLiteralExpression literalExpression => LiteralEmission.Expression(self, literalExpression)
+            BoundDefaultValueExpression defaultValueExpression => EmitDefaultValue(defaultValueExpression.Type!)
+            BoundParenthesizedExpression parenthesized => {
+                info = EmitExpression(parenthesized.Expression)
+            }
+            BoundConversionExpression conversionExpression => ConversionExpressionEmission.Emit(self, conversionExpression)
+            BoundAsExpression asExpression => ConversionExpressionEmission.EmitAs(self, asExpression)
+            BoundIfExpression ifStatement => ConditionalValueEmission.Choose(self, ifStatement)
+            BoundBlockExpression block => BlockValueEmission.Emit(self, block, _preserveResult)
+            BoundTupleExpression tupleExpression => TupleValueEmission.Emit(self, tupleExpression)
+            BoundAssignmentExpression assignmentExpression => AssignmentEmission.Emit(self, assignmentExpression, preserveResult: true)
+            BoundObjectCreationExpression objectCreationExpression => ObjectCreationEmission.Emit(self, objectCreationExpression)
+            BoundMatchExpression matchExpression => EmitMatchExpression(matchExpression, context)
+            BoundArrayCreationExpression arrayCreation => {
+                EmitExpression(arrayCreation.Length)
+                ILGenerator.Emit(OpCodes.Newarr, ResolveClrType(arrayCreation.ArrayType.ElementType))
+            }
+            BoundCollectionExpression collectionExpression => CollectionLiteralEmission.Emit(self, collectionExpression)
+            BoundDictionaryExpression dictionaryExpression => DictionaryLiteralEmission.Emit(self, dictionaryExpression)
+            BoundEmptyCollectionExpression emptyCollectionExpression => CollectionLiteralEmission.Empty(self, emptyCollectionExpression)
+            BoundCollectionComprehensionExpression comprehensionExpression => ComprehensionEmission.Emit(self, comprehensionExpression)
+            BoundTryExpression tryExpression => TryExpressionEmission.Emit(self, tryExpression)
+            BoundArrayAccessExpression boundArrayAccessExpression => ArrayAccessEmission.Read(self, boundArrayAccessExpression)
+            BoundIndexerAccessExpression boundIndexerAccessExpression => PropertyAccessEmission.EmitIndexer(self, boundIndexerAccessExpression, null, receiverAlreadyLoaded: false)
+            BoundIsPatternExpression isPatternExpression => EmitIsPatternExpression(isPatternExpression)
+            BoundSelfExpression selfExpression => VariableAccessEmission.EmitSelf(self, selfExpression)
+            BoundBaseExpression baseExpression => EmitBaseExpression(baseExpression)
+            BoundTypeOfExpression typeOfExpression => TypeQueryEmission.EmitType(self, typeOfExpression)
+            BoundNameOfExpression nameOfExpression => TypeQueryEmission.EmitName(ILGenerator, nameOfExpression)
+            BoundTypeExpression typeExpression => {
+                _ = ConversionExpressionEmission.TryEmitEmptyCase(self, typeExpression.TypeSymbol)
+            }
+            BoundUnionCaseExpression unionCaseExpression => ConversionExpressionEmission.EmitCase(self, unionCaseExpression)
+            BoundUnitExpression => {
+                if _preserveResult {
+                    EmitUnitValue()
+                } else {
+                    info = EmitInfo.None
+                }
+            }
+            BoundFunctionExpression lambdaExpression => LambdaEmission.Emit(self, lambdaExpression, _preserveResult)
+            BoundDelegateCreationExpression delegateCreation => MethodGroupEmission.EmitCreation(self, delegateCreation)
+            BoundMethodGroupExpression methodGroupExpression => MethodGroupEmission.EmitGroup(self, methodGroupExpression)
+            BoundNullCoalesceExpression nullCoalesceExpression => ConditionalValueEmission.Coalesce(self, nullCoalesceExpression)
+            BoundNullableValueExpression nullableValueExpression => EmitNullableValueExpression(nullableValueExpression)
+            BoundRequiredResultExpression requiredResultExpression => EmitPreservedValue(requiredResultExpression.Operand)
+            BoundThrowExpression throwExpression => EmitThrowExpression(throwExpression)
+            BoundAwaitExpression awaitExpression => AwaitEmission.Emit(self, awaitExpression, _preserveResult)
+            BoundReturnExpression returnExpression => EmitReturnExpression(returnExpression)
+            BoundErrorExpression errorExpression => EmitErrorExpression(errorExpression)
+            _ => throw NotSupportedException("Unsupported expression type: ${expression.GetType()}")
+        }
+        return info
+    }
+
+    private func EmitBaseExpression(node: BoundBaseExpression) {
+        if let receiver: BoundExpression = node.Receiver {
+            EmitExpression(receiver)
+            return
+        }
+
+        if !VariableAccessEmission.TryLoadCapture(self, node.Symbol ?? node.Type) {
+            ILGenerator.Emit(OpCodes.Ldarg_0)
+        }
+    }
+
+    private func EmitErrorExpression(node: BoundErrorExpression) {
+        if _preserveResult && node.Type is TypeSymbol type && type.SpecialType != SpecialType.System_Void {
+            EmitDefaultValue(type)
+        }
+    }
+
+    private func EmitThrowExpression(node: BoundThrowExpression) {
+        let expression = node.Expression
+        let info = EmitExpression(expression)
+        StatementValueEmission.EmitThrownValue(self, expression.Type, info)
+    }
+
+    private func EmitReturnExpression(node: BoundReturnExpression) {
+        StatementGenerator(self, BoundReturnStatement(node.Expression)).Emit()
+    }
+
+    private func EmitIsPatternExpression(node: BoundIsPatternExpression) {
+        EmitExpression(node.Expression)
+        let input = node.Expression.Type
+        let type = if input is TypeSymbol value && value.TypeKind != TypeKind.Error {
+            value
+        } else {
+            Compilation.GetSpecialType(SpecialType.System_Object)
+        }
+        EmitPattern(node.Pattern, type)
+    }
+
+    private func EmitMatchExpression(node: BoundMatchExpression, context: EmitContext) {
+        let lowered = Lowerer.LowerExpression(MethodSymbol, node)
+        if lowered is BoundMatchExpression {
+            throw InvalidOperationException("BoundMatchExpression should be lowered before code generation.")
+        }
+        EmitExpression(lowered, context)
+    }
+
+    internal func EmitPattern(pattern: BoundPattern, inputType: TypeSymbol, scope: Generator? = null, scrutineeLocal2: IILocal? = null) {
+        PatternEmission.Match(self, pattern, inputType, scope ?? self, scrutineeLocal2)
+    }
+
+    internal func EmitPatternTestBranchFalse(pattern: BoundPattern, inputType: TypeSymbol, scope: Generator,
+        labelFail: ILLabel, scrutineeLocal2: IILocal? = null) {
+        PatternEmission.BranchFalse(self, pattern, inputType, scope, labelFail, scrutineeLocal2)
+    }
+
+    internal func EmitPatternAssignment(pattern: BoundPattern?, valueLocal: IILocal, valueType: TypeSymbol) {
+        PatternAssignmentEmission.Assign(self, pattern, valueLocal, valueType)
+    }
+
+    internal func TryEmitDirectPatternStoreFromStack(pattern: BoundPattern, sourceType: TypeSymbol) -> bool {
+        return PatternAssignmentEmission.TryStore(self, pattern, sourceType)
+    }
+
+    internal func GetField(fieldSymbol: FieldSymbol) -> FieldInfo {
+        return MethodGenerator.TypeGenerator.CodeGen.RuntimeSymbolResolver.GetFieldInfo(fieldSymbol)
+    }
+
+    internal func ResolveBaseCall(method: MethodSymbol, target: MethodInfo) -> MethodInfo {
+        if !method.IsVirtual && !method.IsOverride && !method.IsAbstract {
+            return target
+        }
+
+        let generator = MethodGenerator.TypeGenerator
+        let owner: NamedTypeSymbol = generator.TypeSymbol match {
+            SynthesizedIteratorTypeSymbol iterator => iterator.IteratorMethod.ContainingType
+            SynthesizedAsyncStateMachineTypeSymbol machine => machine.AsyncMethod.ContainingType
+            _ => null
+        } else {
+            return target
+        }
+
+        let generic = target.IsGenericMethod && !target.IsGenericMethodDefinition
+        var bridge: MethodInfo = generator.CodeGen.GetOrCreateTypeGenerator(owner).GetOrCreateBaseCallBridge(
+            if generic then method.ConstructedFrom ?? method else method,
+            if generic then target.GetGenericMethodDefinition() else target)
+        let receiverType = Generator.InstantiateType(ResolveClrType(owner))
+        if receiverType.IsConstructedGenericType {
+            bridge = TypeBuilder.GetMethod(receiverType, bridge)
+        }
+        return if generic then bridge.MakeGenericMethod(target.GetGenericArguments()) else bridge
+    }
+
+    internal func EmitPreservedValue(expression: BoundExpression) {
+        let saved = _preserveResult
+        _preserveResult = true
+        try {
+            EmitExpression(expression)
+        } finally {
+            _preserveResult = saved
+        }
+    }
+
+    internal func EmitRequiredValue(expr: BoundExpression) {
+        ExpressionGenerator(self, expr, preserveResult: true).Emit2()
+    }
+
+    internal func EmitUnitValue() {
+        let unitType = MethodGenerator.TypeGenerator.CodeGen.UnitType
+            ?? throw InvalidOperationException("Unit type was not emitted.")
+        let valueField = unitType.GetField("Value")
+            ?? throw InvalidOperationException("Unit.Value field missing.")
+        ILGenerator.Emit(OpCodes.Ldsfld, valueField)
+    }
+
+    func EmitInvocationExpressionBase(invocationExpression: BoundInvocationExpression, receiverAlreadyLoaded: bool = false) {
+        InvocationEmission.EmitCall(self, invocationExpression, receiverAlreadyLoaded)
+    }
+
+    private field _asyncInvestigationPointer: IILocal?
+
+    internal val AsyncInvestigationPointer: IILocal {
+        get {
+            let slot = _asyncInvestigationPointer ?? ILGenerator.DeclareLocal(typeof(ulong))
+            _asyncInvestigationPointer = slot
+            return slot
+        }
+    }
+
+    internal func EmitDecimalConstant(value: decimal) {
+        LiteralEmission.EmitDecimal(ILGenerator, value)
+    }
+}

@@ -1,0 +1,70 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class PropertyMetadataEmission {
+    internal static func Define(host: TypeGenerator, symbol: PropertySymbol) {
+        let source = (symbol as SourcePropertySymbol) ?? (symbol.UnderlyingSymbol as SourcePropertySymbol)
+        if source is SourcePropertySymbol { EmitAsFieldOnly: true } {
+            return
+        }
+
+        if CodeGenFlags.PrintDebug {
+            DebugUtils.PrintDebug("Defining propertySymbol: ${symbol.Name} from ${host.TypeBuilder!.Name}")
+        }
+
+        let isExtension = symbol.IsExtensionProperty
+        let getter = AccessorMetadataEmission.Define(host, symbol.GetMethod)
+        let setter = AccessorMetadataEmission.Define(host, symbol.SetMethod)
+
+        // Extension containers expose accessor methods without a CLR property.
+        if isExtension {
+            return
+        }
+
+        let propertyType = host.ResolveClrType(symbol.Type)
+        let builder = host.TypeBuilder!.DefineProperty(symbol.MetadataName, PropertyAttributes.None,
+            propertyType, IndexParameterTypes(host, symbol))
+        if let getMethod: MethodBuilder = getter {
+            builder.SetGetMethod(getMethod)
+        }
+        if let setMethod: MethodBuilder = setter {
+            builder.SetSetMethod(setMethod)
+        }
+
+        let codeGen = host.CodeGen
+        codeGen.ApplyNullableAttribute(symbol.Type, builder.SetCustomAttribute)
+        if let tupleNames: CustomAttributeBuilder = codeGen.CreateTupleElementNamesAttribute(symbol.Type) {
+            builder.SetCustomAttribute(tupleNames)
+        }
+        if let fixedLength: CustomAttributeBuilder = codeGen.CreateFixedLengthArrayAttribute(symbol.Type) {
+            builder.SetCustomAttribute(fixedLength)
+        }
+
+        codeGen.ApplyCustomAttributes(symbol.GetAttributes(), builder.SetCustomAttribute)
+        host.ApplyExtensionMarkerNameAttribute(symbol, builder.SetCustomAttribute)
+        codeGen.AddMemberBuilder((SourceSymbol)symbol, builder)
+    }
+
+    internal static func IndexParameterTypes(host: TypeGenerator, symbol: PropertySymbol) -> Type[]? {
+        if !symbol.IsIndexer {
+            return null
+        }
+
+        let parameters = symbol.Parameters
+        if parameters.IsDefaultOrEmpty {
+            return null
+        }
+
+        let types = Type[](parameters.Length)
+        for i in 0..parameters.Length {
+            types[i] = host.ResolveClrType(parameters[i].Type)
+        }
+
+        return types
+    }
+}

@@ -16,6 +16,35 @@ public sealed class AsyncTryAwaitCodeGenTests(ITestOutputHelper output)
 {
     private readonly ITestOutputHelper _output = output;
 
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNetCatchGuardReadsParameterAfterAwait()
+    {
+        const string code = """
+            import System.*
+            import System.Threading.Tasks.*
+
+            class Program {
+                static async func Run(handle: bool) -> Task<int> {
+                    try {
+                        await Task.Delay(1)
+                        throw InvalidOperationException("test")
+                    } catch (InvalidOperationException ex) when handle {
+                        return 1
+                    } catch (Exception ex) {
+                        return 2
+                    }
+                }
+
+                static async func Main() -> Task {
+                    Console.WriteLine(await Program.Run(true))
+                    Console.WriteLine(await Program.Run(false))
+                }
+            }
+            """;
+
+        Assert.Equal(new[] { "1", "2" }, CompileAndRun(code, verifyIl: true));
+    }
+
     [Fact]
     public void TryAwaitExpression_EmitsAndRuns()
     {

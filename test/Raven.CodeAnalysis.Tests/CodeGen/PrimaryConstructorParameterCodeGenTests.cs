@@ -13,6 +13,52 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 public sealed class PrimaryConstructorParameterCodeGenTests : CompilationTestBase
 {
     [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_StructEqualityOnlyIncludesStoredPrimaryConstructorState()
+    {
+        var (compilation, _) = CreateCompilation("""
+            struct Count(text: string) {
+                val Length: int { get; } = text.Length
+            }
+            """);
+        using var stream = new MemoryStream();
+        var result = compilation.Emit(stream);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        stream.Position = 0;
+        using var loaded = TestAssemblyLoader.LoadFromStream(stream, TestMetadataReferences.Default);
+        var type = loaded.Assembly.GetType("Count", true)!;
+        object Create(string text) => Activator.CreateInstance(type, [text])!;
+        Assert.Equal(Create("ab"), Create("cd"));
+        Assert.NotEqual(Create("ab"), Create("abc"));
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_PrimaryParametersUsedOnlyDuringConstructionDoNotRetainArguments()
+    {
+        const string source = """
+            open class Parent(val Number: int)
+            class Child(forwarded: int, text: string, seed: int, unused: object, captured: int) : Parent(forwarded) {
+                val Length: int { get; } = text.Length
+                private field _value: int = seed + 1
+                func Result() -> int => Number + Length + _value + captured
+            }
+            """;
+        var (compilation, _) = CreateCompilation(source);
+        using var stream = new MemoryStream();
+        var result = compilation.Emit(stream);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        stream.Position = 0;
+        using var loaded = TestAssemblyLoader.LoadFromStream(stream, TestMetadataReferences.Default);
+        var child = loaded.Assembly.GetType("Child", true)!;
+        var instance = Activator.CreateInstance(child, [10, "abc", 20, new object(), 8]);
+        Assert.Equal(42, child.GetMethod("Result")!.Invoke(instance, null));
+        var fields = child.GetFields(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+        Assert.Contains(fields, field => field.Name == "captured");
+        Assert.DoesNotContain(fields, field => field.Name is "forwarded" or "text" or "seed" or "unused");
+    }
+
+    [Fact]
     public void Emit_RecordToStringOverride_UsesDeclaredImplementation()
     {
         const string source = """

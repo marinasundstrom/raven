@@ -9,6 +9,37 @@ namespace Raven.CodeAnalysis.Tests;
 
 public class IncrementDecrementTests
 {
+    [Theory]
+    [InlineData("ordinal++", 12)]
+    [InlineData("++ordinal", 123)]
+    [Trait("Target", "DotNet")]
+    public void ConditionalBlockInLambdaPreservesIncrementValue(string increment, int expected)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            import System.*
+            import System.Linq.*
+            class Probe {
+                static func Run() -> int {
+                    var ordinal = 0
+                    let items: int[] = [1, 2, 3]
+                    let values = items.Select((item, index) => {
+                        let result = if item > 0 { {{increment}} } else { -1 }
+                        return (Value: item, Ordinal: result)
+                    }).ToArray()
+                    return values[0].Ordinal * 100 + values[1].Ordinal * 10 + values[2].Ordinal
+                }
+            }
+            """);
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("LambdaIncrement", [tree], references,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var stream = new MemoryStream();
+        var emitted = compilation.Emit(stream);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(stream, references);
+        Assert.Equal(expected, loaded.Assembly.GetType("Probe")!.GetMethod("Run")!.Invoke(null, null));
+    }
+
     [Fact]
     public void PrefixIncrement_ReturnsUpdatedValue()
     {

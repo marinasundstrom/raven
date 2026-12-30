@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../SharedTests.props" />
+  <ItemGroup>
+    <Compile Include="../DiagnosticBagOwnershipTests.cs" Link="DiagnosticBagOwnershipTests.cs" />
+    <Compile Include="../GeneratedDiagnosticReporterParityTests.cs" Link="GeneratedDiagnosticReporterParityTests.cs" />
+    <AssemblyMetadata Include="CompilerImplementationAssembly" Value="Raven.CodeAnalysis.Raven" />
+    <ProjectReference Include="../Macros/Raven.Macros.rvnproj"
+                      AdditionalProperties="RavenGenerateDocumentation=false;GenerateDocumentationFile=false;GenerateMarkdownDocumentationFile=false" />
+    <ProjectReference Include="../Analyzers/Raven.Analyzers.csproj" />
+    <ProjectReference Include="../../../src/Raven.CodeAnalysis.Raven/Raven.CodeAnalysis.Raven.rvnproj" />
+    <ProjectReference Include="../../../src/Raven.CodeAnalysis/Raven.CodeAnalysis.csproj" Aliases="Seed" />
+    <Compile Include="../SemanticResultOwnershipTests.cs" Link="SemanticResultOwnershipTests.cs" />
+    <Compile Include="../SymbolContractParityTests.cs" Link="SymbolContractParityTests.cs" />
+    <Compile Include="../SymbolDataOwnershipTests.cs" Link="SymbolDataOwnershipTests.cs" />
+    <Compile Include="../SymbolEnumParityTests.cs" Link="SymbolEnumParityTests.cs" />
+    <Compile Include="../SymbolDisplayFormatParityTests.cs" Link="SymbolDisplayFormatParityTests.cs" />
+    <Compile Include="../SyntaxPublicTypeParityTests.cs" Link="SyntaxPublicTypeParityTests.cs" />
+    <Compile Include="../PublicClassParityTests.cs" Link="PublicClassParityTests.cs" />
+    <Compile Include="../GeneratedDiagnosticCatalogParityTests.cs" Link="GeneratedDiagnosticCatalogParityTests.cs" />
+    <Compile Include="../GeneratedSyntaxKindParityTests.cs" Link="GeneratedSyntaxKindParityTests.cs" />
+    <Compile Include="../GeneratedSyntaxFactsParityTests.cs" Link="GeneratedSyntaxFactsParityTests.cs" />
+  </ItemGroup>
+</Project>

@@ -10,20 +10,19 @@ public sealed class ConvertIfElseToMatchRefactoringProvider : CodeRefactoringPro
         if (!RefactoringSelectionHelper.TryGetSelectedNode(context, out _, out _, out var node))
             return;
 
-        var ifStatement = node.FirstAncestorOrSelf<IfStatementSyntax>();
-        var ifPatternStatement = node.FirstAncestorOrSelf<IfPatternStatementSyntax>();
-        var statement = (SyntaxNode?)ifPatternStatement ?? ifStatement;
+        SyntaxNode? statement = node;
+        while (statement is not null and not (IfStatementSyntax or IfPatternStatementSyntax))
+            statement = statement.Parent;
         if (statement is null || !RefactoringSelectionHelper.IntersectsSelection(context, statement.Span))
             return;
 
         var sourceText = context.Document.GetTextAsync(context.CancellationToken).GetAwaiter().GetResult();
         string expressionText;
         string patternText;
-        string fallbackPatternText;
         StatementSyntax thenStatement;
         StatementSyntax elseStatement;
 
-        if (ifPatternStatement is not null)
+        if (statement is IfPatternStatementSyntax ifPatternStatement)
         {
             if (ifPatternStatement.ElseClause is null)
                 return;
@@ -33,13 +32,12 @@ public sealed class ConvertIfElseToMatchRefactoringProvider : CodeRefactoringPro
             patternText = ifPatternStatement.BindingKeyword.Kind == SyntaxKind.None
                 ? rawPatternText
                 : $"{ifPatternStatement.BindingKeyword.Text} {rawPatternText}";
-            fallbackPatternText = "_";
             thenStatement = ifPatternStatement.ThenStatement;
             elseStatement = ifPatternStatement.ElseClause.Statement;
         }
         else
         {
-            if (ifStatement is null ||
+            if (statement is not IfStatementSyntax ifStatement ||
                 ifStatement.ElseClause is null ||
                 ifStatement.Condition is not IsPatternExpressionSyntax isPattern)
             {
@@ -48,7 +46,6 @@ public sealed class ConvertIfElseToMatchRefactoringProvider : CodeRefactoringPro
 
             expressionText = sourceText.GetSubText(isPattern.Expression.Span);
             patternText = sourceText.GetSubText(isPattern.Pattern.Span);
-            fallbackPatternText = "_";
             thenStatement = ifStatement.ThenStatement;
             elseStatement = ifStatement.ElseClause.Statement;
         }
@@ -57,11 +54,13 @@ public sealed class ConvertIfElseToMatchRefactoringProvider : CodeRefactoringPro
         var thenText = IndentStatementText(sourceText.GetSubText(thenStatement.Span), indent);
         var elseText = IndentStatementText(sourceText.GetSubText(elseStatement.Span), indent);
 
+        var firstLf = sourceText.ToString().IndexOf('\n');
+        var newLine = firstLf > 0 && sourceText[firstLf - 1] == '\r' ? "\r\n" : "\n";
         var replacement =
-            $"match {expressionText} {{{Environment.NewLine}" +
-            $"{indent}    {patternText} => {thenText}{Environment.NewLine}" +
-            $"{indent}    {fallbackPatternText} => {elseText}{Environment.NewLine}" +
-            $"{indent}}}{Environment.NewLine}";
+            $"match {expressionText} {{{newLine}" +
+            $"{indent}    {patternText} => {thenText}{newLine}" +
+            $"{indent}    _ => {elseText}{newLine}" +
+            $"{indent}}}{newLine}";
 
         context.RegisterRefactoring(
             CodeAction.CreateTextChange(
@@ -75,7 +74,7 @@ public sealed class ConvertIfElseToMatchRefactoringProvider : CodeRefactoringPro
         var lineStart = position;
         while (lineStart > 0)
         {
-            var previous = sourceText.GetSubText(lineStart - 1, 1)[0];
+            var previous = sourceText[lineStart - 1];
             if (previous is '\n' or '\r')
                 break;
 
@@ -85,7 +84,7 @@ public sealed class ConvertIfElseToMatchRefactoringProvider : CodeRefactoringPro
         var indentEnd = lineStart;
         while (indentEnd < sourceText.Length)
         {
-            var current = sourceText.GetSubText(indentEnd, 1)[0];
+            var current = sourceText[indentEnd];
             if (current is not (' ' or '\t'))
                 break;
 

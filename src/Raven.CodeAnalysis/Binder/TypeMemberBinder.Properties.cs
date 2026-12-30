@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
-using System.Text;
 
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
@@ -17,17 +16,18 @@ internal partial class TypeMemberBinder : Binder
         // accessor methods as *method-owned* type parameters. We must bind the declared property type (e.g. Optional<T>)
         // against that lowered identity, otherwise the property type will leak Optional<T> at use sites.
         var propertyTypeSyntax = propertyDecl.Type.Type;
-        var hasExplicitTypeAnnotation = HasExplicitPropertyTypeAnnotation(propertyDecl);
+        var hasExplicitTypeAnnotation = PropertyDeclarationFacts.HasExplicitType(propertyDecl);
+        var hasBody = HasPropertyBody(propertyDecl);
         var canInferTypeFromInitializer =
             !hasExplicitTypeAnnotation &&
             propertyDecl.Initializer is not null &&
-            IsStoragePropertyForTypeInference(propertyDecl);
+            !hasBody;
 
         BoundExpression? initializer = null;
 
         if (canInferTypeFromInitializer)
         {
-            var inferenceBinder = new BlockBinder(_containingType, this);
+            var inferenceBinder = CreateMemberInitializerBinder(propertyDecl.Initializer!.Value, propertyDecl.Modifiers.Any(static modifier => modifier.IsKind(SyntaxKind.StaticKeyword)));
             initializer = inferenceBinder.BindExpression(propertyDecl.Initializer!.Value);
 
             foreach (var diag in inferenceBinder.Diagnostics.AsEnumerable())
@@ -35,7 +35,7 @@ internal partial class TypeMemberBinder : Binder
         }
 
         // The real declared type (used for accessor signatures / binding)
-        ITypeSymbol declaredPropertyType;
+        TypeSymbol declaredPropertyType;
         if (hasExplicitTypeAnnotation)
         {
             declaredPropertyType = ResolveTypeSyntaxForSignature(this, propertyTypeSyntax, RefKind.None);
@@ -58,10 +58,11 @@ internal partial class TypeMemberBinder : Binder
         var propertyType = declaredPropertyType;
 
         var modifiers = propertyDecl.Modifiers;
+        ReportOpenMemberModifier(modifiers, "property", propertyDecl.Identifier.ValueText);
         ReportRedundantPublicModifierIfNeeded(modifiers);
         var hasStaticModifier = modifiers.Any(m => m.Kind == SyntaxKind.StaticKeyword);
         var isStatic = hasStaticModifier;
-        if (_containingType is SourceNamedTypeSymbol { IsReadOnly: true } &&
+        if (_containingType is SourceNamedTypeSymbol { IsReadOnly: true } and not SourceUnionSymbol &&
             !isStatic &&
             propertyDecl.BindingKeyword.IsKind(SyntaxKind.VarKeyword))
         {
@@ -79,27 +80,30 @@ internal partial class TypeMemberBinder : Binder
         var hasNewModifier = modifiers.Any(m => m.Kind == SyntaxKind.NewKeyword);
         var isRequired = modifiers.Any(m => m.Kind == SyntaxKind.RequiredKeyword);
         var isPartial = modifiers.Any(m => m.Kind == SyntaxKind.PartialKeyword);
-        var defaultAccessibility = GetDefaultMemberAccessibility();
-        var propertyAccessibility = AccessibilityUtilities.DetermineAccessibility(modifiers, defaultAccessibility);
         var explicitInterfaceSpecifier = propertyDecl.ExplicitInterfaceSpecifier;
         var identifierToken = ResolveExplicitInterfaceIdentifier(propertyDecl.Identifier, explicitInterfaceSpecifier);
         var propertyName = identifierToken.ValueText;
-        ReportMemberNameMatchesContainingTypeIfNeeded(propertyName, identifierToken.GetLocation());
+        var location = identifierToken.GetLocation();
+        ReportMemberNameMatchesContainingTypeIfNeeded(propertyName, location);
         var metadataName = propertyName;
-        INamedTypeSymbol? explicitInterfaceType = null;
+        NamedTypeSymbol? explicitInterfaceType = null;
         string? explicitInterfaceMetadataName = null;
-        IPropertySymbol? explicitInterfaceProperty = null;
+        PropertySymbol? explicitInterfaceProperty = null;
 
         var isExtensionContainer = IsExtensionContainer;
+        var propertyAccessibility = isExtensionContainer
+            ? ExtensionMemberAccess.Resolve(_diagnostics, modifiers, "extension property", propertyName)
+            : AccessibilityUtilities.DetermineAccessibility(modifiers, GetDefaultMemberAccessibility());
         var isExtensionMember = isExtensionContainer && !hasStaticModifier;
-        var isPartialDefinitionSyntax = IsPartialPropertyDefinitionSyntax(propertyDecl);
-        var isPartialImplementationSyntax = IsPartialPropertyImplementationSyntax(propertyDecl);
+        var isPartialDefinitionSyntax = isPartial && !hasBody && propertyDecl.Initializer is null &&
+            propertyDecl.AccessorList is { Accessors.Count: > 0 };
+        var isPartialImplementationSyntax = isPartial && hasBody;
 
         if (isPartial && _containingType is not SourceNamedTypeSymbol { HasPartialModifier: true })
         {
             _diagnostics.ReportPartialPropertyRequiresPartialType(
                 propertyName,
-                identifierToken.GetLocation());
+                location);
         }
 
         if (isExtensionMember)
@@ -114,9 +118,6 @@ internal partial class TypeMemberBinder : Binder
             isVirtual = false;
             isOverride = false;
             isSealed = false;
-            propertyAccessibility = modifiers.Any(m => m.Kind == SyntaxKind.InternalKeyword)
-                ? Accessibility.Internal
-                : Accessibility.Public;
 
             if (isExtensionMember)
                 isStatic = false;
@@ -125,29 +126,29 @@ internal partial class TypeMemberBinder : Binder
         if (isPartial)
         {
             if (isExtensionContainer)
-                _diagnostics.ReportModifierNotValidOnMember("partial", "extension property", propertyName, identifierToken.GetLocation());
+                _diagnostics.ReportModifierNotValidOnMember("partial", "extension property", propertyName, location);
 
             if (_containingType.TypeKind == TypeKind.Interface)
-                _diagnostics.ReportModifierNotValidOnMember("partial", "interface property", propertyName, identifierToken.GetLocation());
+                _diagnostics.ReportModifierNotValidOnMember("partial", "interface property", propertyName, location);
 
             if (explicitInterfaceSpecifier is not null)
-                _diagnostics.ReportModifierNotValidOnMember("partial", "explicit interface property", propertyName, identifierToken.GetLocation());
+                _diagnostics.ReportModifierNotValidOnMember("partial", "explicit interface property", propertyName, location);
 
             if (isAbstract)
-                _diagnostics.ReportModifierNotValidOnMember("partial", "abstract property", propertyName, identifierToken.GetLocation());
+                _diagnostics.ReportModifierNotValidOnMember("partial", "abstract property", propertyName, location);
 
             if (!isPartialDefinitionSyntax && !isPartialImplementationSyntax)
             {
                 _diagnostics.ReportPartialPropertyImplementationCannotBeAuto(
                     propertyName,
-                    identifierToken.GetLocation());
+                    location);
             }
         }
 
         if (explicitInterfaceSpecifier is not null)
         {
             var resolved = ResolveNamedTypeSyntax(this, explicitInterfaceSpecifier.Name);
-            if (resolved is INamedTypeSymbol interfaceType && interfaceType.TypeKind == TypeKind.Interface)
+            if (resolved is NamedTypeSymbol interfaceType && interfaceType.TypeKind == TypeKind.Interface)
             {
                 explicitInterfaceType = interfaceType;
                 var interfaceMetadataName = GetInterfaceMetadataName(interfaceType);
@@ -168,14 +169,14 @@ internal partial class TypeMemberBinder : Binder
                     propertyName,
                     propertyType,
                     isIndexer: false,
-                    parameters: Array.Empty<(ITypeSymbol type, RefKind refKind)>());
+                    parameters: Array.Empty<(TypeSymbol type, RefKind refKind)>());
 
                 if (explicitInterfaceProperty is null)
                 {
                     _diagnostics.ReportExplicitInterfaceMemberNotFound(
                         interfaceType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
                         propertyName,
-                        identifierToken.GetLocation());
+                        location);
                 }
             }
             else
@@ -196,34 +197,31 @@ internal partial class TypeMemberBinder : Binder
         ReportInstanceMemberInStaticTypeIfNeeded(
             isStatic,
             propertyName,
-            identifierToken.GetLocation());
+            location);
 
         ValidateInheritanceModifiers(
             ref isAbstract,
             ref isVirtual,
-            ref isOverride,
+            isOverride,
             ref isSealed,
             isStatic,
             propertyName,
-            identifierToken.GetLocation());
+            location);
 
-        ValidateAbstractMemberInNonAbstractType(
-            isAbstract,
-            GetMemberDisplayName(propertyName),
-            identifierToken.GetLocation());
+        ValidateAbstractMemberInNonAbstractType(isAbstract, propertyName, location);
 
         if (isSealed && !isOverride && _containingType.TypeKind != TypeKind.Interface)
         {
-            _diagnostics.ReportSealedMemberMustOverride(propertyName, identifierToken.GetLocation());
+            _diagnostics.ReportSealedMemberMustOverride(propertyName, location);
             isSealed = false;
         }
 
         if (isStatic && (isVirtual || isOverride))
         {
             if (isVirtual)
-                _diagnostics.ReportStaticMemberCannotBeVirtualOrOverride(propertyName, "virtual", identifierToken.GetLocation());
+                _diagnostics.ReportStaticMemberCannotBeVirtualOrOverride(propertyName, "virtual", location);
             if (isOverride)
-                _diagnostics.ReportStaticMemberCannotBeVirtualOrOverride(propertyName, "override", identifierToken.GetLocation());
+                _diagnostics.ReportStaticMemberCannotBeVirtualOrOverride(propertyName, "override", location);
 
             isVirtual = false;
             isOverride = false;
@@ -232,7 +230,7 @@ internal partial class TypeMemberBinder : Binder
 
         if (isVirtual && !isOverride && _containingType.IsClosed && _containingType.TypeKind != TypeKind.Interface)
         {
-            _diagnostics.ReportVirtualMemberInClosedType(propertyName, _containingType.Name, identifierToken.GetLocation());
+            _diagnostics.ReportVirtualMemberInClosedType(propertyName, _containingType.Name, location);
             isVirtual = false;
         }
 
@@ -240,9 +238,9 @@ internal partial class TypeMemberBinder : Binder
             ValidateInterfaceMemberAccessibility(propertyAccessibility,
                 propertyDecl.ExpressionBody is not null || propertyDecl.AccessorList is { } propertyAccessors &&
                     propertyAccessors.Accessors.All(a => a.Body is not null || a.ExpressionBody is not null),
-                isStatic, isAbstract, ref isVirtual, isSealed, propertyName, identifierToken.GetLocation());
+                isStatic, isAbstract, ref isVirtual, isSealed, propertyName, location);
 
-        ITypeSymbol? receiverType = null;
+        TypeSymbol? receiverType = null;
 
         ValidateTypeAccessibility(
             isExtensionMember ? declaredPropertyType : propertyType,
@@ -252,7 +250,7 @@ internal partial class TypeMemberBinder : Binder
             "property",
             propertyTypeSyntax.GetLocation());
 
-        IPropertySymbol propertySymbol;
+        PropertySymbol propertySymbol;
         SourcePropertySymbol? sourcePropertySymbol = null;
 
         if (isExtensionMember)
@@ -262,18 +260,21 @@ internal partial class TypeMemberBinder : Binder
                 _containingType,
                 [propertyDecl.GetLocation()],
                 [propertyDecl.GetReference()],
-                name: propertyName);
+                name: propertyName,
+                declaredType: propertyType);
         }
         else
         {
-            sourcePropertySymbol = TryGetExistingEffectivePropertySymbol(propertyName, isStatic, propertyDecl);
+            sourcePropertySymbol = TryGetExistingEffectivePropertySymbol(
+                propertyName, isStatic, propertyDecl, propertyType, metadataName,
+                isPartialDefinitionSyntax, isPartialImplementationSyntax);
             if (sourcePropertySymbol is not null)
             {
-                SemanticModel.RegisterPropertySymbol(propertyDecl, sourcePropertySymbol);
+                RequiredSemanticModel.RegisterPropertySymbol(propertyDecl, sourcePropertySymbol);
             }
             else
             {
-                sourcePropertySymbol = SemanticModel.GetOrCreatePropertySymbolForBinding(
+                sourcePropertySymbol = RequiredSemanticModel.GetOrCreatePropertySymbolForBinding(
                     propertyDecl,
                     () => new SourcePropertySymbol(
                         propertyName,
@@ -310,7 +311,7 @@ internal partial class TypeMemberBinder : Binder
         {
             if (initializer is null)
             {
-                var exprBinder = new BlockBinder(_containingType, this);
+                var exprBinder = CreateMemberInitializerBinder(propertyDecl.Initializer.Value, isStatic);
                 initializer = exprBinder.BindExpressionWithTargetTypeForSemanticQuery(
                     propertyDecl.Initializer.Value,
                     propertyType);
@@ -319,25 +320,8 @@ internal partial class TypeMemberBinder : Binder
                     _diagnostics.Report(diag);
             }
 
-            if (initializer is not null &&
-                initializer is not BoundErrorExpression &&
-                propertyType.TypeKind != TypeKind.Error &&
-                initializer.Type is { } initializerType &&
-                !initializerType.ContainsErrorType())
-            {
-                var conversion = Compilation.ClassifyConversion(initializerType, propertyType);
-                if (!conversion.Exists || !conversion.IsImplicit)
-                {
-                    ReportCannotAssignFromTypeToType(initializerType, propertyType, propertyDecl.Initializer.Value.GetLocation());
-
-                    initializer = new BoundErrorExpression(propertyType, null, BoundExpressionReason.TypeMismatch);
-                }
-                else if (!conversion.IsIdentity)
-                {
-                    initializer = BoundFactory.CreateConversionExpression(initializer, propertyType, conversion);
-                }
-            }
-
+            if (initializer is not null)
+                initializer = ConvertMemberInitializer(initializer, propertyType, propertyDecl.Initializer.Value);
         }
 
         bool? declaredMutable = propertyDecl.BindingKeyword.Kind switch
@@ -347,84 +331,35 @@ internal partial class TypeMemberBinder : Binder
             _ => null,
         };
 
-        var hasAutoAccessorList = propertyDecl.AccessorList is { IsMissing: false } accessorList &&
-            accessorList.Accessors.All(a => a.Body is null && a.ExpressionBody is null);
-        var usesFieldKeyword = UsesAutoPropertyFieldKeyword(propertyDecl);
-        var hasNoDeclaredAccessorList = propertyDecl.AccessorList is null || propertyDecl.AccessorList.IsMissing;
-        var isPrivateInitializerOnlyStoredProperty =
-            sourcePropertySymbol is not null &&
-            propertyAccessibility == Accessibility.Private &&
-            propertyDecl.ExpressionBody is null &&
-            hasNoDeclaredAccessorList &&
-            !isExtensionContainer &&
-            _containingType.TypeKind != TypeKind.Interface;
-
-        // Non-private property with no accessor list and no expression body: treat as implicit auto-property.
-        // Synthesizes a backing field + getter (and setter for var) so that init/constructor assignments work.
-        var isImplicitAutoProperty =
-            sourcePropertySymbol is not null &&
-            hasNoDeclaredAccessorList &&
-            propertyDecl.ExpressionBody is null &&
-            !isPrivateInitializerOnlyStoredProperty &&
-            !isExtensionContainer &&
-            _containingType.TypeKind != TypeKind.Interface;
-        var isImplicitInterfaceContractProperty =
-            sourcePropertySymbol is not null &&
-            hasNoDeclaredAccessorList &&
-            propertyDecl.ExpressionBody is null &&
-            _containingType.TypeKind == TypeKind.Interface;
-
-        if (!isExtensionContainer &&
-            _containingType.TypeKind != TypeKind.Interface &&
-            sourcePropertySymbol is not null &&
-            (hasAutoAccessorList || usesFieldKeyword || isPrivateInitializerOnlyStoredProperty || isImplicitAutoProperty))
+        var hasAutoAccessorList = !isPartial && !hasBody && propertyDecl.AccessorList is { IsMissing: false };
+        var shorthand = sourcePropertySymbol is not null && !isExtensionContainer &&
+            propertyDecl.ExpressionBody is null && propertyDecl.AccessorList is null or { IsMissing: true };
+        var isImplicitInterfaceContractProperty = shorthand && _containingType.TypeKind == TypeKind.Interface;
+        var implicitStorage = shorthand && !isImplicitInterfaceContractProperty;
+        var fieldOnly = implicitStorage && propertyAccessibility == Accessibility.Private;
+        var hasGetter = propertyDecl.ExpressionBody is not null || shorthand && !fieldOnly;
+        var hasSetAccessor = false;
+        var hasInitAccessor = false;
+        if (propertyDecl.AccessorList is { } list)
         {
-            propertyType = EnsureTypeValidForField(propertyType, propertyTypeSyntax.GetLocation());
-
-            var isMutableBackingField = (isPrivateInitializerOnlyStoredProperty || isImplicitAutoProperty)
-                ? declaredMutable != false
-                : true;
-            var fieldName = isPrivateInitializerOnlyStoredProperty
-                ? propertySymbol.Name
-                : $"<{propertySymbol.Name}>k__BackingField";
-
-            // Stored properties keep one field identity across repeated binding, including private storage.
-            var backingField = sourcePropertySymbol.BackingField ?? new SourceFieldSymbol(
-                fieldName,
-                propertyType,
-                isStatic: isStatic,
-                isMutable: isMutableBackingField,
-                isConst: false,
-                constantValue: null,
-                _containingType,
-                _containingType,
-                CurrentNamespace!.AsSourceNamespace(),
-                [propertyDecl.GetLocation()],
-                [propertyDecl.GetReference()],
-                initializer: initializer,
-                declaredAccessibility: Accessibility.Private);
-
-            // Preserve field identity while completing the initializer after forward members bind.
-            // A provisional error from an earlier declaration pass must not become emitted storage.
-            backingField.SetInitializer(initializer);
-            sourcePropertySymbol?.SetBackingField(backingField);
-
-            if (isPrivateInitializerOnlyStoredProperty)
+            foreach (var accessor in list.Accessors)
             {
-                sourcePropertySymbol.MarkEmitAsFieldOnly();
-            }
-            else if (hasAutoAccessorList || isImplicitAutoProperty)
-            {
-                sourcePropertySymbol.MarkSynthesizedBackingFieldAccessors();
+                hasGetter |= accessor.Kind == SyntaxKind.GetAccessorDeclaration;
+                hasSetAccessor |= accessor.Kind == SyntaxKind.SetAccessorDeclaration;
+                hasInitAccessor |= accessor.Kind == SyntaxKind.InitAccessorDeclaration;
             }
         }
 
-        var hasExpressionBody = propertyDecl.ExpressionBody is not null;
-        var hasGetter = propertyDecl.AccessorList?.Accessors.Any(a => a.Kind == SyntaxKind.GetAccessorDeclaration) ?? hasExpressionBody;
-        var hasSetter = propertyDecl.AccessorList?.Accessors.Any(a =>
-            a.Kind == SyntaxKind.SetAccessorDeclaration ||
-            a.Kind == SyntaxKind.InitAccessorDeclaration) ?? false;
-        var hasStorageInitializer = propertyDecl.Initializer is not null;
+        var hasSetter = hasSetAccessor || hasInitAccessor || shorthand && declaredMutable == true;
+        if (!isAbstract && !isExtensionContainer && _containingType.TypeKind != TypeKind.Interface &&
+            sourcePropertySymbol is not null &&
+            (hasAutoAccessorList || implicitStorage || PropertyDeclarationFacts.UsesField(propertyDecl)))
+        {
+            propertyType = BindPropertyStorage(sourcePropertySymbol, propertyDecl, propertyType, initializer,
+                fieldOnly, implicitStorage, hasAutoAccessorList, declaredMutable != false, hasSetAccessor);
+            hasGetter = true;
+        }
+
         if (propertyDecl.BindingKeyword.Kind == SyntaxKind.None)
         {
             _diagnostics.ReportPropertyDeclarationRequiresBindingKeyword(
@@ -432,86 +367,34 @@ internal partial class TypeMemberBinder : Binder
                 propertyDecl.Identifier.GetLocation());
         }
 
-        if (declaredMutable == true && !hasSetter && !hasStorageInitializer &&
-            !isImplicitAutoProperty && !isPrivateInitializerOnlyStoredProperty)
+        if (declaredMutable == true && !hasSetter && propertyDecl.Initializer is null)
         {
             _diagnostics.ReportVarPropertyRequiresWritableShape(
                 propertyName,
                 propertyDecl.BindingKeyword.GetLocation());
         }
 
-        IMethodSymbol? overriddenGetter = null;
-        IMethodSymbol? overriddenSetter = null;
-
+        PropertySymbol? overridden = null;
         if (isOverride)
         {
-            var candidate = FindPropertyOverrideCandidate(propertyName, propertyType, isStatic, isIndexer: false, parameters: Array.Empty<(ITypeSymbol type, RefKind refKind)>());
-            bool overrideValid = true;
-
-            if (candidate is null)
-            {
-                _diagnostics.ReportOverrideMemberNotFound(propertyName, "property", identifierToken.GetLocation());
-                overrideValid = false;
-            }
-            else
-            {
-                if (hasGetter)
-                {
-                    if (candidate.GetMethod is null || !candidate.GetMethod.IsVirtual)
-                    {
-                        _diagnostics.ReportOverrideMemberNotFound(propertyName, "property", identifierToken.GetLocation());
-                        overrideValid = false;
-                    }
-                    else if (candidate.GetMethod.IsFinal)
-                    {
-                        _diagnostics.ReportCannotOverrideSealedMember(propertyName, candidate.Name, identifierToken.GetLocation());
-                        overrideValid = false;
-                    }
-                    else
-                    {
-                        overriddenGetter = candidate.GetMethod;
-                    }
-                }
-
-                if (overrideValid && hasSetter)
-                {
-                    if (candidate.SetMethod is null || !candidate.SetMethod.IsVirtual)
-                    {
-                        _diagnostics.ReportOverrideMemberNotFound(propertyName, "property", identifierToken.GetLocation());
-                        overrideValid = false;
-                    }
-                    else if (candidate.SetMethod.IsFinal)
-                    {
-                        _diagnostics.ReportCannotOverrideSealedMember(propertyName, candidate.Name, identifierToken.GetLocation());
-                        overrideValid = false;
-                    }
-                    else
-                    {
-                        overriddenSetter = candidate.SetMethod;
-                    }
-                }
-            }
-
-            if (!overrideValid)
-            {
-                isOverride = false;
-                isVirtual = false;
-                isSealed = false;
-            }
-            else
-            {
-                isVirtual = true;
-            }
+            overridden = ResolvePropertyOverride(propertyName, propertyType, isStatic, false, [],
+                hasGetter, hasSetter, location);
+            isOverride = isVirtual = overridden is not null;
+            isSealed &= isOverride;
         }
-
-        if (explicitInterfaceType is null && !isOverride && !isExtensionContainer)
+        else if (explicitInterfaceType is null && !isExtensionContainer && !hasNewModifier)
         {
-            var hiddenMember = FindPropertyOverrideCandidate(propertyName, propertyType, isStatic, isIndexer: false, parameters: Array.Empty<(ITypeSymbol type, RefKind refKind)>());
-            ReportMemberHidingIfNeeded(hiddenMember, propertyName, hasNewModifier, identifierToken.GetLocation());
+            var hidden = FindPropertyOverrideCandidate(
+                RequiredSemanticModel, _containingType.BaseType, propertyName, propertyType, isStatic, isIndexer: false,
+                parameters: []);
+            if (hidden is not null && AccessibilityUtilities.IsAccessible(hidden, _containingType))
+                ReportMemberHidingIfNeeded(hidden, propertyName, hasNewModifier, location);
         }
 
+        var overriddenGetter = overridden?.GetMethod;
+        var overriddenSetter = overridden?.SetMethod;
         var duplicateProperty = _containingType.GetMembers(propertyName)
-            .OfType<IPropertySymbol>()
+            .OfType<PropertySymbol>()
             .FirstOrDefault(p =>
                 !ReferenceEquals(p, propertySymbol) &&
                 !IsSameEffectiveDeclaration(p, propertyDecl) &&
@@ -520,664 +403,177 @@ internal partial class TypeMemberBinder : Binder
                 p.IsStatic == isStatic &&
                 TypesMatchForExplicitImplementation(p.Type, propertyType));
 
-        if (duplicateProperty is not null &&
-            (!isPartial ||
-             duplicateProperty is not SourcePropertySymbol { IsPartialMember: true } duplicatePartial ||
-             !CanMergePartialPropertyCandidate(duplicatePartial, isPartialDefinitionSyntax, isPartialImplementationSyntax)))
+        if (duplicateProperty is not null)
         {
-            _diagnostics.ReportTypeAlreadyDefinesMember(_containingType.Name, propertyName, identifierToken.GetLocation());
+            _diagnostics.ReportTypeAlreadyDefinesMember(_containingType.Name, propertyName, location);
         }
 
         var binders = new Dictionary<SyntaxNode, Binder>();
-
         SourceMethodSymbol? getMethod = null;
         SourceMethodSymbol? setMethod = null;
-
-
-        IReadOnlyDictionary<string, ITypeSymbol>? BuildExtensionTypeParameterSubstitutions(ImmutableArray<ITypeParameterSymbol> accessorTypeParameters)
+        var prefix = explicitInterfaceMetadataName is null ? string.Empty : explicitInterfaceMetadataName + ".";
+        var accessors = propertyDecl.AccessorList?.Accessors ?? default;
+        var arrow = propertyDecl.ExpressionBody;
+        var count = propertyDecl.AccessorList is null && arrow is not null ? 1 : accessors.Count;
+        var getterAccessibility = propertyAccessibility;
+        var sourceNamespace = CurrentNamespace!.AsSourceNamespace();
+        for (var ordinal = 0; ordinal < count; ordinal++)
         {
-            if (!IsExtensionContainer || _containingType.TypeParameters.IsDefaultOrEmpty)
-                return null;
+            var accessor = propertyDecl.AccessorList is null ? null : accessors[ordinal];
+            var kind = accessor?.Kind ?? SyntaxKind.GetAccessorDeclaration;
+            var isGet = kind == SyntaxKind.GetAccessorDeclaration;
+            var isInit = kind == SyntaxKind.InitAccessorDeclaration;
+            if (!isGet && !isInit && kind != SyntaxKind.SetAccessorDeclaration)
+                continue;
 
-            if (accessorTypeParameters.IsDefaultOrEmpty || accessorTypeParameters.Length < _containingType.TypeParameters.Length)
-                return null;
+            var syntax = (SyntaxNode?)accessor ?? propertyDecl;
+            var accessibility = explicitInterfaceType is not null || accessor is null ? propertyAccessibility :
+                AccessibilityUtilities.DetermineAccessibility(accessor.Modifiers, propertyAccessibility);
+            if (isGet && getMethod is null)
+                getterAccessibility = accessibility;
 
-            var map = new Dictionary<string, ITypeSymbol>(StringComparer.Ordinal);
-            for (int i = 0; i < _containingType.TypeParameters.Length; i++)
-                map[_containingType.TypeParameters[i].Name] = accessorTypeParameters[i];
+            var name = prefix + (isGet ? "get_" : "set_") + propertyName;
+            var inherited = isGet ? overriddenGetter : overriddenSetter;
+            var accessorVirtual = isVirtual;
+            var accessorSealed = isSealed && (inherited is not null || _containingType.TypeKind == TypeKind.Interface);
+            var accessorHasBody = accessor is null || accessor.Body is not null || accessor.ExpressionBody is not null;
+            if (accessor is not null && _containingType.TypeKind == TypeKind.Interface &&
+                explicitInterfaceType is null && accessibility == Accessibility.Private)
+            {
+                accessorVirtual = false;
+                ValidateInterfaceMemberAccessibility(accessibility, accessorHasBody, isStatic, isAbstract,
+                    ref accessorVirtual, accessorSealed, name, syntax.GetLocation());
+            }
 
-            return map;
+            var isAsync = accessor is not null && accessor.Modifiers.Any(static m => m.Kind == SyntaxKind.AsyncKeyword);
+            if (isGet && isAsync && (!IsValidAsyncReturnType(declaredPropertyType) || declaredPropertyType.TypeKind == TypeKind.Error))
+            {
+                var display = declaredPropertyType.TypeKind == TypeKind.Error ? propertyTypeSyntax.ToString() :
+                    declaredPropertyType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
+                var suggestion = AsyncReturnTypeUtilities.GetSuggestedAsyncReturnTypeDisplay(Compilation, declaredPropertyType);
+                _diagnostics.ReportAsyncReturnTypeMustBeTaskLike(display, suggestion, propertyTypeSyntax.GetLocation());
+            }
+
+            if (isAbstract && accessorHasBody)
+                _diagnostics.ReportAbstractMemberCannotHaveBody(accessor is null ? propertyName : name, location);
+
+            var methodKind = isGet ? MethodKind.PropertyGet : isInit ? MethodKind.InitOnly : MethodKind.PropertySet;
+            var returnType = isGet ? declaredPropertyType : Compilation.GetSpecialType(SpecialType.System_Unit);
+            var method = FindPropertyAccessor(propertySymbol, methodKind, syntax, isPartialImplementationSyntax)
+                ?? new SourceMethodSymbol(name, returnType, ImmutableArray<SourceParameterSymbol>.Empty,
+                    propertySymbol, _containingType, sourceNamespace, [syntax.GetLocation()], [syntax.GetReference()],
+                    isStatic: isStatic || isExtensionContainer, methodKind: methodKind, isAsync: isAsync, isVirtual: accessorVirtual,
+                    isOverride: inherited is not null, isSealed: accessorSealed, isAbstract: isAbstract, declaredAccessibility: accessibility);
+            method.SetIsStatic(isStatic || isExtensionContainer);
+            method.UpdateModifiers(accessorVirtual, inherited is not null, accessorSealed, isAbstract);
+            if (isExtensionMember)
+            {
+                method.MarkDeclaredInExtension();
+                method.SetTypeParameters(CreateExtensionTypeParameters(method));
+            }
+
+            var binder = new MethodBinder(method, this);
+            var valueType = declaredPropertyType;
+            SourceParameterSymbol? receiver = null;
+            if (isExtensionMember && _extensionReceiverTypeSyntax is { } receiverSyntax)
+            {
+                // Each accessor owns its generic parameters, including those in the receiver.
+                var options = CreateMemberSignatureTypeResolutionOptions(method.TypeParameters);
+                binder.EnsureTypeParameterConstraintTypesResolved(method.TypeParameters);
+                valueType = ResolveTypeSyntaxForSignature(binder, propertyTypeSyntax, RefKind.None, options);
+                var resolved = ResolveExtensionReceiverTypeForMember(binder, method.TypeParameters, options);
+                receiverType ??= resolved;
+                receiver = new SourceParameterSymbol("self", resolved, method, _containingType, sourceNamespace,
+                    [receiverSyntax.GetLocation()], [receiverSyntax.GetReference()]);
+            }
+
+            if (isGet && !ReferenceEquals(method.ReturnType, valueType))
+                method.SetReturnType(valueType);
+            if (isGet)
+            {
+                if (receiver is not null)
+                    method.SetParameters([receiver]);
+            }
+            else
+            {
+                var value = new SourceParameterSymbol("value", valueType, method, _containingType,
+                    sourceNamespace, [syntax.GetLocation()], [syntax.GetReference()]);
+                method.SetParameters(receiver is null ? [value] : [receiver, value]);
+            }
+            method.MarkSignatureBindingComplete();
+
+            var slot = isGet ? explicitInterfaceProperty?.GetMethod : explicitInterfaceProperty?.SetMethod;
+            if (slot is not null)
+                method.SetExplicitInterfaceImplementations(ImmutableArray.Create(slot));
+            else if (explicitInterfaceType is not null && explicitInterfaceProperty is not null)
+                _diagnostics.ReportExplicitInterfaceMemberNotFound(
+                    explicitInterfaceType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                    propertyName, accessor?.Keyword.GetLocation() ?? location);
+
+            if (inherited is not null)
+                method.SetOverriddenMethod(inherited);
+
+            // An arrow getter belongs to the property, but its body binder is keyed by the arrow.
+            binders[(SyntaxNode?)accessor ?? arrow!] = new MethodBodyBinder(method, binder);
+            if (isGet)
+                getMethod = method;
+            else
+                setMethod = method;
         }
-
-        void EnsureExtensionTypeParametersOnAccessor(SourceMethodSymbol accessor)
-        {
-            if (!IsExtensionContainer || _containingType.TypeParameters.IsDefaultOrEmpty)
-                return;
-
-            // Expected invariant: lowered extension type params are the first method type params.
-            if (!accessor.TypeParameters.IsDefaultOrEmpty &&
-                accessor.TypeParameters.Length >= _containingType.TypeParameters.Length)
-                return;
-
-            var lowered = CreateExtensionTypeParameters(accessor);
-            if (lowered.IsDefaultOrEmpty)
-                return;
-
-            var existing = accessor.TypeParameters;
-            var merged = ImmutableArray.CreateBuilder<ITypeParameterSymbol>(lowered.Length + existing.Length);
-            merged.AddRange(lowered);
-            merged.AddRange(existing);
-            accessor.SetTypeParameters(merged.ToImmutable());
-        }
-
-        var explicitAccessorPrefix = explicitInterfaceMetadataName is not null
-            ? explicitInterfaceMetadataName + "."
-            : string.Empty;
-
-        if (isAbstract && propertyDecl.ExpressionBody is not null)
-        {
-            _diagnostics.ReportAbstractMemberCannotHaveBody(propertyName, identifierToken.GetLocation());
-        }
-
 
         if (propertyDecl.AccessorList is not null)
         {
-            Accessibility? getterAccessibility = null;
-            var writableAccessorInfo = new List<(Accessibility Accessibility, SyntaxToken Keyword)>();
-
-            foreach (var accessor in propertyDecl.AccessorList.Accessors)
+            if (getMethod is null && propertyDecl.BindingKeyword.Kind is SyntaxKind.ValKeyword or SyntaxKind.VarKeyword &&
+                sourcePropertySymbol?.BackingField is not null && !isAbstract && explicitInterfaceType is null)
             {
-                bool isGet = accessor.Kind == SyntaxKind.GetAccessorDeclaration;
-                bool isSet = accessor.Kind == SyntaxKind.SetAccessorDeclaration;
-                bool isInit = accessor.Kind == SyntaxKind.InitAccessorDeclaration;
-
-                // Ignore non-get/non-set/non-init accessors.
-                if (!isGet && !isSet && !isInit)
-                    continue;
-
-                static Accessibility? GetExplicitAccessorAccessibility(SyntaxTokenList mods)
-                {
-                    return mods.Any(m => m.Kind is SyntaxKind.PublicKeyword or SyntaxKind.PrivateKeyword or
-                        SyntaxKind.ProtectedKeyword or SyntaxKind.InternalKeyword)
-                        ? AccessibilityUtilities.DetermineAccessibility(mods, Accessibility.Public)
-                        : null;
-                }
-
-                // Accessor accessibility defaults to the property's accessibility unless explicitly overridden.
-                // For explicit interface implementations we always force private.
-                var explicitAccessorAccessibility = GetExplicitAccessorAccessibility(accessor.Modifiers);
-                var accessorAccessibility = explicitInterfaceType is not null
-                    ? Accessibility.Private
-                    : explicitAccessorAccessibility ?? propertyAccessibility;
-
-                if (isGet)
-                    getterAccessibility ??= accessorAccessibility;
-                else if (isSet)
-                    writableAccessorInfo.Add((accessorAccessibility, accessor.Keyword));
-
-                var returnType = Compilation.GetSpecialType(SpecialType.System_Unit);
-                var name = explicitAccessorPrefix + (isGet ? "get_" : "set_") + propertyName;
-
-                var accessorOverride = isOverride && (isGet ? overriddenGetter is not null : overriddenSetter is not null);
-                var accessorVirtual = accessorOverride || isVirtual;
-                var accessorSealed = isSealed && (accessorOverride || _containingType.TypeKind == TypeKind.Interface);
-
-                if (_containingType.TypeKind == TypeKind.Interface && explicitInterfaceType is null && accessorAccessibility == Accessibility.Private)
-                {
-                    // A private accessor does not inherit its property's implicit virtualness.
-                    accessorVirtual = false;
-                    ValidateInterfaceMemberAccessibility(accessorAccessibility,
-                        accessor.Body is not null || accessor.ExpressionBody is not null,
-                        isStatic, isAbstract, ref accessorVirtual, accessorSealed, name, accessor.GetLocation());
-                }
-
-                var isAsync = accessor.Modifiers.Any(m => m.Kind == SyntaxKind.AsyncKeyword);
-
-                var requiresAsyncReturnTypeDiagnostic = isGet && isAsync && propertyTypeSyntax is not null &&
-                    (!IsValidAsyncReturnType(propertyType) || propertyType.TypeKind == TypeKind.Error);
-
-                if (requiresAsyncReturnTypeDiagnostic)
-                {
-                    var display = propertyType.TypeKind == TypeKind.Error
-                        ? propertyTypeSyntax.ToString()
-                        : propertyType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
-                    var suggestedReturnType = AsyncReturnTypeUtilities.GetSuggestedAsyncReturnTypeDisplay(Compilation, propertyType);
-                    _diagnostics.ReportAsyncReturnTypeMustBeTaskLike(display, suggestedReturnType, propertyTypeSyntax.GetLocation());
-                }
-
-                if (isAbstract && (accessor.Body is not null || accessor.ExpressionBody is not null))
-                {
-                    _diagnostics.ReportAbstractMemberCannotHaveBody(name, identifierToken.GetLocation());
-                }
-
-                var methodKind = isGet
-                    ? MethodKind.PropertyGet
-                    : (isInit ? MethodKind.InitOnly : MethodKind.PropertySet);
-                var existingAccessor = _containingType.GetMembers(name)
-                    .OfType<SourceMethodSymbol>()
-                    .FirstOrDefault(candidate =>
-                        !candidate.IsSignatureSkeleton &&
-                        candidate.MethodKind == methodKind &&
-                        ReferenceEquals(candidate.ContainingSymbol, propertySymbol) &&
-                        IsSameEffectiveDeclaration(candidate, accessor));
-                var methodSymbol = existingAccessor ?? new SourceMethodSymbol(
-                    name,
-                    returnType,
-                    ImmutableArray<SourceParameterSymbol>.Empty,
-                    propertySymbol,
-                    _containingType,
-                    CurrentNamespace!.AsSourceNamespace(),
-                    [accessor.GetLocation()],
-                    [accessor.GetReference()],
-                    isStatic: isStatic || isExtensionContainer,
-                    methodKind: methodKind,
-                    isAsync: isAsync,
-                    isVirtual: accessorVirtual,
-                    isOverride: accessorOverride,
-                    isSealed: accessorSealed,
-                    isAbstract: isAbstract,
-                    declaredAccessibility: accessorAccessibility);
-
-                methodSymbol.SetIsStatic(isStatic || isExtensionContainer);
-                methodSymbol.UpdateModifiers(accessorVirtual, accessorOverride, accessorSealed, isAbstract);
-
-                if (isExtensionMember)
-                    methodSymbol.MarkDeclaredInExtension();
-
-                if (isExtensionMember)
-                {
-                    var extensionTypeParameters = CreateExtensionTypeParameters(methodSymbol);
-                    if (!extensionTypeParameters.IsDefaultOrEmpty)
-                        methodSymbol.SetTypeParameters(extensionTypeParameters);
-                }
-
-                // Ensure lowered extension type parameters are present so we can bind Optional<T> / Result<T,E>
-                // against the accessor's method-owned type parameters.
-                if (isExtensionMember)
-                    EnsureExtensionTypeParametersOnAccessor(methodSymbol);
-
-                ITypeSymbol propertyTypeForAccessor = declaredPropertyType;
-                ITypeSymbol? receiverTypeForAccessor = receiverType;
-
-                if (isExtensionMember && _extensionReceiverTypeSyntax is not null)
-                {
-                    var substitutions = BuildExtensionTypeParameterSubstitutions(methodSymbol.TypeParameters);
-                    var options = substitutions is null
-                        ? null
-                        : new Binder.TypeResolutionOptions
-                        {
-                            TypeParameterSubstitutions = substitutions,
-                            SubstitutionPrecedence = Binder.SubstitutionPrecedence.OptionsWin
-                        };
-
-                    var accessorBinder = new MethodBinder(methodSymbol, this);
-                    accessorBinder.EnsureTypeParameterConstraintTypesResolved(methodSymbol.TypeParameters);
-
-                    propertyTypeForAccessor = ResolveTypeSyntaxForSignature(
-                        accessorBinder,
-                        propertyTypeSyntax,
-                        RefKind.None,
-                        options);
-
-                    receiverTypeForAccessor = ResolveExtensionReceiverTypeForMember(
-                        accessorBinder,
-                        methodSymbol.TypeParameters,
-                        options);
-                }
-
-                // Now that we have the correct accessor-bound property type, set the accessor return type.
-                methodSymbol.SetReturnType(isGet
-                    ? propertyTypeForAccessor
-                    : Compilation.GetSpecialType(SpecialType.System_Unit));
-
-                // Binder is still needed for the accessor body.
-                MethodBinder binder = new MethodBinder(methodSymbol, this);
-                var bodyBinder = new MethodBodyBinder(methodSymbol, binder);
-
-                var parameters = new List<SourceParameterSymbol>();
-                if (isExtensionMember && receiverTypeForAccessor is not null && _extensionReceiverTypeSyntax is not null)
-                {
-                    var receiverNamespace = CurrentNamespace!.AsSourceNamespace();
-                    var selfParameter = new SourceParameterSymbol(
-                        "self",
-                        receiverTypeForAccessor,
-                        methodSymbol,
-                        _containingType,
-                        receiverNamespace,
-                        [_extensionReceiverTypeSyntax.GetLocation()],
-                        [_extensionReceiverTypeSyntax.GetReference()]);
-                    parameters.Add(selfParameter);
-                }
-
-                if (!isGet)
-                {
-                    parameters.Add(new SourceParameterSymbol(
-                        "value",
-                        propertyTypeForAccessor,
-                        methodSymbol,
-                        _containingType,
-                        CurrentNamespace!.AsSourceNamespace(),
-                        [accessor.GetLocation()],
-                        [accessor.GetReference()]));
-                }
-                methodSymbol.SetParameters(parameters);
-                methodSymbol.MarkSignatureBindingComplete();
-
-                if (explicitInterfaceType is not null && explicitInterfaceProperty is not null)
-                {
-                    var interfaceAccessor = isGet
-                        ? explicitInterfaceProperty.GetMethod
-                        : explicitInterfaceProperty.SetMethod;
-
-                    if (interfaceAccessor is not null)
-                    {
-                        methodSymbol.SetExplicitInterfaceImplementations(ImmutableArray.Create(interfaceAccessor));
-                    }
-                    else
-                    {
-                        _diagnostics.ReportExplicitInterfaceMemberNotFound(
-                            explicitInterfaceType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                            propertyName,
-                            accessor.Keyword.GetLocation());
-                    }
-                }
-
-                if (accessorOverride)
-                {
-                    var overriddenMethod = isGet ? overriddenGetter : overriddenSetter;
-                    if (overriddenMethod is not null)
-                        methodSymbol.SetOverriddenMethod(overriddenMethod);
-                }
-
-                binders[accessor] = bodyBinder;
-                if (accessor.ExpressionBody is not null)
-                {
-                    _ = bodyBinder.GetOrBind(accessor.ExpressionBody);
-                    foreach (var diagnostic in bodyBinder.Diagnostics.AsEnumerable())
-                        _diagnostics.Report(diagnostic);
-                }
-
-                if (isGet)
-                    getMethod = methodSymbol;
-                else
-                    setMethod = methodSymbol;
+                getMethod = BindImplicitPropertyAccessor(sourcePropertySymbol, MethodKind.PropertyGet, propertyType,
+                    null, overriddenGetter, isVirtual, isSealed, isAbstract, propertyAccessibility);
             }
 
-            if (getMethod is null &&
-                propertyDecl.BindingKeyword.Kind is SyntaxKind.ValKeyword or SyntaxKind.VarKeyword &&
-                sourcePropertySymbol?.BackingField is not null &&
-                !isAbstract &&
-                explicitInterfaceType is null)
+            if (hasSetAccessor && declaredMutable is not null)
             {
-                // Preserve property contract defaults when explicit accessors only declare writable access.
-                var implicitGetter = new SourceMethodSymbol(
-                    "get_" + propertyName,
-                    propertyType,
-                    ImmutableArray<SourceParameterSymbol>.Empty,
-                    propertySymbol,
-                    _containingType,
-                    CurrentNamespace!.AsSourceNamespace(),
-                    [],
-                    [],
-                    isStatic: isStatic,
-                    methodKind: MethodKind.PropertyGet,
-                    isAsync: false,
-                    isVirtual: isVirtual,
-                    isOverride: isOverride,
-                    isSealed: isSealed,
-                    isAbstract: false,
-                    declaredAccessibility: propertyAccessibility);
-                implicitGetter.SetParameters([]);
-                getMethod = implicitGetter;
-                getterAccessibility ??= propertyAccessibility;
-            }
-
-            if (declaredMutable == false)
-            {
-                var effectiveGetterAccessibility = getterAccessibility ?? propertyAccessibility;
-                foreach (var writableAccessor in writableAccessorInfo)
+                foreach (var setter in accessors)
                 {
-                    if (IsLessAccessible(writableAccessor.Accessibility, effectiveGetterAccessibility))
+                    if (setter.Kind != SyntaxKind.SetAccessorDeclaration)
                         continue;
 
-                    _diagnostics.ReportValPropertyCannotDeclareWritableAccessor(
-                        propertyName,
-                        writableAccessor.Keyword.Text,
-                        writableAccessor.Keyword.GetLocation());
-                }
-            }
-            else if (declaredMutable == true)
-            {
-                foreach (var writableAccessor in writableAccessorInfo)
-                {
-                    if (!IsLessAccessible(writableAccessor.Accessibility, propertyAccessibility))
-                        continue;
-
-                    _diagnostics.ReportVarPropertyWritableAccessorMustMatchPropertyAccessibility(
-                        propertyName,
-                        writableAccessor.Keyword.Text,
-                        writableAccessor.Keyword.GetLocation());
+                    var accessibility = explicitInterfaceType is not null ? Accessibility.Private :
+                        AccessibilityUtilities.DetermineAccessibility(setter.Modifiers, propertyAccessibility);
+                    if (!declaredMutable.Value && !IsLessAccessible(accessibility, getterAccessibility))
+                        _diagnostics.ReportValPropertyCannotDeclareWritableAccessor(
+                            propertyName, setter.Keyword.Text, setter.Keyword.GetLocation());
+                    else if (declaredMutable.Value && IsLessAccessible(accessibility, propertyAccessibility))
+                        _diagnostics.ReportVarPropertyWritableAccessorMustMatchPropertyAccessibility(
+                            propertyName, setter.Keyword.Text, setter.Keyword.GetLocation());
                 }
             }
         }
-        else if (propertyDecl.ExpressionBody is not null)
+        else if (shorthand && !fieldOnly && sourcePropertySymbol is not null)
         {
-            var name = explicitAccessorPrefix + "get_" + propertyName;
-
-            var accessorAccessibility = explicitInterfaceType is not null
-                ? Accessibility.Private
-                : propertyAccessibility;
-
-            var accessorOverride = isOverride && overriddenGetter is not null;
-            var accessorVirtual = accessorOverride || isVirtual;
-            var accessorSealed = isSealed && (accessorOverride || _containingType.TypeKind == TypeKind.Interface);
-
-            // Rebinding this property must preserve its accessor identity. Registering a
-            // second getter leaves the first in the owner's declaration graph.
-            var methodSymbol = sourcePropertySymbol?.GetMethod is SourceMethodSymbol { IsSignatureSkeleton: false } existingExpressionGetter
-                ? existingExpressionGetter
-                : new SourceMethodSymbol(
-                name,
-                propertyType,
-                ImmutableArray<SourceParameterSymbol>.Empty,
-                propertySymbol,
-                _containingType,
-                CurrentNamespace!.AsSourceNamespace(),
-                [propertyDecl.GetLocation()],
-                [propertyDecl.GetReference()],
-                isStatic: isStatic || isExtensionContainer,
-                methodKind: MethodKind.PropertyGet,
-                isAsync: false,
-                isVirtual: accessorVirtual,
-                isOverride: accessorOverride,
-                isSealed: accessorSealed,
-                isAbstract: isAbstract,
-                declaredAccessibility: accessorAccessibility);
-
-            if (isExtensionMember)
-                methodSymbol.MarkDeclaredInExtension();
-
-            if (isExtensionMember)
-            {
-                var extensionTypeParameters = CreateExtensionTypeParameters(methodSymbol);
-                if (!extensionTypeParameters.IsDefaultOrEmpty)
-                    methodSymbol.SetTypeParameters(extensionTypeParameters);
-            }
-
-            if (isExtensionMember)
-                EnsureExtensionTypeParametersOnAccessor(methodSymbol);
-
-            ITypeSymbol propertyTypeForAccessor = propertyType; // keep propertyType codegen-safe
-            ITypeSymbol? receiverTypeForAccessor = receiverType;
-
-            var binder = new MethodBinder(methodSymbol, this);
-            binder.EnsureTypeParameterConstraintTypesResolved(methodSymbol.TypeParameters);
-
-            if (isExtensionMember && _extensionReceiverTypeSyntax is not null)
-            {
-                var substitutions = BuildExtensionTypeParameterSubstitutions(methodSymbol.TypeParameters);
-                var options = substitutions is null
-                    ? null
-                    : new Binder.TypeResolutionOptions
-                    {
-                        TypeParameterSubstitutions = substitutions,
-                        SubstitutionPrecedence = Binder.SubstitutionPrecedence.OptionsWin
-                    };
-
-                propertyTypeForAccessor = ResolveTypeSyntaxForSignature(
-                    binder,
-                    propertyTypeSyntax,
-                    RefKind.None,
-                    options);
-                receiverTypeForAccessor = ResolveExtensionReceiverTypeForMember(
-                    binder,
-                    methodSymbol.TypeParameters,
-                    options);
-            }
-
-            // Use the accessor-bound property type for the getter signature.
-            methodSymbol.SetReturnType(propertyTypeForAccessor);
-
-            var parameters = new List<SourceParameterSymbol>();
-            if (isExtensionMember && receiverTypeForAccessor is not null && _extensionReceiverTypeSyntax is not null)
-            {
-                var receiverNamespace = CurrentNamespace!.AsSourceNamespace();
-                var selfParameter = new SourceParameterSymbol(
-                    "self",
-                    receiverTypeForAccessor,
-                    methodSymbol,
-                    _containingType,
-                    receiverNamespace,
-                    [_extensionReceiverTypeSyntax.GetLocation()],
-                    [_extensionReceiverTypeSyntax.GetReference()]);
-                parameters.Add(selfParameter);
-            }
-
-            methodSymbol.SetParameters(parameters);
-
-            if (explicitInterfaceType is not null && explicitInterfaceProperty?.GetMethod is not null)
-            {
-                methodSymbol.SetExplicitInterfaceImplementations(ImmutableArray.Create(explicitInterfaceProperty.GetMethod));
-            }
-            else if (explicitInterfaceType is not null)
-            {
-                _diagnostics.ReportExplicitInterfaceMemberNotFound(
-                    explicitInterfaceType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    propertyName,
-                    propertyDecl.Identifier.GetLocation());
-            }
-
-            if (accessorOverride && overriddenGetter is not null)
-                methodSymbol.SetOverriddenMethod(overriddenGetter);
-
-            var expressionBodyBinder = new MethodBodyBinder(methodSymbol, binder);
-
-            binders[propertyDecl.ExpressionBody!] = expressionBodyBinder;
-            _ = expressionBodyBinder.GetOrBind(propertyDecl.ExpressionBody);
-            foreach (var diagnostic in expressionBodyBinder.Diagnostics.AsEnumerable())
-                _diagnostics.Report(diagnostic);
-
-            getMethod = methodSymbol;
-        }
-        else if (isImplicitAutoProperty && sourcePropertySymbol is
-        { GetMethod: SourceMethodSymbol { IsSignatureSkeleton: false } existingGetter } &&
-            existingGetter.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
-            sourcePropertySymbol.SetMethod is null or SourceMethodSymbol { IsSignatureSkeleton: false })
-        {
-            // A declaration may be revisited for diagnostics, semantic queries and emission.
-            // Keep its completed accessor/parameter identities: recreating a setter registers
-            // an empty signature before SetParameters and leaks another member into the type.
-            getMethod = existingGetter;
-            setMethod = (SourceMethodSymbol?)sourcePropertySymbol.SetMethod;
-        }
-        else if (isImplicitAutoProperty)
-        {
-            // Synthesize getter (and setter for var) with no declaring syntax references.
-            // MethodBodyGenerator detects BackingField and emits ldarg.0/ldfld/ret (or stfld/ret) automatically.
-            var getterName = "get_" + propertyName;
-            var getterSymbol = new SourceMethodSymbol(
-                getterName,
-                propertyType,
-                ImmutableArray<SourceParameterSymbol>.Empty,
-                propertySymbol,
-                _containingType,
-                CurrentNamespace!.AsSourceNamespace(),
-                [],
-                [],
-                isStatic: isStatic,
-                methodKind: MethodKind.PropertyGet,
-                isAsync: false,
-                isVirtual: isVirtual,
-                isOverride: isOverride,
-                isSealed: isSealed,
-                isAbstract: isAbstract,
-                declaredAccessibility: propertyAccessibility);
-            getterSymbol.SetParameters([]);
-            getMethod = getterSymbol;
-
+            var contract = isImplicitInterfaceContractProperty ? propertyDecl : null;
+            getMethod = BindImplicitPropertyAccessor(sourcePropertySymbol, MethodKind.PropertyGet, propertyType,
+                contract, overriddenGetter, isVirtual, isSealed, isAbstract, propertyAccessibility);
             if (declaredMutable == true)
             {
-                var setterName = "set_" + propertyName;
-                var setterSymbol = new SourceMethodSymbol(
-                    setterName,
-                    Compilation.GetSpecialType(SpecialType.System_Unit),
-                    ImmutableArray<SourceParameterSymbol>.Empty,
-                    propertySymbol,
-                    _containingType,
-                    CurrentNamespace!.AsSourceNamespace(),
-                    [],
-                    [],
-                    isStatic: isStatic,
-                    methodKind: MethodKind.PropertySet,
-                    isAsync: false,
-                    isVirtual: isVirtual,
-                    isOverride: isOverride,
-                    isSealed: isSealed,
-                    isAbstract: isAbstract,
-                    declaredAccessibility: propertyAccessibility);
-                var valueParam = new SourceParameterSymbol(
-                    "value",
-                    propertyType,
-                    setterSymbol,
-                    _containingType,
-                    CurrentNamespace!.AsSourceNamespace(),
-                    [],
-                    []);
-                setterSymbol.SetParameters([valueParam]);
-                setMethod = setterSymbol;
-            }
-        }
-        else if (isImplicitInterfaceContractProperty)
-        {
-            // A shorthand interface property is a contract, not a stored property.
-            // Preserve that contract in metadata by synthesizing abstract accessors.
-            var getterSymbol = new SourceMethodSymbol(
-                "get_" + propertyName,
-                propertyType,
-                ImmutableArray<SourceParameterSymbol>.Empty,
-                propertySymbol,
-                _containingType,
-                CurrentNamespace!.AsSourceNamespace(),
-                [propertyDecl.GetLocation()],
-                [propertyDecl.GetReference()],
-                isStatic: isStatic,
-                methodKind: MethodKind.PropertyGet,
-                isAsync: false,
-                isVirtual: true,
-                isOverride: false,
-                isSealed: false,
-                isAbstract: true,
-                declaredAccessibility: propertyAccessibility);
-            getterSymbol.SetParameters([]);
-            getMethod = getterSymbol;
-
-            if (declaredMutable == true)
-            {
-                var setterSymbol = new SourceMethodSymbol(
-                    "set_" + propertyName,
-                    Compilation.GetSpecialType(SpecialType.System_Unit),
-                    ImmutableArray<SourceParameterSymbol>.Empty,
-                    propertySymbol,
-                    _containingType,
-                    CurrentNamespace!.AsSourceNamespace(),
-                    [propertyDecl.GetLocation()],
-                    [propertyDecl.GetReference()],
-                    isStatic: isStatic,
-                    methodKind: MethodKind.PropertySet,
-                    isAsync: false,
-                    isVirtual: true,
-                    isOverride: false,
-                    isSealed: false,
-                    isAbstract: true,
-                    declaredAccessibility: propertyAccessibility);
-                setterSymbol.SetParameters([
-                    new SourceParameterSymbol(
-                        "value",
-                        propertyType,
-                        setterSymbol,
-                        _containingType,
-                        CurrentNamespace!.AsSourceNamespace(),
-                        [propertyDecl.GetLocation()],
-                        [propertyDecl.GetReference()])
-                ]);
-                setMethod = setterSymbol;
+                setMethod = BindImplicitPropertyAccessor(sourcePropertySymbol, MethodKind.PropertySet, propertyType,
+                    contract, overriddenSetter, isVirtual, isSealed, isAbstract, propertyAccessibility);
             }
         }
 
         if (isExtensionMember && _extensionReceiverTypeSyntax is not null)
         {
-            // If receiverType was already bound earlier using lowered extension type parameter substitutions, keep it.
-            if (receiverType is not null)
-            {
-                sourcePropertySymbol?.MarkDeclaredInExtension(receiverType);
-
-                ValidateTypeAccessibility(
-                    receiverType,
-                    propertyAccessibility,
-                    "property",
-                    GetMemberDisplayName(propertyName),
-                    "receiver",
-                    _extensionReceiverTypeSyntax.GetLocation());
-
-                goto __receiverDone;
-            }
-
-            // Extension properties are lowered to static accessor methods.
-            // Bind the receiver type syntax against the accessor's method-owned type parameters.
-            var accessorForReceiver = getMethod ?? setMethod;
-
-            if (accessorForReceiver is not null && IsExtensionContainer && !_containingType.TypeParameters.IsDefaultOrEmpty)
-            {
-                // If lowering didn't project extension type parameters onto the accessor, synthesize them.
-                if (accessorForReceiver.TypeParameters.IsDefaultOrEmpty ||
-                    accessorForReceiver.TypeParameters.Length < _containingType.TypeParameters.Length)
-                {
-                    var loweredExtensionTypeParameters = CreateExtensionTypeParameters(accessorForReceiver);
-                    if (!loweredExtensionTypeParameters.IsDefaultOrEmpty)
-                    {
-                        var merged = ImmutableArray.CreateBuilder<ITypeParameterSymbol>(
-                            loweredExtensionTypeParameters.Length + accessorForReceiver.TypeParameters.Length);
-                        merged.AddRange(loweredExtensionTypeParameters);
-                        merged.AddRange(accessorForReceiver.TypeParameters);
-                        accessorForReceiver.SetTypeParameters(merged.ToImmutable());
-                    }
-                }
-
-                var substitutions = BuildExtensionTypeParameterSubstitutions(accessorForReceiver.TypeParameters);
-
-                var accessorBinder = new MethodBinder(accessorForReceiver, this);
-                receiverType = ResolveExtensionReceiverTypeForMember(
-                    accessorBinder,
-                    accessorForReceiver.TypeParameters,
-                    substitutions is null
-                        ? null
-                        : new Binder.TypeResolutionOptions
-                        {
-                            TypeParameterSubstitutions = substitutions,
-                            SubstitutionPrecedence = Binder.SubstitutionPrecedence.OptionsWin
-                        });
-            }
-            else
-            {
-                // Fallback: bind without substitutions.
-                receiverType = GetExtensionReceiverType();
-            }
-
-            sourcePropertySymbol?.MarkDeclaredInExtension(receiverType);
-
-            ValidateTypeAccessibility(
-                receiverType,
-                propertyAccessibility,
-                "property",
-                GetMemberDisplayName(propertyName),
-                "receiver",
-                _extensionReceiverTypeSyntax.GetLocation());
-        __receiverDone:
-            ;
+            receiverType ??= GetExtensionReceiverType();
+            ValidateTypeAccessibility(receiverType, propertyAccessibility, "property",
+                GetMemberDisplayName(propertyName), "receiver", _extensionReceiverTypeSyntax.GetLocation());
         }
 
         if (sourcePropertySymbol is not null)
         {
+            if (isPartial)
+            {
+                getMethod ??= sourcePropertySymbol.GetMethod as SourceMethodSymbol;
+                setMethod ??= sourcePropertySymbol.SetMethod as SourceMethodSymbol;
+            }
             sourcePropertySymbol.SetAccessors(getMethod, setMethod);
             sourcePropertySymbol.SetMutability(declaredMutable ?? setMethod is { MethodKind: MethodKind.PropertySet });
         }
@@ -1186,138 +582,7 @@ internal partial class TypeMemberBinder : Binder
             synthesized.SetAccessors(getMethod, setMethod);
         }
 
-        if (isPartial && sourcePropertySymbol is not null)
-        {
-            if (TryMergePartialPropertyDeclaration(
-                    propertyDecl,
-                    sourcePropertySymbol,
-                    getMethod,
-                    setMethod,
-                    binders,
-                    isPartialDefinitionSyntax,
-                    isPartialImplementationSyntax))
-            {
-                return binders;
-            }
-
-        }
-
         return binders;
-    }
-
-    private bool TryMergePartialPropertyDeclaration(
-        PropertyDeclarationSyntax propertyDecl,
-        SourcePropertySymbol propertySymbol,
-        SourceMethodSymbol? getMethod,
-        SourceMethodSymbol? setMethod,
-        Dictionary<SyntaxNode, Binder> binders,
-        bool isDefinitionSyntax,
-        bool isImplementationSyntax)
-    {
-        var existingPartial = _containingType.GetMembers(propertySymbol.Name)
-            .OfType<SourcePropertySymbol>()
-            .FirstOrDefault(candidate =>
-                !ReferenceEquals(candidate, propertySymbol) &&
-                candidate.IsPartialMember &&
-                candidate.IsStatic == propertySymbol.IsStatic &&
-                TypesMatchForExplicitImplementation(candidate.Type, propertySymbol.Type));
-
-        if (existingPartial is null || !CanMergePartialPropertyCandidate(existingPartial, isDefinitionSyntax, isImplementationSyntax))
-            return false;
-
-        if (_containingType is SourceNamedTypeSymbol containingType)
-        {
-            containingType.RemoveMember(propertySymbol);
-            if (getMethod is not null)
-                containingType.RemoveMember(getMethod);
-            if (setMethod is not null)
-                containingType.RemoveMember(setMethod);
-        }
-
-        existingPartial.AddDeclaration(
-            propertyDecl.GetLocation(),
-            propertyDecl.GetReference(),
-            preferAsPrimary: isImplementationSyntax && !existingPartial.HasPartialImplementation);
-        SemanticModel.RegisterPropertySymbol(propertyDecl, existingPartial);
-
-        MergePartialAccessor(existingPartial.GetMethod as SourceMethodSymbol, getMethod, preferAsPrimary: isImplementationSyntax);
-        MergePartialAccessor(existingPartial.SetMethod as SourceMethodSymbol, setMethod, preferAsPrimary: isImplementationSyntax);
-
-        if (isImplementationSyntax)
-        {
-            existingPartial.SetAccessors(
-                existingPartial.GetMethod ?? getMethod,
-                existingPartial.SetMethod ?? setMethod);
-            existingPartial.MarkAsPartialImplementation();
-        }
-        else
-        {
-            existingPartial.SetAccessors(
-                existingPartial.GetMethod ?? getMethod,
-                existingPartial.SetMethod ?? setMethod);
-            existingPartial.MarkAsPartialDefinition();
-        }
-
-        return true;
-    }
-
-    private static bool CanMergePartialPropertyCandidate(
-        SourcePropertySymbol property,
-        bool incomingDefinition,
-        bool incomingImplementation)
-    {
-        if (incomingDefinition && property.HasPartialDefinition)
-            return false;
-
-        if (incomingImplementation && property.HasPartialImplementation)
-            return false;
-
-        return true;
-    }
-
-    private static void MergePartialAccessor(SourceMethodSymbol? existingAccessor, SourceMethodSymbol? incomingAccessor, bool preferAsPrimary)
-    {
-        if (existingAccessor is null || incomingAccessor is null)
-            return;
-
-        foreach (var (location, syntaxReference) in incomingAccessor.Locations.Zip(incomingAccessor.DeclaringSyntaxReferences))
-        {
-            existingAccessor.AddDeclaration(location, syntaxReference, preferAsPrimary);
-            preferAsPrimary = false;
-        }
-
-        existingAccessor.UpdateModifiers(
-            incomingAccessor.IsVirtual,
-            incomingAccessor.IsOverride,
-            incomingAccessor.IsFinal,
-            incomingAccessor.IsAbstract);
-        existingAccessor.SetReturnType(incomingAccessor.ReturnType);
-        existingAccessor.SetParameters(incomingAccessor.Parameters.OfType<SourceParameterSymbol>());
-
-        if (incomingAccessor.OverriddenMethod is not null)
-            existingAccessor.SetOverriddenMethod(incomingAccessor.OverriddenMethod);
-
-        if (!incomingAccessor.ExplicitInterfaceImplementations.IsDefaultOrEmpty)
-            existingAccessor.SetExplicitInterfaceImplementations(incomingAccessor.ExplicitInterfaceImplementations);
-    }
-
-    private static bool IsPartialPropertyDefinitionSyntax(PropertyDeclarationSyntax propertyDecl)
-    {
-        if (propertyDecl.ExpressionBody is not null || propertyDecl.Initializer is not null)
-            return false;
-
-        if (propertyDecl.AccessorList is not { Accessors.Count: > 0 } accessorList)
-            return false;
-
-        return accessorList.Accessors.All(accessor => accessor.Body is null && accessor.ExpressionBody is null);
-    }
-
-    private static bool IsPartialPropertyImplementationSyntax(PropertyDeclarationSyntax propertyDecl)
-    {
-        if (propertyDecl.ExpressionBody is not null)
-            return true;
-
-        return propertyDecl.AccessorList?.Accessors.Any(accessor => accessor.Body is not null || accessor.ExpressionBody is not null) == true;
     }
 
     private static bool IsLessAccessible(Accessibility candidate, Accessibility baseline)
@@ -1336,53 +601,5 @@ internal partial class TypeMemberBinder : Binder
             Accessibility.ProtectedOrInternal => 4,
             _ => 5,
         };
-    }
-
-    private static bool UsesAutoPropertyFieldKeyword(PropertyDeclarationSyntax propertyDecl)
-    {
-        if (propertyDecl.AccessorList is { } accessorList)
-        {
-            foreach (var accessor in accessorList.Accessors)
-            {
-                if (accessor.Body is { } body &&
-                    body.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>().Any(static id => id.Identifier.ValueText == "field"))
-                {
-                    return true;
-                }
-
-                if (accessor.ExpressionBody is { } expressionBody &&
-                    expressionBody.Expression.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>().Any(static id => id.Identifier.ValueText == "field"))
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
-    private static bool HasExplicitPropertyTypeAnnotation(PropertyDeclarationSyntax propertyDecl)
-    {
-        if (propertyDecl.Type.ColonToken.IsMissing)
-            return false;
-
-        return propertyDecl.Type.Type switch
-        {
-            IdentifierNameSyntax { Identifier.IsMissing: true } => false,
-            _ => true
-        };
-    }
-
-    private static bool IsStoragePropertyForTypeInference(PropertyDeclarationSyntax propertyDecl)
-    {
-        if (propertyDecl.ExpressionBody is not null)
-            return false;
-
-        if (propertyDecl.AccessorList is null || propertyDecl.AccessorList.IsMissing)
-            return true;
-
-        return propertyDecl.AccessorList.Accessors.All(static accessor =>
-            accessor.Body is null &&
-            accessor.ExpressionBody is null);
     }
 }

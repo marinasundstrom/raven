@@ -11,6 +11,79 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class TypeSyntaxResolutionTests : CompilationTestBase
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void NestedScopeRetainsOuterTypeParametersWhenImportsAreOverridden(bool method)
+    {
+        const string source = """
+            class Outer<T> {
+                class Inner<U> {
+                    func Read<V>(value: T) -> T => value
+                }
+            }
+            """;
+        var (compilation, tree) = CreateCompilation(source, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var model = compilation.GetSemanticModel(tree);
+        var declaration = tree.GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>().Last();
+        var inner = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(declaration));
+        var outer = Assert.IsAssignableFrom<NamedTypeSymbol>(inner.ContainingType);
+        var read = Assert.Single(inner.GetMembers("Read").OfType<MethodSymbol>());
+        var typeBinder = new ClassDeclarationBinder(model.GetBinder(declaration), inner, declaration);
+        Binder binder = method ? new MethodBinder(read, typeBinder) : typeBinder;
+        var syntax = SyntaxFactory.IdentifierName("T");
+        var options = new Binder.TypeResolutionOptions
+        {
+            ImportedScopesOverride = [],
+            TypeParameterSubstitutions = new Dictionary<string, TypeSymbol> { ["T"] = compilation.GetSpecialType(SpecialType.System_Int32) },
+            SubstitutionPrecedence = Binder.SubstitutionPrecedence.BinderWins
+        };
+        Assert.Same(Assert.Single(outer.TypeParameters), binder.BindType(syntax, options).ResolvedType);
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void DirectCaseScopeDoesNotCaptureRootParameterInMethodBody()
+    {
+        const string source = """
+            sealed interface Expr<T> {
+                class Case : Expr<int> {
+                    func Read() {
+                        let local: T = 1
+                    }
+                }
+            }
+            """;
+        var (compilation, tree) = CreateCompilation(source, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var model = compilation.GetSemanticModel(tree);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().Single().TypeAnnotation!.Type;
+        var binder = Assert.IsAssignableFrom<BlockBinder>(model.GetBinder(syntax));
+        var result = binder.BindType(syntax);
+        Assert.False(result.Success);
+        Assert.Contains(Binder.TypeResolutionFailureKind.TypeNotFound, result.FailureKinds);
+        Assert.Contains(compilation.GetDiagnostics(), diagnostic =>
+            diagnostic.Severity == DiagnosticSeverity.Error && diagnostic.Location.SourceSpan == syntax.Span);
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void DirectCaseScopeRetainsItsOwnParameterInMethodBody()
+    {
+        const string source = """
+            sealed interface Expr<T> {
+                class Case<U> : Expr<U> {
+                    func Read(value: U) {
+                        let local: U = value
+                    }
+                }
+            }
+            """;
+        var (compilation, tree) = CreateCompilation(source, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var model = compilation.GetSemanticModel(tree);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().Single().TypeAnnotation!.Type;
+        var declaration = tree.GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>().Single();
+        var owner = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(declaration));
+        Assert.Same(Assert.Single(owner.TypeParameters), model.GetBinder(syntax).BindType(syntax).ResolvedType);
+    }
+
     [Theory]
     [InlineData("interface Child<T> : Parent<T> {}")]
     [InlineData("class Container { interface Child<T> : Parent<T> {} }")]
@@ -26,7 +99,7 @@ public class TypeSyntaxResolutionTests : CompilationTestBase
         var model = compilation.GetSemanticModel(tree);
         var syntax = tree.GetRoot().DescendantNodes().OfType<InterfaceDeclarationSyntax>()
             .Single(d => d.Identifier.ValueText == "Child");
-        var symbol = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetDeclaredSymbol(syntax));
+        var symbol = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(syntax));
         var parent = Assert.Single(symbol.Interfaces);
         Assert.Equal("Parent", parent.Name);
         Assert.True(SymbolEqualityComparer.Default.Equals(
@@ -122,12 +195,32 @@ let pair: (left: int, right: string) = (1, "x")
         var result = binder.BindTypeSyntax(typeSyntax);
 
         Assert.True(result.Success);
-        var tupleType = Assert.IsAssignableFrom<ITupleTypeSymbol>(result.ResolvedType);
+        var tupleType = Assert.IsAssignableFrom<TupleTypeSymbol>(result.ResolvedType);
         Assert.Equal(2, tupleType.TupleElements.Length);
         Assert.Equal("left", tupleType.TupleElements[0].Name);
         Assert.Equal(SpecialType.System_Int32, tupleType.TupleElements[0].Type.SpecialType);
         Assert.Equal("right", tupleType.TupleElements[1].Name);
         Assert.Equal(SpecialType.System_String, tupleType.TupleElements[1].Type.SpecialType);
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNetFunctionWithOneNamedTupleParameterPreservesElementNames()
+    {
+        const string source = """
+            class Consumer {
+                static func Read(callback: ((`first name`: int, second: string)) -> bool) {}
+            }
+            """;
+        var (compilation, tree) = CreateCompilation(source,
+            options: new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var syntax = Assert.Single(tree.GetRoot().DescendantNodes().OfType<FunctionTypeSyntax>());
+        var model = compilation.GetSemanticModel(tree);
+        var type = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetTypeInfo(syntax).Type);
+        var invoke = Assert.IsAssignableFrom<MethodSymbol>(type.GetDelegateInvokeMethod());
+        var tuple = Assert.IsAssignableFrom<TupleTypeSymbol>(Assert.Single(invoke.Parameters).Type);
+        Assert.Equal(new[] { "first name", "second" }, tuple.TupleElements.Select(element => element.Name));
+        Assert.Equal(SpecialType.System_Boolean, invoke.ReturnType.SpecialType);
     }
 
     [Fact]
@@ -147,7 +240,7 @@ let pair: (left: int, right: string) = (1, "x")
         var result = binder.BindTypeSyntax(typeSyntax);
 
         Assert.True(result.Success);
-        var functionType = Assert.IsAssignableFrom<INamedTypeSymbol>(result.ResolvedType);
+        var functionType = Assert.IsAssignableFrom<NamedTypeSymbol>(result.ResolvedType);
         Assert.Equal(TypeKind.Delegate, functionType.TypeKind);
         var invoke = functionType.GetDelegateInvokeMethod();
         Assert.NotNull(invoke);
@@ -196,9 +289,9 @@ class Derived : Base<int>, Marker<string> {}
         var model = compilation.GetSemanticModel(tree);
         var declaration = tree.GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>()
             .Single(static x => x.Identifier.ValueText == "Derived");
-        var symbol = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetDeclaredSymbol(declaration));
+        var symbol = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(declaration));
 
-        var baseType = Assert.IsAssignableFrom<INamedTypeSymbol>(symbol.BaseType);
+        var baseType = Assert.IsAssignableFrom<NamedTypeSymbol>(symbol.BaseType);
         Assert.Equal("Base", baseType.Name);
         Assert.Single(baseType.TypeArguments);
         Assert.Equal(SpecialType.System_Int32, baseType.TypeArguments[0].SpecialType);
@@ -227,7 +320,7 @@ interface Child : Parent<int> {}
         var model = compilation.GetSemanticModel(tree);
         var declaration = tree.GetRoot().DescendantNodes().OfType<InterfaceDeclarationSyntax>()
             .Single(static x => x.Identifier.ValueText == "Child");
-        var symbol = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetDeclaredSymbol(declaration));
+        var symbol = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(declaration));
 
         var implemented = Assert.Single(symbol.Interfaces);
         Assert.Equal("Parent", implemented.Name);
@@ -248,7 +341,7 @@ interface Child : Parent<int> {}
         var declarator = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().Single();
         var typeInfo = model.GetTypeInfo(declarator.TypeAnnotation!.Type);
 
-        var functionType = Assert.IsAssignableFrom<INamedTypeSymbol>(typeInfo.Type);
+        var functionType = Assert.IsAssignableFrom<NamedTypeSymbol>(typeInfo.Type);
         Assert.Equal(TypeKind.Delegate, functionType.TypeKind);
         var invoke = functionType.GetDelegateInvokeMethod();
         Assert.NotNull(invoke);
@@ -274,7 +367,7 @@ let values: List<int> = null
         var declarator = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().Single();
         var symbolInfo = model.GetSymbolInfo(declarator.TypeAnnotation!.Type);
 
-        var named = Assert.IsAssignableFrom<INamedTypeSymbol>(symbolInfo.Symbol);
+        var named = Assert.IsAssignableFrom<NamedTypeSymbol>(symbolInfo.Symbol);
         Assert.Equal("List", named.Name);
         Assert.Single(named.TypeArguments);
         Assert.Equal(SpecialType.System_Int32, named.TypeArguments[0].SpecialType);
@@ -316,7 +409,7 @@ let values: List<int> = null
 
         var options = new Binder.TypeResolutionOptions
         {
-            TypeParameterSubstitutions = new Dictionary<string, ITypeSymbol>
+            TypeParameterSubstitutions = new Dictionary<string, TypeSymbol>
             {
                 ["T"] = compilation.GetSpecialType(SpecialType.System_Int32)
             }
@@ -343,7 +436,7 @@ let values: List<int> = null
 
         var options = new Binder.TypeResolutionOptions
         {
-            TypeParameterSubstitutions = new Dictionary<string, ITypeSymbol>
+            TypeParameterSubstitutions = new Dictionary<string, TypeSymbol>
             {
                 ["T"] = compilation.GetSpecialType(SpecialType.System_Int32)
             }
@@ -470,8 +563,29 @@ let value: List = null
             d => d.Severity == DiagnosticSeverity.Error);
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("Container<Box>")]
+    [InlineData("(Box, int)")]
+    [InlineData("Box -> int")]
+    [InlineData("int | Box")]
+    [InlineData("int | Container<Box>")]
+    public void NestedArityFailureReportsTheInnerNameAndRequiredCount(string type)
+    {
+        var (compilation, tree) = CreateCompilation(
+            $"class Container<T> {{}}\nclass Box<A, B> {{}}\nlet value: {type} = null",
+            options: new CompilationOptions(OutputKind.ConsoleApplication));
+        var syntax = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().Single().TypeAnnotation!.Type;
+        var box = syntax.DescendantNodes().OfType<IdentifierNameSyntax>().Single(n => n.Identifier.ValueText == "Box");
+        var binder = compilation.GetSemanticModel(tree).GetBinder(syntax);
+        var result = binder.BindTypeSyntax(syntax);
+        var diagnostic = Binder.CreateTypeResolutionFailureDiagnostic(result, syntax);
+        Assert.Equal(CompilerDiagnostics.TypeRequiresTypeArguments, diagnostic.Descriptor);
+        Assert.Equal(box.Span, diagnostic.Location.SourceSpan);
+        Assert.Equal(new object?[] { "Box", 2 }, diagnostic.GetMessageArgs());
+    }
+
     [Fact]
-    public void MapResolveResultToDiagnostics_GenericArgumentFailure_ReportsSinglePrimaryDiagnostic()
+    public void CreateTypeResolutionFailureDiagnostic_GenericArgumentFailure_ReportsSinglePrimaryDiagnostic()
     {
         const string source = """
 import System.Collections.Generic.*
@@ -487,15 +601,14 @@ let value: List<MissingType> = null
         var typeSyntax = declarator.TypeAnnotation!.Type;
         var binder = Assert.IsAssignableFrom<BlockBinder>(model.GetBinder(typeSyntax));
         var resolveResult = binder.BindType(typeSyntax);
-        var projectedDiagnostics = binder.MapResolveResultToDiagnostics(resolveResult, typeSyntax).ToList();
+        var diagnostic = Binder.CreateTypeResolutionFailureDiagnostic(resolveResult, typeSyntax);
 
         Assert.Equal(TypeKind.Error, resolveResult.ResolvedType.TypeKind);
-        Assert.Single(projectedDiagnostics);
-        Assert.Equal(CompilerDiagnostics.TheNameDoesNotExistInTheCurrentContext, projectedDiagnostics[0].Descriptor);
+        Assert.Equal(CompilerDiagnostics.TheNameDoesNotExistInTheCurrentContext, diagnostic.Descriptor);
     }
 
     [Fact]
-    public void MapResolveResultToDiagnostics_ArrayElementFailure_ReportsSinglePrimaryDiagnostic()
+    public void CreateTypeResolutionFailureDiagnostic_ArrayElementFailure_ReportsSinglePrimaryDiagnostic()
     {
         const string source = "let values: MissingType[] = []";
 
@@ -508,30 +621,23 @@ let value: List<MissingType> = null
         var typeSyntax = declarator.TypeAnnotation!.Type;
         var binder = Assert.IsAssignableFrom<BlockBinder>(model.GetBinder(typeSyntax));
         var resolveResult = binder.BindType(typeSyntax);
-        var projectedDiagnostics = binder.MapResolveResultToDiagnostics(resolveResult, typeSyntax).ToList();
+        var diagnostic = Binder.CreateTypeResolutionFailureDiagnostic(resolveResult, typeSyntax);
 
         Assert.Equal(TypeKind.Error, resolveResult.ResolvedType.TypeKind);
-        Assert.Single(projectedDiagnostics);
-        Assert.Equal(CompilerDiagnostics.TheNameDoesNotExistInTheCurrentContext, projectedDiagnostics[0].Descriptor);
+        Assert.Equal(CompilerDiagnostics.TheNameDoesNotExistInTheCurrentContext, diagnostic.Descriptor);
     }
 
     [Fact]
-    public void MapResolveResultToDiagnostics_FailedResultWithoutIssues_UsesLocationlessFallback()
+    public void CreateTypeResolutionFailureDiagnostic_FailedResultWithoutIssues_UsesLocationlessFallback()
     {
-        const string source = "let value: int = 0";
-        var (compilation, tree) = CreateCompilation(
-            source,
-            options: new CompilationOptions(OutputKind.ConsoleApplication));
-        var model = compilation.GetSemanticModel(tree);
-        var declarator = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().Single();
-        var binder = Assert.IsAssignableFrom<BlockBinder>(model.GetBinder(declarator));
+        var (compilation, _) = CreateCompilation("let value: int = 0", options: new CompilationOptions(OutputKind.ConsoleApplication));
         var resolveResult = new Binder.ResolveTypeResult
         {
             ResolvedType = compilation.ErrorTypeSymbol,
             Failed = true
         };
 
-        var diagnostic = Assert.Single(binder.MapResolveResultToDiagnostics(resolveResult));
+        var diagnostic = Binder.CreateTypeResolutionFailureDiagnostic(resolveResult);
 
         Assert.Equal(CompilerDiagnostics.TheNameDoesNotExistInTheCurrentContext, diagnostic.Descriptor);
         Assert.Equal(Location.None, diagnostic.Location);
@@ -560,7 +666,7 @@ class C {
         var result = binder.BindType(typeSyntax);
 
         Assert.True(result.Success);
-        var typeParameter = Assert.IsAssignableFrom<ITypeParameterSymbol>(result.ResolvedType);
+        var typeParameter = Assert.IsAssignableFrom<TypeParameterSymbol>(result.ResolvedType);
         Assert.Equal("T", typeParameter.Name);
     }
 
@@ -587,7 +693,7 @@ class Box<T> {
         var result = binder.BindType(typeSyntax);
 
         Assert.True(result.Success);
-        var typeParameter = Assert.IsAssignableFrom<ITypeParameterSymbol>(result.ResolvedType);
+        var typeParameter = Assert.IsAssignableFrom<TypeParameterSymbol>(result.ResolvedType);
         Assert.Equal("T", typeParameter.Name);
     }
 
@@ -612,7 +718,7 @@ class Box<T> {
         var result = binder.BindType(typeSyntax);
 
         Assert.True(result.Success);
-        var typeParameter = Assert.IsAssignableFrom<ITypeParameterSymbol>(result.ResolvedType);
+        var typeParameter = Assert.IsAssignableFrom<TypeParameterSymbol>(result.ResolvedType);
         Assert.Equal("T", typeParameter.Name);
     }
 
@@ -633,10 +739,48 @@ class Box<T> {
         var result = binder.BindTypeSyntax(typeSyntax);
 
         Assert.True(result.Success);
-        var named = Assert.IsAssignableFrom<INamedTypeSymbol>(result.ResolvedType);
+        var named = Assert.IsAssignableFrom<NamedTypeSymbol>(result.ResolvedType);
         Assert.Equal("List", named.Name);
         Assert.Single(named.TypeArguments);
         Assert.Equal(SpecialType.System_Int32, named.TypeArguments[0].SpecialType);
+    }
+
+    [Fact]
+    public void BindTypeSyntax_PreservesOuterArgumentsThroughNonGenericOwner()
+    {
+        const string source = """
+            class Outer<T> {
+                class Middle {
+                    class Inner<U> {
+                        func Echo(item: T) -> T => item
+                    }
+                }
+            }
+
+            func Probe(input: Outer<int>.Middle.Inner<string>) -> int {
+                let value: Outer<int>.Middle.Inner<string> = input
+                return value.Echo(42)
+            }
+            """;
+
+        var (compilation, tree) = CreateCompilation(source,
+            options: new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().Last().TypeAnnotation!.Type;
+        var binder = Assert.IsAssignableFrom<BlockBinder>(compilation.GetSemanticModel(tree).GetBinder(syntax));
+        var result = binder.BindTypeSyntax(syntax);
+
+        Assert.True(result.Success);
+        var inner = Assert.IsAssignableFrom<NamedTypeSymbol>(result.ResolvedType);
+        Assert.Equal(SpecialType.System_String, Assert.Single(inner.TypeArguments).SpecialType);
+        var echo = Assert.Single(inner.GetMembers("Echo").OfType<MethodSymbol>());
+        Assert.Equal(SpecialType.System_Int32, echo.ReturnType.SpecialType);
+        Assert.Equal(SpecialType.System_Int32, Assert.Single(echo.Parameters).Type.SpecialType);
+        var middle = Assert.IsAssignableFrom<NamedTypeSymbol>(inner.ContainingType);
+        Assert.Equal("Middle", middle.Name);
+        Assert.Empty(middle.TypeArguments);
+        var outer = Assert.IsAssignableFrom<NamedTypeSymbol>(middle.ContainingType);
+        Assert.Equal(SpecialType.System_Int32, Assert.Single(outer.TypeArguments).SpecialType);
     }
 
     [Fact]
@@ -662,7 +806,7 @@ let value: Outer<int>.Inner<string> = null
         var result = binder.BindTypeSyntax(typeSyntax);
 
         Assert.True(result.Success);
-        var named = Assert.IsAssignableFrom<INamedTypeSymbol>(result.ResolvedType);
+        var named = Assert.IsAssignableFrom<NamedTypeSymbol>(result.ResolvedType);
         Assert.Equal("Inner", named.Name);
         Assert.NotNull(named.ContainingType);
         Assert.Equal("Outer", named.ContainingType!.Name);
@@ -697,7 +841,7 @@ let generic: Outer.Callback<int> = null
         var plainResult = plainBinder.BindTypeSyntax(plainSyntax);
 
         Assert.True(plainResult.Success);
-        var plainType = Assert.IsAssignableFrom<INamedTypeSymbol>(plainResult.ResolvedType);
+        var plainType = Assert.IsAssignableFrom<NamedTypeSymbol>(plainResult.ResolvedType);
         Assert.Equal(0, plainType.Arity);
 
         var genericSyntax = declarators[1].TypeAnnotation!.Type;
@@ -705,7 +849,7 @@ let generic: Outer.Callback<int> = null
         var genericResult = genericBinder.BindTypeSyntax(genericSyntax);
 
         Assert.True(genericResult.Success);
-        var genericType = Assert.IsAssignableFrom<INamedTypeSymbol>(genericResult.ResolvedType);
+        var genericType = Assert.IsAssignableFrom<NamedTypeSymbol>(genericResult.ResolvedType);
         Assert.Equal(1, genericType.Arity);
         Assert.Equal(SpecialType.System_Int32, genericType.TypeArguments[0].SpecialType);
     }
@@ -731,12 +875,12 @@ let generic: Raven.CodeAnalysis.Semantics.Tests.NestedArityMetadataFixtures.Oute
         var declarators = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().ToArray();
 
         var plainSyntax = declarators[0].TypeAnnotation!.Type;
-        var plainType = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetTypeInfo(plainSyntax).Type);
+        var plainType = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetTypeInfo(plainSyntax).Type);
         Assert.Equal(0, plainType.Arity);
         Assert.Equal("Callback", model.GetSymbolInfo(plainSyntax).Symbol?.Name);
 
         var genericSyntax = declarators[1].TypeAnnotation!.Type;
-        var genericType = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetTypeInfo(genericSyntax).Type);
+        var genericType = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetTypeInfo(genericSyntax).Type);
         Assert.Equal(1, genericType.Arity);
         Assert.Equal(SpecialType.System_Int32, genericType.TypeArguments[0].SpecialType);
         Assert.Equal("Callback", model.GetSymbolInfo(genericSyntax).Symbol?.Name);
@@ -766,11 +910,28 @@ let genericType = typeof(Outer.Callback<int>)
 
         var model = compilation.GetSemanticModel(tree);
         var declarators = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().ToArray();
-        var plainType = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetTypeInfo(declarators[0].Initializer!.Value).Type);
-        var genericType = Assert.IsAssignableFrom<INamedTypeSymbol>(model.GetTypeInfo(declarators[1].Initializer!.Value).Type);
+        var plainType = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetTypeInfo(declarators[0].Initializer!.Value).Type);
+        var genericType = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetTypeInfo(declarators[1].Initializer!.Value).Type);
 
         Assert.Equal(0, plainType.Arity);
         Assert.Equal(1, genericType.Arity);
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("class Outer { public class Box<T> {} }", "Outer.Box")]
+    [InlineData("", "System.Collections.Generic.List")]
+    public void QualifiedMissingTypeArgumentsRetainTheDefinition(string declaration, string name)
+    {
+        var (compilation, tree) = CreateCompilation(
+            $"{declaration}\nlet value: {name} = null",
+            options: new CompilationOptions(OutputKind.ConsoleApplication));
+        var syntax = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().Single().TypeAnnotation!.Type;
+        var binder = compilation.GetSemanticModel(tree).GetBinder(syntax);
+        var result = binder.BindTypeSyntax(syntax);
+        Assert.Equal(Binder.TypeResolutionFailureKind.ArityMismatch, Assert.Single(result.FailureKinds));
+        Assert.Equal(1, result.ResolvedNamedDefinition?.Arity);
+        binder.BindTypeSyntaxAndReport(syntax);
+        Assert.Contains(binder.Diagnostics.AsEnumerable(), d => d.Descriptor == CompilerDiagnostics.TypeRequiresTypeArguments);
     }
 
     [Fact]
@@ -842,8 +1003,8 @@ let value: Outer.Inner<string> = null
         var result = binder.BindTypeSyntax(typeSyntax);
 
         Assert.True(result.Success);
-        var arrayType = Assert.IsAssignableFrom<IArrayTypeSymbol>(result.ResolvedType);
-        var elementNamed = Assert.IsAssignableFrom<INamedTypeSymbol>(arrayType.ElementType);
+        var arrayType = Assert.IsAssignableFrom<ArrayTypeSymbol>(result.ResolvedType);
+        var elementNamed = Assert.IsAssignableFrom<NamedTypeSymbol>(arrayType.ElementType);
         Assert.Equal("List", elementNamed.Name);
         Assert.Single(elementNamed.TypeArguments);
         Assert.Equal(SpecialType.System_Int32, elementNamed.TypeArguments[0].SpecialType);
@@ -894,7 +1055,7 @@ class C {
 
         var options = new Binder.TypeResolutionOptions
         {
-            TypeParameterSubstitutions = new Dictionary<string, ITypeSymbol>
+            TypeParameterSubstitutions = new Dictionary<string, TypeSymbol>
             {
                 ["T"] = compilation.GetSpecialType(SpecialType.System_Int32)
             },
@@ -904,7 +1065,7 @@ class C {
         var result = binder.BindTypeSyntax(typeSyntax, options);
 
         Assert.True(result.Success);
-        var typeParameter = Assert.IsAssignableFrom<ITypeParameterSymbol>(result.ResolvedType);
+        var typeParameter = Assert.IsAssignableFrom<TypeParameterSymbol>(result.ResolvedType);
         Assert.Equal("T", typeParameter.Name);
     }
 
@@ -930,7 +1091,7 @@ class C {
 
         var options = new Binder.TypeResolutionOptions
         {
-            TypeParameterSubstitutions = new Dictionary<string, ITypeSymbol>
+            TypeParameterSubstitutions = new Dictionary<string, TypeSymbol>
             {
                 ["T"] = compilation.GetSpecialType(SpecialType.System_Int32)
             },
@@ -982,7 +1143,7 @@ let value: List<int> = null
             });
 
         Assert.True(allowed.Success);
-        var named = Assert.IsAssignableFrom<INamedTypeSymbol>(allowed.ResolvedType);
+        var named = Assert.IsAssignableFrom<NamedTypeSymbol>(allowed.ResolvedType);
         Assert.Equal("List", named.Name);
         Assert.Single(named.TypeArguments);
         Assert.Equal(SpecialType.System_Int32, named.TypeArguments[0].SpecialType);

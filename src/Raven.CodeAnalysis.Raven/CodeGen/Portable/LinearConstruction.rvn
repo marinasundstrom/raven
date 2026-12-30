@@ -1,0 +1,84 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal readonly struct LinearConstruction(private val types: LinearBodyTypes, private val members: LinearBodyMembers,
+    private val builder: LinearBodyBuilder) {
+    internal func Tuple<T>(ref emitter: T, tuple: BoundTupleExpression, syntax: SyntaxNode) -> bool where T: LinearOperandEmitter {
+        if types.Capabilities is not {} target || !target.Allows(LinearInstructionKind.NewTuple) ||
+            tuple.Type is not {} tupleType || !types.TryType(tupleType, false, out let storage) || !target.Allows(storage) {
+            return emitter.RejectOperand("lowered expression " + tuple.GetType().Name, syntax)
+        }
+        for element in tuple.Elements {
+            if !emitter.OperandValue(element, null, false) {
+                return false
+            }
+        }
+        builder.Add(LinearInstruction(LinearInstructionKind.NewTuple, syntax, Type: tupleType))
+        return true
+    }
+
+    private static func SupportsOwner(method: MethodSymbol, target: EmissionCapabilities?) -> bool {
+        let owner: NamedTypeSymbol = method.ContainingType else {
+            return false
+        }
+        if SourceTypePlan.TryCreate(owner, out let plan, target) && plan is { IsStatic: false } {
+            return true
+        }
+        if target is not {} external || !external.AllowsExternalConstructors ||
+            !(method.DeclaredAccessibility == Accessibility.Public ||
+                external.AllowsInternalExternalSymbols && method.DeclaredAccessibility == Accessibility.Internal) {
+            return false
+        }
+        return CallableSignature.IsExternalValue(owner, external.AllowsNestedExternalTypes, external.AllowsInternalExternalSymbols) ||
+            CallableSignature.IsExternalReference(owner, external.AllowsNestedExternalTypes, external.AllowsInternalExternalSymbols)
+    }
+
+    private static func Unsupported(method: MethodSymbol) -> string {
+        let detail = "constructor " + (method.ContainingType?.ToDisplayString() ?? "") + "." + method.ToDisplayString()
+        for parameter in method.Parameters {
+            if parameter.Type is NamedTypeSymbol { ContainingType: {} parent } nested {
+                return detail + " with nested parameter type " + parent.ToDisplayString() + "." + nested.MetadataName
+            }
+        }
+        return detail
+    }
+
+    internal func Create<T>(ref emitter: T, creation: BoundObjectCreationExpression, syntax: SyntaxNode) -> bool where T: LinearOperandEmitter {
+        let method = creation.Constructor
+        let target = types.Capabilities
+        if creation.Initializer is not null || creation.Receiver is not null {
+            return emitter.RejectOperand(Unsupported(method), syntax)
+        }
+        if method.OriginalDefinition?.UnderlyingSymbol is SynthesizedDefaultValueTypeConstructorSymbol {
+            if creation.Type is not {} createdType || !types.TryType(createdType, false, out let storage) ||
+                target is {} defaults && (!defaults.Allows(storage) || !defaults.Allows(LinearInstructionKind.DefaultValue)) {
+                return emitter.RejectOperand(Unsupported(method), syntax)
+            }
+            builder.Add(LinearInstruction(LinearInstructionKind.DefaultValue, syntax, Type: createdType))
+            return true
+        }
+        if !SupportsOwner(method, target) || !types.TrySignature(method, out let candidate) || candidate is not {} signature ||
+            !members.SupportsTypeArguments(method) || target is {} available && !available.Allows(signature) {
+            return emitter.RejectOperand(Unsupported(method), syntax)
+        }
+        return Construct<T>(ref emitter, creation, syntax)
+    }
+
+    internal func Construct<T>(ref emitter: T, creation: BoundObjectCreationExpression, syntax: SyntaxNode) -> bool where T: LinearOperandEmitter {
+        let arguments = LinearOperands.Indexed(creation.Arguments)
+        let parameters = creation.Constructor.Parameters
+        if arguments.Count != parameters.Length {
+            return emitter.RejectOperand("optional/expanded constructor arguments", syntax)
+        }
+        for i in 0..arguments.Count {
+            if !emitter.OperandValue(arguments[i], parameters[i].Type, false) {
+                return false
+            }
+        }
+        builder.Add(LinearInstruction(LinearInstructionKind.NewObject, syntax, Method: creation.Constructor))
+        return true
+    }
+}

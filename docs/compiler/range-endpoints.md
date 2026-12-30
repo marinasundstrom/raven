@@ -110,8 +110,9 @@ before an advancement would leave their signed domain. The scalar guard checks
 current > MaxValue-step for a nonnegative step, or current < MinValue-step for a
 negative step, before adding. Each subtraction is representable in its sign branch,
 including a minimum-valued step. The endpoint test then governs whether the next
-representable value is visited. Async loop lowering uses the same guard before
-advancement, preserving state across suspension and the continue target.
+representable value is visited. Async methods and iterators share the advancement
+guard. After a yield or await, both fallthrough and continue reach that
+guard before updating the counter.
 
 Start, end and step retain their existing evaluation order. Break skips advancement;
 continue advances once. This change does not add stored Interval enumeration or
@@ -119,3 +120,14 @@ alter zero-step, unsigned, smaller-integer, floating, decimal or character behav
 Validation includes 46 focused loop/range/async tests on .NET 11, including pending
 awaits at signed limits and an integer comprehension. Native carry is validated
 separately; ordinary .NET evidence does not imply native support.
+
+### String slices (2026-11-01)
+
+String range access uses the same endpoint normalization as array slices and
+stored ranges. On .NET the target contract selects `Range.GetOffsetAndLength`
+and `String.Substring`; the receiver and bounds are evaluated once, left-to-right.
+Offsets count UTF-16 code units. Bounds validation is performed by the selected
+runtime APIs. Native string slicing remains an explicit implementation gap.
+Existing range syntax and TextMate grammar require no changes. Semantic type
+queries see a string result through the compiler-owned bound expression; language
+services do not need their own slicing implementation.

@@ -1,0 +1,30 @@
+namespace Raven.CodeAnalysis
+
+import System.Threading.*
+
+public open partial class Compilation : StateMachineServices {
+    private field _runtimeSupportsAsyncMethods: int = -1
+
+    val StateMachineServices.UseHeapAsyncStateMachines: bool => Options.UseHeapAsyncStateMachines
+
+    val StateMachineServices.IsRuntimeAsyncEnabled: bool => IsRuntimeAsyncEnabled
+
+    val StateMachineServices.CaptureAsyncExceptions: bool => Options.CaptureAsyncExceptions
+
+    internal val IsRuntimeAsyncEnabled: bool {
+        get {
+            if !Options.UseRuntimeAsync {
+                return false
+            }
+
+            let cached = Volatile.Read(ref _runtimeSupportsAsyncMethods)
+            if cached >= 0 {
+                return cached == 1
+            }
+
+            let supported = _target.RuntimeContract.SupportsRuntimeAsync(self)
+            let previous = Interlocked.CompareExchange(ref _runtimeSupportsAsyncMethods, if supported then 1 else 0, -1)
+            return if previous == -1 then supported else previous == 1
+        }
+    }
+}

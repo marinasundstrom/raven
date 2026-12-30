@@ -1,5 +1,33 @@
 # Node generator
 
+The maintained C# generator remains the production entry point. The
+[parallel Raven library](../NodeGenerator.Raven/README.md) ports model loading,
+syntax-kind/facts, token, green/red node/factory, visitor and rewriter emitters.
+Run `scripts/test-generator-parity.sh` from the repository root to validate both
+implementations. Validation and filesystem/CLI orchestration remain C#.
+
+## Raven syntax-tree output
+
+From `src/Raven.CodeAnalysis/Syntax`, run:
+
+```sh
+dotnet run --project ../../../tools/NodeGenerator -- --raven-syntax-tree /path/to/output/Syntax
+```
+
+This explicit mode writes Raven output beneath `generated` and
+`InternalSyntax/generated`: node declarations, factories, closed hierarchies,
+syntax kinds/facts, token factories, visitors and rewriters. It removes stale
+`*.g.rvn` files in those two directories. Use a destination dedicated to this
+syntax output; authored files and C# generated files are preserved. The C#
+generation stamp is neither read nor updated by this mode. Without this option,
+the existing production C# generation remains the default.
+
+Both implementations share a pure source-set assembler and produce identical
+relative paths and contents. Generated output still requires the authored syntax
+runtime; this option does not claim that the production Raven compiler can yet
+compile the entire tree. The existing syntax-kind/facts-only modes remain usable
+by the incremental compiler port.
+
 ## XML format specification
 
 This section outlines how to interpret the XML format.
@@ -61,3 +89,19 @@ The supported kinds of tokens and their characteristics. Used when generating fa
 > Defined in NodeKinds.xml
 
 These are node kinds that don't have their own syntax nodes. The kind is instead explicitly passed into the node type specified as attribute `Type`.
+
+### Raven syntax facts during compiler porting
+
+From `src/Raven.CodeAnalysis/Syntax`, run:
+
+```sh
+dotnet run --project ../../../tools/NodeGenerator -- --raven-syntax-facts <output-directory>
+```
+
+This writes `SyntaxFacts.Tokens.g.rvn` and `SyntaxFacts.Nodes.g.rvn` from the same
+XML inputs used for C#. It preserves keyword and reserved-word lookup, token text,
+operator precedence and node classification. The Raven compiler project tracks
+these inputs and includes the generated files on a first build as well as on
+incremental builds. This mode does not overwrite C# outputs or their stamp.
+Retain the ordinary C# generation mode and validate both outputs when changing
+shared models or emitters. The generator itself remains a C# bootstrap tool.

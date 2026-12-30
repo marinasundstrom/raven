@@ -1,16 +1,23 @@
+using System.Collections.Immutable;
 using System.Reflection;
+
+using Raven.CodeAnalysis.Documentation;
+using Raven.CodeAnalysis.Metadata;
 
 namespace Raven.CodeAnalysis.Symbols;
 
-internal partial class PEFieldSymbol : PESymbol, IFieldSymbol
+internal partial class PEFieldSymbol : PESymbol, FieldSymbol
 {
-    private readonly ReflectionTypeLoader _reflectionTypeLoader;
+    internal override string DocumentationMemberId => DocumentationCommentIdBuilder.GetFieldMemberId(GetFieldInfo());
+
+    private readonly ReflectionFieldTypeProvider _reflectionTypeLoader;
     private readonly FieldInfo _fieldInfo;
-    private ITypeSymbol? _type;
+    private TypeSymbol? _type;
     private Accessibility? _accessibility;
     private FieldInfo? _runtimeFieldInfo;
+    private ImmutableArray<AttributeData> _attributes;
 
-    public PEFieldSymbol(ReflectionTypeLoader reflectionTypeLoader, FieldInfo fieldInfo, INamedTypeSymbol containingType, Location[] locations)
+    public PEFieldSymbol(ReflectionFieldTypeProvider reflectionTypeLoader, FieldInfo fieldInfo, NamedTypeSymbol containingType, Location[] locations)
         : base(containingType, containingType, containingType.ContainingNamespace, locations)
     {
         _reflectionTypeLoader = reflectionTypeLoader;
@@ -21,34 +28,75 @@ internal partial class PEFieldSymbol : PESymbol, IFieldSymbol
     public override string Name => _fieldInfo.Name;
     public override string MetadataName => _fieldInfo.Name;
 
-    public virtual ITypeSymbol Type
+    public virtual TypeSymbol Type
     {
         get
         {
-            return _type ??= _reflectionTypeLoader.ResolveType(_fieldInfo)
-                ?? _reflectionTypeLoader.Compilation.ErrorTypeSymbol;
+            _type ??= _reflectionTypeLoader.ResolveType(_fieldInfo)
+                ?? _reflectionTypeLoader.ErrorTypeSymbol;
+            return _type;
         }
     }
     public RefKind RefKind => _fieldInfo.FieldType.IsByRef ? RefKind.Ref : RefKind.None;
 
-    bool? _isRequired = null;
+    private bool? _isRequired = null;
 
     public bool IsRequired
     {
         get
         {
-            return _isRequired ??= _fieldInfo.GetCustomAttributesData().Any(attribute => attribute.AttributeType.FullName == "System.Runtime.CompilerServices.RequiredMemberAttribute");
+            _isRequired ??= _fieldInfo.GetCustomAttributesData().Any(attribute => attribute.AttributeType.FullName == "System.Runtime.CompilerServices.RequiredMemberAttribute");
+            return _isRequired.Value;
         }
     }
 
-    public override Accessibility DeclaredAccessibility => _accessibility ??= MapAccessibility(_fieldInfo);
+    public override ImmutableArray<AttributeData> GetAttributes()
+    {
+        if (!_attributes.IsDefault)
+            return _attributes;
+
+        try
+        {
+            var attributes = _fieldInfo.GetCustomAttributesData();
+            if (attributes.Count == 0)
+                return _attributes = ImmutableArray<AttributeData>.Empty;
+
+            var builder = ImmutableArray.CreateBuilder<AttributeData>(attributes.Count);
+            foreach (var attribute in attributes)
+                if (PEAttributeDataFactory.Create(_reflectionTypeLoader, attribute) is { } data)
+                    builder.Add(data);
+            _attributes = builder.DrainToImmutable();
+        }
+        catch
+        {
+            _attributes = ImmutableArray<AttributeData>.Empty;
+        }
+        return _attributes;
+    }
+
+    public override Accessibility DeclaredAccessibility
+    {
+        get
+        {
+            _accessibility ??= MapAccessibility(_fieldInfo);
+            return _accessibility.Value;
+        }
+    }
 
     public override bool IsStatic => _fieldInfo.IsStatic;
-    public virtual bool IsConst => _fieldInfo.IsLiteral;
+    private object? _decimalConstant;
+
+    private object? DecimalConstant => _fieldInfo.IsStatic && _fieldInfo.IsInitOnly
+        ? _decimalConstant ??= CodeGen.DecimalConstantMetadata.Read(_fieldInfo) ?? Missing.Value
+        : Missing.Value;
+
+    public virtual bool IsConst => _fieldInfo.IsLiteral || DecimalConstant is decimal;
 
     public virtual bool IsReadOnly => _fieldInfo is null || _fieldInfo.IsInitOnly || _fieldInfo.IsLiteral;
 
-    public object? GetConstantValue() => IsConst ? _fieldInfo.GetRawConstantValue() : null;
+    public object? GetConstantValue() => _fieldInfo.IsLiteral
+        ? _fieldInfo.GetRawConstantValue()
+        : DecimalConstant is decimal value ? value : null;
 
     public virtual FieldInfo GetFieldInfo()
     {

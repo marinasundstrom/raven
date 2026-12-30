@@ -1,7 +1,5 @@
-using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
-
-using Microsoft.CodeAnalysis;
 
 namespace Raven.CodeAnalysis;
 
@@ -14,12 +12,12 @@ internal static class ImplicitReturnRewriter
     /// When true, <paramref name="candidate"/> is set to that statement.
     /// </summary>
     public static bool IsImplicitReturnCandidate(
-        ITypeSymbol returnType,
-        ITypeSymbol unitType,
+        TypeSymbol returnType,
+        TypeSymbol unitType,
         BoundBlockStatement body,
-        out BoundExpressionStatement candidate)
+        [NotNullWhen(true)] out BoundExpressionStatement? candidate)
     {
-        candidate = null!;
+        candidate = null;
 
         if (returnType.SpecialType == SpecialType.System_Void)
             return false;
@@ -54,8 +52,8 @@ internal static class ImplicitReturnRewriter
     /// </list>
     /// </summary>
     public static BoundBlockStatement RewriteIfNeeded(
-        ITypeSymbol returnType,
-        ITypeSymbol unitType,
+        TypeSymbol returnType,
+        TypeSymbol unitType,
         BoundBlockStatement body)
     {
         if (!body.Statements.Any())
@@ -73,7 +71,7 @@ internal static class ImplicitReturnRewriter
         if (IsImplicitReturnCandidate(returnType, unitType, body, out var candidate))
         {
             statements[statements.Count - 1] = new BoundReturnStatement(candidate.Expression);
-            return new BoundBlockStatement(statements, body.LocalsToDispose);
+            return new BoundBlockStatement(statements, body.LocalsToDispose, body.IntroduceILScope);
         }
 
         // Case 2: trailing if/else where every branch ends in an eligible expression
@@ -84,7 +82,7 @@ internal static class ImplicitReturnRewriter
             if (rewrittenIf is not null)
             {
                 statements[statements.Count - 1] = rewrittenIf;
-                return new BoundBlockStatement(statements, body.LocalsToDispose);
+                return new BoundBlockStatement(statements, body.LocalsToDispose, body.IntroduceILScope);
             }
         }
 
@@ -98,8 +96,8 @@ internal static class ImplicitReturnRewriter
     /// an expression in a branch has an error type).
     /// </summary>
     private static BoundIfStatement? RewriteIfStatementBranches(
-        ITypeSymbol returnType,
-        ITypeSymbol unitType,
+        TypeSymbol returnType,
+        TypeSymbol unitType,
         BoundIfStatement ifStmt)
     {
         if (ifStmt.ElseNode is null)
@@ -122,37 +120,37 @@ internal static class ImplicitReturnRewriter
     /// <c>null</c> when the branch cannot be rewritten.
     /// </summary>
     private static BoundStatement? RewriteBranch(
-        ITypeSymbol returnType,
-        ITypeSymbol unitType,
+        TypeSymbol returnType,
+        TypeSymbol unitType,
         BoundStatement branch)
     {
         switch (branch)
         {
             case BoundBlockStatement block:
-            {
-                var rewritten = RewriteIfNeeded(returnType, unitType, block);
-                // Check that the rewrite actually changed something (the last statement
-                // was promoted to a return).
-                return rewritten.Statements.Any() && rewritten.Statements.Last() is BoundReturnStatement
-                    ? rewritten
-                    : null;
-            }
+                {
+                    var rewritten = RewriteIfNeeded(returnType, unitType, block);
+                    // Check that the rewrite actually changed something (the last statement
+                    // was promoted to a return).
+                    return rewritten.Statements.Any() && rewritten.Statements.Last() is BoundReturnStatement
+                        ? rewritten
+                        : null;
+                }
 
             case BoundExpressionStatement exprStmt:
-            {
-                // Bare expression branch (no braces): treat as a single-statement block.
-                var expr = exprStmt.Expression;
-                if (expr?.Type is not { } exprType) return null;
-                if (exprType.TypeKind == TypeKind.Error) return null;
-                if (SymbolEqualityComparer.Default.Equals(exprType, unitType)) return null;
-                return new BoundReturnStatement(expr);
-            }
+                {
+                    // Bare expression branch (no braces): treat as a single-statement block.
+                    var expr = exprStmt.Expression;
+                    if (expr?.Type is not { } exprType) return null;
+                    if (exprType.TypeKind == TypeKind.Error) return null;
+                    if (SymbolEqualityComparer.Default.Equals(exprType, unitType)) return null;
+                    return new BoundReturnStatement(expr);
+                }
 
             case BoundIfStatement nestedIf when nestedIf.ElseNode is not null:
-            {
-                // Nested if/else: recurse.
-                return RewriteIfStatementBranches(returnType, unitType, nestedIf);
-            }
+                {
+                    // Nested if/else: recurse.
+                    return RewriteIfStatementBranches(returnType, unitType, nestedIf);
+                }
 
             default:
                 return null;

@@ -1,0 +1,80 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import System.Text.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class AsyncInvestigationEmission {
+    internal static func Label(host: ExpressionGenerator, @field: FieldSymbol) -> string? {
+        let options = host.Compilation.Options.AsyncInvestigation
+        if !options.IsEnabled || @field.IsStatic {
+            return null
+        }
+
+        let definition = if let projected: SubstitutedFieldSymbol = @field {
+            projected.OriginalField
+        } else {
+            @field
+        }
+        if definition is not SourceFieldSymbol { ContainingType: SynthesizedAsyncStateMachineTypeSymbol machine } {
+            return null
+        }
+
+        let name = definition.Name
+        if name is not ("_state" or "_builder") && !name.StartsWith("<>awaiter", StringComparison.Ordinal) {
+            return null
+        }
+
+        let step = options.StepLabel
+        if options.PointerLabelScope == AsyncInvestigationPointerLabelScope.IncludeAsyncMethodName {
+            let qualifier = Qualifier(machine.AsyncMethod.Name)
+            if qualifier.Length != 0 {
+                return "${step}/${qualifier}:${name}"
+            }
+        }
+        return "${step}:${name}"
+    }
+
+    private static func Qualifier(name: string) -> string {
+        var i = 0
+        while i < name.Length && Allowed(name[i]) {
+            i += 1
+        }
+        if i == name.Length {
+            return name.Trim('_')
+        }
+
+        let builder = StringBuilder(name.Length)
+        builder.Append(name, 0, i)
+        while i < name.Length {
+            builder.Append(if Allowed(name[i]) then name[i] else '_')
+            i += 1
+        }
+        return builder.ToString().Trim('_')
+    }
+
+    private static func Allowed(ch: char) -> bool => char.IsLetterOrDigit(ch) || ch is ('_' or '.')
+
+    // Consume one managed field address. The label is data, never a composite format.
+    internal static func Log(host: ExpressionGenerator, label: string, operation: string) {
+        let il = host.ILGenerator
+        let pointer = host.AsyncInvestigationPointer
+        il.Emit(OpCodes.Conv_U)
+        il.Emit(OpCodes.Conv_U8)
+        il.Emit(OpCodes.Stloc, pointer)
+        il.Emit(OpCodes.Ldstr, "{0}:" + operation + " -> 0x{1:x}")
+        il.Emit(OpCodes.Ldstr, label)
+        il.Emit(OpCodes.Ldloc, pointer)
+        il.Emit(OpCodes.Box, typeof(ulong))
+        il.Emit(OpCodes.Call, Members.WriteLine)
+    }
+
+    private static class Members {
+        internal static readonly field WriteLine: MethodInfo = typeof(Console).GetMethod("WriteLine",
+            [typeof(string), typeof(object), typeof(object)])
+            ?? throw InvalidOperationException("Missing Console.WriteLine(string, object, object).")
+    }
+}

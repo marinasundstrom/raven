@@ -1,0 +1,6 @@
+namespace Raven.CodeAnalysis.Documentation
+
+import Raven.CodeAnalysis.Text.*
+
+/// Associates an absolute source span with a Markdown documentation construct.
+public readonly record struct DocumentationMarkdownClassification(Span: TextSpan, Kind: DocumentationMarkdownKind)

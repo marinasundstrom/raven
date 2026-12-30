@@ -1,0 +1,101 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Reflection.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class ClosureFrameEmission {
+    internal static func LexicalParameters(host: TypeGenerator, owner: MethodSymbol) -> ImmutableArray<TypeParameterSymbol> {
+        let declaration: SyntaxNode = owner.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() else {
+            return ImmutableArray<TypeParameterSymbol>.Empty
+        }
+        if declaration is not (FunctionStatementSyntax or FunctionExpressionSyntax) {
+            return ImmutableArray<TypeParameterSymbol>.Empty
+        }
+
+        let model = host.Compilation.GetSemanticModel(declaration.SyntaxTree!)
+        // Syntax walks outward, but frame parameters start with the outermost method.
+        var scopes: Stack<ImmutableArray<TypeParameterSymbol>>? = null
+        var count = 0
+        var current = declaration.Parent
+        while let node: SyntaxNode = current {
+            current = node.Parent
+            if node is not (MethodDeclarationSyntax or FunctionStatementSyntax) {
+                continue
+            }
+            let method: MethodSymbol = model.GetDeclaredSymbol(node) else {
+                continue
+            }
+            let parameters = method.TypeParameters
+            if parameters.IsDefaultOrEmpty {
+                continue
+            }
+
+            if scopes is null {
+                scopes = Stack<ImmutableArray<TypeParameterSymbol>>()
+            }
+            scopes!.Push(parameters)
+            count += parameters.Length
+        }
+
+        let ordered: Stack<ImmutableArray<TypeParameterSymbol>> = scopes else {
+            return ImmutableArray<TypeParameterSymbol>.Empty
+        }
+        if ordered.Count == 1 {
+            return ordered.Peek()
+        }
+
+        let result = ImmutableArray.CreateBuilder<TypeParameterSymbol>(count)
+        for parameters in ordered {
+            result.AddRange(parameters)
+        }
+        return result.MoveToImmutable()
+    }
+
+    internal static func Create(host: TypeGenerator, owner: MethodSymbol, capturedVariables: ImmutableArray<Symbol>, useOwnerFrame: bool) -> LambdaClosure {
+        if host.TypeBuilder is null {
+            throw InvalidOperationException("Type builder must be defined before creating a lambda closure.")
+        }
+
+        let existing: SourceNamedTypeSymbol? = if useOwnerFrame {
+            owner match {
+                SourceLambdaSymbol lambda => lambda.ClosureFrameType
+                SourceMethodSymbol method => method.ClosureFrameType
+                _ => null
+            }
+        } else {
+            null
+        }
+        let closureSymbol = existing ?? SourceNamedTypeSymbol(
+            "<>c__DisplayClass${host.NextClosureOrdinal()}",
+            host.Compilation.GetSpecialType(SpecialType.System_Object),
+            TypeKind.Class,
+            owner.ContainingSymbol ?? throw InvalidOperationException("Closure frame owner must have a containing symbol."),
+            containingType: host.TypeSymbol as NamedTypeSymbol,
+            containingNamespace: host.TypeSymbol.ContainingNamespace,
+            locations: owner.Locations.ToArray(),
+            declaringSyntaxReferences: owner.DeclaringSyntaxReferences.ToArray(),
+            isSealed: true,
+            declaredAccessibility: Accessibility.Private)
+
+        let aliases = LexicalParameters(host, owner).AddRange(owner.TypeParameters)
+        if !aliases.IsDefaultOrEmpty && closureSymbol.TypeParameters.Length != aliases.Length {
+            closureSymbol.SetTypeParameters(ClosureFrameSymbolFactory.CloneClosureTypeParameters(aliases, closureSymbol))
+        }
+
+        let generator = host.CodeGen.GetOrCreateTypeGenerator(closureSymbol)
+        if generator.TypeBuilder is null {
+            generator.DefineTypeBuilder()
+        }
+        let builder = generator.TypeBuilder ?? throw InvalidOperationException("Failed to define closure type builder.")
+        let ctor = builder.DefineDefaultConstructor(MethodAttributes.Public)
+        let closure = LambdaClosure(closureSymbol, host, builder, ctor, aliases)
+        closure.EnsureFields(capturedVariables)
+        return closure
+    }
+}

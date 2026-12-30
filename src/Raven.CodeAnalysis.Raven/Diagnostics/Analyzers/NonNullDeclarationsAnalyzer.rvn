@@ -1,0 +1,76 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public class NonNullDeclarationsAnalyzer : DiagnosticAnalyzer {
+    const DiagnosticId: string = "RAV9012"
+
+    private static readonly field Descriptor: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        id: DiagnosticId,
+        title: "Optional/Result over nullable types",
+        description: "Nullable types are allowed, but Optional/Result usually makes absence and failure clearer.",
+        helpLinkUri: string.Empty,
+        messageFormat: "Use '{0}' instead of '{1}'.",
+        category: "Typing",
+        defaultSeverity: DiagnosticSeverity.Info)
+
+    override func Initialize(context: AnalysisContext) =>
+        context.RegisterSyntaxNodeAction(AnalyzeDeclaration,
+            SyntaxKind.TypeAnnotationClause, SyntaxKind.ArrowTypeClause, SyntaxKind.CatchClause)
+
+    private static func AnalyzeDeclaration(context: SyntaxNodeAnalysisContext) {
+        let candidate: TypeSyntax? = match context.Node {
+            TypeAnnotationClauseSyntax annotation when IsDeclarationAnnotation(annotation.Parent) => annotation.Type
+            ArrowTypeClauseSyntax arrow when arrow.Parent is FunctionStatementSyntax or MethodDeclarationSyntax
+                or DelegateDeclarationSyntax or OperatorDeclarationSyntax or ConversionOperatorDeclarationSyntax => arrow.Type
+            CatchClauseSyntax clause => GetCatchType(clause.Pattern)
+            _ => null
+        }
+        let syntax: TypeSyntax = candidate else {
+            return
+        }
+        let type: TypeSymbol = context.SemanticModel.GetTypeInfo(syntax).Type else {
+            return
+        }
+        if !type.IsNullable || type.TypeKind == TypeKind.Error {
+            return
+        }
+
+        var payload = type
+        while payload.IsNullable {
+            let underlying = payload.GetNonNullableType()
+            if object.ReferenceEquals(underlying, payload) {
+                return
+            }
+            payload = underlying
+        }
+
+        if payload.TypeKind is TypeKind.Null or TypeKind.Error {
+            return
+        }
+
+        context.ReportDiagnostic(Diagnostic.Create(Descriptor, syntax.GetLocation(),
+            "Optional<${FormatType(payload)}>", FormatType(type)))
+    }
+
+    // Event handlers can have no subscribers. Lambda parameters follow their delegate.
+    private static func IsDeclarationAnnotation(parent: SyntaxNode?) -> bool =>
+        match parent {
+            ParameterSyntax parameter => parameter.FirstAncestorOrSelf<FunctionExpressionSyntax>() is null
+            VariableDeclaratorSyntax or PropertyDeclarationSyntax or IndexerDeclarationSyntax or TypedVariableDesignationSyntax => true
+            _ => false
+        }
+
+    private static func GetCatchType(pattern: PatternSyntax?) -> TypeSyntax? {
+        var current = pattern
+        while let guarded: GuardedPatternSyntax = current {
+            current = guarded.Pattern
+        }
+        return (current as DeclarationPatternSyntax)?.Type
+    }
+
+    private static func FormatType(type: TypeSymbol) -> string =>
+        type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+}

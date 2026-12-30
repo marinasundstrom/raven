@@ -1,0 +1,376 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Immutable.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+// Resolve substituted semantic members against this emission's reflection types.
+// Builder caches remain on CodeGenerator, never on the semantic symbols.
+internal static class SubstitutedMemberCodeGenResolver {
+    private static readonly field MemberFlags: BindingFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static
+
+    private static func GetParameterTypes(parameters: ImmutableArray<ParameterSymbol>, codeGen: CodeGenerator) -> Type[] {
+        if parameters.IsEmpty {
+            return Type.EmptyTypes
+        }
+
+        let types = Type[](parameters.Length)
+        for index in 0..parameters.Length {
+            let parameter = parameters[index]
+            let type = TypeSymbolExtensionsForCodeGen.GetClrType(parameter.Type, codeGen)
+            types[index] = if RefKindFacts.IsByRef(parameter.RefKind) && !type.IsByRef {
+                type.MakeByRefType()
+            } else {
+                type
+            }
+        }
+
+        return types
+    }
+
+    internal static func GetConstructorInfo(symbol: SubstitutedMethodSymbol, codeGen: CodeGenerator) -> ConstructorInfo {
+        let original = symbol.OriginalDefinition ?? throw InvalidOperationException("Missing constructor definition.")
+        let constructed = (ConstructedNamedTypeSymbol)symbol.ContainingType
+        if original is SourceMethodSymbol cachedSource &&
+            codeGen.TryGetMemberBuilder(cachedSource, constructed.GetAllTypeArguments(), out let cachedMember) &&
+            cachedMember is ConstructorInfo cachedConstructor {
+            return cachedConstructor
+        }
+
+        if let peMethod: PEMethodSymbol = original {
+            let baseCtor = MethodSymbolCodeGenResolver.GetClrConstructorInfo(peMethod, codeGen)
+
+            if baseCtor.DeclaringType is { IsGenericType: true } {
+                let constructedType = ConstructedTypeCodeGenResolver.GetTypeInfo(constructed, codeGen).AsType()
+
+                if constructedType.GetType().FullName == "System.Reflection.Emit.TypeBuilderInstantiation" {
+                    let constructedCtor = TypeBuilder.GetConstructor(constructedType, baseCtor)
+                    if constructedCtor is not null {
+                        return constructedCtor
+                    }
+                }
+
+                let parameterTypes = GetParameterTypes(symbol.Parameters, codeGen)
+
+                let resolved = constructedType.GetConstructor(
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+                    binder: null,
+                    types: parameterTypes,
+                    modifiers: null)
+
+                if let found: ConstructorInfo = resolved {
+                    return found
+                }
+
+                if let typeBuilder: TypeBuilder = constructedType {
+                    let constructedCtor = TypeBuilder.GetConstructor(typeBuilder, baseCtor)
+                    if constructedCtor is not null {
+                        return constructedCtor
+                    }
+                }
+
+                throw InvalidOperationException("Unable to resolve constructed constructor for '${constructed}' from metadata definition '${original}'.")
+            }
+
+            return baseCtor
+        }
+
+        if let substitutedMethod: SubstitutedMethodSymbol = original {
+            return GetConstructorInfo(substitutedMethod, codeGen)
+        }
+
+        if let constructedMethod: ConstructedMethodSymbol = original {
+            return MethodSymbolCodeGenResolver.GetClrConstructorInfo(constructedMethod, codeGen)
+        }
+
+        var unwrapped = original
+        while unwrapped.UnderlyingSymbol is MethodSymbol underlying &&
+               !object.ReferenceEquals(underlying, unwrapped) {
+            unwrapped = underlying
+        }
+
+        if !object.ReferenceEquals(unwrapped, original) {
+            let rebound = if unwrapped is SubstitutedMethodSymbol or ConstructedMethodSymbol {
+                unwrapped
+            } else {
+                SubstitutedMethodSymbol(unwrapped, constructed)
+            }
+
+            return MethodSymbolCodeGenResolver.GetClrConstructorInfo(rebound, codeGen)
+        }
+
+        if let sourceMethod: SourceMethodSymbol = original {
+            let constructedType = ConstructedTypeCodeGenResolver.GetTypeInfo(constructed, codeGen).AsType()
+            if let definitionCtor: ConstructorInfo = codeGen.GetMemberBuilder(sourceMethod) {
+                let constructedCtor = TypeBuilder.GetConstructor(constructedType, definitionCtor)
+                if constructedCtor is not null {
+                    codeGen.AddMemberBuilder(sourceMethod, constructedCtor, constructed.GetAllTypeArguments())
+                    return constructedCtor
+                }
+            }
+
+            throw InvalidOperationException("Constructor builder not found for source method.")
+        }
+
+        throw Exception("Unexpected method kind")
+    }
+
+    internal static func GetMethodInfo(symbol: SubstitutedMethodSymbol, codeGen: CodeGenerator) -> MethodInfo {
+        let original = symbol.OriginalDefinition
+        let constructed = (ConstructedNamedTypeSymbol)symbol.ContainingType
+        if original is SourceMethodSymbol cachedSource &&
+            codeGen.TryGetMemberBuilder(cachedSource, constructed.GetAllTypeArguments(), out let cachedMember) &&
+            cachedMember is MethodInfo cachedMethod {
+            return cachedMethod
+        }
+
+        if let peMethod: PEMethodSymbol = original {
+            let baseMethod = MethodSymbolCodeGenResolver.GetClrMethodInfo(peMethod, codeGen)
+
+            let constructedType = ConstructedTypeCodeGenResolver.GetTypeInfo(constructed, codeGen).AsType()
+            let sameDefinition = constructedType.IsGenericType &&
+                baseMethod.DeclaringType is Type declaring && declaring.IsGenericTypeDefinition &&
+                object.ReferenceEquals(constructedType.GetGenericTypeDefinition(), declaring)
+            if sameDefinition {
+                try {
+                    if TypeBuilder.GetMethod(constructedType, baseMethod) is MethodInfo mapped {
+                        return mapped
+                    }
+                } catch (Exception ex) when ex is NotSupportedException or ArgumentException {
+                    // Runtime types can require reflection lookup instead.
+                }
+            }
+
+            if IsSignaturePlaceholderType(constructedType) {
+                return baseMethod
+            }
+
+            let parameterTypes = GetParameterTypes(symbol.Parameters, codeGen)
+            let method = constructedType.GetMethod(baseMethod.Name, MemberFlags, null, parameterTypes, null)
+            if let found: MethodInfo = method {
+                return found
+            }
+
+            // Substituted parameter projections may differ from reflected signatures.
+            if sameDefinition && FindByMetadataToken(constructedType, baseMethod) is MethodInfo fallback {
+                return fallback
+            }
+
+            throw MissingMethodException("Method '${baseMethod.Name}' with specified parameters not found on constructed type '${constructedType}'.")
+        }
+
+        if let sourceMethod: SourceMethodSymbol = original {
+            let definitionMethod: MethodInfo = codeGen.GetMemberBuilder(sourceMethod) else {
+                throw InvalidOperationException("Method builder not found for source method.")
+            }
+
+            let constructedType = ConstructedTypeCodeGenResolver.GetTypeInfo(constructed, codeGen).AsType()
+
+            if !object.ReferenceEquals(constructedType, definitionMethod.DeclaringType) && constructedType.IsGenericType {
+                let constructedMethod = TypeBuilder.GetMethod(constructedType, definitionMethod)
+                if constructedMethod is not null {
+                    codeGen.AddMemberBuilder(sourceMethod, constructedMethod, constructed.GetAllTypeArguments())
+                    return constructedMethod
+                }
+            }
+
+            if object.ReferenceEquals(constructedType, definitionMethod.DeclaringType) {
+                return definitionMethod
+            }
+
+            if !IsSignaturePlaceholderType(constructedType) {
+                let parameterTypes = GetParameterTypes(sourceMethod.Parameters, codeGen)
+
+                let resolved = constructedType.GetMethod(definitionMethod.Name, MemberFlags, null, parameterTypes, null)
+                if let found: MethodInfo = resolved {
+                    codeGen.AddMemberBuilder(sourceMethod, found, constructed.GetAllTypeArguments())
+                    return found
+                }
+            } else {
+                return definitionMethod
+            }
+
+            throw MissingMethodException("Method '${definitionMethod.Name}' with specified parameters not found on constructed type '${constructedType}'.")
+        }
+
+        throw InvalidOperationException("Expected PE or source method symbol.")
+    }
+
+    private static func FindByMetadataToken(owner: Type, definition: MethodInfo) -> MethodInfo? {
+        let name = definition.Name
+        let count = definition.GetParameters().Length
+        let generic = definition.IsGenericMethod
+        for candidate in owner.GetMethods(MemberFlags) {
+            if candidate.Name != name || candidate.IsGenericMethod != generic || candidate.GetParameters().Length != count {
+                continue
+            }
+
+            try {
+                if candidate.MetadataToken == definition.MetadataToken {
+                    return candidate
+                }
+            } catch {
+                // Dynamic members may not provide metadata tokens.
+            }
+        }
+
+        return null
+    }
+
+    private static func IsSignaturePlaceholderType(runtimeType: Type) -> bool {
+        try {
+            _ = runtimeType.Assembly
+            return false
+        } catch (NotSupportedException) {
+            return true
+        }
+    }
+
+    internal static func GetFieldInfo(symbol: SubstitutedFieldSymbol, codeGen: CodeGenerator) -> FieldInfo {
+        let original = symbol.OriginalDefinition
+        let constructed = (ConstructedNamedTypeSymbol)symbol.ContainingType
+        if original is SourceFieldSymbol cachedSource &&
+            codeGen.TryGetMemberBuilder(cachedSource, constructed.GetAllTypeArguments(), out let cachedMember) &&
+            cachedMember is FieldInfo cachedField {
+            return cachedField
+        }
+
+        if let peField: PEFieldSymbol = original {
+            let constructedType = ConstructedTypeCodeGenResolver.GetTypeInfo(constructed, codeGen).AsType()
+            let expectedType = TypeSymbolExtensionsForCodeGen.GetClrTypeTreatingUnitAsVoid(symbol.Type, codeGen)
+
+            let name = peField.MetadataName
+            let isStatic = peField.IsStatic
+            let fields: FieldInfo[] = GetFields(constructedType) else {
+                // A generic containing an unbaked source type cannot enumerate members.
+                let definitionField = constructedType.GetGenericTypeDefinition().GetField(name, MemberFlags)
+                    ?? throw MissingFieldException(constructedType.FullName, name)
+                return TypeBuilder.GetField(constructedType, definitionField)
+            }
+
+            for candidate in fields {
+                if candidate.IsStatic == isStatic && string.Equals(candidate.Name, name, StringComparison.Ordinal) &&
+                    FieldSymbolCodeGenResolver.RuntimeFieldTypeMatches(candidate.FieldType, expectedType) {
+                    return candidate
+                }
+            }
+
+            throw MissingFieldException(constructedType.FullName, name)
+        }
+
+        if let sourceField: SourceFieldSymbol = original {
+            let definitionField: FieldInfo = codeGen.GetMemberBuilder(sourceField) else {
+                throw InvalidOperationException("Field builder not found for source field.")
+            }
+
+            var constructedType = ConstructedTypeCodeGenResolver.GetTypeInfo(constructed, codeGen).AsType()
+
+            if !object.ReferenceEquals(constructedType, definitionField.DeclaringType) && constructedType.IsGenericType {
+                constructedType = ProjectFieldOwner(constructedType, constructed.TypeArguments, codeGen)
+                let constructedField = TypeBuilder.GetField(constructedType, definitionField)
+                if constructedField is not null {
+                    if CodeGenFlags.PrintDebug {
+                        TraceField(sourceField, constructedType, constructedField)
+                    }
+
+                    codeGen.AddMemberBuilder(sourceField, constructedField, constructed.GetAllTypeArguments())
+                    return constructedField
+                }
+            }
+
+            if object.ReferenceEquals(constructedType, definitionField.DeclaringType) {
+                return definitionField
+            }
+
+            let resolved = constructedType.GetField(definitionField.Name, MemberFlags)
+            if let found: FieldInfo = resolved {
+                codeGen.AddMemberBuilder(sourceField, found, constructed.GetAllTypeArguments())
+                return found
+            }
+
+            throw MissingFieldException(constructedType.FullName, definitionField.Name)
+        }
+
+        throw Exception("Not a supported field symbol.")
+    }
+
+    private static func GetFields(owner: Type) -> FieldInfo[]? {
+        try {
+            return owner.GetFields(MemberFlags)
+        } catch (NotSupportedException) when owner.IsConstructedGenericType {
+            return null
+        }
+    }
+
+    private static func ProjectFieldOwner(owner: Type, arguments: ImmutableArray<TypeSymbol>, codeGen: CodeGenerator) -> Type {
+        for argument in arguments {
+            if argument is not TypeParameterSymbol { OwnerKind: TypeParameterOwnerKind.Method } {
+                continue
+            }
+
+            try {
+                let definition = if owner.IsGenericTypeDefinition {
+                    owner
+                } else {
+                    owner.GetGenericTypeDefinition()
+                }
+                if definition.GetGenericArguments().Length != arguments.Length {
+                    return owner
+                }
+
+                let projected = Type[](arguments.Length)
+                for index in 0..arguments.Length {
+                    let item = arguments[index]
+                    projected[index] = if item is TypeParameterSymbol { OwnerKind: TypeParameterOwnerKind.Method, Ordinal: >= 0 } parameter {
+                        Type.MakeGenericMethodParameter(parameter.Ordinal)
+                    } else {
+                        TypeSymbolExtensionsForCodeGen.GetClrTypeTreatingUnitAsVoid(item, codeGen)
+                    }
+                }
+
+                return definition.MakeGenericType(projected)
+            } catch (Exception ex) when ex is NotSupportedException or InvalidOperationException or ArgumentException {
+                return owner
+            }
+        }
+
+        return owner
+    }
+
+    private static func GetOwner(argument: Type) -> string {
+        if !argument.IsGenericParameter {
+            return "n/a"
+        }
+
+        try {
+            return if argument.DeclaringMethod is null {
+                "type"
+            } else {
+                "method"
+            }
+        } catch (NotSupportedException) {
+            return "method"
+        }
+    }
+
+    private static func TraceField(source: SourceFieldSymbol, owner: Type, mappedField: FieldInfo) {
+        let fieldType = mappedField.FieldType
+        let arguments = owner.GetGenericArguments()
+        let names = string[](arguments.Length)
+        for index in 0..arguments.Length {
+            let argument = arguments[index]
+            names[index] = if argument.IsGenericParameter {
+                "${argument}[owner=${GetOwner(argument)}]"
+            } else {
+                argument.ToString()
+            }
+        }
+
+        let containingArgs = string.Join(", ", names)
+        DebugUtils.PrintDebug(
+            "[CodeGen:Field] Constructed field ${source.Name} on ${owner} args=[${containingArgs}] -> ${fieldType} (genericOwner=${GetOwner(fieldType)})")
+    }
+}

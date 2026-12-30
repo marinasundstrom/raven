@@ -1,8 +1,8 @@
 namespace Raven.CodeAnalysis;
 
-internal partial class BoundSelfExpression : BoundExpression
+internal sealed partial class BoundSelfExpression : BoundExpression
 {
-    public BoundSelfExpression(ITypeSymbol type, BoundExpressionReason reason = BoundExpressionReason.None) : base(type, type, reason)
+    public BoundSelfExpression(TypeSymbol type, BoundExpressionReason reason = BoundExpressionReason.None) : base(type, type, reason)
     {
 
     }

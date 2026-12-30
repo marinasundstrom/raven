@@ -1,0 +1,195 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+
+internal enum BlockLookupKind {
+    Local,
+    LocalOrField,
+    MethodGroup,
+    Symbol
+}
+
+internal static class BlockCandidates {
+    internal static func Named(origin: BlockDeclarationBinder, name: string, kind: BlockLookupKind) -> IEnumerable<Symbol> {
+        let seen = HashSet<string>(StringComparer.Ordinal)
+        let declarations = kind is BlockLookupKind.Local or BlockLookupKind.LocalOrField
+        let boundary = BlockLookup.CaptureBoundary(origin, origin.ContainingSymbol)
+        var pastBoundary = false
+        var cursor: Binder? = origin
+
+        while let current: Binder = cursor {
+            cursor = current.ParentBinder
+            if !pastBoundary && boundary is Symbol owner {
+                pastBoundary = BlockLookup.LeavesBody(current, owner, declarations)
+            }
+
+            if let block: BlockBinder = current {
+                if !pastBoundary {
+                    if block.LocalNamed(name) is LocalSymbol local && seen.Add(local.GetLookupIdentityKey()) {
+                        yield local
+                    }
+
+                    if !declarations {
+                        if block.LocalTypeNamed(name) is TypeSymbol type && seen.Add(type.GetLookupIdentityKey()) {
+                            yield type
+                        }
+                        if block.LabelNamed(origin, name) is LabelSymbol label && seen.Add(label.GetLookupIdentityKey()) {
+                            yield label
+                        }
+                    }
+                }
+
+                // Static siblings remain callable without capturing the outer activation.
+                if !declarations && block.FunctionsNamed(name) is IReadOnlyList<MethodSymbol> functions {
+                    var i = 0
+                    while i < functions.Count {
+                        let function = functions[i]
+                        if (!pastBoundary || BlockLookup.IsStaticLocal(function)) && seen.Add(function.GetLookupIdentityKey()) {
+                            yield function
+                        }
+                        i += 1
+                    }
+                }
+            }
+
+            if !pastBoundary {
+                if let topLevel: TopLevelBinder = current {
+                    for parameter in topLevel.GetParameters() {
+                        if parameter.Name == name && seen.Add(parameter.GetLookupIdentityKey()) {
+                            yield parameter
+                        }
+                    }
+                }
+
+                if current is MethodBinder method && name != "_" {
+                    for parameter in method.GetMethodSymbol().Parameters {
+                        if parameter.Name == name && seen.Add(parameter.GetLookupIdentityKey()) {
+                            yield parameter
+                        }
+                    }
+                }
+
+                if let macroBinder: MacroBinder = current {
+                    let macroSymbol = macroBinder.GetMacroSymbol()
+                    for parameter in macroSymbol.Parameters {
+                        if parameter.Name == name && seen.Add(parameter.GetLookupIdentityKey()) {
+                            yield parameter
+                        }
+                    }
+
+                    if macroSymbol.TargetParameter is ParameterSymbol target && target.Name == name && seen.Add(target.GetLookupIdentityKey()) {
+                        yield target
+                    }
+                }
+
+                if let lambda: FunctionExpressionBinder = current {
+                    for parameter in lambda.GetParameters() {
+                        if parameter.Name == name && seen.Add(parameter.GetLookupIdentityKey()) {
+                            yield parameter
+                        }
+                    }
+
+                    if !declarations && lambda.LookupRecursiveFunction(name) is MethodSymbol recursive {
+                        if seen.Add(recursive.GetLookupIdentityKey()) {
+                            yield recursive
+                        }
+                        return
+                    }
+                }
+            }
+
+            // Restoring local declarations must not force imports or global source completion.
+            if declarations {
+                if kind == BlockLookupKind.LocalOrField && current is TypeMemberBinder fieldOwner {
+                    for member in TypeScopeLookup.Members(origin, fieldOwner.ContainingTypeSymbol, name, includeParent: false) {
+                        if member is FieldSymbol && seen.Add(member.GetLookupIdentityKey()) {
+                            yield member
+                        }
+                    }
+                }
+                continue
+            }
+
+            // Previous submissions are members and survive static capture boundaries.
+            if let submission: SubmissionBinder = current {
+                for symbol in submission.LookupSubmissionSymbols(name) {
+                    if seen.Add(symbol.GetLookupIdentityKey()) {
+                        yield symbol
+                    }
+                }
+            }
+
+            if let memberBinder: TypeMemberBinder = current {
+                let containing = memberBinder.ContainingTypeSymbol
+                if origin.Compilation.IsNamespaceMemberContainer(containing) && !BlockLookup.IncludesNamespaceMembers(origin.Compilation) {
+                    continue
+                }
+
+                if containing.Name == name && seen.Add(containing.GetLookupIdentityKey()) {
+                    yield containing
+                }
+
+                // Only static members are visible on enclosing types. An inner match hides them.
+                var outer = false
+                var typeCursor: NamedTypeSymbol? = containing
+                while let type: NamedTypeSymbol = typeCursor {
+                    var found = false
+                    for member in TypeScopeLookup.Members(origin, type, name, includeParent: false) {
+                        if (outer && !member.IsStatic) || BlockLookup.IsLexicalFunction(origin, member) {
+                            continue
+                        }
+                        found = true
+                        if seen.Add(member.GetLookupIdentityKey()) {
+                            yield member
+                        }
+                    }
+                    if found {
+                        break
+                    }
+                    outer = true
+                    typeCursor = type.ContainingType
+                }
+            }
+
+            if current is ImportBinder or NamespaceBinder {
+                for symbol in current.LookupSymbols(name) {
+                    if !BlockLookup.IsLexicalFunction(origin, symbol) && seen.Add(symbol.GetLookupIdentityKey()) {
+                        yield symbol
+                    }
+                }
+            }
+        }
+
+        if declarations {
+            return
+        }
+
+        let compilation = origin.Compilation
+        let includeMembers = BlockLookup.IncludesNamespaceMembers(compilation)
+        if let currentNamespace: NamespaceSymbol = origin.CurrentNamespace {
+            for member in compilation.GetNamespaceMembers(currentNamespace, name, includeMembers) {
+                if !BlockLookup.IsLexicalFunction(origin, member) && seen.Add(member.GetLookupIdentityKey()) {
+                    yield member
+                }
+            }
+        }
+
+        // Prefer lexical types over unrelated globals unless the caller already knows this is a method group.
+        if kind == BlockLookupKind.Symbol && origin.LookupType(name) is TypeSymbol lexical && seen.Add(lexical.GetLookupIdentityKey()) {
+            yield lexical
+        }
+
+        for member in compilation.SymbolLookup.GetGlobalMembersSourceFirst(name) {
+            if !BlockLookup.IsLexicalFunction(origin, member) && seen.Add(member.GetLookupIdentityKey()) {
+                yield member
+            }
+        }
+
+        for member in compilation.GetNamespaceMembers(compilation.SourceGlobalNamespace, name, includeMembers) {
+            if !BlockLookup.IsLexicalFunction(origin, member) && seen.Add(member.GetLookupIdentityKey()) {
+                yield member
+            }
+        }
+    }
+}

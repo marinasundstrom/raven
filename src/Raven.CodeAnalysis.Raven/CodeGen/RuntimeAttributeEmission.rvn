@@ -1,0 +1,184 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+// Runtime constructors and parameterless marker builders belong to one emission.
+internal partial class RuntimeAttributeEmission(private val generator: CodeGenerator) {
+    private val Compilation: Compilation => generator.Compilation
+
+    internal val ExtensionMarkerNameAttributeType: Type? { get; private set; }
+
+    internal val FixedLengthArrayAttributeType: Type? { get; private set; }
+
+    internal val ExtensionAttributeType: Type? { get; private set; }
+
+    internal val TopLevelAttributeType: Type? { get; private set; }
+
+    private field _extensionMarkerNameCtor: ConstructorInfo?
+
+    private field _fixedLengthArrayCtor: ConstructorInfo?
+
+    private field _extension: CustomAttributeBuilder?
+
+    private field _compilerGenerated: CustomAttributeBuilder?
+
+    private field _isByRefLike: CustomAttributeBuilder?
+
+    private field _isReadOnly: CustomAttributeBuilder?
+
+    private field _scopedRef: CustomAttributeBuilder?
+
+    private field _topLevel: CustomAttributeBuilder?
+
+    private field _paramArray: CustomAttributeBuilder?
+
+    private field _paramCollection: CustomAttributeBuilder?
+
+    internal func ResolveReferencedRuntimeType(metadataName: string) -> Type? {
+        if let metadataType: PENamedTypeSymbol = Compilation.GetTypeByMetadataName(metadataName) {
+            return metadataType.GetTypeInfo().AsType()
+        }
+        return Compilation.DotNetHostRuntime.ResolveRuntimeType(metadataName)
+    }
+
+    internal func BindRuntimeTypes() {
+        let runtime = Compilation.DotNetHostRuntime
+        ExtensionMarkerNameAttributeType ??= runtime.ResolveRuntimeType("System.Runtime.CompilerServices.ExtensionMarkerAttribute")
+        _extensionMarkerNameCtor ??= ExtensionMarkerNameAttributeType?.GetConstructor([typeof(string)])
+        FixedLengthArrayAttributeType ??= runtime.ResolveRuntimeType("System.Runtime.CompilerServices.FixedLengthArrayAttribute")
+            ?? runtime.ResolveRuntimeType("System.Runtime.CompilerServices.FixedSizeArrayAttribute")
+        _fixedLengthArrayCtor ??= FixedLengthArrayAttributeType?.GetConstructor([typeof(int)])
+        ExtensionAttributeType ??= runtime.ResolveRuntimeType("System.Runtime.CompilerServices.ExtensionAttribute")
+        TopLevelAttributeType ??= ResolveReferencedRuntimeType("System.Runtime.CompilerServices.TopLevelAttribute")
+    }
+
+    internal func PrepareExtensionMarker() {
+        // Only scan syntax when the runtime lacks the marker. Recursive type graphs
+        // cannot safely be walked while the core types are still being defined.
+        if ExtensionMarkerNameAttributeType is not null {
+            return
+        }
+
+        for tree in Compilation.SyntaxTrees {
+            for node in tree.GetRoot().DescendantNodes() {
+                if node is not ExtensionDeclarationSyntax {
+                    continue
+                }
+
+                let embedded = EmbeddedAttributes.ExtensionMarker(generator.ModuleBuilder)
+                ExtensionMarkerNameAttributeType = embedded.RuntimeType
+                _extensionMarkerNameCtor = embedded.Constructor
+                return
+            }
+        }
+    }
+
+    internal func ExtensionMarker(markerName: string) -> CustomAttributeBuilder? {
+        if string.IsNullOrWhiteSpace(markerName) {
+            return null
+        }
+        let ctor: ConstructorInfo = _extensionMarkerNameCtor else {
+            return null
+        }
+        return CustomAttributeBuilder(ctor, [markerName])
+    }
+
+    internal func FixedLength(type: TypeSymbol) -> CustomAttributeBuilder? {
+        if type is not ArrayTypeSymbol { FixedLength: int length, Rank: 1 } {
+            return null
+        }
+
+        if FixedLengthArrayAttributeType is null {
+            let embedded = EmbeddedAttributes.FixedLength(generator.ModuleBuilder)
+            FixedLengthArrayAttributeType = embedded.RuntimeType
+            _fixedLengthArrayCtor = embedded.Constructor
+        }
+
+        let ctor: ConstructorInfo = _fixedLengthArrayCtor else {
+            return null
+        }
+        return CustomAttributeBuilder(ctor, [length])
+    }
+
+    private static func Marker(type: Type?) -> CustomAttributeBuilder? {
+        let ctor: ConstructorInfo = type?.GetConstructor(Type.EmptyTypes) else {
+            return null
+        }
+        return CustomAttributeBuilder(ctor, [])
+    }
+
+    internal func Extension() -> CustomAttributeBuilder? {
+        ExtensionAttributeType ??= Compilation.DotNetHostRuntime.ResolveRuntimeType("System.Runtime.CompilerServices.ExtensionAttribute")
+        _extension ??= Marker(ExtensionAttributeType)
+        return _extension
+    }
+
+    internal func TopLevel() -> CustomAttributeBuilder? {
+        TopLevelAttributeType ??= ResolveReferencedRuntimeType("System.Runtime.CompilerServices.TopLevelAttribute")
+        _topLevel ??= Marker(TopLevelAttributeType)
+        return _topLevel
+    }
+
+    internal func CompilerGenerated() -> CustomAttributeBuilder? {
+        _compilerGenerated ??= Marker(Compilation.DotNetHostRuntime.ResolveRuntimeType("System.Runtime.CompilerServices.CompilerGeneratedAttribute"))
+        return _compilerGenerated
+    }
+
+    internal func IsByRefLike() -> CustomAttributeBuilder? {
+        _isByRefLike ??= Marker(Compilation.DotNetHostRuntime.ResolveRuntimeType("System.Runtime.CompilerServices.IsByRefLikeAttribute"))
+        return _isByRefLike
+    }
+
+    internal func IsReadOnly() -> CustomAttributeBuilder? {
+        _isReadOnly ??= Marker(Compilation.DotNetHostRuntime.ResolveRuntimeType("System.Runtime.CompilerServices.IsReadOnlyAttribute"))
+        return _isReadOnly
+    }
+
+    internal func ScopedRef() -> CustomAttributeBuilder? {
+        _scopedRef ??= Marker(Compilation.DotNetHostRuntime.ResolveRuntimeType("System.Runtime.CompilerServices.ScopedRefAttribute"))
+        return _scopedRef
+    }
+
+    internal func ApplyParams(parameter: ParameterSymbol, apply: (CustomAttributeBuilder) -> unit) {
+        if !parameter.IsVarParams {
+            return
+        }
+
+        let array = parameter.Type.GetNonNullableType() is ArrayTypeSymbol
+        let name = if array then "System.ParamArrayAttribute" else "System.Runtime.CompilerServices.ParamCollectionAttribute"
+        for attribute in parameter.GetAttributes() {
+            if attribute.AttributeClass?.ToFullyQualifiedMetadataName() == name {
+                return
+            }
+        }
+
+        let marker = if array {
+            _paramArray ??= ParamsMarker(name)
+            _paramArray
+        } else {
+            _paramCollection ??= ParamsMarker(name)
+            _paramCollection
+        }
+        if let builder: CustomAttributeBuilder = marker {
+            apply(builder)
+        }
+    }
+
+    private func ParamsMarker(name: string) -> CustomAttributeBuilder? {
+        let type: NamedTypeSymbol = Compilation.GetTypeByMetadataName(name) else {
+            return null
+        }
+
+        for method in type.Constructors {
+            if !method.IsStatic && method.DeclaredAccessibility == Accessibility.Public && method.Parameters.IsEmpty {
+                return CustomAttributeBuilder(generator.RuntimeSymbolResolver.GetConstructorInfo(method), [])
+            }
+        }
+        return null
+    }
+}

@@ -1,0 +1,266 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static partial class MemberSignatureDeclarationPass {
+    static func DeclarePropertySignature(semanticModel: SemanticModel, propertyDeclaration: PropertyDeclarationSyntax) -> () {
+        let compilation = semanticModel.Compilation
+        let retry = compilation.TryGetPropertySymbol(propertyDeclaration, out let existing)
+        if retry && (existing is not SourcePropertySymbol source || !source.Type.ContainsErrorType()) {
+            return
+        }
+
+        let owner: SourceNamedTypeSymbol = PropertyOwner(compilation, propertyDeclaration) else {
+            return
+        }
+
+        let syntax = propertyDeclaration.Type.Type
+        let type = ResolveSkeletonType(semanticModel, syntax, compilation.ErrorTypeSymbol, owner)
+        if retry && type.ContainsErrorType() {
+            return
+        }
+
+        let modifiers = propertyDeclaration.Modifiers
+        let property = SourcePropertySymbol(propertyDeclaration.Identifier.ValueText, type, owner, owner,
+            owner.ContainingNamespace, [propertyDeclaration.GetLocation()], [propertyDeclaration.GetReference()],
+            isStatic: Has(modifiers, SyntaxKind.StaticKeyword),
+            declaredAccessibility: AccessibilityUtilities.DetermineAccessibility(modifiers, Accessibility.Public))
+        if Has(modifiers, SyntaxKind.RequiredKeyword) {
+            property.MarkAsRequired()
+        }
+
+        let mutable = propertyDeclaration.BindingKeyword.Kind == SyntaxKind.VarKeyword
+        property.SetMutability(mutable)
+        let list = propertyDeclaration.AccessorList
+        var getter: AccessorDeclarationSyntax? = null
+        var writer: AccessorDeclarationSyntax? = null
+        var noBodies = propertyDeclaration.ExpressionBody is null
+        var allBodies = propertyDeclaration.ExpressionBody is not null
+        if let accessors: AccessorListSyntax = list {
+            allBodies = true
+            for accessor in accessors.Accessors {
+                let hasBody = accessor.Body is not null || accessor.ExpressionBody is not null
+                noBodies = noBodies && !hasBody
+                allBodies = allBodies && hasBody
+                accessor.Kind match {
+                    SyntaxKind.GetAccessorDeclaration => {
+                        getter ??= accessor
+                        CheckAsyncGetter(semanticModel, accessor, type, syntax)
+                    }
+                    SyntaxKind.SetAccessorDeclaration or SyntaxKind.InitAccessorDeclaration => {
+                        writer ??= accessor
+                    }
+                    _ => ()
+                }
+            }
+        }
+
+        let isAbstract = Has(modifiers, SyntaxKind.AbstractKeyword) || owner.TypeKind == TypeKind.Interface && noBodies
+        let factory = AccessorFactory(compilation, propertyDeclaration, owner, property, type, isAbstract, allBodies)
+        let implicitStorage = (list is null or { IsMissing: true }) && propertyDeclaration.ExpressionBody is null
+        let needsGetter = getter is not null || implicitStorage || propertyDeclaration.ExpressionBody is not null ||
+            !isAbstract && owner.TypeKind != TypeKind.Interface && (noBodies || PropertyDeclarationFacts.UsesField(propertyDeclaration))
+        let setterKind = if writer?.Kind == SyntaxKind.InitAccessorDeclaration then MethodKind.InitOnly else MethodKind.PropertySet
+        property.SetAccessors(
+            if needsGetter then factory.Create(getter, MethodKind.PropertyGet, "get_") else null,
+            if writer is not null || implicitStorage && mutable then factory.Create(writer, setterKind, "set_") else null)
+        compilation.RegisterPropertySymbol(propertyDeclaration, property)
+    }
+
+    private static func PropertyOwner(compilation: Compilation, declaration: BasePropertyDeclarationSyntax) -> SourceNamedTypeSymbol? {
+        // Receiver and interface identities and partial members require the full binder.
+        if declaration.ExplicitInterfaceSpecifier is not null || Has(declaration.Modifiers, SyntaxKind.PartialKeyword) ||
+            !PropertyDeclarationFacts.HasExplicitType(declaration) {
+            return null
+        }
+
+        let owner = GetContainingDeclaredType(compilation, declaration)
+        return if owner is { IsExtensionDeclaration: false } then owner else null
+    }
+
+    static func DeclareIndexerSignature(semanticModel: SemanticModel, indexerDeclaration: IndexerDeclarationSyntax) -> () {
+        let compilation = semanticModel.Compilation
+        let owner: SourceNamedTypeSymbol = PropertyOwner(compilation, indexerDeclaration) else {
+            return
+        }
+
+        for parameter in indexerDeclaration.ParameterList.Parameters {
+            if parameter.TypeAnnotation is null {
+                semanticModel.ReportDeclarationParameterTypeAnnotationRequired(parameter.Identifier.ValueText, parameter.Identifier.GetLocation())
+            }
+
+            if parameter.BindingKeyword.Kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword {
+                semanticModel.ReportDeclarationParameterBindingKeywordNotAllowed(parameter.BindingKeyword.Text,
+                    parameter.Identifier.ValueText, parameter.BindingKeyword.GetLocation())
+            }
+        }
+
+        let syntax = indexerDeclaration.Type.Type
+        let type = ResolveSkeletonType(semanticModel, syntax, compilation.ErrorTypeSymbol, owner)
+        if type.TypeKind == TypeKind.Error && syntax is IdentifierNameSyntax identifier {
+            semanticModel.ReportDeclarationNameDoesNotExist(identifier.Identifier.ValueText, syntax.GetLocation())
+        }
+
+        if let list: AccessorListSyntax = indexerDeclaration.AccessorList {
+            for accessor in list.Accessors {
+                if accessor.Kind == SyntaxKind.GetAccessorDeclaration {
+                    CheckAsyncGetter(semanticModel, accessor, type, syntax)
+                }
+            }
+        }
+    }
+
+    private static func CheckAsyncGetter(model: SemanticModel, getter: AccessorDeclarationSyntax, type: TypeSymbol, syntax: TypeSyntax) -> () {
+        if !Has(getter.Modifiers, SyntaxKind.AsyncKeyword) || AsyncReturnTypeUtilities.IsValidAsyncReturnType(type, allowErrorType: false) {
+            return
+        }
+
+        let display = if type.TypeKind == TypeKind.Error {
+            syntax.ToString()
+        } else {
+            type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+        }
+        let suggested = AsyncReturnTypeUtilities.GetSuggestedAsyncReturnTypeDisplay(model.Compilation, type)
+        model.ReportDeclarationAsyncReturnTypeMustBeTaskLike(display, suggested, syntax.GetLocation())
+    }
+
+    static func DeclareFieldSignature(semanticModel: SemanticModel, fieldDeclaration: FieldDeclarationSyntax) -> () {
+        let compilation = semanticModel.Compilation
+        let owner: SourceNamedTypeSymbol = GetContainingDeclaredType(compilation, fieldDeclaration) else {
+            return
+        }
+
+        if owner.IsExtensionDeclaration {
+            return
+        }
+
+        let modifiers = fieldDeclaration.Modifiers
+        let isStatic = Has(modifiers, SyntaxKind.StaticKeyword)
+        let mutable = !Has(modifiers, SyntaxKind.ReadonlyKeyword)
+        let required = Has(modifiers, SyntaxKind.RequiredKeyword)
+        let accessibility = AccessibilityUtilities.DetermineAccessibility(modifiers, Accessibility.Public)
+        for declarator in fieldDeclaration.Declaration.Declarators {
+            if declarator.Initializer is not null || declarator.TypeAnnotation?.Type is not TypeSyntax syntax ||
+                FieldDeclared(owner, declarator) {
+                continue
+            }
+
+            let type = ResolveSkeletonType(semanticModel, syntax, compilation.ErrorTypeSymbol, owner)
+            if type.TypeKind == TypeKind.Error {
+                continue
+            }
+
+            let @field = SourceFieldSymbol(declarator.Identifier.ValueText, type, isStatic, mutable, false, null,
+                owner, owner, owner.ContainingNamespace, [declarator.GetLocation()],
+                [declarator.GetReference(), fieldDeclaration.GetReference()], declaredAccessibility: accessibility)
+            if required {
+                @field.MarkAsRequired()
+            }
+        }
+    }
+
+    private static func FieldDeclared(owner: SourceNamedTypeSymbol, declarator: VariableDeclaratorSyntax) -> bool {
+        for member in owner.GetDeclaredMembersWithoutEnsuring(declarator.Identifier.ValueText) {
+            if member is FieldSymbol candidate && SymbolDeclarationUtilities.HasDeclaringSpan(candidate, declarator) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    static func DeclareEventSignature(semanticModel: SemanticModel, eventDeclaration: EventDeclarationSyntax) -> () {
+        let compilation = semanticModel.Compilation
+        let modifiers = eventDeclaration.Modifiers
+        if compilation.TryGetEventSymbol(eventDeclaration, out _) || eventDeclaration.ExplicitInterfaceSpecifier is not null ||
+            Has(modifiers, SyntaxKind.PartialKeyword) {
+            return
+        }
+
+        let owner: SourceNamedTypeSymbol = GetContainingDeclaredType(compilation, eventDeclaration) else {
+            return
+        }
+
+        if owner.IsExtensionDeclaration {
+            return
+        }
+
+        let type = ResolveSkeletonType(semanticModel, eventDeclaration.Type.Type, compilation.ErrorTypeSymbol, owner)
+        if type.TypeKind == TypeKind.Error {
+            return
+        }
+
+        let symbol = SourceEventSymbol(eventDeclaration.Identifier.ValueText, type, owner, owner, owner.ContainingNamespace,
+            [eventDeclaration.GetLocation()], [eventDeclaration.GetReference()], isStatic: Has(modifiers, SyntaxKind.StaticKeyword),
+            declaredAccessibility: AccessibilityUtilities.DetermineAccessibility(modifiers, Accessibility.Public))
+
+        var adder: AccessorDeclarationSyntax? = null
+        var remover: AccessorDeclarationSyntax? = null
+        var allBodies = false
+        if let list: AccessorListSyntax = eventDeclaration.AccessorList {
+            allBodies = true
+            for accessor in list.Accessors {
+                allBodies = allBodies && (accessor.Body is not null || accessor.ExpressionBody is not null)
+                accessor.Kind match {
+                    SyntaxKind.AddAccessorDeclaration => {
+                        adder ??= accessor
+                    }
+                    SyntaxKind.RemoveAccessorDeclaration => {
+                        remover ??= accessor
+                    }
+                    _ => ()
+                }
+            }
+        }
+
+        let isAbstract = Has(modifiers, SyntaxKind.AbstractKeyword) ||
+            owner.TypeKind == TypeKind.Interface && !symbol.IsStatic && !allBodies
+        let factory = AccessorFactory(compilation, eventDeclaration, owner, symbol, type, isAbstract, allBodies)
+        symbol.SetAccessors(factory.Create(adder, MethodKind.EventAdd, "add_"), factory.Create(remover, MethodKind.EventRemove, "remove_"))
+        compilation.RegisterEventSymbol(eventDeclaration, symbol)
+    }
+
+    private static func Has(modifiers: SyntaxTokenList, kind: SyntaxKind) -> bool {
+        for modifier in modifiers {
+            if modifier.Kind == kind {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private readonly struct AccessorFactory(private val compilation: Compilation, private val declaration: MemberDeclarationSyntax,
+        private val owner: SourceNamedTypeSymbol, private val member: Symbol, private val type: TypeSymbol,
+        private val isAbstract: bool, private val allBodies: bool) {
+        internal func Create(accessor: AccessorDeclarationSyntax?, kind: MethodKind, prefix: string) -> SourceMethodSymbol {
+            let syntax: SyntaxNode = (accessor as SyntaxNode) ?? declaration
+            let accessibility = if accessor is AccessorDeclarationSyntax explicitAccessor && member is PropertySymbol {
+                AccessibilityUtilities.DetermineAccessibility(explicitAccessor.Modifiers, member.DeclaredAccessibility)
+            } else {
+                member.DeclaredAccessibility
+            }
+            let modifiers = declaration.Modifiers
+            let isSealed = Has(modifiers, SyntaxKind.SealedKeyword) || Has(modifiers, SyntaxKind.FinalKeyword)
+            let isVirtual = Has(modifiers, SyntaxKind.VirtualKeyword) ||
+                owner.TypeKind == TypeKind.Interface && !member.IsStatic && allBodies && !isSealed && accessibility != Accessibility.Private
+            let getter = kind == MethodKind.PropertyGet
+            let result = if getter then type else compilation.GetSpecialType(SpecialType.System_Unit)
+            let method = SourceMethodSymbol(prefix + member.Name, result, ImmutableArray<SourceParameterSymbol>.Empty,
+                member, owner, owner.ContainingNamespace, [syntax.GetLocation()], [syntax.GetReference()],
+                isStatic: member.IsStatic, methodKind: kind, isAsync: accessor is AccessorDeclarationSyntax candidate && Has(candidate.Modifiers, SyntaxKind.AsyncKeyword),
+                isVirtual: isVirtual, isOverride: Has(modifiers, SyntaxKind.OverrideKeyword), isSealed: isSealed,
+                isAbstract: isAbstract, declaredAccessibility: accessibility)
+
+            if !getter {
+                method.SetParameters([SourceParameterSymbol("value", type, method, owner, owner.ContainingNamespace,
+                    [declaration.GetLocation()], [declaration.GetReference()])])
+            }
+
+            method.MarkSignatureSkeleton()
+            return method
+        }
+    }
+}

@@ -1,0 +1,76 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private static func CollectUnionCaseTypeParameters(type: TypeSymbol, known: HashSet<TypeParameterSymbol>,
+        used: List<TypeParameterSymbol>, seen: HashSet<TypeParameterSymbol>) {
+        match type {
+            TypeParameterSymbol parameter => {
+                if known.Contains(parameter) && seen.Add(parameter) {
+                    used.Add(parameter)
+                }
+            }
+            NullableTypeSymbol nullable => CollectUnionCaseTypeParameters(nullable.UnderlyingType, known, used, seen)
+            RefTypeSymbol reference => CollectUnionCaseTypeParameters(reference.ElementType, known, used, seen)
+            AddressTypeSymbol address => CollectUnionCaseTypeParameters(address.ReferencedType, known, used, seen)
+            ArrayTypeSymbol array => CollectUnionCaseTypeParameters(array.ElementType, known, used, seen)
+            FunctionReturnTypeSymbolImplementation projection => CollectUnionCaseTypeParameters(projection.FunctionType, known, used, seen)
+            StructuralFunctionTypeSymbol function => {
+                for input in function.ParameterTypes {
+                    CollectUnionCaseTypeParameters(input, known, used, seen)
+                }
+                CollectUnionCaseTypeParameters(function.ReturnType, known, used, seen)
+            }
+            TupleTypeSymbol tuple => {
+                for element in tuple.TupleElements {
+                    CollectUnionCaseTypeParameters(element.Type, known, used, seen)
+                }
+            }
+            StructuralUnionTypeSymbol @union => {
+                for variant in @union.ConstituentTypes {
+                    CollectUnionCaseTypeParameters(variant, known, used, seen)
+                }
+            }
+            IntersectionTypeSymbol intersection => {
+                for part in intersection.ConstituentTypes {
+                    CollectUnionCaseTypeParameters(part, known, used, seen)
+                }
+            }
+            NamedTypeSymbol named when !named.TypeArguments.IsDefaultOrEmpty => {
+                for argument in named.TypeArguments {
+                    CollectUnionCaseTypeParameters(argument, known, used, seen)
+                }
+            }
+            _ => ()
+        }
+    }
+
+    private static func ProjectUnionCaseTypeParameters(owner: SourceUnionCaseTypeSymbol, used: List<TypeParameterSymbol>,
+        location: Location, reference: SyntaxReference) -> Dictionary<TypeParameterSymbol, TypeSymbol> {
+        let parameters = ImmutableArray.CreateBuilder<TypeParameterSymbol>(used.Count)
+        let map = Dictionary<TypeParameterSymbol, TypeSymbol>(used.Count, SymbolEqualityComparer.Default)
+        let mappings = List<(CaseTypeParameter: TypeParameterSymbol, UnionTypeParameter: TypeParameterSymbol)>(used.Count)
+        for original in used {
+            let source = original as SourceTypeParameterSymbol
+            let projected = SourceTypeParameterSymbol(original.Name, owner, owner, owner.ContainingNamespace,
+                source?.Locations.ToArray() ?? [location], source?.DeclaringSyntaxReferences.ToArray() ?? [reference],
+                parameters.Count, source?.ConstraintKind ?? TypeParameterConstraintKind.None,
+                source?.ConstraintTypeReferences ?? ImmutableArray<SyntaxReference>.Empty, source?.Variance ?? VarianceKind.None)
+            if source is SourceTypeParameterSymbol { HasResolvedConstraintTypes: true } resolved {
+                projected.SetConstraintTypes(resolved.ConstraintTypes)
+            }
+            parameters.Add(projected)
+            map.Add(original, projected)
+            mappings.Add((projected, original))
+        }
+
+        owner.SetTypeParameters(parameters.MoveToImmutable())
+        owner.SetProjectedUnionTypeParameters(mappings)
+        return map
+    }
+}

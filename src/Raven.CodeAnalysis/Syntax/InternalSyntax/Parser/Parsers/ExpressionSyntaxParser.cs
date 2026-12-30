@@ -8,6 +8,7 @@ using System.Text;
 using Raven.CodeAnalysis.Text;
 
 using static Raven.CodeAnalysis.Syntax.InternalSyntax.SyntaxFactory;
+using static Raven.CodeAnalysis.Syntax.InternalSyntax.Parser.StringInterpolationParser;
 
 using SyntaxFacts = Raven.CodeAnalysis.Syntax.SyntaxFacts;
 
@@ -19,6 +20,7 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
     private readonly bool _allowLambdaExpressions;
     private readonly bool _stopOnLeadingNewlineBinaryOperator;
     private readonly bool _stopAtDotDotToken;
+    private readonly bool _stopAtPatternCombinators;
     private readonly bool _stopAtLeadingMatchArmOperator;
     private readonly bool _parseAbruptTransfersInBlocksAsExpressions;
     private bool _stopBeforePropagation;
@@ -35,10 +37,12 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
         bool stopAtLeadingMatchArmOperator = false,
         bool? parseAbruptTransfersInBlocksAsExpressions = null,
         bool stopBeforePropagation = false,
+        bool stopAtPatternCombinators = false,
         bool allowBlockOperand = true)
         : base(parent)
     {
         _stopBeforePropagation = stopBeforePropagation;
+        _stopAtPatternCombinators = stopAtPatternCombinators;
         _allowMatchExpressionSuffixes = allowMatchExpressionSuffixes;
         _stopOnOpenBrace = stopOnOpenBrace;
         _allowBlockOperand = allowBlockOperand;
@@ -76,9 +80,26 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
                !IsNextToken(SyntaxKind.EndOfFileToken, out _))
         {
             var statementStart = Position;
+            var conditionalCheckpoint = PeekToken().Kind == SyntaxKind.IfKeyword
+                ? CreateCheckpoint("block-tail-conditional")
+                : (ParserCheckpoint?)null;
             var stmt = new StatementSyntaxParser(
                 this,
                 parseAbruptTransfersAsExpressions: _parseAbruptTransfersInBlocksAsExpressions).ParseStatement();
+            if (conditionalCheckpoint is { } checkpoint &&
+                PeekToken().Kind == SyntaxKind.CloseBraceToken &&
+                (stmt is IfStatementSyntax { ElseClause: not null, TerminatorToken.Kind: SyntaxKind.None } ||
+                 stmt is IfPatternStatementSyntax { ElseClause: not null, TerminatorToken.Kind: SyntaxKind.None }))
+            {
+                // The final conditional belongs to this block's value context.
+                // Reparse its branches as expressions, restoring speculative diagnostics.
+                // Abrupt transfers must become expressions too, even when the
+                // enclosing block originated in a statement-form match arm.
+                checkpoint.Rewind();
+                var value = new ExpressionSyntaxParser(this,
+                    parseAbruptTransfersInBlocksAsExpressions: true).ParseExpression();
+                stmt = ExpressionStatement(value, Token(SyntaxKind.None));
+            }
             if (stmt is not null)
                 statements.Add(stmt);
 
@@ -162,7 +183,7 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
         while (true)
         {
             var token = PeekToken();
-            if (!token.IsKind(SyntaxKind.BarBarToken) || HasLeadingBlankLine(token))
+            if (_stopAtPatternCombinators || !token.IsKind(SyntaxKind.BarBarToken) || HasLeadingBlankLine(token))
                 break;
 
             ReadToken();
@@ -247,7 +268,7 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
         while (true)
         {
             var token = PeekToken();
-            if (!token.IsKind(SyntaxKind.AmpersandAmpersandToken) || HasLeadingBlankLine(token))
+            if (_stopAtPatternCombinators || !token.IsKind(SyntaxKind.AmpersandAmpersandToken) || HasLeadingBlankLine(token))
                 break;
 
             ReadToken();
@@ -258,12 +279,6 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
 
     private ExpressionSyntax ParseLogicalNotExpression()
     {
-        if (PeekToken().IsKind(SyntaxKind.ExclamationToken) &&
-            PeekToken(1).IsKind(SyntaxKind.OpenBracketToken))
-        {
-            return ParseCollectionExpression();
-        }
-
         if (ConsumeToken(SyntaxKind.ExclamationToken, out var token))
         {
             ExpressionSyntax ret = PrefixOperatorExpression(SyntaxKind.LogicalNotExpression, token, ParseLogicalNotExpression());
@@ -401,6 +416,12 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
             if (operatorCandidate.IsKind(SyntaxKind.EndOfFileToken))
                 return expr ?? new ExpressionSyntax.Missing();
 
+            if (_stopAtPatternCombinators &&
+                operatorCandidate.Kind is SyntaxKind.AndToken or SyntaxKind.OrToken or SyntaxKind.BarToken)
+            {
+                return expr ?? new ExpressionSyntax.Missing();
+            }
+
             if (HasLeadingBlankLine(operatorCandidate))
                 return expr ?? new ExpressionSyntax.Missing();
 
@@ -472,7 +493,9 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
     {
         var next = PeekToken();
 
-        if (next.IsKind(SyntaxKind.CloseBracketToken) ||
+        if (IsNewLineLike(next) || HasLeadingNewLine(next) ||
+            next.IsKind(SyntaxKind.SemicolonToken) ||
+            next.IsKind(SyntaxKind.CloseBracketToken) ||
             next.IsKind(SyntaxKind.CloseParenToken) ||
             next.IsKind(SyntaxKind.CloseBraceToken) ||
             next.IsKind(SyntaxKind.CommaToken) ||
@@ -522,7 +545,8 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
         var parsedPattern = new PatternSyntaxParser(
             this,
             allowImplicitDeconstructionElementBindings: true,
-            allowWholePatternDesignation: false).ParsePattern();
+            allowWholePatternDesignation: false,
+            allowAssignmentTargets: true).ParsePattern();
 
         if (!PeekToken().IsKind(SyntaxKind.EqualsToken))
         {
@@ -1194,7 +1218,7 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
 
             var next = PeekToken();
 
-            return !next.IsKind(SyntaxKind.FatArrowToken) && CanFollowIntersectionCast(typeName, next);
+            return !next.IsKind(SyntaxKind.FatArrowToken) && CanFollowCast(typeName, next);
         }
         finally
         {
@@ -1359,7 +1383,7 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
         if (returnType is not null && returnAttributeLists.SlotCount > 0)
         {
             var mergedReturnAttributes = ConcatSyntaxLists(returnAttributeLists, returnType.AttributeLists);
-            returnType = returnType.Update(mergedReturnAttributes, returnType.ArrowToken, returnType.Type);
+            returnType = returnType.Update(returnType.ArrowToken, mergedReturnAttributes, returnType.Type);
         }
 
         if ((returnType is null && !IsNextToken(SyntaxKind.FatArrowToken)) ||
@@ -1610,11 +1634,46 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
         return expr;
     }
 
-    private ExpressionSyntax AddTrailers(int start, ExpressionSyntax expr)
+    private static TypeSyntax? TryGetArrayElementType(ExpressionSyntax expression)
+    {
+        if (expression is TypeSyntax type)
+            return type;
+        if (expression is MemberAccessExpressionSyntax member &&
+            member.OperatorToken.IsKind(SyntaxKind.DotToken) &&
+            TryGetArrayElementType(member.Expression) is NameSyntax name)
+            return QualifiedName(name, member.OperatorToken, member.Name);
+        return null;
+    }
+
+    private bool IsNextDotMatchArmHeader()
+    {
+        var checkpoint = CreateCheckpoint("dot-match-arm-header");
+        var previous = TreatNewlinesAsTokens;
+        try
+        {
+            SetTreatNewlinesAsTokens(false);
+            _ = new PatternSyntaxParser(this, allowPatternGuards: false).ParsePattern();
+            return PeekToken().Kind is SyntaxKind.FatArrowToken or SyntaxKind.WhenKeyword;
+        }
+        finally
+        {
+            SetTreatNewlinesAsTokens(previous);
+            checkpoint.Rewind();
+        }
+    }
+
+    private ExpressionSyntax AddTrailers(int start, ExpressionSyntax expr, bool conditionalChain = false)
     {
         while (true) // Loop to handle consecutive member access and invocations
         {
             var token = PeekToken();
+
+            // Access/invocation trailers belong to the conditional branch. Other postfix
+            // operators apply to its result; parentheses already form a primary boundary.
+            if (conditionalChain && token.Kind is not (SyntaxKind.DotToken or SyntaxKind.ArrowToken
+                    or SyntaxKind.OpenParenToken or SyntaxKind.OpenBracketToken)
+                && !(token.IsKind(SyntaxKind.QuestionToken) && IsConditionalAccessTrailer(token, PeekToken(1))))
+                return expr;
 
             // In statement/condition contexts (if/while/for headers, if-expression condition),
             // `{` begins the following block expression/body and must not be consumed as an
@@ -1631,18 +1690,13 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
 
                 var argumentList = ParseArgumentListSyntax();
 
-                // An object initializer may immediately follow an invocation: Foo(...) { ... }
-                // But in statement/header contexts (for/if/while conditions), `{` begins the body block,
-                // so we must not consume it as an initializer.
-                ObjectInitializerExpressionSyntax? initializer = null;
-                if (!_stopOnOpenBrace && PeekToken().IsKind(SyntaxKind.OpenBraceToken))
-                    initializer = ParseObjectInitializerExpression();
-
+                var initializer = ParseInvocationInitializer();
                 expr = InvocationExpression(expr, argumentList, initializer);
             }
             else if (token.IsKind(SyntaxKind.DotToken) || token.IsKind(SyntaxKind.ArrowToken)) // Member Access
             {
-                if (TreatNewlinesAsTokens && HasLeadingNewLine(token))
+                if (TreatNewlinesAsTokens && HasLeadingNewLine(token) &&
+                    (!_stopAtLeadingMatchArmOperator || IsNextDotMatchArmHeader()))
                     return expr;
 
                 // Keep fluent chains across a single newline (`a\n  .b()`), but treat a blank-line
@@ -1677,6 +1731,18 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
                 // This prevents: <expr> [newline] '['
                 if (HasLeadingNewLine(token))
                     return expr;
+                // An empty rank suffix denotes an array type, not an indexer.
+                if (PeekToken(1).IsKind(SyntaxKind.CloseBracketToken) && TryGetArrayElementType(expr) is { } elementType)
+                {
+                    var openBracket = ReadToken();
+                    var closeBracket = ReadToken();
+                    var rank = ArrayRankSpecifier(openBracket, MissingToken(SyntaxKind.NumericLiteralToken), SyntaxList.Empty, closeBracket);
+                    expr = elementType is ArrayTypeSyntax arrayType
+                        ? ArrayType(arrayType.ElementType, arrayType.RankSpecifiers.Add(rank))
+                        : ArrayType(elementType, List(new GreenNode[] { rank }));
+                    continue;
+                }
+
                 var argumentList = ParseBracketedArgumentListSyntax();
 
                 expr = ElementAccessExpression(expr, argumentList);
@@ -1708,6 +1774,13 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
                     return expr;
 
                 expr = ParseWithExpression(expr);
+            }
+            else if (token.IsKind(SyntaxKind.QuestionToken) &&
+                PeekToken(1).IsKind(SyntaxKind.OpenBracketToken) &&
+                PeekToken(2).IsKind(SyntaxKind.CloseBracketToken) &&
+                TryGetArrayElementType(expr) is { } nullableElementType)
+            {
+                expr = NullableType(nullableElementType, ReadToken());
             }
             else if (token.IsKind(SyntaxKind.QuestionToken)) // Conditional access OR propagate (`<expr>?`)
             {
@@ -1784,7 +1857,7 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
                     whenNotNull = MemberBindingExpression(missingDot, missingName);
                 }
 
-                expr = ConditionalAccessExpression(expr, operatorToken, whenNotNull);
+                expr = ConditionalAccessExpression(expr, operatorToken, AddTrailers(start, whenNotNull, conditionalChain: true));
             }
             else if (token.IsKind(SyntaxKind.PlusPlusToken)) // Post-increment
             {
@@ -2327,7 +2400,7 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
     /// <returns>An expression.</returns>
     private ExpressionSyntax ParsePrimaryExpression()
     {
-        ExpressionSyntax expr = null;
+        ExpressionSyntax? expr = null;
 
         SyntaxToken token;
 
@@ -2462,7 +2535,7 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
                 break;
 
             case SyntaxKind.OpenParenToken:
-                expr = ParseParenthesisOrTupleExpression();
+                expr = TryParseCompositeArrayType() ?? ParseParenthesisOrTupleExpression();
                 break;
 
             case SyntaxKind.DefaultKeyword:
@@ -2520,14 +2593,47 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
         return MacroExpansionExpression(keyword, expression);
     }
 
-    private static bool CanFollowIntersectionCast(TypeSyntax type, SyntaxToken token)
+    private bool CanFollowCast(TypeSyntax type, SyntaxToken token)
     {
-        // Identifier intersections also parse as bitwise expressions. A following
-        // binary operator or member access belongs to the parenthesized expression.
-        return type is not IntersectionTypeSyntax ||
-            (CanStartExpressionAfterMatchArrow(token) &&
+        // A grouped name can end a statement. Never consume the next line
+        // or a closing delimiter as its cast operand.
+        if (token.IsKind(SyntaxKind.CloseBraceToken) || token.IsKind(SyntaxKind.CloseBracketToken) ||
+            ((_stopOnOpenBrace || type is NameSyntax) && HasLineBreakBeforePeekToken()))
+            return false;
+
+        return type is not (IntersectionTypeSyntax or UnionTypeSyntax) ||
+            (!HasLineBreakBeforePeekToken() && CanStartExpressionAfterMatchArrow(token) &&
              !token.IsKind(SyntaxKind.MinusToken) &&
              !token.IsKind(SyntaxKind.DotToken));
+    }
+
+    private ArrayTypeSyntax? TryParseCompositeArrayType()
+    {
+        // Avoid a second speculative type parse for ordinary grouped expressions.
+        var depth = 0;
+        var offset = 0;
+        do
+        {
+            var token = PeekToken(offset++);
+            if (token.IsKind(SyntaxKind.EndOfFileToken))
+                return null;
+            if (token.IsKind(SyntaxKind.OpenParenToken))
+                depth++;
+            else if (token.IsKind(SyntaxKind.CloseParenToken))
+                depth--;
+        } while (depth > 0);
+
+        if (!PeekToken(offset).IsKind(SyntaxKind.OpenBracketToken) ||
+            !PeekToken(offset + 1).IsKind(SyntaxKind.CloseBracketToken))
+            return null;
+
+        var checkpoint = CreateCheckpoint("composite-array-allocation");
+        var type = new NameSyntaxParser(this).ParseTypeName();
+        if (type is ArrayTypeSyntax array && PeekToken().IsKind(SyntaxKind.OpenParenToken))
+            return array;
+
+        checkpoint.Rewind();
+        return null;
     }
 
     private ExpressionSyntax ParseParenthesisOrTupleExpression()
@@ -2548,7 +2654,7 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
         {
             var closeParen = ReadToken();
             var next = PeekToken();
-            if (CanFollowIntersectionCast(typeName, next) &&
+            if (CanFollowCast(typeName, next) &&
                 !next.IsKind(SyntaxKind.DotToken) &&
                 !next.IsKind(SyntaxKind.CommaToken) &&
                 !next.IsKind(SyntaxKind.CloseParenToken) &&
@@ -2557,7 +2663,9 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
                 !next.IsKind(SyntaxKind.OpenBraceToken))
             {
                 var expression = ParseFactorExpression();
-                return CastExpression(openParenToken, typeName, closeParen, expression);
+                // An infix operator after a group cannot supply a cast operand.
+                if (expression is not ExpressionSyntax.Missing)
+                    return CastExpression(openParenToken, typeName, closeParen, expression);
             }
         }
         checkpoint.Rewind();
@@ -2577,7 +2685,7 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
             expressions.Add(argument);
         }
 
-        ConsumeTokenOrMissing(SyntaxKind.CloseParenToken, out var closeParenToken);
+        var closeParenToken = ConsumeRequiredExpressionToken(SyntaxKind.CloseParenToken);
 
         if (sawComma)
         {
@@ -2593,19 +2701,18 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
 
     private ExpressionSyntax ParseCollectionExpression()
     {
-        ConsumeTokenOrNone(SyntaxKind.ExclamationToken, out var exclamationToken);
         var openBracketToken = ReadToken();
         var elementList = ParseCollectionElements(SyntaxKind.CloseBracketToken);
-        ConsumeTokenOrMissing(SyntaxKind.CloseBracketToken, out var closeBracketToken);
+        var closeBracketToken = ConsumeRequiredExpressionToken(SyntaxKind.CloseBracketToken);
 
-        return CollectionExpression(exclamationToken, openBracketToken, List(elementList), closeBracketToken);
+        return CollectionExpression(openBracketToken, List(elementList), closeBracketToken);
     }
 
     private ExpressionSyntax ParseArrayExpression()
     {
         var openArrayToken = ReadToken();
         var elementList = ParseCollectionElements(SyntaxKind.CloseArrayToken);
-        ConsumeTokenOrMissing(SyntaxKind.CloseArrayToken, out var closeArrayToken);
+        var closeArrayToken = ConsumeRequiredExpressionToken(SyntaxKind.CloseArrayToken);
 
         return ArrayExpression(openArrayToken, List(elementList), closeArrayToken);
     }
@@ -2664,9 +2771,7 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
 
                 if (ConsumeToken(SyntaxKind.ColonToken, out var colonToken))
                 {
-                    var valueExpression = new ExpressionSyntaxParser(this).ParseExpression();
-                    if (valueExpression is null)
-                        break;
+                    var valueExpression = ParseDictionaryValue(spreadExpr);
 
                     element = DictionarySpreadElement(dotDotToken, spreadExpr, colonToken, valueExpression);
                 }
@@ -2683,9 +2788,7 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
 
                 if (ConsumeToken(SyntaxKind.ColonToken, out var colonToken))
                 {
-                    var valueExpression = new ExpressionSyntaxParser(this).ParseExpression();
-                    if (valueExpression is null)
-                        break;
+                    var valueExpression = ParseDictionaryValue(keyOrExpression);
 
                     element = DictionaryElement(keyOrExpression, colonToken, valueExpression);
                 }
@@ -2761,6 +2864,18 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
         return false;
     }
 
+    private ExpressionSyntax ParseDictionaryValue(ExpressionSyntax key)
+    {
+        if (key is ExpressionSyntax.Missing)
+            AddDiagnostic(DiagnosticInfo.Create(CompilerDiagnostics.ExpressionExpected, GetStartOfLastToken()));
+
+        var value = new ExpressionSyntaxParser(this).ParseExpression();
+        if (value is ExpressionSyntax.Missing)
+            AddDiagnostic(DiagnosticInfo.Create(CompilerDiagnostics.ExpressionExpected, GetSpanOfPeekedToken()));
+
+        return value;
+    }
+
     private CollectionElementSyntax ParseCollectionComprehensionElement()
     {
         var forKeyword = ReadToken();
@@ -2803,7 +2918,7 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
 
         if (ConsumeToken(SyntaxKind.ColonToken, out var colonToken))
         {
-            var valueSelector = new ExpressionSyntaxParser(this).ParseExpression();
+            var valueSelector = ParseDictionaryValue(keyOrSelector);
             return DictionaryComprehensionElement(forKeyword, bindingKeyword, target, inKeyword, source, ifKeyword, condition, fatArrowToken, keyOrSelector, colonToken, valueSelector);
         }
 
@@ -3183,6 +3298,28 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
 
         return token.Kind switch
         {
+            SyntaxKind.StringKeyword or
+            SyntaxKind.BoolKeyword or
+            SyntaxKind.CharKeyword or
+            SyntaxKind.SByteKeyword or
+            SyntaxKind.ShortKeyword or
+            SyntaxKind.UShortKeyword or
+            SyntaxKind.IntKeyword or
+            SyntaxKind.UIntKeyword or
+            SyntaxKind.LongKeyword or
+            SyntaxKind.ULongKeyword or
+            SyntaxKind.FloatKeyword or
+            SyntaxKind.DoubleKeyword or
+            SyntaxKind.DecimalKeyword or
+            SyntaxKind.ByteKeyword or
+            SyntaxKind.NIntKeyword or
+            SyntaxKind.NUIntKeyword or
+            SyntaxKind.ObjectKeyword or
+            SyntaxKind.UnitKeyword or
+            SyntaxKind.DefaultKeyword or
+            SyntaxKind.TypeOfKeyword or
+            SyntaxKind.SizeOfKeyword or
+            SyntaxKind.NameOfKeyword or
             SyntaxKind.StringLiteralToken or
             SyntaxKind.CharacterLiteralToken or
             SyntaxKind.NumericLiteralToken or
@@ -3363,11 +3500,6 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
     }
 
 
-    private static ExpressionSyntax ParseExpressionFromText(string text)
-    {
-        var parser = new LanguageParser(null, new Raven.CodeAnalysis.ParseOptions());
-        return (ExpressionSyntax)parser.ParseSyntax(typeof(Raven.CodeAnalysis.Syntax.ExpressionSyntax), SourceText.From(text), 0)!;
-    }
 
     private ArgumentListSyntax CreateMissingArgumentList()
     {
@@ -3523,6 +3655,17 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
         }
 
         return WithExpressionEntry(expression, terminatorToken);
+    }
+
+    private ObjectInitializerExpressionSyntax? ParseInvocationInitializer()
+    {
+        if (_stopOnOpenBrace)
+            return null;
+
+        var next = PeekToken();
+        return next.IsKind(SyntaxKind.OpenBraceToken) && !HasLeadingNewLine(next)
+            ? ParseObjectInitializerExpression()
+            : null;
     }
 
     private ObjectInitializerExpressionSyntax ParseObjectInitializerExpression()
@@ -3713,4 +3856,17 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
 
         return false;
     }
+    private SyntaxToken ConsumeRequiredExpressionToken(SyntaxKind kind)
+    {
+        if (!ConsumeTokenOrMissing(kind, out var token))
+        {
+            AddDiagnostic(DiagnosticInfo.Create(
+                CompilerDiagnostics.CharacterExpected,
+                GetSpanOfPeekedToken(),
+                Token(kind).Text));
+        }
+
+        return token;
+    }
+
 }

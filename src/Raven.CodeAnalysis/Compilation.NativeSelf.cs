@@ -1,10 +1,16 @@
 namespace Raven.CodeAnalysis;
 
-public partial class Compilation
+public partial class Compilation : RuntimeSelfTypeServices
 {
+    bool RuntimeSelfTypeServices.HasNativeSelfContract => HasNativeSelfContract;
+
+    RuntimeSelfTypeContract? RuntimeSelfTypeServices.RuntimeSelfTypeContract => Options.RuntimeSelfTypeContract;
+
+    TypeSymbol RuntimeSelfTypeServices.SelfImplementingType(TypeSymbol type) => SelfImplementingType(type);
+
     internal bool HasNativeSelfContract => _target.RuntimeContract.HasNativeSelfContract;
 
-    internal ITypeSymbol SelfImplementingType(ITypeSymbol type)
+    internal TypeSymbol SelfImplementingType(TypeSymbol type)
     {
         // Runtime-library source shadows use the configured core's canonical primitive identity.
         if (Options.TargetCoreAssemblyName is not null && type.ContainingNamespace?.ToDisplayString() == "System")
@@ -29,12 +35,14 @@ public partial class Compilation
         return type;
     }
 
-    internal INamedTypeSymbol? ResolveRuntimeSelfType()
+    internal NamedTypeSymbol? ResolveRuntimeSelfType()
     {
         if (!HasNativeSelfContract || Options.RuntimeSelfTypeContract is not { } contract)
             return null;
-        var type = Assembly.Name == contract.AssemblyName
-            ? Assembly.GetTypeByMetadataName(contract.TypeName)
+
+        var assembly = Assembly;
+        var type = assembly.Name == contract.AssemblyName
+            ? assembly.GetTypeByMetadataName(contract.TypeName)
             : GetTypeByMetadataName(contract.TypeName, contract.AssemblyName);
         return type?.ContainingAssembly?.Name == contract.AssemblyName ? type : null;
     }

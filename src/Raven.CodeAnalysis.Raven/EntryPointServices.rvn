@@ -1,0 +1,11 @@
+namespace Raven.CodeAnalysis
+
+internal interface EntryPointServices {
+    val UsesTargetEntryPoint: bool { get; }
+
+    func GetSpecialType(specialType: SpecialType) -> NamedTypeSymbol
+
+    func GetTypeByMetadataName(metadataName: string) -> NamedTypeSymbol?
+
+    func CreateArrayTypeSymbol(elementType: TypeSymbol, rank: int = 1, fixedLength: int? = null) -> TypeSymbol
+}

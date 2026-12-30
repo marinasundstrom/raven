@@ -1,0 +1,50 @@
+namespace Raven.CodeAnalysis.Targets
+
+import System.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Metadata.*
+
+internal abstract partial class CliRuntimeContract {
+    internal func ResolveTypeOf(compilation: RuntimeContractServices) -> RuntimeTypeOfBinding? {
+        if Options.RuntimeTypeOfContract is not { } contract || string.IsNullOrWhiteSpace(contract.AssemblyName) || string.IsNullOrWhiteSpace(contract.TypeInfoTypeName) || string.IsNullOrWhiteSpace(contract.ContextTypeName) {
+            return null
+        }
+        let infoCandidate = compilation.GetTypeByMetadataName(contract.TypeInfoTypeName)
+        let contextCandidate = compilation.GetTypeByMetadataName(contract.ContextTypeName)
+        let info: NamedTypeSymbol = infoCandidate else {
+            return null
+        }
+        let context: NamedTypeSymbol = contextCandidate else {
+            return null
+        }
+        if info.ContainingAssembly?.Name != contract.AssemblyName || context.ContainingAssembly?.Name != contract.AssemblyName || info.TypeKind != TypeKind.Interface || context.TypeKind != TypeKind.Class || info.Arity != 0 || context.Arity != 0 || info.ContainingType is not null || context.ContainingType is not null || info.DeclaredAccessibility != Accessibility.Public || context.DeclaredAccessibility != Accessibility.Public {
+            return null
+        }
+        let getters = context.GetMembers("Current").OfType<PropertySymbol>().Where(func(p) => p.IsStatic && p.Parameters.Length == 0 && SymbolEqualityComparer.Default.Equals(p.Type, context)).Select(func(p) => p.GetMethod).Where(func(m) => m is { DeclaredAccessibility: Accessibility.Public }).ToArray()
+        let resolvers = context.GetMembers("GetTypeInfoFromHandle").OfType<MethodSymbol>().Where(func(m) => !m.IsStatic && m.Arity == 0 && m.DeclaredAccessibility == Accessibility.Public && m.Parameters.Length == 1 && m.Parameters[0].RefKind == RefKind.None && m.Parameters[0].Type.SpecialType == SpecialType.System_RuntimeTypeHandle && SymbolEqualityComparer.Default.Equals(m.ReturnType, info)).ToArray()
+        return (if getters.Length == 1 && resolvers.Length == 1 {
+            RuntimeTypeOfBinding(info, getters[0]!, resolvers[0])
+        } else {
+            null
+        }
+        )
+    }
+
+    // Optional neoCLR capability of the explicitly selected introspection context.
+    // Ordinary .NET function/delegate semantics do not acquire this member.
+
+    internal  func ResolveFunctionInfo(compilation: RuntimeContractServices) -> RuntimeTypeOfBinding? {
+        if !UsesStructuralFunctions || ResolveTypeOf(compilation) is not { } typeOf {
+            return null
+        }
+        let context = typeOf.CurrentGetter.ContainingType!
+        let resolvers = context.GetMembers("GetFunctionInfo").OfType<MethodSymbol>().Where(func(m) => !m.IsStatic && !m.IsVirtual && !m.IsOverride && m.Arity == 0 && m.DeclaredAccessibility == Accessibility.Public && m.Parameters.Length == 1 && m.Parameters[0].RefKind == RefKind.None && m.Parameters[0].Type.SpecialType == SpecialType.System_Object && m.ReturnType is NamedTypeSymbol { Arity: 0, TypeKind: TypeKind.Interface, DeclaredAccessibility: Accessibility.Public } info && info.ContainingAssembly?.Name == context.ContainingAssembly?.Name).ToArray()
+        return (if resolvers.Length == 1 {
+            RuntimeTypeOfBinding(resolvers[0].ReturnType, typeOf.CurrentGetter, resolvers[0])
+        } else {
+            null
+        }
+        )
+    }
+}

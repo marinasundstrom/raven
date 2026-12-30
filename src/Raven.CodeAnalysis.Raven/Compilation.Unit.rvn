@@ -1,0 +1,56 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class Compilation : IntrinsicTypeServices {
+    val IntrinsicTypeServices.RuntimeUnitContract: RuntimeUnitContract? => Options.RuntimeUnitContract
+
+    func IntrinsicTypeServices.ResolveRuntimeUnitType() -> NamedTypeSymbol? => ResolveRuntimeUnitType()
+
+    internal func ResolveRuntimeUnitType() -> NamedTypeSymbol? {
+        let contract: RuntimeUnitContract = Options.RuntimeUnitContract else {
+            return null
+        }
+        let source: AssemblySymbol? = if _target.RuntimeContract.AllowsSourceUnit then Assembly else null
+        return SelectRuntimeUnitType(contract, source, Module.ReferencedAssemblySymbols)
+    }
+
+    private func CreateUnitTypeSymbol() -> Raven.CodeAnalysis.Symbols.UnitTypeSymbol {
+        let global = SourceGlobalNamespace
+        let system = (global.LookupNamespace("System") as SourceNamespaceSymbol)
+            ?? CreateSystemNamespace((SourceModuleSymbol)Module, global, SourceDeclarationIndex.GetNamespaceDeclarations("System"))
+        let selectedUnit = ResolveRuntimeUnitType()
+        return Raven.CodeAnalysis.Symbols.UnitTypeSymbol(self, selectedUnit?.ContainingNamespace ?? system, selectedUnit)
+    }
+
+    internal static func SelectRuntimeUnitType(
+        contract: RuntimeUnitContract, source: AssemblySymbol?, references: ImmutableArray<AssemblySymbol>) -> NamedTypeSymbol? {
+        var owner = source
+        if owner?.Name != contract.AssemblyName {
+            owner = null
+            for reference in references {
+                if reference.Name == contract.AssemblyName {
+                    owner = reference
+                    break
+                }
+            }
+        }
+
+        // Source lookup can fall back to references during declaration. Never
+        // cache that fallback as the representation of a different owner.
+        let selected = owner?.GetTypeByMetadataName(contract.TypeName)
+        return if selected?.ContainingAssembly?.Name == contract.AssemblyName {
+            selected
+        } else {
+            null
+        }
+    }
+
+    internal static func CreateSystemNamespace(
+        moduleSymbol: SourceModuleSymbol, global: SourceNamespaceSymbol, declarations: ImmutableArray<BaseNamespaceDeclarationSyntax>) -> SourceNamespaceSymbol {
+        let (locations, references) = GetNamespaceDeclarationSites(declarations)
+        return SourceNamespaceSymbol(moduleSymbol, "System", moduleSymbol.ContainingAssembly, null, global, locations, references)
+    }
+}

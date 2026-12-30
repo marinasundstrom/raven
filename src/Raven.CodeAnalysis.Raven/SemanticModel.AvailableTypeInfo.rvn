@@ -1,0 +1,157 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    internal func TryGetAvailableTypeInfo(typeSyntax: TypeSyntax, out typeInfo: TypeInfo) -> bool {
+        if TryGetCachedTypeInfo(typeSyntax, out let cached) {
+            if let info: TypeInfo = cached {
+                if HasNonErrorTypeInfo(info) {
+                    typeInfo = info
+                    return true
+                }
+            }
+        }
+
+        if let predefined: TypeInfo = GetAvailablePredefinedTypeInfo(typeSyntax) {
+            typeInfo = predefined
+            StoreTypeMapping(typeSyntax, typeInfo)
+            return true
+        }
+
+        if let expression: ExpressionSyntax = typeSyntax {
+            if !IsExplicitTypeSyntaxContext(typeSyntax) {
+                return TryGetAvailableTypeInfo(expression, out typeInfo)
+            }
+        }
+
+        if let typeName: SimpleNameSyntax = typeSyntax {
+            if TryLookupAvailableTypeFromBinder(typeName, out let candidate) &&
+                candidate is TypeSymbol { TypeKind: not TypeKind.Error } {
+                var binderType: TypeSymbol? = candidate
+                if let named: NamedTypeSymbol = candidate {
+                    if let generic: GenericNameSyntax = typeName {
+                        let arguments = ResolveAvailableTypeArguments(generic.TypeArgumentList)
+                        binderType = if !arguments.IsDefaultOrEmpty && arguments.Length == generic.TypeArgumentList.Arguments.Count {
+                            named.Construct(arguments.ToArray())
+                        } else {
+                            null
+                        }
+                    }
+                }
+
+                if let resolved: TypeSymbol = binderType {
+                    typeInfo = TypeInfo(resolved, resolved, ComputeConversion(resolved, resolved))
+                    StoreTypeMapping(typeSyntax, typeInfo)
+                    return true
+                }
+            }
+        }
+
+        if TryGetAvailableSymbolInfo(typeSyntax, out let symbolInfo) {
+            let type: TypeSymbol? = symbolInfo.Symbol match {
+                TypeSymbol direct => direct
+                AliasSymbol { UnderlyingSymbol: TypeSymbol aliased } => aliased
+                _ => null
+            }
+            if type is TypeSymbol { TypeKind: not TypeKind.Error } resolved {
+                typeInfo = TypeInfo(resolved, resolved, ComputeConversion(resolved, resolved))
+                StoreTypeMapping(typeSyntax, typeInfo)
+                return true
+            }
+        }
+
+        if TryBindAvailableTypeSyntax(typeSyntax, out let boundType) &&
+            boundType is TypeSymbol { TypeKind: not TypeKind.Error } bound {
+            typeInfo = TypeInfo(bound, bound, ComputeConversion(bound, bound))
+            StoreTypeMapping(typeSyntax, typeInfo)
+            return true
+        }
+
+        typeInfo = TypeInfo(null, null)
+        return false
+    }
+
+    private func TryBindAvailableTypeSyntax(typeSyntax: TypeSyntax, [NotNullWhen(true)] out type: TypeSymbol?) -> bool {
+        type = null
+        try {
+            let binder = GetBinder(typeSyntax)
+            use scope = binder.Diagnostics.CreateNonReportingScope()
+            type = binder.BindTypeSyntax(typeSyntax).ResolvedType
+            return type is not null
+        } catch {
+            type = null
+            return false
+        }
+    }
+
+    private func GetAvailablePredefinedTypeInfo(typeSyntax: TypeSyntax) -> TypeInfo? {
+        let specialType = typeSyntax match {
+            PredefinedTypeSyntax predefined => predefined.Keyword.Kind match {
+                SyntaxKind.BoolKeyword => SpecialType.System_Boolean
+                SyntaxKind.DoubleKeyword => SpecialType.System_Double
+                SyntaxKind.FloatKeyword => SpecialType.System_Single
+                SyntaxKind.IntKeyword => SpecialType.System_Int32
+                SyntaxKind.NIntKeyword => SpecialType.System_IntPtr
+                SyntaxKind.NUIntKeyword => SpecialType.System_UIntPtr
+                SyntaxKind.StringKeyword => SpecialType.System_String
+                SyntaxKind.UIntKeyword => SpecialType.System_UInt32
+                SyntaxKind.ExclamationToken => SpecialType.Never
+                SyntaxKind.UnitKeyword => SpecialType.System_Unit
+                _ => SpecialType.None
+            }
+            UnitTypeSyntax => SpecialType.System_Unit
+            _ => SpecialType.None
+        }
+
+        if specialType == SpecialType.None {
+            return null
+        }
+
+        let type = Compilation.GetSpecialType(specialType)
+        if type.TypeKind == TypeKind.Error {
+            return null
+        }
+
+        return TypeInfo(type, type, ComputeConversion(type, type))
+    }
+
+    private static func IsExplicitTypeSyntaxContext(typeSyntax: TypeSyntax) -> bool =>
+        typeSyntax.Parent match {
+            TypeAnnotationClauseSyntax => true
+            TypeConstraintSyntax => true
+            ArrowTypeClauseSyntax => true
+            TypeArgumentSyntax => true
+            TypeSyntax => true
+            TypeOfExpressionSyntax => true
+            SizeOfExpressionSyntax => true
+            DefaultExpressionSyntax => true
+            CastExpressionSyntax cast => object.ReferenceEquals(cast.Type, typeSyntax)
+            _ => false
+        }
+
+    private func ComputeConversion(naturalType: TypeSymbol?, convertedType: TypeSymbol?) -> Conversion {
+        let source: TypeSymbol = naturalType else {
+            return Conversion.None
+        }
+        let target: TypeSymbol = convertedType else {
+            return Conversion.None
+        }
+
+        let conversion = Compilation.ClassifyConversion(source, target, includeUserDefined: true)
+        if conversion.Exists {
+            return conversion
+        }
+
+        // Some pseudo-types have identity even when the classifier has no mapping.
+        if SymbolEqualityComparer.Default.Equals(source, target) {
+            return Conversion(isImplicit: true, isIdentity: true)
+        }
+
+        return Conversion.None
+    }
+}

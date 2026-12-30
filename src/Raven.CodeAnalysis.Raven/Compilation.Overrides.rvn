@@ -1,0 +1,13 @@
+namespace Raven.CodeAnalysis
+
+public open partial class Compilation {
+    internal func IsCovariantMethodReturn(baseReturn: TypeSymbol, derivedReturn: TypeSymbol) -> bool {
+        if !baseReturn.IsReferenceType || !derivedReturn.IsReferenceType ||
+            (!baseReturn.IsNullable && derivedReturn.IsNullable) {
+            return false
+        }
+
+        let conversion = ClassifyConversion(derivedReturn.GetNonNullableType(), baseReturn.GetNonNullableType())
+        return conversion.IsImplicit && conversion.IsReference && !conversion.IsIdentity
+    }
+}

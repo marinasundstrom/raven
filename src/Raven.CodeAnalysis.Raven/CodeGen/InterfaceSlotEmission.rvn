@@ -1,0 +1,98 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class InterfaceSlotEmission {
+    internal static func Prepare(host: TypeGenerator) {
+        let named: NamedTypeSymbol = host.TypeSymbol else {
+            return
+        }
+        if named.TypeKind != TypeKind.Class || named.Interfaces.IsDefaultOrEmpty {
+            return
+        }
+        let parent: NamedTypeSymbol = named.BaseType else {
+            return
+        }
+        let dispatch: InterfaceDispatchPlan = host.GetDispatch(named) else {
+            return
+        }
+
+        let inherited = parent.AllInterfaces
+        // Slots are grouped by contract. Check the base interface list once per group.
+        var previous: NamedTypeSymbol? = null
+        var alreadyImplemented = false
+        for slot in dispatch.Slots {
+            let method = slot.Contract
+            if slot.Implementation is not null || method.IsStatic || method.IsFinal ||
+                method.DeclaredAccessibility != Accessibility.Public {
+                continue
+            }
+
+            let owner = method.ContainingType
+            if !object.ReferenceEquals(previous, owner) {
+                previous = owner
+                alreadyImplemented = if let contract: NamedTypeSymbol = owner {
+                    inherited.Contains(contract, SymbolEqualityComparer.Default)
+                } else {
+                    false
+                }
+            }
+
+            if !alreadyImplemented {
+                RegisterInheritedSlot(host, parent, method)
+            }
+        }
+    }
+
+    private static func RegisterInheritedSlot(host: TypeGenerator, parent: NamedTypeSymbol, contract: MethodSymbol) {
+        var next: NamedTypeSymbol? = parent
+        while let current: NamedTypeSymbol = next {
+            for member in current.GetMembers(contract.Name) {
+                let candidate: MethodSymbol = member else {
+                    continue
+                }
+                if candidate.DeclaredAccessibility != Accessibility.Public ||
+                    !InterfaceDispatchPlan.Matches(candidate, contract) {
+                    continue
+                }
+
+                if !candidate.IsVirtual && !candidate.IsOverride && !candidate.IsAbstract &&
+                    candidate.OriginalDefinition is MethodSymbol definition {
+                    if current.OriginalDefinition is SourceNamedTypeSymbol {
+                        host.CodeGen.GetOrCreateTypeGenerator(current).AddInheritedSlot(definition)
+                    } else {
+                        // An imported method cannot gain a virtual slot in its defining assembly.
+                        host.AddInterfaceForwarder(InterfaceForwarder(contract, candidate))
+                    }
+                }
+
+                return
+            }
+            next = current.BaseType
+        }
+    }
+
+    internal static func Implements(host: TypeGenerator, method: MethodSymbol, inherited: HashSet<MethodSymbol>?) -> bool {
+        let named: NamedTypeSymbol = host.TypeSymbol else {
+            return false
+        }
+        if named.TypeKind == TypeKind.Interface {
+            return false
+        }
+
+        if inherited?.Contains(method) == true {
+            return true
+        }
+
+        if named is SourceUnionSymbol && method.MethodKind == MethodKind.PropertyGet &&
+            string.Equals(method.Name, "get_Value", StringComparison.Ordinal) {
+            return true
+        }
+
+        return host.GetDispatch(named)?.Implements(method) == true
+    }
+}

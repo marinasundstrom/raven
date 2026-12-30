@@ -1,0 +1,205 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static partial class MemberSignatureDeclarationPass {
+    private static func TryGetQualifiedMetadataName(syntax: NameSyntax, out metadataName: string) -> bool {
+        metadataName = TypeNameSyntaxFacts.ImportMetadataName(syntax)
+        return metadataName.Length != 0
+    }
+
+    private static func ResolveIdentifierSkeletonType(semanticModel: SemanticModel, contextNode: SyntaxNode,
+        name: string, containingType: NamedTypeSymbol?, methodTypeParameters: ImmutableArray<TypeParameterSymbol>,
+        fallbackType: TypeSymbol, arity: int) -> TypeSymbol {
+        let compilation = semanticModel.Compilation
+        if arity == 0 && FindParameter(methodTypeParameters, name) is TypeParameterSymbol methodParameter {
+            return methodParameter
+        }
+
+        var owner = containingType
+        while let current: NamedTypeSymbol = owner {
+            if arity == 0 && FindParameter(current.TypeParameters, name) is TypeParameterSymbol parameter {
+                return parameter
+            }
+
+            if let nested: NamedTypeSymbol = FindMember(current, name, arity) {
+                return nested
+            }
+
+            owner = current.ContainingType
+        }
+
+        let scope = containingType?.ContainingNamespace
+        if scope is NamespaceSymbol ns && InNamespace(compilation, ns, name, arity) is TypeSymbol local {
+            return local
+        }
+
+        if let imported: TypeSymbol = Imported(compilation, contextNode, name, arity) {
+            return imported
+        }
+
+        // A dotted declaration can lack binders for its intermediate namespaces.
+        var ancestor = scope?.ContainingNamespace
+        while let parent: NamespaceSymbol = ancestor {
+            if let enclosing: TypeSymbol = InNamespace(compilation, parent, name, arity) {
+                return enclosing
+            }
+
+            ancestor = parent.ContainingNamespace
+        }
+
+        return InNamespace(compilation, compilation.SourceGlobalNamespace, name, arity) ?? fallbackType
+    }
+
+    private static func FindParameter(parameters: ImmutableArray<TypeParameterSymbol>, name: string) -> TypeParameterSymbol? {
+        if !parameters.IsDefaultOrEmpty {
+            for parameter in parameters {
+                if parameter.Name == name {
+                    return parameter
+                }
+            }
+        }
+
+        return null
+    }
+
+    private static func FindMember(owner: NamespaceOrTypeSymbol, name: string, arity: int) -> NamedTypeSymbol? {
+        let members = owner.GetMembers(name)
+        if members.Length == 0 {
+            return null
+        }
+
+        if members.Length == 1 {
+            return if members[0] is NamedTypeSymbol named && named.Arity == arity then named else null
+        }
+
+        return TypeLookupUtilities.SelectBestNamedTypeByArity(members.OfType<NamedTypeSymbol>(), arity)
+    }
+
+    private static func InNamespace(compilation: Compilation, scope: NamespaceSymbol, name: string, arity: int) -> TypeSymbol? {
+        let declared = if let source: SourceNamespaceSymbol = scope {
+            source.LookupTypeDeclared(name)
+        } else {
+            scope.LookupType(name)
+        }
+
+        if declared is NamedTypeSymbol named && named.Arity == arity {
+            return named
+        }
+
+        if declared is not null && FindMember(scope, name, arity) is NamedTypeSymbol overload {
+            return overload
+        }
+
+        let indexed = compilation.SymbolLookup.LookupTypeSourceFirst(scope, name, includeGlobalFallback: false)
+        if indexed is NamedTypeSymbol candidate && candidate.Arity == arity {
+            return candidate
+        }
+
+        if arity == 0 && indexed is null {
+            return null
+        }
+
+        let simple = NamedTypeLookup.WithArity(name, arity)
+        let metadataName = if scope.IsGlobalNamespace then simple else scope.ToMetadataName() + "." + simple
+        return ResolveExactImportedSkeletonType(compilation, metadataName, arity)
+    }
+
+    private static func Imported(compilation: Compilation, context: SyntaxNode, name: string, arity: int) -> TypeSymbol? {
+        for directive in compilation.GlobalImportDirectives {
+            if let found: TypeSymbol = FromImport(compilation, directive.Name, name, arity) {
+                return found
+            }
+        }
+
+        let tree: SyntaxTree = context.SyntaxTree else {
+            return null
+        }
+
+        for directive in tree.GetRoot().Imports {
+            if let local: TypeSymbol = FromImport(compilation, directive.Name, name, arity) {
+                return local
+            }
+        }
+
+        for declaration in context.AncestorsAndSelf().OfType<BaseNamespaceDeclarationSyntax>().Reverse() {
+            for directive in declaration.Imports {
+                if let found: TypeSymbol = FromImport(compilation, directive.Name, name, arity) {
+                    return found
+                }
+            }
+        }
+
+        return null
+    }
+
+    private static func FromImport(compilation: Compilation, syntax: NameSyntax, name: string, arity: int) -> TypeSymbol? {
+        if syntax is QualifiedNameSyntax { Right: WildcardNameSyntax } wildcard {
+            let scope = wildcard.Left.ToValueString()
+            if string.IsNullOrWhiteSpace(scope) {
+                return null
+            }
+
+            let metadataName = scope + "." + NamedTypeLookup.WithArity(name, arity)
+            if let exact: NamedTypeSymbol = ResolveExactImportedSkeletonType(compilation, metadataName, arity) {
+                return exact
+            }
+
+            if ResolveSourceNamespace(compilation, scope) is NamespaceSymbol source &&
+                InNamespace(compilation, source, name, arity) is TypeSymbol declared {
+                return declared
+            }
+
+            return if let owner: NamedTypeSymbol = ResolveExactImportedSkeletonType(compilation, scope, null) {
+                FindMember(owner, name, arity)
+            } else {
+                null
+            }
+        }
+
+        let terminal = TypeNameSyntaxFacts.Terminal(syntax)
+        if terminal?.Identifier.ValueText != name {
+            return null
+        }
+
+        return ResolveExactImportedSkeletonType(compilation, TypeNameSyntaxFacts.ImportMetadataName(syntax), arity)
+    }
+
+    // Deferred imports can see source shells without forcing member completion.
+    internal static func ResolveDeclaredGenericImport(compilation: Compilation, scope: NamespaceSymbol, syntax: NameSyntax) -> NamedTypeSymbol? {
+        let name = TypeNameSyntaxFacts.ImportMetadataName(syntax)
+        let assembly = compilation.Assembly
+        if syntax is QualifiedNameSyntax && assembly.GetTypeByMetadataName(name) is NamedTypeSymbol exact {
+            return exact
+        }
+
+        if !scope.IsGlobalNamespace && assembly.GetTypeByMetadataName(scope.ToMetadataName() + "." + name) is NamedTypeSymbol local {
+            return local
+        }
+
+        return if syntax is QualifiedNameSyntax then null else assembly.GetTypeByMetadataName(name)
+    }
+
+    private static func ResolveExactImportedSkeletonType(compilation: Compilation, metadataName: string, arity: int?) -> NamedTypeSymbol? {
+        // A retained bootstrap assembly can contain these exact metadata names too.
+        let resolved = compilation.Assembly.GetTypeByMetadataName(metadataName)
+            ?? compilation.TryGetMetadataReferenceTypeByMetadataName(metadataName)
+        return if arity is null || resolved?.Arity == arity then resolved else null
+    }
+
+    private static func ResolveSourceNamespace(compilation: Compilation, metadataName: string) -> NamespaceSymbol? {
+        var current: NamespaceSymbol = compilation.SourceGlobalNamespace
+        for part in metadataName.Split('.') {
+            let child: NamespaceSymbol = current.LookupNamespace(part) else {
+                return null
+            }
+            current = child
+        }
+
+        return current
+    }
+}

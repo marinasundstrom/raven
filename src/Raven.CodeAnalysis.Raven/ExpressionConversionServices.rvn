@@ -1,0 +1,11 @@
+namespace Raven.CodeAnalysis
+
+internal interface ExpressionConversionServices {
+    func ClassifyConversion(source: TypeSymbol, destination: TypeSymbol, includeUserDefined: bool) -> Conversion
+
+    func NormalizeDestination(destination: TypeSymbol) -> TypeSymbol
+
+    func IsChecked(expression: BoundExpression) -> bool
+
+    func ClassifyConstantConversion(source: TypeSymbol, value: object?, destination: TypeSymbol) -> Conversion
+}

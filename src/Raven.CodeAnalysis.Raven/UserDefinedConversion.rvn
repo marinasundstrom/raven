@@ -1,0 +1,218 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal interface UserDefinedConversionServices : StandardConversionServices {
+    func Extensions(source: TypeSymbol, destination: TypeSymbol) -> IEnumerable<MethodSymbol>
+
+    func MatchesUnionCase(source: TypeSymbol, parameter: TypeSymbol) -> bool
+}
+
+internal struct UserDefinedConversion {
+    private field _first: MethodSymbol?
+
+    private field _candidates: ImmutableArray<MethodSymbol>.Builder?
+
+    internal static func Classify(host: UserDefinedConversionServices, source: TypeSymbol,
+        destination: TypeSymbol, isChecked: bool) -> Conversion {
+        let from = Owner(source)
+        let to = Owner(destination)
+        if source.TypeKind == TypeKind.Null || (from is null && to is null) {
+            return Conversion.None
+        }
+
+        var lookup = UserDefinedConversion()
+        if let sourceOwner: NamedTypeSymbol = from {
+            lookup.Collect(host, source, destination, sourceOwner, isChecked)
+        }
+        if to is NamedTypeSymbol targetOwner && !source.MetadataIdentityEquals(destination) {
+            lookup.Collect(host, source, destination, targetOwner, isChecked)
+        }
+
+        use extensions = host.Extensions(source, destination).GetEnumerator()
+        while extensions.MoveNext() {
+            lookup.Consider(host, source, destination, extensions.Current, isChecked)
+        }
+
+        let best: MethodSymbol = lookup.Best(host, source, destination) else {
+            return Conversion.None
+        }
+        return Conversion(isImplicit: best.Name == "op_Implicit", isUserDefined: true, methodSymbol: best)
+    }
+
+    // Only member discovery strips reference annotations.
+    private static func Owner(type: TypeSymbol) -> NamedTypeSymbol? {
+        if type is NullableTypeSymbol nullable && nullable.UnderlyingType.IsReferenceType {
+            return nullable.UnderlyingType as NamedTypeSymbol
+        }
+        return type as NamedTypeSymbol
+    }
+
+    private func Collect(host: UserDefinedConversionServices, source: TypeSymbol, destination: TypeSymbol,
+        owner: NamedTypeSymbol, isChecked: bool) {
+        for member in owner.GetMembers() {
+            if let method: MethodSymbol = member {
+                Consider(host, source, destination, method, isChecked)
+            }
+        }
+    }
+
+    private func Consider(host: UserDefinedConversionServices, source: TypeSymbol, destination: TypeSymbol,
+        candidate: MethodSymbol, isChecked: bool) {
+        if candidate.MethodKind != MethodKind.Conversion ||
+            (candidate.Name != "op_Implicit" && candidate.Name != "op_Explicit" &&
+                !(isChecked && candidate.Name == "op_CheckedExplicit")) || candidate.Parameters.Length != 1 {
+            return
+        }
+
+        let method = if isChecked && candidate.Name == "op_Explicit" then CheckedPair(candidate) else candidate
+        let parameter = method.Parameters[0].Type
+        if IsOpen(parameter) || IsOpen(method.ReturnType) || !SatisfiesConstraints(method) {
+            return
+        }
+
+        if !host.ClassifyStandard(source, parameter).IsImplicit && !host.MatchesUnionCase(source, parameter) {
+            return
+        }
+        if host.ClassifyStandard(method.ReturnType, destination).IsImplicit {
+            Add(method)
+        }
+    }
+
+    private static func CheckedPair(candidate: MethodSymbol) -> MethodSymbol {
+        let owner: NamedTypeSymbol = candidate.ContainingType else {
+            return candidate
+        }
+        for member in owner.GetMembers("op_CheckedExplicit") {
+            if member is MethodSymbol method && method.MethodKind == MethodKind.Conversion &&
+                method.Parameters.Length == 1 &&
+                SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, candidate.Parameters[0].Type) &&
+                SymbolEqualityComparer.Default.Equals(method.ReturnType, candidate.ReturnType) {
+                return method
+            }
+        }
+        return candidate
+    }
+
+    private static func IsOpen(input: TypeSymbol) -> bool {
+        let type = input.GetNonNullableType()
+        if let array: ArrayTypeSymbol = type {
+            return IsOpen(array.ElementType)
+        }
+        if type is NamedTypeSymbol named && !named.TypeArguments.IsDefaultOrEmpty {
+            for argument in named.TypeArguments {
+                if IsOpen(argument) {
+                    return true
+                }
+            }
+        }
+        return type is TypeParameterSymbol
+    }
+
+    private static func SatisfiesConstraints(method: MethodSymbol) -> bool {
+        let definition = method.OriginalDefinition ?? method
+        if !definition.TypeParameters.IsDefaultOrEmpty && !ValidArguments(definition.TypeParameters, method.TypeArguments) {
+            return false
+        }
+        let owner: NamedTypeSymbol = method.ContainingType else {
+            return true
+        }
+        let container = owner.ConstructedFrom as NamedTypeSymbol ?? owner
+        return container.TypeParameters.IsDefaultOrEmpty || ValidArguments(container.TypeParameters, owner.TypeArguments)
+    }
+
+    private static func ValidArguments(parameters: ImmutableArray<TypeParameterSymbol>, arguments: ImmutableArray<TypeSymbol>) -> bool {
+        if arguments.IsDefaultOrEmpty || arguments.Length != parameters.Length {
+            return false
+        }
+        var i = 0
+        while i < parameters.Length {
+            let argument = arguments[i]
+            if argument is TypeParameterSymbol || !SemanticFacts.SatisfiesConstraints(argument, parameters[i]) {
+                return false
+            }
+            i += 1
+        }
+        return true
+    }
+
+    // Keep a single result inline. An implicit candidate supersedes the entire explicit set.
+    private func Add(method: MethodSymbol) {
+        let first: MethodSymbol = _first else {
+            _first = method
+            return
+        }
+        if (first.Name == "op_Implicit") != (method.Name == "op_Implicit") {
+            if method.Name == "op_Implicit" {
+                _first = method
+                _candidates = null
+            }
+            return
+        }
+        if let existing: ImmutableArray<MethodSymbol>.Builder = _candidates {
+            for other in existing {
+                if SymbolEqualityComparer.Default.Equals(other, method) {
+                    return
+                }
+            }
+            existing.Add(method)
+        } else if !SymbolEqualityComparer.Default.Equals(first, method) {
+            let members = ImmutableArray.CreateBuilder<MethodSymbol>()
+            members.Add(first)
+            members.Add(method)
+            _candidates = members
+        }
+    }
+
+    private func Best(host: StandardConversionServices, source: TypeSymbol, destination: TypeSymbol) -> MethodSymbol? {
+        let candidates: ImmutableArray<MethodSymbol>.Builder = _candidates else {
+            return _first
+        }
+        for candidate in candidates {
+            var wins = true
+            for other in candidates {
+                if !object.ReferenceEquals(candidate, other) && !Better(host, candidate, other, source, destination) {
+                    wins = false
+                    break
+                }
+            }
+            if wins {
+                return candidate
+            }
+        }
+        return null
+    }
+
+    private static func Better(host: StandardConversionServices, candidate: MethodSymbol, other: MethodSymbol,
+        source: TypeSymbol, destination: TypeSymbol) -> bool {
+        let input = Compare(host, candidate.Parameters[0].Type, other.Parameters[0].Type, source, false)
+        if input > 0 {
+            return false
+        }
+        let output = Compare(host, candidate.ReturnType, other.ReturnType, destination, true)
+        return output <= 0 && (input < 0 || output < 0)
+    }
+
+    private static func Compare(host: StandardConversionServices, candidate: TypeSymbol, other: TypeSymbol,
+        endpoint: TypeSymbol, isResult: bool) -> int {
+        let comparer = SymbolEqualityComparer.Default
+        if comparer.Equals(candidate, other) {
+            return 0
+        }
+        if comparer.Equals(candidate, endpoint) {
+            return -1
+        }
+        if comparer.Equals(other, endpoint) {
+            return 1
+        }
+
+        let forward = host.ClassifyStandard(candidate, other).IsImplicit
+        let reverse = host.ClassifyStandard(other, candidate).IsImplicit
+        if forward == reverse {
+            return 0
+        }
+        return if forward != isResult then -1 else 1
+    }
+}

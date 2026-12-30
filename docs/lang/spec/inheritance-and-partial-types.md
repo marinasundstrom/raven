@@ -8,6 +8,15 @@ Classes are sealed by default. Marking a class `open` permits inheritance.
 `abstract` classes are implicitly open and cannot be instantiated directly
 (`RAV0611`).
 
+A concrete type must implement the abstract members it inherits and the
+required members of its interfaces. This also applies to types nested in a
+class or interface. A missing implementation produces `RAV0330` on the
+concrete type's name.
+
+`open` is a type modifier, not an overridable-member modifier. On a method,
+property, indexer or event it reports `RAV0332`. Use `virtual` for a member that
+permits overriding, and `override` for its derived implementation.
+
 Applying `sealed` to a class or record class creates a closed hierarchy whose
 direct subtypes are fixed at compile time. A sealed class is implicitly
 abstract and cannot be instantiated directly. Writing `sealed abstract` is
@@ -84,8 +93,18 @@ class Lit : Expr {}
 class Add : Expr {}
 ```
 
+Entries identify resolved types. For example, `permits Left.Item` does
+not allow `Right.Item` to derive from the root. A clause can list both
+types as `permits Left.Item, Right.Item`.
+
 Sealed interfaces follow the same closure rules, but their direct subtypes are any classes, records, structs, or interfaces
 that list the sealed interface directly in their base list.
+
+**neoCLR metadata contract:** `ClosedHierarchyAttribute` represents the permitted
+direct subtypes for both sealed class and sealed interface hierarchies. Keep both
+forms in the contract; .NET's lack of native closed-interface support does not
+restrict neoCLR's hierarchy model. Native import/emission validation is distinct
+from testing this attribute's CLI metadata shape on .NET.
 
 **.NET interoperability:** closed interfaces are an intentional Raven extension.
 C# 15 / .NET 11 RC 1 supports closed classes and record classes, but not closed
@@ -120,8 +139,9 @@ record class Success(status: int, body: string) : HttpResponse {}
 record class NotFound(message: string) : HttpResponse {}
 ```
 
-Nested declarations are also allowed, so a sealed interface can host its direct cases inside the interface body when the
-developer wants that organization:
+A sealed interface can declare its direct cases inside its body. When the
+root itself is nested, same-file discovery includes both cases inside
+the root and direct subtypes declared alongside it.
 
 ```raven
 sealed interface HttpResponse {
@@ -142,7 +162,9 @@ sealed interface Expr<T> {
 }
 ```
 
-Outer type parameters are therefore not in scope inside such direct cases unless the case declares its own type parameters.
+This rule applies throughout a direct case, including its method bodies. A type parameter declared by the case
+belongs to that case even if it has the same name as a root parameter. Ordinary nested types that do not directly
+inherit from or implement the root retain access to enclosing type parameters.
 
 This affects only the nested case declaration form. The sealed root itself still follows the normal generic rules everywhere
 it is used as a type:
@@ -263,7 +285,10 @@ appear without `partial`, the compiler reports a duplicate-type diagnostic.
 
 Partial type declarations combine their members and share a single type identity. Accessibility, `fileprivate` usage, and type parameters must match
 across all parts. Class/struct/record parts also share the same nominal identity, so later parts should agree with the base type
-shape established by the earlier declarations. File-scoped partial types must keep all parts in the same file. Interface bases contributed by different parts are merged.
+shape established by the earlier declarations. A part does not need to repeat a base type specified by another part;
+member and override validation uses the combined type header regardless of file or query order. Each base list
+is resolved using the imports of the file that declares it. File-scoped partial types must keep all parts in the same file.
+Interface bases contributed by different parts are merged.
 
 Raven also supports partial methods, partial properties, and partial events inside partial nominal types.
 
@@ -284,8 +309,16 @@ partial class Logger {
 }
 ```
 
+Generic partial methods match type parameters by position. For example,
+a declaration of `Echo<U>(item: U) -> U` can pair with an implementation
+of `Echo<T>(item: T) -> T`. Each signature uses its own type parameter
+names. The body uses the implementation’s names.
+
 A partial property must likewise have a declaration part and an implementation part. The declaration part uses accessor
 signatures without bodies, while the implementation part must provide at least one accessor body.
+Both parts declare one property and share its accessors, regardless of source order.
+The declaration alone creates no storage. If the implementation uses `field`, its accessors
+share one backing field.
 
 ```raven
 partial class Person {
@@ -304,7 +337,8 @@ partial class Person {
 ```
 
 Partial events follow the same pattern. Field-like `partial event` declarations act as the declaration part, and the
-implementation part provides `add`/`remove` bodies.
+implementation part provides `add`/`remove` bodies. These are custom events in either declaration order.
+The compiler does not synthesize a backing field for the declaration part.
 
 ```raven
 partial class Notifier {
@@ -320,7 +354,8 @@ partial class Notifier {
 ```
 
 All partial member parts must use the `partial` modifier, live inside a partial type, and have the same signature. A declaration
-without an implementation, or an implementation without a declaration, produces a diagnostic. Partial properties and partial
+without an implementation, or an implementation without a declaration, produces a diagnostic. This rule also applies to nested
+partial types. The two parts can appear in different files in either order. Partial properties and partial
 events do not allow an auto/field-like implementation part; the implementing declaration must provide real accessor bodies.
 
 ### Reference return nullability in method overrides
@@ -328,6 +363,72 @@ events do not allow an auto/field-like implementation part; the implementing dec
 An override may strengthen a nullable reference return to the same underlying nonnullable
 reference type (for example `ToString() -> string` overriding `string?`). It retains the
 same CLR signature and inherited slot. Weakening the return promise remains rejected;
-nullable value-type storage is not erased. This is a bounded nullability adjustment, not
-general covariant-return support. It follows the substitutability direction described in
+nullable value-type storage is not erased. This nullability adjustment retains the existing ABI. It follows the substitutability direction described in
 [the C# method override specification](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/language-specification/classes#1565-override-methods).
+
+
+### Generic method hiding
+
+A derived method that hides an accessible base method without `new`
+produces warning `RAV0331`. The two signatures must have the same number
+of method type parameters. Their positions determine whether parameter
+types match, including inside constructed types. For example,
+`Read<U>(value: Box<U>)` hides `Read<T>(value: Box<T>)`. In contrast,
+`Read()` and `Read<T>()` are distinct overloads.
+
+An explicit interface implementation belongs to its interface slot.
+It cannot serve as a class method to hide or override. In a declaration
+such as `func Reader<int>.Read<T>(value: T) -> T => value`, `int` is an
+argument of the interface and `T` is a type parameter of the method.
+Method type parameters match by position, including within constructed
+types. The generic arity, parameter types and passing modes, and return
+type must match the interface contract. A unique name does not excuse
+a signature mismatch. An incompatible method, property, indexer or event
+produces `RAV0315` when no matching interface member exists.
+
+### Generic and covariant method overrides
+
+Generic overrides match method type parameters by position, including occurrences
+inside constructed parameter and return types. The parameter names may differ
+between the base method and override. Calls through either the base or derived
+type select the overriding implementation; the base declaration is not a second
+overload candidate. Generic arity and parameter/ref-kind matching still apply.
+This also holds for imported overrides. Widening a reference parameter from
+`Expr` to `Expr?` does not introduce another overload. Both unqualified calls
+and calls on a derived receiver retain the override’s more specific return type.
+
+A method override may return a more derived reference type when that type has an
+implicit reference conversion to the inherited return type. This does not permit
+boxing, numeric or user-defined conversions, or weakening a nonnullable return
+to a nullable return.
+
+The same conversion applies to a property or indexer when both the inherited
+member and the override have only a getter. A setter or `init` accessor on
+either declaration prevents a covariant override. Indexer parameters still
+have to match the inherited signature.
+
+```raven
+open class Node {
+    virtual val Parent: Node? => null
+}
+
+class Branch : Node {
+    override val Parent: Branch? => null
+}
+```
+
+The current CLI implementation requires the target reference assemblies to expose
+`RuntimeFeature.CovariantReturnsOfClasses` and the parameterless
+`PreserveBaseOverridesAttribute` constructor. It emits an explicit override mapping
+and preserves dispatch through further overrides. This is a runtime capability
+gate, not a permanent neoCLR language exclusion. Native metadata/codegen support
+still requires separate validation; older CLI targets without the capability
+retain the unsupported-override diagnostic.
+
+### Explicit base member access
+
+`base.Member` and `base[index]` select the base implementation, bypassing virtual
+overrides. This applies to method calls, property/indexer getters and setters,
+compound assignments, and prefix/postfix increments. Mutation evaluates receiver
+and index expressions once while preserving base dispatch. Ordinary access through
+`self` or a base-typed variable remains virtual.

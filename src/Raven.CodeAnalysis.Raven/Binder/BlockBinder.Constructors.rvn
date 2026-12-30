@@ -1,0 +1,67 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : ConstructorServices {
+    private func BindConstructorInvocation(typeSymbol: NamedTypeSymbol, invocation: InvocationExpressionSyntax,
+        receiverSyntax: SyntaxNode, receiver: BoundExpression? = null) -> BoundExpression =>
+        ConstructorBinding.Bind(self, typeSymbol, invocation, receiverSyntax, receiver)
+
+    func ConstructorServices.Filter(methods: ImmutableArray<MethodSymbol>,
+        arguments: SeparatedSyntaxList<ArgumentSyntax>) -> ImmutableArray<MethodSymbol> =>
+        FilterInvocationCandidatesForArgumentBinding(methods, arguments)
+
+    func ConstructorServices.ValidateConstraints(type: NamedTypeSymbol, location: Location) -> bool =>
+        ValidateTypeArgumentConstraints(type, type.TypeArguments, func(_) => location)
+
+    func ConstructorServices.Target(call: SyntaxNode) -> TypeSymbol? =>
+        if GetTargetType(call) is TypeSymbol { TypeKind: not TypeKind.Error } target {
+            UnwrapTaskLikeTargetType(UnwrapAlias(target))
+        } else {
+            null
+        }
+
+    func ConstructorServices.Compatible(parameter: ParameterSymbol, lambda: BoundFunctionExpression) -> bool =>
+        EnsureLambdaCompatible(parameter, lambda)
+
+    func ConstructorServices.Accessible(constructor: MethodSymbol, location: Location) -> bool =>
+        EnsureMemberAccessible(constructor, location, "constructor")
+
+    func ConstructorServices.ReportUse(constructor: MethodSymbol, location: Location) =>
+        ReportMemberUseDiagnostics(constructor, location)
+
+    func ConstructorServices.Convert(constructor: MethodSymbol, arguments: BoundArgument[], call: SyntaxNode) -> BoundExpression[] =>
+        ConvertArguments(constructor.Parameters, arguments, call)
+
+    func ConstructorServices.Initialize(type: NamedTypeSymbol, syntax: ObjectInitializerExpressionSyntax) -> BoundObjectInitializer =>
+        BindObjectInitializer(type, syntax)
+
+    func ConstructorServices.ClearLambdas(invocation: InvocationExpressionSyntax) => InitialLambdaBinding.ClearBody(self, invocation)
+
+    protected static func EnsureConstructedConstructor(constructor: MethodSymbol, typeSymbol: NamedTypeSymbol) -> MethodSymbol {
+        ArgumentNullException.ThrowIfNull(constructor, nameof(constructor))
+        ArgumentNullException.ThrowIfNull(typeSymbol, nameof(typeSymbol))
+
+        if constructor is SubstitutedMethodSymbol or ConstructedMethodSymbol {
+            return constructor
+        }
+
+        let constructed: ConstructedNamedTypeSymbol = typeSymbol else {
+            return constructor
+        }
+        let originalDefinition: NamedTypeSymbol = constructed.ConstructedFrom else {
+            return constructor
+        }
+        let containingDefinition: NamedTypeSymbol = constructor.ContainingType else {
+            return constructor
+        }
+        if !SymbolEqualityComparer.Default.Equals(containingDefinition, originalDefinition) {
+            return constructor
+        }
+
+        return SubstitutedMethodSymbol(constructor, constructed)
+    }
+}

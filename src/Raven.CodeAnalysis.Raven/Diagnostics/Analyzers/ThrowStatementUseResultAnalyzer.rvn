@@ -1,0 +1,25 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+
+public class ThrowStatementUseResultAnalyzer : DiagnosticAnalyzer {
+    const DiagnosticId: string = "RAV9013"
+
+    private static readonly field Descriptor: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        id: DiagnosticId,
+        title: "Prefer Result over throw",
+        description: null,
+        helpLinkUri: string.Empty,
+        messageFormat: "Use Result for expected failures instead of 'throw'.",
+        category: "ErrorHandling",
+        defaultSeverity: DiagnosticSeverity.Warning)
+
+    override func Initialize(context: AnalysisContext) =>
+        context.RegisterSyntaxNodeAction(AnalyzeThrow, SyntaxKind.ThrowStatement, SyntaxKind.ThrowExpression)
+
+    private static func AnalyzeThrow(context: SyntaxNodeAnalysisContext) {
+        let location = Location.Create(context.Node.SyntaxTree!, context.Node.Span)
+        context.ReportDiagnostic(Diagnostic.Create(Descriptor, location))
+    }
+}

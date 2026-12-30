@@ -1,0 +1,43 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class PointerConversion {
+    internal static func Classify(source: TypeSymbol, destination: TypeSymbol) -> Conversion {
+        if source is PointerTypeSymbol {
+            // Identity is handled first by the caller. Only erasure to void is implicit.
+            if let target: PointerTypeSymbol = destination {
+                return Conversion(isImplicit: target.PointedAtType.SpecialType == SpecialType.System_Void, isPointer: true)
+            }
+
+            return if IsPointerInteger(destination.SpecialType) then Conversion(isPointer: true) else Conversion.None
+        }
+
+        if let pointer: PointerTypeSymbol = destination {
+            return match source {
+                AddressTypeSymbol address => FromElement(address.ReferencedType, pointer.PointedAtType, true)
+                RefTypeSymbol reference => FromElement(reference.ElementType, pointer.PointedAtType, true)
+                _ when IsPointerInteger(source.SpecialType) => Conversion(isPointer: true)
+                _ => Conversion.None
+            }
+        }
+
+        if source is AddressTypeSymbol location && destination is RefTypeSymbol byRef {
+            return FromElement(location.ReferencedType, byRef.ElementType, false)
+        }
+
+        return Conversion.None
+    }
+
+    private static func IsPointerInteger(type: SpecialType) -> bool =>
+        type is SpecialType.System_IntPtr or SpecialType.System_UIntPtr ||
+        (type != SpecialType.System_Char && NumericConversion.IsFixedIntegral(type))
+
+    private static func FromElement(from: TypeSymbol, to: TypeSymbol, pointer: bool) -> Conversion {
+        if !StandardConversion.Unalias(from).MetadataIdentityEquals(StandardConversion.Unalias(to)) {
+            return Conversion.None
+        }
+
+        return Conversion(isImplicit: true, isPointer: pointer, isAlias: from.IsAlias || to.IsAlias)
+    }
+}

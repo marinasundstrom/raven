@@ -1,0 +1,238 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal readonly record struct TargetCompletion(Names: CompletionNameLookup, Position: int, HasArgumentList: bool) {
+    private func AnnotatedTarget(annotation: TypeSyntax) -> TypeSymbol? {
+        let model = Names.Context.Model
+        if ValueCompletion.HasNullAlternative(annotation) {
+            return model.Compilation.NullTypeSymbol
+        }
+        if annotation.SyntaxTree is SyntaxTree tree && !object.ReferenceEquals(tree, model.SyntaxTree) {
+            return model.Compilation.GetSemanticModel(tree).GetTypeInfo(annotation).Type
+        }
+        return model.GetTypeInfo(annotation).Type ?? (Names.Context.PreferredSymbol(annotation)?.UnderlyingSymbol as TypeSymbol)
+    }
+
+    private func ValueTarget(token: SyntaxToken) -> TypeSymbol? {
+        if let clause: EqualsValueClauseSyntax = token.GetAncestor<EqualsValueClauseSyntax>() {
+            if Position < clause.EqualsToken.Span.End || clause.Parent is not SyntaxNode declaration {
+                return null
+            }
+            if let annotation: TypeSyntax = ValueCompletion.GetAnnotation(declaration) {
+                return AnnotatedTarget(annotation)
+            }
+            if declaration is VariableDeclaratorSyntax or PropertyDeclarationSyntax or EventDeclarationSyntax
+                or IndexerDeclarationSyntax or ParameterSyntax or EnumMemberDeclarationSyntax {
+                return SymbolTypeFacts.GetTypeFromSymbol(Names.Context.Model.GetDeclaredSymbol(declaration))
+            }
+            return null
+        }
+
+        let left: ExpressionSyntax = ValueCompletion.GetAssignmentLeft(token, Position) else {
+            return null
+        }
+        var symbol = Names.Context.PreferredSymbol(left)?.UnderlyingSymbol
+        if symbol is null && left is IdentifierNameSyntax identifier {
+            symbol = Names.Context.LookupValue(identifier)
+        }
+        if let resolved: Symbol = symbol {
+            for reference in resolved.DeclaringSyntaxReferences {
+                if ValueCompletion.GetAnnotation(reference.GetSyntax()) is TypeSyntax annotation &&
+                    AnnotatedTarget(annotation) is TypeSymbol target {
+                    return target
+                }
+            }
+        }
+        return SymbolTypeFacts.GetTypeFromSymbol(symbol) ?? Names.Context.ContextualType(left)
+    }
+
+    private func AttributeTarget(binding: MemberBindingExpressionSyntax) -> TypeSymbol? {
+        let argument: ArgumentSyntax = binding.GetAncestor<ArgumentSyntax>() else {
+            return null
+        }
+        let attribute: AttributeSyntax = argument.GetAncestor<AttributeSyntax>() else {
+            return null
+        }
+        let index = AttributeArgumentTargets.GetPosition(attribute, argument)
+        if index < 0 || AttributeType(attribute) is not NamedTypeSymbol owner {
+            return null
+        }
+        let targets = AttributeArgumentTargets.Resolve(owner, index)
+        return targets.Target ?? targets.EnumTarget
+    }
+
+    private func AttributeType(attribute: AttributeSyntax) -> NamedTypeSymbol? {
+        if attribute.Name is NameSyntax name && Names.Resolve(name) is NamedTypeSymbol type &&
+            AttributeCompletion.IsAttributeType(type) {
+            return type
+        }
+        var text = attribute.Name.ToString()
+        if !text.EndsWith("Attribute", StringComparison.Ordinal) {
+            text += "Attribute"
+        }
+        return (Names.Context.Scope.LookupType(text) as NamedTypeSymbol) ??
+            Names.Context.Model.Compilation.GetTypeByMetadataName(text)
+    }
+
+    private func Readable(member: Symbol) -> bool {
+        let scope = Names.Context.Scope
+        if !MemberAccessCompletion.IsAccessible(scope, member) {
+            return false
+        }
+        if member is PropertySymbol { GetMethod: MethodSymbol getter } {
+            return MemberAccessCompletion.IsAccessible(scope, getter)
+        }
+        return true
+    }
+
+    private static func PatternMembers(type: TypeSymbol) -> IEnumerable<Symbol> =>
+        CompletionMembers.GetInstanceMembersIncludingBase(CompletionMembers.UnwrapAliases(type).GetNonNullableType(), true)
+
+    private func MemberType(receiver: TypeSymbol, name: string) -> TypeSymbol? {
+        for member in PatternMembers(receiver) {
+            if member.Name == name && Readable(member) {
+                return SymbolTypeFacts.GetTypeFromSymbol(member)
+            }
+        }
+        return null
+    }
+
+    private func PatternInput(pattern: PropertyPatternSyntax) -> TypeSymbol? {
+        let model = Names.Context.Model
+        if let explicitType: TypeSyntax = pattern.Type {
+            return model.GetTypeInfo(explicitType).Type
+        }
+
+        if pattern.Parent is PropertySubpatternSyntax nested &&
+            nested.GetAncestor<PropertyPatternSyntax>() is PropertyPatternSyntax outer {
+            let input: TypeSymbol = PatternInput(outer) else {
+                return null
+            }
+            var receiver = input
+            for segment in nested.MemberPath {
+                let next: TypeSymbol = MemberType(receiver, segment.Identifier.ValueText) else {
+                    return null
+                }
+                receiver = next
+            }
+            return MemberType(receiver, nested.NameColon.Name.Identifier.ValueText)
+        }
+
+        for ancestor in pattern.Ancestors() {
+            let input: ExpressionSyntax = match ancestor {
+                IsPatternExpressionSyntax test => test.Expression
+                IfPatternStatementSyntax statement => statement.Expression
+                IfPatternExpressionSyntax conditional => conditional.Value
+                WhilePatternStatementSyntax statement => statement.Expression
+                MatchExpressionSyntax expression => expression.Expression
+                PostfixMatchExpressionSyntax expression => expression.Expression
+                MatchStatementSyntax statement => statement.Expression
+                _ => continue
+            }
+            return model.GetTypeInfo(input).Type
+        }
+        return null
+    }
+
+    private func TryPattern(pattern: PropertyPatternSyntax, seen: HashSet<string>, items: List<CompletionItem>) -> bool {
+        let clause = pattern.PropertyPatternClause
+        if Position < clause.OpenBraceToken.Span.End || Position > clause.CloseBraceToken.Span.Start {
+            return false
+        }
+        let input: TypeSymbol = PatternInput(pattern) else {
+            return false
+        }
+        if input.TypeKind == TypeKind.Error {
+            return false
+        }
+        var receiver = input
+        var prefix = string.Empty
+        var span = TextSpan(Position, 0)
+        for property in clause.Properties {
+            if Position < property.Span.Start ||
+                Position > Math.Max(property.Pattern.Span.Start, property.NameColon.ColonToken.Span.End) {
+                continue
+            }
+
+            var active = property.NameColon.Name.Identifier
+            for segment in property.MemberPath {
+                let identifier = segment.Identifier
+                if identifier.IsMissing || Position <= identifier.Span.End {
+                    active = identifier
+                    break
+                }
+                let next: TypeSymbol = MemberType(receiver, identifier.ValueText) else {
+                    return true
+                }
+                if next.TypeKind == TypeKind.Error {
+                    return true
+                }
+                receiver = next
+            }
+            if !active.IsMissing {
+                prefix = CompletionText.GetPrefix(active, Position)
+                span = active.Span
+            }
+            break
+        }
+
+        let site = ValueCompletion(prefix, span, Names.Context.Model.SyntaxTree.Options.EnableCharKeyword, HasArgumentList)
+        for member in PatternMembers(receiver) {
+            if Readable(member) {
+                site.AddSymbol(member, seen, items)
+            }
+        }
+        return true
+    }
+
+    func TryAdd(token: SyntaxToken, forceInsertion: bool, seen: HashSet<string>, items: List<CompletionItem>) -> bool {
+        if token.GetAncestor<PropertyPatternSyntax>() is PropertyPatternSyntax pattern && TryPattern(pattern, seen, items) {
+            return true
+        }
+
+        let tokenTarget = ValueTarget(token)
+        var valueTarget = tokenTarget
+        if valueTarget is null && token.SyntaxTree is SyntaxTree tree && token.Span.Start > 0 {
+            let previous = tree.GetRoot().FindToken(token.Span.Start - 1)
+            if previous != token {
+                valueTarget = ValueTarget(previous)
+            }
+        }
+        if ValueCompletion.GetLiteralItem(valueTarget, Position) is CompletionItem literal && seen.Add(literal.DisplayText) {
+            items.Add(literal)
+            return true
+        }
+
+        let binding: MemberBindingExpressionSyntax = token.GetAncestor<MemberBindingExpressionSyntax>() else {
+            return false
+        }
+        let identifier = binding.Name.Identifier
+        if (forceInsertion && !identifier.IsMissing) || binding.Parent is ConditionalAccessExpressionSyntax ||
+            Position < binding.OperatorToken.Span.End {
+            return false
+        }
+        let target = if identifier == token then tokenTarget else ValueTarget(identifier)
+        let owner: NamedTypeSymbol = target ?? AttributeTarget(binding) else {
+            return false
+        }
+        if owner.TypeKind != TypeKind.Enum {
+            return false
+        }
+
+        let editing = !identifier.IsMissing && Position > identifier.Span.Start
+        let prefix = if editing then CompletionText.GetPrefix(identifier, Position) else string.Empty
+        let span = if editing then identifier.Span else TextSpan(Position, 0)
+        let site = ValueCompletion(prefix, span, Names.Context.Model.SyntaxTree.Options.EnableCharKeyword, HasArgumentList)
+        for member in owner.GetMembers() {
+            if member is FieldSymbol { IsConst: true } {
+                site.AddSymbol(member, seen, items)
+            }
+        }
+        return true
+    }
+}

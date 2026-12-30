@@ -1,0 +1,272 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface MemberAccessServices : MemberReceiverServices {
+    func NamespaceType(owner: NamespaceSymbol, name: string, arity: int) -> NamedTypeSymbol?
+
+    func MemberArguments(generic: GenericNameSyntax) -> ImmutableArray<TypeSymbol>
+
+    func ConstructMember(type: NamedTypeSymbol, syntax: GenericNameSyntax, arguments: ImmutableArray<TypeSymbol>,
+        requireConstruction: bool) -> TypeSymbol?
+
+    func MemberGroup(receiver: BoundExpression?, methods: ImmutableArray<MethodSymbol>, location: Location) -> BoundExpression
+
+    func InvokeGetter(getter: MethodSymbol, receiver: BoundExpression, syntax: SyntaxNode) -> BoundExpression
+}
+
+internal static class MemberAccessBinding {
+    internal static func Bind(host: MemberAccessServices, receiver: BoundExpression, simpleName: SimpleNameSyntax,
+        preferMethods: bool, allowEventAccess: bool, suppressNullWarning: bool, lookup: TypeSymbol?,
+        forceExtensions: bool) -> BoundExpression {
+        // Calls right-align explicit type arguments during overload resolution.
+        let syntax: SimpleNameSyntax = if preferMethods && simpleName is GenericNameSyntax generic {
+            SyntaxFactory.IdentifierName(generic.Identifier)
+        } else {
+            simpleName
+        }
+
+        if syntax.Identifier.IsMissing {
+            host.Scope.Diagnostics.ReportIdentifierExpected(syntax.Identifier.GetLocation())
+            return Error(host, BoundExpressionReason.NotFound)
+        }
+
+        var types = ImmutableArray<TypeSymbol>.Empty
+        if let explicitName: GenericNameSyntax = syntax {
+            types = host.MemberArguments(explicitName)
+            if types.IsDefault {
+                return Error(host, BoundExpressionReason.TypeMismatch)
+            }
+        }
+
+        if let ns: BoundNamespaceExpression = receiver {
+            return NamespaceMember(host, ns.Namespace, syntax, types)
+        }
+
+        let name = syntax.Identifier.ValueText
+        let location = syntax.GetLocation()
+        let owner = receiver as BoundTypeExpression
+        let source: TypeSymbol = owner?.TypeSymbol ?? lookup ?? receiver.Type.UnwrapLiteralType() ?? receiver.Type else {
+            host.Scope.Diagnostics.ReportTheNameDoesNotExistInTheCurrentContext(name, location)
+            return Error(host, BoundExpressionReason.NotFound)
+        }
+
+        let type = host.PrepareReceiver(source, name)
+        if owner == null && !suppressNullWarning {
+            host.CheckNullableReceiver(receiver, syntax)
+        }
+
+        let extensions = owner != null || forceExtensions || OverloadArgumentMapper.IsExtensionReceiver(receiver)
+        if preferMethods {
+            if let call: BoundExpression = Methods(host, receiver, syntax, type, types, location, true, extensions) {
+                return call
+            }
+        }
+
+        // Remember the first candidate while finding the first non-method. An
+        // inaccessible member must not hide an applicable method group.
+        var first: Symbol? = null
+        for symbol in SymbolQuery(name, type, IsStatic: owner != null).Lookup(host.Scope) {
+            first ??= symbol
+            if symbol is MethodSymbol {
+                continue
+            }
+            if symbol is EventSymbol evt && !allowEventAccess {
+                return InvocationCalleeBinding.ReadEvent(host, evt, receiver, location)
+            }
+            if !host.Scope.IsSymbolAccessible(symbol) {
+                break
+            }
+            if owner is BoundTypeExpression qualifier && symbol is TypeSymbol nested {
+                return Nested(host, qualifier, nested, syntax, types)
+            }
+            return Read(host, receiver, symbol, location)
+        }
+
+        if !preferMethods {
+            if let group: BoundExpression = Methods(host, receiver, syntax, type, types, location, false, extensions) {
+                return group
+            }
+        }
+
+        if let member: Symbol = first {
+            if !host.CheckMember(member, location) {
+                return Error(host, BoundExpressionReason.Inaccessible)
+            }
+            return Read(host, receiver, member, location)
+        }
+
+        if extensions {
+            let properties = if let qualifier: BoundTypeExpression = owner {
+                host.Scope.LookupExtensionStaticProperties(name, qualifier.TypeSymbol).ToImmutableArray()
+            } else {
+                host.Scope.LookupExtensionProperties(name, type).ToImmutableArray()
+            }
+            if !properties.IsDefaultOrEmpty {
+                return Property(host, receiver, properties, syntax, location)
+            }
+        }
+
+        if let qualifier: BoundTypeExpression = owner {
+            if let value: BoundExpression = UnionCaseValueBinding.Lookup(host, type, name, location) {
+                return value
+            }
+            if let variant: BoundExpression = HierarchyCase(host, type, syntax, types, location) {
+                return variant
+            }
+            host.Scope.Diagnostics.ReportMemberDoesNotContainDefinition(qualifier.TypeSymbol.Name, syntax.ToString(), location)
+        } else if preferMethods {
+            host.Scope.Diagnostics.ReportMemberDoesNotContainDefinition(source.Name, name, location)
+        } else {
+            host.Scope.Diagnostics.ReportTheNameDoesNotExistInTheCurrentContext(name, location)
+        }
+        return Error(host, BoundExpressionReason.NotFound)
+    }
+
+    private static func Error(host: MemberAccessServices, reason: BoundExpressionReason) -> BoundExpression =>
+        BoundErrorExpression(host.ErrorType, null, reason)
+
+    private static func Read(host: MemberAccessServices, receiver: BoundExpression, member: Symbol, location: Location) -> BoundExpression {
+        host.UseMember(member, location)
+        if receiver is not BoundTypeExpression && member is PropertySymbol property {
+            if let storage: FieldSymbol = MemberWriteAccess.FieldOnly(property) {
+                return BoundMemberAccessExpression(receiver, storage)
+            }
+        }
+        return BoundMemberAccessExpression(receiver, member)
+    }
+
+    private static func Methods(host: MemberAccessServices, receiver: BoundExpression, syntax: SimpleNameSyntax,
+        type: TypeSymbol, types: ImmutableArray<TypeSymbol>, location: Location, preferMethods: bool,
+        extensions: bool) -> BoundExpression? {
+        let name = syntax.Identifier.ValueText
+        let isStatic = receiver is BoundTypeExpression
+        var methods = if isStatic || preferMethods {
+            host.ReceiverMethods(name, type, location, isStatic)
+        } else {
+            SymbolQuery(name, type, IsStatic: false).LookupMethods(host.Scope).ToImmutableArray()
+        }
+        if isStatic {
+            if methods.IsDefaultOrEmpty {
+                methods = host.Scope.LookupExtensionStaticMethods(name, type).ToImmutableArray()
+            }
+        } else if extensions {
+            let extra = host.Scope.LookupExtensionMethods(name, type).ToImmutableArray()
+            if !extra.IsDefaultOrEmpty {
+                methods = if methods.IsDefaultOrEmpty then extra else methods.AddRange(extra)
+            }
+        }
+
+        if !methods.IsDefaultOrEmpty && syntax is GenericNameSyntax generic {
+            methods = MethodCandidates.Instantiate(host.Scope, methods, types, generic, false, out _)
+        }
+        return if methods.IsDefaultOrEmpty then null else host.MemberGroup(receiver, methods, location)
+    }
+
+    private static func NamespaceMember(host: MemberAccessServices, owner: NamespaceSymbol, syntax: SimpleNameSyntax,
+        types: ImmutableArray<TypeSymbol>) -> BoundExpression {
+        let name = syntax.Identifier.ValueText
+        let location = syntax.GetLocation()
+        if let child: NamespaceSymbol = owner.LookupNamespace(name) {
+            return BoundNamespaceExpression(child)
+        }
+        if let definition: NamedTypeSymbol = host.NamespaceType(owner, name, types.Length) {
+            let type: TypeSymbol = if syntax is GenericNameSyntax then definition.Construct(types.ToArray()) else definition
+            return if host.CheckMember(type, location) then BoundTypeExpression(type) else Error(host, BoundExpressionReason.Inaccessible)
+        }
+
+        let compilation = host.Scope.Compilation
+        let members = compilation.GetNamespaceMembers(owner, name, compilation.Options.AllowNamespaceMemberImports)
+        var methods = members.OfType<MethodSymbol>().ToImmutableArray()
+        if !methods.IsDefaultOrEmpty {
+            let container = methods[0].ContainingType
+            if let generic: GenericNameSyntax = syntax {
+                methods = MethodCandidates.Instantiate(host.Scope, methods, types, generic, false, out _)
+            }
+            if !methods.IsDefaultOrEmpty {
+                let qualifier: BoundExpression? = if let declaring: NamedTypeSymbol = container then BoundTypeExpression(declaring) else null
+                return host.MemberGroup(qualifier, methods, location)
+            }
+        }
+
+        if let storage: FieldSymbol = members.OfType<FieldSymbol>().FirstOrDefault() {
+            if !host.CheckMember(storage, location) {
+                return Error(host, BoundExpressionReason.Inaccessible)
+            }
+            let qualifier: BoundExpression? = if let declaring: NamedTypeSymbol = storage.ContainingType then BoundTypeExpression(declaring) else null
+            return BoundMemberAccessExpression(qualifier, storage)
+        }
+
+        host.Scope.Diagnostics.ReportTypeOrNamespaceNameDoesNotExistInTheNamespace(name, owner.Name, location)
+        return Error(host, BoundExpressionReason.NotFound)
+    }
+
+    private static func Nested(host: MemberAccessServices, owner: BoundTypeExpression, nested: TypeSymbol,
+        syntax: SimpleNameSyntax, types: ImmutableArray<TypeSymbol>) -> BoundExpression {
+        var type = nested
+        if syntax is GenericNameSyntax generic && nested is NamedTypeSymbol named {
+            let constructed: TypeSymbol = host.ConstructMember(named, generic, types, false) else {
+                return Error(host, BoundExpressionReason.TypeMismatch)
+            }
+            type = constructed
+        }
+
+        if let value: BoundExpression = UnionCaseValueBinding.FromType(type, owner.TypeSymbol as NamedTypeSymbol) {
+            return UnionCaseValueBinding.Project(host, value, syntax)
+        }
+        return BoundTypeExpression(type)
+    }
+
+    private static func HierarchyCase(host: MemberAccessServices, type: TypeSymbol, syntax: SimpleNameSyntax,
+        types: ImmutableArray<TypeSymbol>, location: Location) -> BoundExpression? {
+        let root: NamedTypeSymbol = host.CarrierTarget(type.UnwrapLiteralType() ?? type) else {
+            return null
+        }
+        if !SealedHierarchyFacts.TryGetCaseDefinition(root, syntax.Identifier.ValueText, out _, out let found) {
+            return null
+        }
+        let definition: NamedTypeSymbol = found else {
+            return null
+        }
+        let variant: TypeSymbol? = if let generic: GenericNameSyntax = syntax {
+            host.ConstructMember(definition, generic, types, true)
+        } else {
+            SealedHierarchyFacts.ProjectCaseTypeToHierarchyArguments(definition, root)
+        }
+        let caseType: TypeSymbol = variant else {
+            return Error(host, BoundExpressionReason.TypeMismatch)
+        }
+        let accessible = host.AccessibleType(caseType, location)
+        return if accessible.TypeKind == TypeKind.Error then Error(host, BoundExpressionReason.Inaccessible) else BoundTypeExpression(accessible)
+    }
+
+    private static func Property(host: MemberAccessServices, receiver: BoundExpression,
+        properties: ImmutableArray<PropertySymbol>, syntax: SimpleNameSyntax, location: Location) -> BoundExpression {
+        let visible = host.VisibleProperties(properties, location)
+        if visible.IsDefaultOrEmpty {
+            return Error(host, BoundExpressionReason.Inaccessible)
+        }
+        if visible.Length > 1 {
+            let accessors = visible.Select(static func(p) => p.GetMethod ?? p.SetMethod).OfType<MethodSymbol>().ToImmutableArray()
+            if !accessors.IsDefaultOrEmpty {
+                DiagnosticBagExtensions.ReportCallIsAmbiguous(host.Scope.Diagnostics, syntax.Identifier.ValueText, accessors, location)
+            }
+            return BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.Ambiguous,
+                ImmutableArray<Symbol>.CastUp<MethodSymbol>(accessors))
+        }
+
+        let site: SyntaxNode = if receiver is BoundTypeExpression then syntax else syntax.Parent ?? syntax
+        let property = visible[0]
+        host.UseMember(property, site.GetLocation())
+        let getter: MethodSymbol = property.GetMethod else {
+            return BoundMemberAccessExpression(receiver, property)
+        }
+        if !(getter.IsExtensionMethod || getter.IsStatic && getter.Parameters.Length > 0 && getter.Parameters[0].Name == "self") {
+            return BoundMemberAccessExpression(receiver, property)
+        }
+        return host.InvokeGetter(getter, receiver, site)
+    }
+}

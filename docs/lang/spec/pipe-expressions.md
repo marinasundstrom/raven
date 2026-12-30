@@ -105,10 +105,34 @@ class Container {
 }
 ```
 
+A pipe into a property uses the same setter input contract as direct
+assignment. For example, a property annotated with `AllowNull` can accept
+`null` through a pipe even when its getter returns a non-nullable string.
+
 ## Lookup, overloads, and generics
+
+For an ordinary call, the piped value and the explicit arguments form one
+argument list. Given `func Count(params values: int[]) -> int => values.Length`,
+`1 |> Count(2, 3)` passes three elements and returns `3`. Piping an existing
+`int[]` into `Count()` passes that array directly.
 
 Pipeline targets participate in normal name lookup, so the operator can call
 members brought into scope by `import` directives (including static imports) as
 well as top-level `func` declarations. Because overload resolution still sees
 the piped value as the first argument, generic methods can infer type arguments
 from that value without any additional annotations.
+
+An explicit type list fixes the trailing method type parameters, just
+as in an ordinary call. In this example Raven infers `T` as `int` from
+the source and uses the written `object` for `U`.
+
+```raven
+func Project<T, U>(source: T, result: U) -> U => result
+
+let item = 42 |> Project<object>("text")
+```
+
+If no additional arguments are needed, `value |> Tag<string>` and
+`value |> Tag<string>()` supply the same type argument. This also applies
+to extension methods. A failed extension constraint does not prevent
+selection of an applicable ordinary function.

@@ -1,0 +1,67 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal readonly struct MixedResultAccessLowering(services: PropagationInitializerServices,
+    node: BoundCarrierConditionalAccessExpression, result: NamedTypeSymbol) {
+    internal static func Rewrite(node: BoundCarrierConditionalAccessExpression, services: PropagationInitializerServices) -> BoundExpression? {
+        // Only a flattened chain has the member's output and a different input error.
+        let comparer = SymbolEqualityComparer.Default
+        if node.Receiver.Type is not NamedTypeSymbol { TypeArguments.Length: 2 } receiver ||
+            node.WhenPresent.Type is not NamedTypeSymbol { TypeArguments.Length: 2 } member ||
+            node.ResultType is not NamedTypeSymbol { TypeArguments.Length: 2 } result ||
+            !comparer.Equals(member.OriginalDefinition, result.OriginalDefinition) ||
+            !comparer.Equals(member.TypeArguments[0], result.TypeArguments[0]) ||
+            comparer.Equals(receiver.TypeArguments[1], member.TypeArguments[1]) ||
+            result.TypeArguments[1].TypeKind != TypeKind.Interface {
+            return null
+        }
+
+        let lowering = MixedResultAccessLowering(services, node, result)
+        let output = services.CreateLocal("memberOutput", member.TypeArguments[0], isMutable: true)
+        let success = BoundUnionCaseExpression(result, node.ResultOkCaseType!, node.ResultOkCtor, [BoundLocalAccess(output)])
+        let continuation = lowering.Branch(node.WhenPresent, member, output, success)
+        return lowering.Branch(node.Receiver, receiver, node.PayloadLocal, continuation)
+    }
+
+    // Save each input once. Only a successful receiver evaluates the member and its arguments.
+    private func Branch(input: BoundExpression, inputType: NamedTypeSymbol, payload: LocalSymbol, onSuccess: BoundExpression) -> BoundExpression {
+        let saved = services.CreateLocal("chainInput", inputType, isMutable: true)
+        let error = services.CreateLocal("chainError", inputType.TypeArguments[1], isMutable: true)
+        let widened = services.ConvertIfNeeded(BoundLocalAccess(error), result.TypeArguments[1])
+        let failure = BoundBlockExpression([
+            BoundLocalDeclarationStatement([BoundVariableDeclarator(error, null)]),
+            BoundIfStatement(Extract(inputType, saved, "TryGetResidual", error), BoundBlockStatement([]),
+                BoundThrowStatement(BoundDefaultValueExpression(services.UnitType), compilerFailure: "Invalid Result carrier")),
+            BoundExpressionStatement(BoundUnionCaseExpression(result, node.ResultErrorCaseType!, node.ResultErrorCtor, [widened]))
+        ], services.UnitType)
+        return BoundBlockExpression([
+            BoundLocalDeclarationStatement([BoundVariableDeclarator(saved, input)]),
+            BoundLocalDeclarationStatement([BoundVariableDeclarator(payload, null)]),
+            BoundExpressionStatement(BoundIfExpression(Extract(inputType, saved, "TryGetOutput", payload), onSuccess, failure))
+        ], services.UnitType)
+    }
+
+    private static func Extract(inputType: NamedTypeSymbol, saved: LocalSymbol, name: string, destination: LocalSymbol) -> BoundInvocationExpression {
+        var selected: MethodSymbol? = null
+        for member in inputType.GetMembers(name) {
+            let method: MethodSymbol = member else {
+                continue
+            }
+            let parameters = method.Parameters
+            if method.IsStatic || parameters.Length != 1 || parameters[0].RefKind != RefKind.Out ||
+                !SymbolEqualityComparer.Default.Equals(parameters[0].GetByRefElementType(), destination.Type) {
+                continue
+            }
+            if selected is not null {
+                throw InvalidOperationException("Ambiguous Result accessor ${name}.")
+            }
+            selected = method
+        }
+
+        return BoundInvocationExpression(selected ?? throw InvalidOperationException("Missing Result accessor ${name}."),
+            [BoundAddressOfExpression(BoundLocalAccess(destination))],
+            BoundLocalAccess(saved), extensionReceiver: null, requiresReceiverAddress: inputType.IsValueType)
+    }
+}

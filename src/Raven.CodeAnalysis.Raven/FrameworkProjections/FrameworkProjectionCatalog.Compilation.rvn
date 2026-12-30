@@ -1,0 +1,41 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static partial class FrameworkProjectionCatalog {
+    static func GetStandardMethods(compilation: Compilation, receiverType: TypeSymbol,
+        memberName: string? = null) -> ImmutableArray<MethodSymbol> =>
+        GetStandardMethods(CompilationServices(compilation), receiverType, memberName)
+
+    static func ResolveStandardMethods(compilation: Compilation, receiverType: TypeSymbol,
+        memberName: string? = null) -> FrameworkProjectionResolution =>
+        ResolveStandardMethods(CompilationServices(compilation), receiverType, memberName)
+
+    private class CompilationServices(private val compilation: Compilation) : FrameworkProjectionServices {
+        func GetTypeByMetadataName(name: string) -> NamedTypeSymbol? => compilation.GetTypeByMetadataName(name)
+
+        func HasExactSourceSignature(receiverType: NamedTypeSymbol, expectedSignature: string) -> bool {
+            for member in receiverType.GetMembers() {
+                let method: PEMethodSymbol = member else {
+                    continue
+                }
+                let signature = FrameworkProjectionSignatures.GetSignature(method.GetMethodBase(), includeContainingType: true)
+                if string.Equals(signature, expectedSignature, StringComparison.Ordinal) {
+                    return true
+                }
+            }
+
+            return false
+        }
+
+        func HasExactProjectedSignature(method: MethodSymbol, expectedSignature: string) -> bool {
+            let projected: PEMethodSymbol = method else {
+                return false
+            }
+            let signature = FrameworkProjectionSignatures.GetSignature(projected.GetMethodBase(), includeContainingType: false)
+            return string.Equals(signature, expectedSignature, StringComparison.Ordinal)
+        }
+    }
+}

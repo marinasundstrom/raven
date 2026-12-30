@@ -6,24 +6,19 @@ namespace Raven.CodeAnalysis.Tests.Diagnostics;
 public class UninitializedPropertyAnalyzerTests : AnalyzerTestBase
 {
     [Theory]
-    [InlineData("init() { Name = \"ok\" }\ninit(value: int) { Name = \"other\" }", false)]
-    [InlineData("init() { Name = \"ok\" }\ninit(value: int) { }", true)]
-    [InlineData("init(value: bool) { if value { Name = \"ok\" } }", true)]
-    [InlineData("init(value: bool) { if value { Name = \"ok\" } else { Name = \"other\" } }", false)]
-    [InlineData("init(value: bool) { if value { return }\nName = \"ok\" }", true)]
-    [InlineData("init(value: bool) { if value { throw System.Exception() }\nName = \"ok\" }", false)]
-    [InlineData("init() { let action = () => { Name = \"ok\" } }", true)]
-    [InlineData("init(other: C) { other.Name = \"ok\" }", true)]
-    [InlineData("init(value: bool) { while value { Name = \"ok\" } }", true)]
-    [InlineData("init() { try { return } finally { Name = \"ok\" } }", false)]
-    [InlineData("init { Name = \"ok\" }\ninit(value: int) { }", false)]
-    [InlineData("static init { }\ninit() { }", true)]
-    [InlineData("init(value: bool) { loop { if value { Name = \"ok\"; break } else { throw System.Exception() } } }", false)]
-    [InlineData("init(value: bool) { loop { if value { break }\nName = \"ok\" } }", true)]
-    [InlineData("init(value: bool) { match value { true => { Name = \"yes\" }, false => { Name = \"no\" } } }", false)]
-    [InlineData("init() { try { Name = \"ok\" } catch { } }", true)]
-    [InlineData("init() { try { Name = \"ok\" } catch { Name = \"fallback\" } }", false)]
-    [InlineData("init { if System.Environment.TickCount > 0 { Name = \"ok\" } }\ninit(value: int) { Name = \"ok\" }", true)]
+    [InlineData("abstract val Value: int { get; }")]
+    [InlineData("abstract var Value: int { get; set; }")]
+    [InlineData("abstract val Value: int")]
+    [InlineData("abstract var Value: int")]
+    public void AbstractPropertyHasNoStorageToInitialize(string declaration)
+    {
+        CreateAnalyzerVerifier<UninitializedPropertyAnalyzer>(
+            "abstract class Contract { " + declaration + " }",
+            disabledDiagnostics: [CompilerDiagnostics.ConsoleApplicationRequiresEntryPoint.Id]).Verify();
+    }
+
+    [Theory]
+    [MemberData(nameof(MemberInitializationContractTests.ConstructorPaths), MemberType = typeof(MemberInitializationContractTests))]
     public void InitializationRequiresEveryNormalConstructorPath(string constructors, bool reportsDiagnostic)
     {
         var code = "class C {\n    var Name: string { get; set; }\n    " + constructors + "\n}";
@@ -122,6 +117,45 @@ class UiWindow {
             ]);
 
         verifier.Verify();
+    }
+
+    [Theory]
+    [InlineData("val")]
+    [InlineData("var")]
+    public void GenericStorageAssignedThroughSelfIsInitialized(string storage)
+    {
+        var code = $$"""
+            class Box<T> {
+                private {{storage}} item: T
+
+                init(item: T) {
+                    self.item = item
+                }
+
+                val Value: T => item
+            }
+            """;
+
+        CreateAnalyzerVerifier<UninitializedPropertyAnalyzer>(code,
+            disabledDiagnostics: [CompilerDiagnostics.ConsoleApplicationRequiresEntryPoint.Id]).Verify();
+    }
+
+    [Fact]
+    public void AssigningAnotherGenericInstanceDoesNotInitializeSelf()
+    {
+        const string code = """
+            class Box<T> {
+                var Item: T { get; set; }
+                init(other: Box<T>, item: T) {
+                    other.Item = item
+                }
+            }
+            """;
+
+        CreateAnalyzerVerifier<UninitializedPropertyAnalyzer>(code,
+            expectedDiagnostics: [new DiagnosticResult(UninitializedPropertyAnalyzer.DiagnosticId)
+                .WithSpan(2, 9, 2, 13).WithArguments("Item")],
+            disabledDiagnostics: [CompilerDiagnostics.ConsoleApplicationRequiresEntryPoint.Id]).Verify();
     }
 
     [Fact]

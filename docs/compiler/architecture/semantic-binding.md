@@ -33,10 +33,55 @@ Binders are chained together so that each scope can fall back to its parent. The
 | `LambdaBinder` | Binds lambda expressions. | Encountering a lambda expression. | `BlockBinder` or `MethodBinder` |
 | `FunctionBinder` | Binds function declarations inside other functions. | Encountering a function. | `BlockBinder` |
 
+### Indexed type lookup and signature binding
+
+Indexed source-type lookup declares the requested type without binding all member
+signatures in its file. Resolving a parameter type must not recursively bind a
+derived override while its base method still has a temporary signature.
+Member lookup and override resolution request the required signatures through
+the semantic model instead. Qualified expression lookup completes signatures for
+the selected source type before constructor or static-member selection, preserving
+source ownership when a bootstrap reference contains the same metadata name. This preserves partial generic override binding
+across syntax-tree orders and whether diagnostics or declared-symbol queries
+run first. The rule belongs to shared binding, before target-specific emission.
+
+Document-only semantic queries still declare the exact requested source member
+while broad namespace completion is suppressed. They complete only the owning
+document declarations, rather than forcing compilation-wide declaration passes.
+
 ### Typical order
 From the outermost scope inward, binders typically appear in the following order:
 
 `GlobalBinder → NamespaceBinder → ImportBinder → CompilationUnitBinder → [TopLevelBinder] → TypeDeclarationBinder → MethodBinder → MethodBodyBinder → BlockBinder → LocalScopeBinder`
+
+### Compilation-unit imports and aliases
+
+`SemanticModel.BindCompilationUnit` builds an import scope for a file.
+Global imports precede file imports and file-scoped namespace imports.
+Aliases from generated prelude files are applied first, so local aliases
+can replace them. The semantic model caches the compilation-unit binder
+before binding member signatures. This lets a query that re-enters the
+same file reuse the scope while registration is in progress.
+
+A namespace import can also supply a type of the same name for static
+member lookup. Once source declarations are registered, the compilation
+reuses that receiver lookup by ordinal namespace name, including misses.
+Early lookups and lookups with declaration completion suppressed bypass
+the cache. The binder still checks for a union associated with the resolved
+type on each use.
+
+`ImportTargetResolver` shares lookup logic with `BinderFactory` for nested
+namespaces. The lookup scope records which rules apply.
+
+| Scope | Lookup behavior |
+| --- | --- |
+| Namespace | Check indexed source types before provisional metadata. Respect the compilation's current declaration-completion suppression. |
+| Compilation unit | Check metadata and scoped names, then walk namespace and type members. Prefer namespaces for intermediate path segments. |
+| Incremental compilation unit | Use metadata-reference lookup without forcing source member completion. Retry deferred imports after source declaration shells become available. |
+
+The file binder retries unresolved aliases once and reports unresolved
+targets at the directive. This allows aliases to refer to source declarations
+that were unavailable during the first pass.
 
 ### Visualizing binder hierarchy
 For debugging, a semantic model instance can print the active binder chain with `semanticModel.PrintBinderTree();`.
@@ -44,11 +89,22 @@ The method produces a textual tree that shows how binders are nested for the cur
 
 ## Bound tree
 
-The semantic analysis of a syntax tree results in a Bound tree. It's the binders that create bound nodes.
+Binders turn syntax into bound nodes that describe what a program means.
+A bound expression can carry a type, a resolved symbol and child expressions.
+The code generator uses the bound tree to emit code.
 
-The Bound tree contains Bound nodes that represent meaning in the program, such as expressions and their bound symbols an child expressions. This tree is not tied to the syntax, but the units of meaning.
+### Querying bound nodes
 
-The code generator is using this bound tree when generating the actual IL (bytecode).
+The internal `SemanticModel.GetBoundNode` query defaults to
+`BoundTreeView.Original`. It can bind a surrounding expression to recover
+context such as the target type of a lambda. A query for an expanded macro
+can map the replacement back to the authored syntax.
+
+`BoundTreeView.Lowered` requests the result of lowering and uses a separate
+cache. An original node can serve as input to lowering. Only the lowering
+result belongs in the lowered cache, even when the pass returns its input
+unchanged. Query order must preserve both views. A single-node query rejects
+`BoundTreeView.Both` because it returns one node.
 
 ### Match binding split
 
@@ -82,6 +138,21 @@ branch paired with a single non-nullable type becomes that type's nullable form.
 When multiple distinct types remain, the collector produces a union; otherwise the
 single type is returned. The inferred (and normalized) result is used as the
 default type when assigning the result to a declaration without an explicit annotation.
+
+### Constructor arguments and speculative binding
+
+When a call contains a function expression with explicit parameters, the
+binder can check whether an existing constructor accepts it before trying
+a same-named generic type. Other constructor calls skip this check.
+
+Overload selection can succeed even when a nested argument conversion fails.
+The method invocation cache therefore skips lookups and writes while the
+binder suppresses diagnostics. Binding the selected call must report any
+errors in its arguments.
+
+For example, if `Take` requires a non-nullable string, `Box(Take(input))`
+must report a nullable `input` at the inner call. An applicable `Box`
+constructor cannot make that conversion valid.
 
 ### Method groups and unrelated overload parameters
 

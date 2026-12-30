@@ -1,0 +1,222 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface UnionInvocationServices : ConstructorServices, InvocationOperandServices {
+    func FieldValue(expression: ExpressionSyntax, target: TypeSymbol?) -> BoundExpression
+}
+
+internal static class UnionInvocationBinding {
+    internal static func Bind(host: UnionInvocationServices, callee: BoundUnionCaseExpression,
+        syntax: InvocationExpressionSyntax) -> BoundExpression {
+        let target = host.Target(syntax)
+        let targetUnion = Carrier(target)
+        var type = callee.CaseType
+        var carrierType = callee.UnionType
+        if let contextual: UnionSymbol = targetUnion {
+            if SameFamily(carrierType, contextual) {
+                carrierType = contextual
+                type = ConstructorInference.ProjectCase(type, contextual)
+            }
+        }
+
+        let result = BindFields(host, type, syntax, target) ??
+            ConstructorBinding.Bind(host, type, syntax, syntax.Expression, null)
+        let creation: BoundObjectCreationExpression = result else {
+            return result
+        }
+
+        let constructor = creation.Constructor
+        let caseType = (constructor.ContainingType as NamedTypeSymbol) ?? type
+        let arguments = creation.Arguments.ToImmutableArray()
+        carrierType = ResolveCarrier(host, carrierType, caseType, syntax, targetUnion)
+        let projected = if carrierType.TryGetUnion() is null then caseType else ConstructorInference.ProjectCase(caseType, carrierType)
+        if !SymbolEqualityComparer.Default.Equals(projected, caseType) {
+            for candidate in projected.Constructors {
+                let converted = ProjectArguments(host.Scope.Compilation, candidate, arguments)
+                if !converted.IsDefault {
+                    return BoundUnionCaseExpression(carrierType, projected, candidate, converted)
+                }
+            }
+
+            // Preserve the inferred carrier so the normal conversion diagnostic can run.
+            if let variant: UnionCaseTypeSymbol = caseType.TryGetUnionCase() {
+                carrierType = UnionCarrierInference.Project(caseType, variant) ?? variant.Union
+            }
+        }
+        return BoundUnionCaseExpression(carrierType, caseType, constructor, arguments)
+    }
+
+    private static func ProjectArguments(compilation: Compilation, candidate: MethodSymbol,
+        arguments: ImmutableArray<BoundExpression>) -> ImmutableArray<BoundExpression> {
+        let parameters = candidate.Parameters
+        if parameters.Length != arguments.Length {
+            return default
+        }
+
+        var converted: ImmutableArray<BoundExpression>.Builder? = null
+        for i in 0..arguments.Length {
+            let argument = arguments[i]
+            let target = parameters[i].Type
+            let source: TypeSymbol = argument.Type else {
+                return default
+            }
+            let conversion = compilation.ClassifyConversion(source, target)
+            if !conversion.Exists || !conversion.IsImplicit {
+                return default
+            }
+            if !conversion.IsIdentity {
+                let builder = converted ?? arguments.ToBuilder()
+                builder[i] = BoundConversionExpression(argument, target, conversion)
+                converted = builder
+            }
+        }
+        return if let builder: ImmutableArray<BoundExpression>.Builder = converted then builder.MoveToImmutable() else arguments
+    }
+
+    private static func BindFields(host: UnionInvocationServices, original: NamedTypeSymbol,
+        syntax: InvocationExpressionSyntax, target: TypeSymbol?) -> BoundExpression? {
+        let initializer: ObjectInitializerExpressionSyntax = syntax.Initializer else {
+            return null
+        }
+
+        let entries = initializer.Entries
+        for entry in entries {
+            if entry is not ObjectInitializerAssignmentEntrySyntax {
+                return null
+            }
+        }
+
+        let diagnostics = host.Scope.Diagnostics
+        var type = original
+        if ConstructorInference.IsOpen(type) {
+            type = ConstructorInference.FromTarget(type, target) ?? type
+            if ConstructorInference.IsOpen(type) {
+                DiagnosticBagExtensions.ReportTypeRequiresTypeArguments(diagnostics, type.Name, type.Arity, syntax.Expression.GetLocation())
+                return BoundErrorExpression(type, null, BoundExpressionReason.OtherError)
+            }
+        }
+
+        let constructors = type.Constructors
+        if constructors.IsDefaultOrEmpty {
+            return null
+        }
+
+        let constructor = constructors[0]
+        let parameters = constructor.Parameters
+        let inputs = syntax.ArgumentList.Arguments
+        let arguments = BoundArgument[](inputs.Count + entries.Count)
+        let names: HashSet<string>? = if arguments.Length > 1 then HashSet<string>(StringComparer.Ordinal) else null
+        var failed = false
+        for i in 0..inputs.Count {
+            let argument = InvocationOperandBinding.BindSelected(host, diagnostics, inputs[i], constructor, i, extension: false)
+            if ArgumentDiagnostics.HasExpressionErrors(argument.Expression) {
+                failed = true
+            }
+            if let name: string = argument.Name {
+                names?.Add(name)
+            }
+            arguments[i] = argument
+        }
+
+        for i in 0..entries.Count {
+            let assignment = (ObjectInitializerAssignmentEntrySyntax)entries[i]
+            if assignment.EqualsToken.Kind != SyntaxKind.EqualsToken {
+                host.FieldValue(assignment.Expression, null)
+                return BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.ArgumentBindingFailed)
+            }
+
+            let label = assignment.Name
+            let name = label.Identifier.ValueText
+            if let seen: HashSet<string> = names {
+                if !seen.Add(name) {
+                    DiagnosticBagExtensions.ReportWithExpressionMemberAssignedMultipleTimes(diagnostics, name, label.GetLocation())
+                }
+            }
+
+            let index = OverloadArgumentMapper.FindParameterIndex(parameters, name)
+            let value = host.FieldValue(assignment.Expression, if index < 0 then null else parameters[index].Type)
+            if ArgumentDiagnostics.HasExpressionErrors(value) {
+                failed = true
+            }
+            arguments[inputs.Count + i] = BoundArgument(value, RefKind.None, name, assignment)
+        }
+
+        if failed {
+            return BoundErrorExpression(type, null, BoundExpressionReason.ArgumentBindingFailed)
+        }
+        if !OverloadArgumentMapper.TryMapArguments(parameters, arguments, false, out _) {
+            DiagnosticBagExtensions.ReportNoOverloadForMethod(diagnostics, "constructor for type", type.Name, arguments.Length, syntax.GetLocation())
+            return BoundErrorExpression(type, null, BoundExpressionReason.OverloadResolutionFailed)
+        }
+
+        let location = syntax.Expression.GetLocation()
+        if !host.Accessible(constructor, location) {
+            return BoundErrorExpression(type, null, BoundExpressionReason.Inaccessible)
+        }
+        host.ReportUse(constructor, location)
+        return BoundObjectCreationExpression(constructor, host.Convert(constructor, arguments, syntax))
+    }
+
+    private static func Carrier(type: TypeSymbol?) -> UnionSymbol? =>
+        type.TryGetUnion() ?? type.TryGetUnionCase()?.Union
+
+    private static func SameFamily(left: NamedTypeSymbol, right: NamedTypeSymbol) -> bool =>
+        SymbolEqualityComparer.Default.Equals(left.OriginalDefinition, right.OriginalDefinition)
+
+    private static func ResolveCarrier(host: UnionInvocationServices, original: NamedTypeSymbol,
+        caseType: NamedTypeSymbol, syntax: InvocationExpressionSyntax, target: UnionSymbol?) -> NamedTypeSymbol {
+        var resolved = original
+        if let inferred: UnionSymbol = caseType.TryGetUnionCase()?.Union {
+            if ConstructorInference.IsOpen(resolved) && !ConstructorInference.IsOpen(inferred) {
+                resolved = inferred
+            }
+        }
+
+        // A qualified call can carry concrete arguments missing from the case itself.
+        if syntax.Expression is MemberAccessExpressionSyntax member &&
+            host.BindValue(member.Expression, null) is BoundTypeExpression { Type: NamedTypeSymbol receiver } &&
+            Carrier(receiver) is UnionSymbol qualified &&
+            (ConstructorInference.IsOpen(resolved) || !ConstructorInference.IsOpen(qualified)) {
+            resolved = qualified
+        }
+
+        if let contextual: UnionSymbol = target {
+            if SameFamily(resolved, contextual) && CanRefine(resolved, contextual) {
+                return contextual
+            }
+        }
+        return resolved
+    }
+
+    private static func CanRefine(resolved: NamedTypeSymbol, target: NamedTypeSymbol) -> bool {
+        if ConstructorInference.IsOpen(resolved) {
+            return true
+        }
+
+        let current = resolved.TypeArguments
+        let replacement = target.TypeArguments
+        if current.Length != replacement.Length {
+            return false
+        }
+
+        var addsConcrete = false
+        for i in 0..current.Length {
+            if SymbolEqualityComparer.Default.Equals(current[i], replacement[i]) {
+                continue
+            }
+            if current[i] is not TypeParameterSymbol {
+                return false
+            }
+            if replacement[i] is not TypeParameterSymbol {
+                addsConcrete = true
+            }
+        }
+        return addsConcrete
+    }
+}

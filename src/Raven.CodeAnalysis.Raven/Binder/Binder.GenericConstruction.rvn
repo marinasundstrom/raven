@@ -1,0 +1,50 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+
+internal interface GenericTypeConstructionServices {
+    val ErrorTypeSymbol: TypeSymbol { get; }
+
+    func IsRuntimeArrayShape(definition: NamedTypeSymbol) -> bool
+
+    func CreateArrayTypeSymbol(elementType: TypeSymbol, rank: int = 1, fixedLength: int? = null) -> TypeSymbol
+}
+
+internal abstract partial class Binder {
+    internal static func ConstructGeneric(services: GenericTypeConstructionServices,
+        type: NamedTypeSymbol, arguments: ImmutableArray<TypeSymbol>) -> ResolveTypeResult {
+        let definition = GetConstructionDefinition(type)
+        if definition.Arity != arguments.Length {
+            return ResolveTypeResult() {
+                ResolvedType = services.ErrorTypeSymbol,
+                ResolvedNamedDefinition = definition,
+                ResolvedTypeArguments = arguments,
+                Failed = true,
+                FailureKinds = [TypeResolutionFailureKind.ArityMismatch]
+            }
+        }
+
+        let resolved = if arguments.Length == 1 && services.IsRuntimeArrayShape(definition) {
+            services.CreateArrayTypeSymbol(arguments[0])
+        } else {
+            definition.Construct(arguments.ToArray())
+        }
+        return ResolveTypeResult() {
+            ResolvedType = resolved,
+            ResolvedNamedDefinition = definition,
+            ResolvedTypeArguments = arguments
+        }
+    }
+
+    private static func GetConstructionDefinition(type: NamedTypeSymbol) -> NamedTypeSymbol {
+        // Outer<int>.Middle.Inner<U> carries substitutions through Middle even though its arity is zero.
+        if type.ContainingType is NamedTypeSymbol owner && owner.OriginalDefinition is NamedTypeSymbol original &&
+            !ReferenceEquals(owner, original) {
+            return type
+        }
+
+        return type.ConstructedFrom as NamedTypeSymbol ?? type.OriginalDefinition as NamedTypeSymbol ?? type
+    }
+}

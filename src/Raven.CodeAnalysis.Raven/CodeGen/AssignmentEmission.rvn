@@ -1,0 +1,128 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class AssignmentEmission {
+    internal static func Save(host: ExpressionGenerator, type: Type) -> IILocal {
+        let local = host.ILGenerator.DeclareLocal(type)
+        host.ILGenerator.Emit(OpCodes.Stloc, local)
+        return local
+    }
+
+    internal static func Emit(host: ExpressionGenerator, node: BoundAssignmentExpression, preserveResult: bool) {
+        let result = preserveResult && node.Type is { SpecialType: not (SpecialType.System_Unit or SpecialType.System_Void) }
+        match node {
+            { Left: BoundPointerMemberAccessExpression { Member: FieldSymbol member } pointer } => {
+                host.EmitExpression(pointer, emitAddress: true)
+                StoreIndirect(host, member.Type, node.Right, result)
+            }
+            BoundLocalAssignmentExpression local => {
+                StoreLocal(host, local.Local, local.Right, result)
+            }
+            BoundParameterAssignmentExpression assignment => {
+                EmitValue(host, assignment.Right, assignment.Parameter.Type)
+                if result {
+                    host.ILGenerator.Emit(OpCodes.Dup)
+                }
+                host.ILGenerator.Emit(OpCodes.Starg, (short)VariableAccessEmission.ArgumentIndex(host, assignment.Parameter))
+            }
+            BoundByRefAssignmentExpression indirect => {
+                host.EmitExpression(indirect.Reference, emitAddress: indirect.Reference is BoundParameterAccess)
+                StoreIndirect(host, indirect.ElementType, indirect.Right, result)
+            }
+            BoundFieldAssignmentExpression member => FieldAccessEmission.Write(host, member, preserveResult)
+            BoundPropertyAssignmentExpression property => PropertyAccessEmission.Write(host, property)
+            BoundArrayAssignmentExpression array => ArrayAccessEmission.Assign(host, array.Left, array.Right)
+            BoundIndexerAssignmentExpression indexer => PropertyAccessEmission.EmitIndexer(host, indexer.Left, indexer.Right, receiverAlreadyLoaded: false)
+            BoundPatternAssignmentExpression pattern => PatternAssignmentEmission.Emit(host, pattern)
+            _ => throw NotSupportedException("Unknown assignment: ${node.GetType().Name}")
+        }
+
+        if preserveResult && node.Type?.SpecialType == SpecialType.System_Unit {
+            host.EmitUnitValue()
+        }
+    }
+
+    private static func StoreLocal(host: ExpressionGenerator, local: LocalSymbol, value: BoundExpression, result: bool) {
+        match local {
+            SubmissionResultSymbol submission => {
+                host.EmitRequiredValue(value)
+                SubmissionCodeGenerator.TryEmitResultStore(host, submission, submission.Type)
+                return
+            }
+            SubmissionVariableSymbol variable => {
+                StoreSubmission(host, variable, value, result)
+                return
+            }
+            _ => {}
+        }
+
+        if VariableAccessEmission.TryLoadCapture(host, local, address: true) {
+            StoreIndirect(host, local.Type, value, result)
+            return
+        }
+
+        let slot = host.GetLocal(local) ?? throw InvalidOperationException("Missing local builder for '${local.Name}'")
+        EmitValue(host, value, local.Type)
+        if result {
+            host.ILGenerator.Emit(OpCodes.Dup)
+        }
+        host.ILGenerator.Emit(OpCodes.Stloc, slot)
+        SubmissionCodeGenerator.TryEmitCurrentVariableStore(host, local, slot)
+    }
+
+    private static func EmitValue(host: ExpressionGenerator, value: BoundExpression, destination: TypeSymbol) {
+        host.EmitRequiredValue(value)
+        if value.Type is TypeSymbol source && ValueConversionEmission.ShouldBoxForReferenceTarget(source, destination) {
+            host.ILGenerator.Emit(OpCodes.Box, host.ResolveClrType(source))
+        }
+    }
+
+    private static func StoreIndirect(host: ExpressionGenerator, element: TypeSymbol, value: BoundExpression, result: bool) {
+        let il = host.ILGenerator
+        var address: IILocal? = null
+        // Evaluate the destination once, but enter a branching RHS with an empty stack.
+        if BoundNodeFacts.RequiresEmptyStack(value) {
+            let slot = il.DeclareLocal(host.ResolveClrType(element).MakeByRefType())
+            il.Emit(OpCodes.Stloc, slot)
+            address = slot
+        }
+
+        EmitValue(host, value, element)
+        var stored: IILocal? = null
+        if address is not null || result {
+            let slot = il.DeclareLocal(host.ResolveClrType(element))
+            il.Emit(OpCodes.Stloc, slot)
+            if let target: IILocal = address {
+                il.Emit(OpCodes.Ldloc, target)
+            }
+            il.Emit(OpCodes.Ldloc, slot)
+            stored = slot
+        }
+
+        IndirectAccessEmission.Store(host, element)
+        if result && stored is IILocal saved {
+            il.Emit(OpCodes.Ldloc, saved)
+        }
+    }
+
+    private static func StoreSubmission(host: ExpressionGenerator, variable: SubmissionVariableSymbol, value: BoundExpression, result: bool) {
+        host.EmitRequiredValue(value)
+        if value.Type is TypeSymbol source && !SymbolEqualityComparer.Default.Equals(source, variable.Type) {
+            let conversion = host.Compilation.ClassifyConversion(source, variable.Type)
+            if conversion.Exists && !conversion.IsIdentity {
+                host.EmitConversion(source, variable.Type, conversion)
+            }
+        }
+
+        let temporary = host.ILGenerator.DeclareLocal(host.ResolveClrType(variable.Type))
+        host.ILGenerator.Emit(OpCodes.Stloc, temporary)
+        SubmissionCodeGenerator.EmitVariableStore(host, variable, temporary)
+        if result {
+            host.ILGenerator.Emit(OpCodes.Ldloc, temporary)
+        }
+    }
+}

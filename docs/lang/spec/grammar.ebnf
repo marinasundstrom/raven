@@ -11,7 +11,8 @@ TopLevelItem             ::= Declaration | Statement ;
    forms are structured directive trivia handled by the lexer. `#[` starts an
    attached macro. Freestanding macros use the `Name!` envelope. *)
 
-ImportDirective          ::= 'import' QualifiedName ('.' '*')? ; (* Namespace imports require '.*'; applying '.*' to a type imports its static members and nested types *)
+ImportDirective          ::= 'import' QualifiedName ('.' '*' | OpenTypeArguments)? ; (* Namespace imports require '.*'; applying '.*' to a type imports its static members and nested types *)
+OpenTypeArguments        ::= '<' {','} '>' ; (* Arity is one plus the number of commas. *)
 (* The char predefined-type keyword is .NET only; neoCLR uses System.Character. *)
 AliasDirective           ::= 'alias' Identifier '=' Type ; (* Target may be a fully qualified name, type expression, or predefined type: bool | byte | char | decimal | double | float | int | long | nint | nuint | object | sbyte | short | string | uint | ulong | unit | ushort | '()' *)
 
@@ -53,9 +54,12 @@ Declaration              ::= NamespaceDeclaration
                            | ClassDeclaration
                            | StructDeclaration
                            | InterfaceDeclaration
+                           | NominalCallableDeclaration
                            | DelegateDeclaration ;
 
 (* neoCLR native Self contracts use the contextual type name `Self`.
+   An interface may use one existing constraint clause `where Self: struct`
+   for its receiver (neoCLR only). A declared parameter named Self takes precedence.
    Lowercase `self` remains the shared instance receiver. *)
 NamespaceDeclaration     ::= ('namespace' | 'module') QualifiedName ('{' {ImportDirective} {AliasDirective} {TopLevelItem} '}' | {ImportDirective} {AliasDirective} {TopLevelItem}) ;
 
@@ -161,6 +165,8 @@ ClassDeclaration         ::= TypeModifiers? 'class' Identifier TypeParameterList
                              WhereClauseList? PermitsClause?
                              ClassBody? ;
 
+(* Record bodies admit ordinary instance storage and constructor declarations.
+   readonly is valid for record struct, not record class. *)
 RecordDeclaration        ::= TypeModifiers? 'record' ['class' | 'struct'] Identifier TypeParameterList?
                              PrimaryConstructorAccessibility? PrimaryConstructor? BaseList?
                              WhereClauseList? PermitsClause?
@@ -193,6 +199,11 @@ UnionPrimaryList.        ::= '(' UnionAlternativeTypeList ')' ;
 
 UnionAlternativeTypeList ::= UnionAlternativeType ('|' UnionAlternativeType)* ;
 UnionAlternativeType     ::= Type | 'null' ; (* 'null' is union-declaration-only syntax for nullable active contents, not a general Type *)
+
+(* Experimental, neoCLR only. Parameters must be typed, by value and required. *)
+NominalCallableDeclaration ::= TypeModifiers? 'type' Identifier TypeParameterList?
+                               '=' '(' ParameterList? ')' ReturnTypeClause
+                               WhereClauseList? TypeTerminator? ;
 
 DelegateDeclaration      ::= TypeModifiers? 'delegate' Identifier TypeParameterList?
                              '(' ParameterList? ')'
@@ -231,7 +242,12 @@ ClassBody                ::= '{' {ClassMember} '}' ;
 
 TypeTerminator           ::= end-of-line-trivia | ';' ;
 
-ClassMember              ::= FieldDeclaration
+(* neoCLR only. An interface declares a requirement. Implementations supply a type. *)
+AssociatedTypeMember     ::= 'type' (Identifier | QualifiedName '::' Identifier) ['=' Type] TypeTerminator? ;
+AssociatedType           ::= (QualifiedName | '<' Identifier 'as' QualifiedName '>') '::' Identifier ;
+
+ClassMember              ::= AssociatedTypeMember
+                           | FieldDeclaration
                            | ConstDeclaration
                            | ParameterlessConstructorDeclaration
                            | FinallyDeclaration
@@ -270,7 +286,7 @@ FinallyDeclaration       ::= MemberModifiers?
                              'finally'
                              Block ;
 
-ConstructorInitializer   ::= ':' 'base' ArgumentList ;
+ConstructorInitializer   ::= ':' ('base' | 'self') ArgumentList ;
 
 MethodDeclaration        ::= MemberModifiers?
                              'func'
@@ -281,6 +297,8 @@ MethodDeclaration        ::= MemberModifiers?
                              WhereClauseList?
                              ( MethodMacroClause* Block | '=>' Expression ) ;
 
+(* The bang immediately follows the final name token, without trivia.
+   The expression begins on the same line as the bang. *)
 MethodMacroClause        ::= QualifiedName '!' Expression ;
 
 ConversionOperatorDeclaration
@@ -323,8 +341,9 @@ PropertyBody             ::= AccessorList
                            | '=>' Expression
                            | '=' Expression ;
 
-IndexerDeclaration       ::= MemberModifiers?
-                             ExplicitInterfaceSpecifier? Identifier BracketedParameterList ':' Type AccessorList ;
+IndexerDeclaration       ::= MemberModifiers? PropertyBindingKeyword
+                             ExplicitInterfaceSpecifier? 'self' BracketedParameterList ':' Type
+                             (AccessorList | '=>' Expression) ;
 
 EventDeclaration         ::= MemberModifiers?
                              ExplicitInterfaceSpecifier? 'event' Identifier ':' Type ( EventAccessorList | ';' ) ;
@@ -407,10 +426,12 @@ LetElseStatement         ::= BindingKeyword Pattern '=' Expression 'else' Diverg
 DivergingStatement       ::= EmbeddedStatement ;
 UseDeclarationStatement  ::= 'use' LocalVariableDeclarators ['in' Block] ;
 LocalVariableDeclarators ::= LocalVariableDeclarator {',' LocalVariableDeclarator} ;
-LocalVariableDeclarator  ::= Identifier (':' Type)? '=' Expression ;
+LocalVariableDeclarator  ::= (Identifier | '_') (':' Type)? '=' Expression ;
+(* In let and val, each unescaped '_' is a discard. A use resource must be named. *)
 
 ReturnStatement          ::= 'return' Expression? ;
-ThrowStatement           ::= 'throw' Expression ;
+ThrowStatement           ::= 'throw' Expression? ;
+(* An omitted operand rethrows in a catch body. A line break terminates bare throw. *)
 BreakStatement           ::= 'break' [Identifier] ;
 ContinueStatement        ::= 'continue' [Identifier] ;
 MacroContributionStatement
@@ -460,14 +481,15 @@ UnsafeStatement          ::= 'unsafe' Block ;
    - LHS must be assignable OR a deconstruction designation.
    - General patterns are NOT assignment targets.
    - Only deconstruction-shaped designations (`(...)`, `[...]`, nested variable
-     designations) participate on the LHS. Property patterns, member/case
-     patterns, nominal deconstruction heads, comparison/range heads, and other
+     designations and writable member/indexer locations) participate on the LHS.
+     Property patterns, member/case patterns, nominal deconstruction heads,
+     comparison/range heads, and other
      match-only pattern forms do not. *)
 AssignmentStatement      ::= Assignable AssignmentOperator Expression
                            | DeconstructionAssignmentStatement ;
 
 DeconstructionAssignmentStatement
-                         ::= VariableDesignation AssignmentOperator Expression ;
+                         ::= DeconstructionTarget AssignmentOperator Expression ;
 
 (* ---------- Expressions & precedence (lowest → highest) ---------- *)
 
@@ -487,7 +509,12 @@ AssignmentExpression     ::= Assignable AssignmentOperator AssignmentExpression
                            | DeconstructionAssignment
                            | ConditionalNullCoalesceExpression ;
 
-DeconstructionAssignment ::= VariableDesignation AssignmentOperator AssignmentExpression ;
+DeconstructionAssignment ::= DeconstructionTarget AssignmentOperator AssignmentExpression ;
+DeconstructionTarget     ::= '(' DeconstructionTargetElement {',' DeconstructionTargetElement} ')'
+                           | '[' DeconstructionTargetElement {',' DeconstructionTargetElement} ']' ;
+DeconstructionTargetElement ::= VariableDesignation | MemberAccessExpression
+                           | MemberBindingExpression | ElementAccessExpression
+                           | '_' | DeconstructionTarget ;
 
 AssignmentOperator       ::= '=' | '+=' | '-=' | '*=' | '/=' | '%=' | '&=' | '|=' | '^=' | '<<=' | '>>=' | '>>>=' | '??=' ;
 
@@ -498,10 +525,12 @@ Assignable               ::= Identifier
 
 (* ---------- Patterns ---------- *)
 
+(* Pattern operand expressions stop before outer-level 'and', 'or' and '|'.
+   Parenthesized operand expressions retain ordinary expression operators. *)
 Pattern                  ::= OrPattern [PatternGuardClause] ;
 PatternGuardClause       ::= 'when' (Pattern | Expression) ;
 
-OrPattern                ::= AndPattern {'or' AndPattern} ;
+OrPattern                ::= AndPattern {('or' | '|') AndPattern} ;
 AndPattern               ::= UnaryPattern {'and' UnaryPattern} ;
 UnaryPattern             ::= 'not' UnaryPattern | PrimaryPattern ;
 
@@ -519,7 +548,7 @@ PrimaryPattern           ::= ParenthesizedPattern
                            | NominalDeconstructionPattern
                            | PropertyPattern ;
 
-ConstantPattern          ::= Literal | ConstantPatternOperand ;
+ConstantPattern          ::= Literal | ConstantPatternOperand | NameOfExpression ;
 
 ConstantPatternOperand    ::= Identifier ;
 
@@ -545,7 +574,9 @@ VariablePattern          ::= BindingKeyword VariableDesignation ;
    the full function type, including its return type. *)
 DeclarationPattern       ::= Type [VariableDesignation] ;
 
-PositionalPattern        ::= '(' PatternElement ',' PatternElement {',' PatternElement} ')' [PatternWholeDesignation] ;
+PositionalPattern        ::= '(' PatternElement ',' [PatternElement {',' PatternElement} [',']] ')' [PatternWholeDesignation]
+                           | '(' PatternElementName Pattern ')' [PatternWholeDesignation]
+                           | '(' PatternElement ')' PatternWholeDesignation ;
 PatternElement           ::= [PatternElementName] Pattern ;
 
 SequencePattern          ::= '[' SequencePatternElementList? ']' [PatternWholeDesignation] ;
@@ -638,7 +669,7 @@ RangeExpression          ::= RangeStart '..' RangeEnd
                            | ShiftExpression ;
 
 RangeStart               ::= RangeIndex? ;
-RangeEnd                 ::= RangeIndex? ;
+RangeEnd                 ::= RangeIndex? ; (* A newline or semicolon after `..` omits this endpoint. *)
 
 RangeIndex               ::= '^'? AdditiveExpression ;
 
@@ -669,11 +700,14 @@ LambdaParameter          ::= Parameter
    including nested patterns. This is a semantic restriction, not a ban on
    positional or sequence syntax. *)
 
+(* A parenthesized name followed by a line break or closing brace is
+   a grouped expression. A named cast operand starts on the same line. *)
 CastExpression           ::= '(' Type ')' UnaryExpression ;
 
 PostfixExpression        ::= PrimaryExpression { PostfixTrailer } ;
 
 PostfixTrailer           ::= ArgumentList
+                           | ArrayAllocationTypeSuffix
                            | MemberAccessTrailer
                            | ElementAccessTrailer
                            | SuppressNullableWarningTrailer
@@ -704,8 +738,12 @@ SuppressNullableWarningTrailer
    `try await Foo()?` = `(try await Foo())?`. Parentheses and arguments
    start independent expressions. ConditionalAccessTrailer is not deferred. *)
 PropagateTrailer          ::= '?' ;
-ConditionalAccessTrailer ::= '?' (MemberAccessTrailer | ElementAccessTrailer | ArgumentList)
-                           | MultilineConditionalAccessTrailer ;
+(* Subsequent access/invocation trailers stay inside the conditional branch.
+   Parentheses around the expression terminate this chain; other postfix
+   operators apply to its result. *)
+ConditionalAccessTrailer ::= ('?' (MemberAccessTrailer | ElementAccessTrailer | ArgumentList)
+                             | MultilineConditionalAccessTrailer)
+                             { MemberAccessTrailer | ElementAccessTrailer | ArgumentList | ConditionalAccessTrailer } ;
 MultilineConditionalAccessTrailer ::= '?' LineBreak MemberAccessTrailer ;
 (* LineBreak is a physical line break in intervening trivia, including comments. *)
 
@@ -769,9 +807,16 @@ DefaultExpression        ::= 'default' | 'default' '(' Type ')' ;
 
 TypeOfExpression         ::= 'typeof' '(' Type ')' ;
 NameOfExpression         ::= 'nameof' '(' NameOfOperand ')' ;
+(* All freestanding macro names require an adjacent bang, including qualified
+   names and keyword aliases. Whitespace/comments before ! prevent macro
+   recognition: if! foo() is a macro candidate; if !foo() is a conditional.
+   Whitespace after the attached bang is allowed by the carrier rules. *)
 FreestandingMacroExpression ::= QualifiedName '!'
                              ( ArgumentList
-                             | [ArgumentList] MacroTokenTree ) ;
+                             | [ArgumentList] MacroTokenTree
+                             | Expression MacroTokenTree? ) ;
+(* Expression-header carriers stop their header before an opening token-tree
+   brace; carrier availability also depends on the containing syntax position. *)
 
 MacroTokenTree           ::= '{' /* lossless raw source with balanced braces */ '}' ;
 
@@ -807,7 +852,7 @@ Interpolation            ::= '${' Expression '}' ;
 (* Collection elements may also be separated by an implicit newline boundary.
    In the syntax tree that boundary is represented by `SyntaxKind.None`,
    not a concrete newline token. *)
-CollectionExpression     ::= ['!'] '[' [CollectionElement {CollectionSeparator CollectionElement} [CollectionSeparator]] ']' ;
+CollectionExpression     ::= '[' [CollectionElement {CollectionSeparator CollectionElement} [CollectionSeparator]] ']' ;
 ArrayExpression          ::= '[|' [CollectionElement {CollectionSeparator CollectionElement} [CollectionSeparator]] '|]' ;
 CollectionSeparator      ::= ',' ;
 CollectionElement        ::= Expression
@@ -850,12 +895,15 @@ FunctionType             ::= FunctionParameterClause '->' Type
 
 FunctionParameterClause  ::= FunctionTypeParameterList | NullableType ;
 
+(* Function parameter positions contain types, not name-colon declarations.
+   A tuple-valued parameter can still contain named tuple elements. *)
 FunctionTypeParameterList
                          ::= '(' [Type {',' Type}] ')' ;
 
 NullableType             ::= PrimaryType ['?'] ;
 
-PrimaryType              ::= TupleType
+PrimaryType              ::= AssociatedType  (* neoCLR only *)
+                           | TupleType
                            | GenericType
                            | SimpleType
                            | ParenthesizedType ;
@@ -987,3 +1035,8 @@ BinaryDigit              ::= '0' | '1' ;
    `module` also uses the existing file-scoped namespace declaration form.
    Logical module paths and import directives use the same qualified-name grammar.
    Module-private visibility and re-export syntax are not introduced. *)
+
+(* Empty array suffixes on a type followed by an argument list construct a
+   rank-one array. The single argument is positional or named count.
+   The element type may be a parenthesized tuple type, including named/nested tuples. *)
+ArrayAllocationTypeSuffix ::= ['?'] '[' ']' ;

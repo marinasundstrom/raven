@@ -1,0 +1,57 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal abstract partial class Binder {
+    protected func TryConstructGeneric(definition: NamedTypeSymbol, typeArguments: ImmutableArray<TypeSymbol>,
+        arity: int) -> TypeSymbol? {
+        if typeArguments.Length != arity {
+            return null
+        }
+
+        let compilation = Compilation
+        for argument in typeArguments {
+            if object.ReferenceEquals(argument, compilation.ErrorTypeSymbol) {
+                return compilation.ErrorTypeSymbol
+            }
+        }
+
+        return compilation.ConstructGenericType(definition, typeArguments.ToArray())
+    }
+
+    protected func ValidateTypeArgumentConstraints(definition: NamedTypeSymbol, typeArguments: ImmutableArray<TypeSymbol>,
+        getArgumentLocation: (int) -> Location) -> bool {
+        let parameters = definition.TypeParameters
+        if parameters.Length != typeArguments.Length {
+            return true
+        }
+
+        EnsureTypeParameterConstraintTypesResolved(parameters)
+        return GenericArgumentValidation.Validate(self, Diagnostics, definition, parameters, typeArguments, getArgumentLocation)
+    }
+
+    protected func ReportTypeArgumentConstraintFailureIfPresent(resolution: OverloadResolutionResult, location: Location) -> bool {
+        let failure: TypeArgumentConstraintFailure = resolution.ConstraintFailure else {
+            return false
+        }
+
+        if let mismatch: AssociatedArgumentMismatch = failure.AssociatedMismatch {
+            Diagnostics.Report(Diagnostic.Create(CompilerDiagnostics.AssociatedTypeMismatch, location, failure.GenericName,
+                mismatch.Expected, mismatch.Receiver, mismatch.Member, mismatch.Supplied))
+            return true
+        }
+
+        DiagnosticBagExtensions.ReportTypeArgumentDoesNotSatisfyConstraint(Diagnostics, failure.TypeArgument, failure.Constraint,
+            failure.TypeParameter, failure.GenericName, location)
+        return true
+    }
+
+    protected static func GetTypeArgumentLocation<TNode>(arguments: SeparatedSyntaxList<TNode>, fallback: Location, index: int)
+        -> Location where TNode: SyntaxNode {
+        return if index >= 0 && index < arguments.Count then arguments[index].GetLocation() else fallback
+    }
+}

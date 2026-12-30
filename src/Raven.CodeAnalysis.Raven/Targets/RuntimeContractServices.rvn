@@ -1,0 +1,26 @@
+namespace Raven.CodeAnalysis.Targets
+
+import System.Collections.Generic.*
+// Semantic inputs to target policy. The compilation owns lookup and completion.
+
+internal  interface RuntimeContractServices: IntrinsicTypeServices {
+    val AssemblyName: string {
+        get;
+    }
+
+    val ReferencedAssemblySymbols: IEnumerable<AssemblySymbol> {
+        get;
+    }
+
+    val GlobalNamespace: NamespaceSymbol {
+        get;
+    }
+
+    func GetTypeByMetadataName(metadataName: string) -> NamedTypeSymbol?
+
+    func GetSourceObjectRootError() -> string?
+
+    func ResolveRuntimeSelfType() -> NamedTypeSymbol?
+
+    func EnsureSourceDeclarationsComplete() -> unit
+}

@@ -1,0 +1,85 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class DeconstructPatternEmission {
+    internal static func Match(host: ExpressionGenerator, pattern: BoundDeconstructPattern, input: TypeSymbol,
+        scope: Generator, failure: ILLabel?) {
+        let il = host.ILGenerator
+        let failed = failure ?? il.DefineLabel()
+        let type = pattern.NarrowedType ?? input.GetNonNullableType()
+        let preserve = !pattern.DeconstructMethod.IsExtensionMethod && pattern.Designator is not null and not BoundDiscardDesignator
+        let receiver = PatternReceiverEmission.Prepare(host, input, type, failed, preserve, out let capture)
+        Invoke(host, pattern, receiver, type, scope, failed)
+        PatternCaptureEmission.FromLocal(host, pattern.Designator, capture, scope)
+        if failure is not null {
+            return
+        }
+
+        let done = il.DefineLabel()
+        il.Emit(OpCodes.Ldc_I4_1)
+        il.Emit(OpCodes.Br, done)
+        il.MarkLabel(failed)
+        il.Emit(OpCodes.Ldc_I4_0)
+        il.MarkLabel(done)
+    }
+
+    internal static func Assign(host: ExpressionGenerator, pattern: BoundDeconstructPattern, source: IILocal, input: TypeSymbol) {
+        let type = pattern.ReceiverType
+        let conversion = host.Compilation.ClassifyConversion(input, type)
+        if !conversion.Exists {
+            return
+        }
+
+        let il = host.ILGenerator
+        let receiver = il.DeclareLocal(host.ResolveClrType(type))
+        il.Emit(OpCodes.Ldloc, source)
+        host.EmitConversion(input, type, conversion)
+        il.Emit(OpCodes.Stloc, receiver)
+        Invoke(host, pattern, receiver, type, host, null)
+    }
+
+    private static func Invoke(host: ExpressionGenerator, pattern: BoundDeconstructPattern, receiver: IILocal,
+        type: TypeSymbol, scope: Generator, failed: ILLabel?) {
+        let il = host.ILGenerator
+        let method = pattern.DeconstructMethod
+        let parameters = method.Parameters
+        let isExtension = method.IsExtensionMethod
+        let offset = if isExtension then 1 else 0
+        let outputs = IILocal[](parameters.Length - offset)
+        let address = !isExtension && PatternTypeFacts.RequiresValueTypeHandling(type)
+        il.Emit(if address then OpCodes.Ldloca else OpCodes.Ldloc, receiver)
+        if isExtension && !SymbolEqualityComparer.Default.Equals(type, pattern.ReceiverType) {
+            host.EmitConversion(type, pattern.ReceiverType, host.Compilation.ClassifyConversion(type, pattern.ReceiverType))
+        }
+
+        for i in 0..outputs.Length {
+            let output = il.DeclareLocal(host.ResolveClrType(parameters[i + offset].Type))
+            outputs[i] = output
+            il.Emit(OpCodes.Ldloca, output)
+        }
+
+        let constrained = address && !pattern.ReceiverType.IsValueType
+        if constrained {
+            il.Emit(OpCodes.Constrained, host.ResolveClrType(type))
+        }
+        il.Emit(if isExtension || (address && !constrained) then OpCodes.Call else OpCodes.Callvirt, host.GetMethodInfo(method))
+
+        for i in 0..outputs.Length {
+            let argument = pattern.Arguments[i]
+            if argument is BoundDiscardPattern {
+                continue
+            }
+
+            let outputType = parameters[i + offset].Type
+            if let failure: ILLabel = failed {
+                il.Emit(OpCodes.Ldloc, outputs[i])
+                host.EmitPatternTestBranchFalse(argument, outputType, scope, failure)
+            } else {
+                host.EmitPatternAssignment(argument, outputs[i], outputType)
+            }
+        }
+    }
+}

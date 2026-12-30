@@ -1,0 +1,126 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Threading.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public class ExpressionBodyToBlockBodyCodeFixProvider : CodeFixProvider {
+    private static readonly field FixableIds: ImmutableArray<string> =
+        ImmutableArray.Create<string>(ExpressionBodyToBlockBodyAnalyzer.DiagnosticId)
+
+    override val FixableDiagnosticIds: IEnumerable<string> => FixableIds
+
+    override func GetFixAllProvider() -> FixAllProvider => WellKnownFixAllProviders.BatchFixer
+
+    override func RegisterCodeFixes(context: CodeFixContext) {
+        let diagnostic = context.Diagnostic
+        if !string.Equals(diagnostic.Id, ExpressionBodyToBlockBodyAnalyzer.DiagnosticId, StringComparison.OrdinalIgnoreCase) ||
+            !diagnostic.Location.IsInSource {
+            return
+        }
+
+        let root: SyntaxNode = context.Document.SyntaxTree?.GetRoot(context.CancellationToken) else {
+            return
+        }
+        let node = root.FindNode(diagnostic.Location.SourceSpan, getInnermostNodeForTie: true)
+        let declaration: SyntaxNode = FindDeclaration(node) else {
+            return
+        }
+        if let action: CodeAction = CreateAction(context.Document, declaration, context.CancellationToken,
+            nameof(ExpressionBodyToBlockBodyCodeFixProvider)) {
+            context.RegisterCodeFix(action)
+        }
+    }
+
+    internal static func FindDeclaration(node: SyntaxNode?) -> SyntaxNode? {
+        var current = node
+        while let ancestor: SyntaxNode = current {
+            if ancestor is MethodDeclarationSyntax or FunctionStatementSyntax or AccessorDeclarationSyntax or
+                ConstructorDeclarationSyntax or OperatorDeclarationSyntax or ConversionOperatorDeclarationSyntax {
+                return ancestor
+            }
+            current = ancestor.Parent
+        }
+        return null
+    }
+
+    internal static func CreateAction(document: Document, declaration: SyntaxNode,
+        cancellationToken: CancellationToken, key: string?) -> CodeAction? {
+        let (arrow, terminator) = declaration match {
+            MethodDeclarationSyntax method => (method.ExpressionBody, method.TerminatorToken)
+            FunctionStatementSyntax function => (function.ExpressionBody, function.TerminatorToken)
+            AccessorDeclarationSyntax accessor => (accessor.ExpressionBody, accessor.TerminatorToken)
+            ConstructorDeclarationSyntax constructor => (constructor.ExpressionBody, constructor.TerminatorToken)
+            OperatorDeclarationSyntax op => (op.ExpressionBody, op.TerminatorToken)
+            ConversionOperatorDeclarationSyntax conversion => (conversion.ExpressionBody, conversion.TerminatorToken)
+            _ => return null
+        }
+        let body: ArrowExpressionClauseSyntax = arrow else {
+            return null
+        }
+        if body.Expression.IsMissing {
+            return null
+        }
+
+        let expression = body.Expression.Span
+        let end = if terminator.Kind == SyntaxKind.SemicolonToken {
+            terminator.Span.End
+        } else {
+            body.Span.End
+        }
+        let text = document.Text
+        if ContainsTriviaMarker(text, body.Span.Start, expression.Start) || ContainsTriviaMarker(text, expression.End, end) {
+            return null
+        }
+
+        let model: SemanticModel = document.GetSemanticModelAsync(cancellationToken).GetAwaiter().GetResult() else {
+            return null
+        }
+        let needsReturn = declaration match {
+            AccessorDeclarationSyntax accessor => accessor.Kind == SyntaxKind.GetAccessorDeclaration
+            ConstructorDeclarationSyntax => false
+            _ => model.GetDeclaredSymbol(declaration) is MethodSymbol {
+                ReturnType: { SpecialType: not (SpecialType.System_Void or SpecialType.System_Unit) }
+            }
+        }
+        let start = declaration.Span.Start
+        var line = start
+        while line > 0 && text[line - 1] is not ('\n' or '\r') {
+            line -= 1
+        }
+        var indentEnd = line
+        while indentEnd < start && text[indentEnd] is ' ' or '\t' {
+            indentEnd += 1
+        }
+        let indent = text.GetSubText(line, indentEnd - line)
+        let lf = text.ToString().IndexOf('\n')
+        let newline = if lf > 0 && text[lf - 1] == '\r' {
+            "\r\n"
+        } else {
+            "\n"
+        }
+        let prefix = if needsReturn {
+            "return "
+        } else {
+            ""
+        }
+        let replacement = "{" + newline + indent + "    " + prefix + text.GetSubText(expression) + newline + indent + "}"
+        let change = TextChange(TextSpan(body.Span.Start, end - body.Span.Start), replacement)
+        return CodeAction.CreateTextChange("Convert to block body", document.Id, change, key)
+    }
+
+    private static func ContainsTriviaMarker(text: SourceText, start: int, end: int) -> bool {
+        var i = start
+        while i < end {
+            if text[i] is '/' or '#' {
+                return true
+            }
+            i += 1
+        }
+        return false
+    }
+}

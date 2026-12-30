@@ -9,28 +9,29 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Symbols;
 
-internal partial class SourceNamedTypeSymbol : SourceSymbol, INamedTypeSymbol, Raven.CodeAnalysis.Metadata.IArrayTypeProvider
+internal partial class SourceNamedTypeSymbol : SourceSymbol, NamedTypeSymbol, SourceNamedTypeIdentity, Raven.CodeAnalysis.Metadata.IArrayTypeProvider, SymbolMemberContainer
 {
-    private readonly List<ISymbol> _members = new List<ISymbol>();
+    private readonly List<Symbol> _members = [];
+    private ImmutableArray<Symbol> _memberSnapshot;
     private readonly object _membersGate = new();
     private readonly string _metadataName;
     private bool _isStatic;
-    private ImmutableArray<INamedTypeSymbol> _interfaces = ImmutableArray<INamedTypeSymbol>.Empty;
-    private ImmutableArray<INamedTypeSymbol>? _allInterfaces;
-    private ImmutableArray<ITypeParameterSymbol> _typeParameters = ImmutableArray<ITypeParameterSymbol>.Empty;
-    private ImmutableArray<ITypeSymbol> _typeArguments = ImmutableArray<ITypeSymbol>.Empty;
-    private ITypeSymbol? _extensionReceiverType;
+    private ImmutableArray<NamedTypeSymbol> _interfaces = ImmutableArray<NamedTypeSymbol>.Empty;
+    private ImmutableArray<NamedTypeSymbol>? _allInterfaces;
+    private ImmutableArray<TypeParameterSymbol> _typeParameters = ImmutableArray<TypeParameterSymbol>.Empty;
+    private ImmutableArray<TypeSymbol> _typeArguments = ImmutableArray<TypeSymbol>.Empty;
+    private TypeSymbol? _extensionReceiverType;
     private ImmutableArray<SourcePropertySymbol> _recordProperties = ImmutableArray<SourcePropertySymbol>.Empty;
     private ImmutableArray<SourcePropertySymbol> _deconstructProperties = ImmutableArray<SourcePropertySymbol>.Empty;
     private bool _isSealedHierarchy;
     private bool _hasExplicitPermits;
-    private ImmutableArray<INamedTypeSymbol> _permittedDirectSubtypes = ImmutableArray<INamedTypeSymbol>.Empty;
+    private ImmutableArray<NamedTypeSymbol> _permittedDirectSubtypes = ImmutableArray<NamedTypeSymbol>.Empty;
     private string? _sealedHierarchySourceFile;
     private bool? _lazyHasPrimaryConstructorSyntax;
     private bool _primaryConstructorMembersEnsured;
     private bool _ensuringPrimaryConstructorMembers;
 
-    public SourceNamedTypeSymbol(string name, ISymbol containingSymbol, INamedTypeSymbol? containingType, INamespaceSymbol? containingNamespace, Location[] locations, SyntaxReference[] declaringSyntaxReferences, bool isStatic = false, Accessibility declaredAccessibility = Accessibility.NotApplicable, string? metadataName = null)
+    public SourceNamedTypeSymbol(string name, Symbol containingSymbol, NamedTypeSymbol? containingType, NamespaceSymbol? containingNamespace, Location[] locations, SyntaxReference[] declaringSyntaxReferences, bool isStatic = false, Accessibility declaredAccessibility = Accessibility.NotApplicable, string? metadataName = null)
         : base(SymbolKind.Type, name, containingSymbol, containingType, containingNamespace, locations, declaringSyntaxReferences, declaredAccessibility)
     {
         _metadataName = metadataName ?? name;
@@ -53,11 +54,11 @@ internal partial class SourceNamedTypeSymbol : SourceSymbol, INamedTypeSymbol, R
 
     public SourceNamedTypeSymbol(
         string name,
-        INamedTypeSymbol baseType,
+        NamedTypeSymbol? baseType,
         TypeKind typeKind,
-        ISymbol containingSymbol,
-        INamedTypeSymbol? containingType,
-        INamespaceSymbol? containingNamespace,
+        Symbol containingSymbol,
+        NamedTypeSymbol? containingType,
+        NamespaceSymbol? containingNamespace,
         Location[] locations,
         SyntaxReference[] declaringSyntaxReferences,
         bool isSealed = false,
@@ -89,20 +90,20 @@ internal partial class SourceNamedTypeSymbol : SourceSymbol, INamedTypeSymbol, R
     public bool IsNamespace { get; } = false;
     public bool IsType { get; } = true;
 
-    public ImmutableArray<IMethodSymbol> Constructors => GetMembers()
-        .OfType<SourceMethodSymbol>()
+    public ImmutableArray<MethodSymbol> Constructors => GetMembers()
+        .OfType<MethodSymbol>()
         .Where(x => x.MethodKind == MethodKind.Constructor)
-        .Cast<IMethodSymbol>()
+        .Cast<MethodSymbol>()
         .ToImmutableArray();
 
-    public ImmutableArray<IMethodSymbol> InstanceConstructors => Constructors;
+    public ImmutableArray<MethodSymbol> InstanceConstructors => Constructors;
 
-    public IMethodSymbol? StaticConstructor => GetMembers()
-        .OfType<IMethodSymbol>()
+    public MethodSymbol? StaticConstructor => GetMembers()
+        .OfType<MethodSymbol>()
         .FirstOrDefault(m => m.MethodKind == MethodKind.StaticConstructor);
-    public ImmutableArray<ITypeSymbol> TypeArguments => _typeArguments;
-    public ImmutableArray<ITypeParameterSymbol> TypeParameters => _typeParameters;
-    public ITypeSymbol? ConstructedFrom => this;
+    public ImmutableArray<TypeSymbol> TypeArguments => _typeArguments;
+    public ImmutableArray<TypeParameterSymbol> TypeParameters => _typeParameters;
+    public TypeSymbol? ConstructedFrom => this;
     public bool IsAbstract { get; private set; }
     public bool IsClosed { get; private set; }
     public override bool IsStatic => _isStatic;
@@ -112,9 +113,9 @@ internal partial class SourceNamedTypeSymbol : SourceSymbol, INamedTypeSymbol, R
         DeclaringSyntaxReferences.Any(reference =>
             reference.GetSyntax() is StructDeclarationSyntax declaration &&
             declaration.Modifiers.Any(modifier => modifier.IsKind(SyntaxKind.RefKeyword)));
-    public bool IsReadOnly => TypeKind == TypeKind.Struct &&
+    public virtual bool IsReadOnly => TypeKind == TypeKind.Struct &&
         DeclaringSyntaxReferences.Any(reference =>
-            reference.GetSyntax() is StructDeclarationSyntax declaration &&
+            reference.GetSyntax() is TypeDeclarationSyntax declaration &&
             declaration.Modifiers.Any(modifier => modifier.IsKind(SyntaxKind.ReadonlyKeyword)));
 
     public bool HasPartialModifier { get; private set; }
@@ -122,19 +123,22 @@ internal partial class SourceNamedTypeSymbol : SourceSymbol, INamedTypeSymbol, R
     public bool HasNonPartialDeclaration { get; private set; }
 
     public bool IsExtensionDeclaration { get; private set; }
-    internal ITypeSymbol? ExtensionReceiverType => _extensionReceiverType;
+    internal TypeSymbol? ExtensionReceiverType => _extensionReceiverType;
+    TypeSymbol? SourceNamedTypeIdentity.ExtensionReceiverType => ExtensionReceiverType;
+    bool SourceNamedTypeIdentity.HasMutableMemberShape => HasMutableMemberShape;
+    internal virtual bool HasMutableMemberShape => false;
     internal bool IsRecord { get; private set; }
     internal ImmutableArray<SourcePropertySymbol> RecordProperties => _recordProperties;
     internal ImmutableArray<SourcePropertySymbol> DeconstructProperties => _deconstructProperties;
     public bool IsSealedHierarchy => _isSealedHierarchy;
     public bool HasExplicitPermits => _hasExplicitPermits;
-    public ImmutableArray<INamedTypeSymbol> PermittedDirectSubtypes => _permittedDirectSubtypes;
+    public ImmutableArray<NamedTypeSymbol> PermittedDirectSubtypes => _permittedDirectSubtypes;
     internal string? SealedHierarchySourceFile => _sealedHierarchySourceFile;
     internal bool HasPrimaryConstructorSyntax => _lazyHasPrimaryConstructorSyntax ??= ComputeHasPrimaryConstructorSyntax();
 
-    public ImmutableArray<INamedTypeSymbol> Interfaces => _interfaces;
-    public ImmutableArray<INamedTypeSymbol> AllInterfaces =>
-        GetDeclaringCompilation() is { SourceDeclarationsComplete: false }
+    public ImmutableArray<NamedTypeSymbol> Interfaces => _interfaces;
+    public ImmutableArray<NamedTypeSymbol> AllInterfaces =>
+        GetDeclaringServices() is { SourceDeclarationsComplete: false }
             ? ComputeAllInterfaces() : _allInterfaces ??= ComputeAllInterfaces();
 
     public bool IsValueType => TypeKind == TypeKind.Struct || TypeKind == TypeKind.Enum;
@@ -158,78 +162,48 @@ internal partial class SourceNamedTypeSymbol : SourceSymbol, INamedTypeSymbol, R
         TypeKind == TypeKind.Delegate ||
         TypeKind == TypeKind.Array;
 
-    public SpecialType SpecialType
-    {
-        get
-        {
-            var compilation = GetDeclaringCompilation();
-            if (compilation?.GetSourceCoreSpecialType(this) is { } sourceSpecial && sourceSpecial != SpecialType.None)
-                return sourceSpecial;
-            if (Name == "Object" && MetadataName == "Object" && TypeKind == TypeKind.Class &&
-                ContainingType is null && ContainingNamespace?.ToDisplayString() == "System" &&
-                compilation?.UsesSourceObjectRoot == true)
-                return SpecialType.System_Object;
-            if (ContainingType is null && compilation?.Options.TargetPlatform == TargetPlatform.NeoCLR &&
-                compilation.Options.MetadataImportOptions?.AsyncAssemblyName == ContainingAssembly?.Name)
-                return (ContainingNamespace?.ToMetadataName() + "." + MetadataName) switch
-                {
-                    "System.Runtime.CompilerServices.AsyncStateMachine" => SpecialType.System_Runtime_CompilerServices_IAsyncStateMachine,
-                    "System.Concurrency.Tasks.Task`1" => SpecialType.System_Threading_Tasks_Task_T,
-                    "System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1" => SpecialType.System_Runtime_CompilerServices_AsyncTaskMethodBuilder_T,
-                    _ => SpecialType.None
-                };
-            return SpecialType.None;
-        }
-    }
+    public SpecialType SpecialType => (GetDeclaringServices() as SourceTypeDeclarationServices)?.GetSourceTypeSpecialType(this) ?? SpecialType.None;
 
-    public virtual INamedTypeSymbol? BaseType { get; private set; }
+    public virtual NamedTypeSymbol? BaseType { get; private set; }
 
     public TypeKind TypeKind { get; }
 
-    public ITypeSymbol? OriginalDefinition => this;
+    public TypeSymbol? OriginalDefinition => this;
 
     public int Arity => _typeParameters.Length;
 
-    public ITypeSymbol? EnumUnderlyingType { get; private set; }
+    public TypeSymbol? EnumUnderlyingType { get; private set; }
 
-    public INamedTypeSymbol? UnderlyingTupleType => null;
+    public NamedTypeSymbol? UnderlyingTupleType => null;
 
-    public ImmutableArray<IFieldSymbol> TupleElements => [];
+    public ImmutableArray<FieldSymbol> TupleElements => [];
 
-    public ImmutableArray<ISymbol> GetMembers()
+    public ImmutableArray<Symbol> GetMembers()
     {
         EnsurePrimaryConstructorMembersDeclared();
 
-        lock (_membersGate)
-            return _members.Distinct(SymbolReferenceComparer.Instance).ToImmutableArray();
+        return GetDeclaredMembersWithoutEnsuring();
     }
 
-    public ImmutableArray<ISymbol> GetMembers(string name)
+    public ImmutableArray<Symbol> GetMembers(string name)
     {
         EnsurePrimaryConstructorMembersDeclared();
-
-        lock (_membersGate)
-        {
-            return _members
-                .Where(x => x.Name == name)
-                .Distinct(SymbolReferenceComparer.Instance)
-                .ToImmutableArray();
-        }
+        return GetDeclaredMembersWithoutEnsuring(name);
     }
 
-    private sealed class SymbolReferenceComparer : IEqualityComparer<ISymbol>
+    private sealed class SymbolReferenceComparer : IEqualityComparer<Symbol>
     {
         public static readonly SymbolReferenceComparer Instance = new();
 
-        public bool Equals(ISymbol? x, ISymbol? y) => ReferenceEquals(x, y);
+        public bool Equals(Symbol? x, Symbol? y) => ReferenceEquals(x, y);
 
-        public int GetHashCode(ISymbol obj) => RuntimeHelpers.GetHashCode(obj);
+        public int GetHashCode(Symbol obj) => RuntimeHelpers.GetHashCode(obj);
     }
 
-    public ITypeSymbol? LookupType(string name) =>
-        TypeLookupUtilities.SelectBestTypeByName(GetMembers(name).OfType<ITypeSymbol>());
+    public TypeSymbol? LookupType(string name) =>
+        TypeLookupUtilities.SelectBestTypeByName(GetMembers(name).OfType<TypeSymbol>());
 
-    internal ImmutableArray<ISymbol> GetDeclaredMembersWithoutEnsuring(string name)
+    internal ImmutableArray<Symbol> GetDeclaredMembersWithoutEnsuring(string name)
     {
         lock (_membersGate)
         {
@@ -240,13 +214,14 @@ internal partial class SourceNamedTypeSymbol : SourceSymbol, INamedTypeSymbol, R
         }
     }
 
-    internal ImmutableArray<ISymbol> GetDeclaredMembersWithoutEnsuring()
+    internal ImmutableArray<Symbol> GetDeclaredMembersWithoutEnsuring()
     {
         lock (_membersGate)
         {
-            return _members
-                .Distinct(SymbolReferenceComparer.Instance)
-                .ToImmutableArray();
+            if (_memberSnapshot.IsDefault)
+                _memberSnapshot = _members.Distinct(SymbolReferenceComparer.Instance).ToImmutableArray();
+
+            return _memberSnapshot;
         }
     }
 
@@ -259,48 +234,50 @@ internal partial class SourceNamedTypeSymbol : SourceSymbol, INamedTypeSymbol, R
             _primaryConstructorMembersEnsured = true;
     }
 
-    internal void AddMember(ISymbol member)
+    void SymbolMemberContainer.AddMember(Symbol member) => AddMember(member);
+
+    internal void AddMember(Symbol member)
     {
         lock (_membersGate)
         {
             var duplicateIndex = _members.FindIndex(existing => IsDuplicateMember(existing, member));
             if (duplicateIndex >= 0)
             {
-                if (_members[duplicateIndex] is SourceMethodSymbol { IsSignatureSkeleton: true } &&
-                    member is SourceMethodSymbol { IsSignatureSkeleton: false })
-                {
-                    _members[duplicateIndex] = member;
-                }
-                else if (ShouldReplaceDuplicateMember(_members[duplicateIndex], member))
-                {
-                    _members[duplicateIndex] = member;
-                }
+                var existing = _members[duplicateIndex];
+                var completesSignature = existing is SourceMethodDeclarationIdentity { IsSignatureSkeleton: true } &&
+                    member is SourceMethodDeclarationIdentity { IsSignatureSkeleton: false };
+                if (!completesSignature && !ShouldReplaceDuplicateMember(existing, member))
+                    return;
 
-                return;
+                _members[duplicateIndex] = member;
+            }
+            else
+            {
+                _members.Add(member);
             }
 
-            _members.Add(member);
+            _memberSnapshot = default;
         }
     }
 
-    private static bool ShouldReplaceDuplicateMember(ISymbol existing, ISymbol member)
+    private static bool ShouldReplaceDuplicateMember(Symbol existing, Symbol member)
     {
-        if (existing is IPropertySymbol existingProperty &&
-            member is IPropertySymbol property)
+        if (existing is PropertySymbol existingProperty &&
+            member is PropertySymbol property)
         {
             return existingProperty.Type.ContainsErrorType() &&
                    !property.Type.ContainsErrorType();
         }
 
-        if (existing is IFieldSymbol existingField &&
-            member is IFieldSymbol field)
+        if (existing is FieldSymbol existingField &&
+            member is FieldSymbol field)
         {
             return existingField.Type.ContainsErrorType() &&
                    !field.Type.ContainsErrorType();
         }
 
-        if (existing is IEventSymbol existingEvent &&
-            member is IEventSymbol @event)
+        if (existing is EventSymbol existingEvent &&
+            member is EventSymbol @event)
         {
             return existingEvent.Type.ContainsErrorType() &&
                    !@event.Type.ContainsErrorType();
@@ -309,7 +286,7 @@ internal partial class SourceNamedTypeSymbol : SourceSymbol, INamedTypeSymbol, R
         return false;
     }
 
-    private static bool IsDuplicateMember(ISymbol existing, ISymbol member)
+    private static bool IsDuplicateMember(Symbol existing, Symbol member)
     {
         if (ReferenceEquals(existing, member))
             return true;
@@ -317,8 +294,8 @@ internal partial class SourceNamedTypeSymbol : SourceSymbol, INamedTypeSymbol, R
         if (existing.Kind != member.Kind || existing.Name != member.Name)
             return false;
 
-        if (existing is IMethodSymbol existingMethod &&
-            member is IMethodSymbol method &&
+        if (existing is MethodSymbol existingMethod &&
+            member is MethodSymbol method &&
             IsDuplicateSynthesizedMethod(existingMethod, method))
         {
             return true;
@@ -336,8 +313,8 @@ internal partial class SourceNamedTypeSymbol : SourceSymbol, INamedTypeSymbol, R
                 return false;
             }
 
-            return existing is IMethodSymbol existingSignature &&
-                member is IMethodSymbol memberSignature
+            return existing is MethodSymbol existingSignature &&
+                member is MethodSymbol memberSignature
                     ? HaveSameSignature(existingSignature, memberSignature)
                     : true;
         }
@@ -357,7 +334,7 @@ internal partial class SourceNamedTypeSymbol : SourceSymbol, INamedTypeSymbol, R
         return false;
     }
 
-    private static bool IsTopLevelMainSourceAndSynthesizedPair(ISymbol existing, ISymbol member)
+    private static bool IsTopLevelMainSourceAndSynthesizedPair(Symbol existing, Symbol member)
     {
         if (existing.Name != EntryPointSignature.EntryPointName ||
             member.Name != EntryPointSignature.EntryPointName)
@@ -365,8 +342,8 @@ internal partial class SourceNamedTypeSymbol : SourceSymbol, INamedTypeSymbol, R
             return false;
         }
 
-        var existingIsSynthesizedMain = existing is SynthesizedMainMethodSymbol;
-        var memberIsSynthesizedMain = member is SynthesizedMainMethodSymbol;
+        var existingIsSynthesizedMain = existing is SynthesizedEntryPointMethod;
+        var memberIsSynthesizedMain = member is SynthesizedEntryPointMethod;
         if (existingIsSynthesizedMain == memberIsSynthesizedMain)
             return false;
 
@@ -375,7 +352,7 @@ internal partial class SourceNamedTypeSymbol : SourceSymbol, INamedTypeSymbol, R
             reference.GetSyntax() is FunctionStatementSyntax);
     }
 
-    private static bool IsDuplicateSynthesizedMethod(IMethodSymbol existing, IMethodSymbol method)
+    private static bool IsDuplicateSynthesizedMethod(MethodSymbol existing, MethodSymbol method)
     {
         if (!ReferenceEquals(existing.ContainingType, method.ContainingType) &&
             !SymbolEqualityComparer.Default.Equals(existing.ContainingType, method.ContainingType))
@@ -401,7 +378,7 @@ internal partial class SourceNamedTypeSymbol : SourceSymbol, INamedTypeSymbol, R
         return false;
     }
 
-    private static bool IsPrimaryConstructorSymbol(IMethodSymbol method)
+    private static bool IsPrimaryConstructorSymbol(MethodSymbol method)
         => method.DeclaringSyntaxReferences.Any(static reference =>
             reference.GetSyntax() is TypeDeclarationSyntax { ParameterList: not null });
 
@@ -410,7 +387,7 @@ internal partial class SourceNamedTypeSymbol : SourceSymbol, INamedTypeSymbol, R
             or SynthesizedUnionMethodNames.FriendlyTypeNameHelper
             or SynthesizedUnionMethodNames.FormatValueHelper;
 
-    private static bool HaveSameSignature(IMethodSymbol left, IMethodSymbol right)
+    private static bool HaveSameSignature(MethodSymbol left, MethodSymbol right)
     {
         var leftParameters = left.Parameters;
         var rightParameters = right.Parameters;
@@ -422,37 +399,44 @@ internal partial class SourceNamedTypeSymbol : SourceSymbol, INamedTypeSymbol, R
 
         for (var i = 0; i < leftParameters.Length; i++)
         {
-            if (!SymbolEqualityComparer.Default.Equals(leftParameters[i].Type, rightParameters[i].Type))
+            if (RefKindFacts.IsByRef(leftParameters[i].RefKind) != RefKindFacts.IsByRef(rightParameters[i].RefKind) ||
+                !SymbolEqualityComparer.Default.Equals(leftParameters[i].Type, rightParameters[i].Type))
                 return false;
         }
 
         return true;
     }
 
-    internal void RemoveMember(ISymbol member)
+    internal void RemoveMember(Symbol member)
     {
         lock (_membersGate)
         {
             var index = _members.FindIndex(existing => ReferenceEquals(existing, member));
             if (index >= 0)
+            {
                 _members.RemoveAt(index);
+                _memberSnapshot = default;
+            }
         }
     }
 
-    internal void SetInterfaces(IEnumerable<INamedTypeSymbol> interfaces)
+    internal void SetInterfaces(IEnumerable<NamedTypeSymbol> interfaces)
     {
         _interfaces = interfaces.ToImmutableArray();
         _allInterfaces = null;
     }
 
-    internal void SetBaseType(INamedTypeSymbol? baseType)
+    internal void SetBaseType(NamedTypeSymbol? baseType)
     {
         BaseType = baseType;
         _allInterfaces = null;
     }
 
     internal void AddDeclaration(Location location, SyntaxReference reference)
-        => base.AddDeclaration(location, reference);
+    {
+        base.AddDeclaration(location, reference);
+        _lazyHasPrimaryConstructorSyntax = null;
+    }
 
     internal void UpdateDeclarationModifiers(bool isSealed, bool isAbstract, bool isStatic)
     {
@@ -515,7 +499,7 @@ internal partial class SourceNamedTypeSymbol : SourceSymbol, INamedTypeSymbol, R
         IsClosed = true;
     }
 
-    internal void SetExtensionReceiverType(ITypeSymbol? receiverType)
+    internal void SetExtensionReceiverType(TypeSymbol? receiverType)
     {
         if (!IsExtensionDeclaration)
             return;
@@ -523,30 +507,30 @@ internal partial class SourceNamedTypeSymbol : SourceSymbol, INamedTypeSymbol, R
         _extensionReceiverType = receiverType;
     }
 
-    internal void SetTypeParameters(IEnumerable<ITypeParameterSymbol> typeParameters)
+    internal void SetTypeParameters(IEnumerable<TypeParameterSymbol> typeParameters)
     {
         _typeParameters = typeParameters.ToImmutableArray();
         _typeArguments = _typeParameters.Length == 0
-            ? ImmutableArray<ITypeSymbol>.Empty
-            : _typeParameters.Select(static tp => (ITypeSymbol)tp).ToImmutableArray();
+            ? ImmutableArray<TypeSymbol>.Empty
+            : _typeParameters.Select(static tp => (TypeSymbol)tp).ToImmutableArray();
     }
 
-    private ImmutableArray<INamedTypeSymbol> ComputeAllInterfaces()
+    private ImmutableArray<NamedTypeSymbol> ComputeAllInterfaces()
     {
         if (_interfaces.IsDefaultOrEmpty && (BaseType?.AllInterfaces.IsDefaultOrEmpty ?? true))
-            return ImmutableArray<INamedTypeSymbol>.Empty;
+            return ImmutableArray<NamedTypeSymbol>.Empty;
 
-        var seen = new HashSet<ISymbol>(SymbolEqualityComparer.Default)
+        var seen = new HashSet<Symbol>(SymbolEqualityComparer.Default)
         {
             this
         };
 
-        var builder = ImmutableArray.CreateBuilder<INamedTypeSymbol>();
+        var builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>();
 
         foreach (var interfaceType in _interfaces)
             AddInterface(interfaceType);
 
-        if (BaseType is INamedTypeSymbol baseType)
+        if (BaseType is NamedTypeSymbol baseType)
         {
             foreach (var inherited in baseType.AllInterfaces)
             {
@@ -557,7 +541,7 @@ internal partial class SourceNamedTypeSymbol : SourceSymbol, INamedTypeSymbol, R
 
         return builder.ToImmutable();
 
-        void AddInterface(INamedTypeSymbol interfaceType)
+        void AddInterface(NamedTypeSymbol interfaceType)
         {
             if (!seen.Add(interfaceType))
                 return;
@@ -573,13 +557,13 @@ internal partial class SourceNamedTypeSymbol : SourceSymbol, INamedTypeSymbol, R
         }
     }
 
-    public bool IsMemberDefined(string name, out ISymbol? symbol)
+    public bool IsMemberDefined(string name, out Symbol? symbol)
     {
         symbol = GetMembers(name).FirstOrDefault();
         return symbol is not null;
     }
 
-    public ITypeSymbol Construct(params ITypeSymbol[] typeArguments)
+    public TypeSymbol Construct(params TypeSymbol[] typeArguments)
     {
         if (!IsGenericType)
             return this;
@@ -592,20 +576,24 @@ internal partial class SourceNamedTypeSymbol : SourceSymbol, INamedTypeSymbol, R
 
     public override ImmutableArray<AttributeData> GetAttributes()
     {
-        if (!IsExtensionDeclaration)
-            return base.GetAttributes();
+        var attributes = base.GetAttributes();
+        if (IsExtensionDeclaration && CreateExtensionAttributeData() is { } extensionAttribute)
+            attributes = attributes.Add(extensionAttribute);
 
-        var baseAttributes = base.GetAttributes();
-        var extensionAttribute = CreateExtensionAttributeData();
-        if (extensionAttribute is null)
-            return baseAttributes;
+        // RequiredMember is a paired metadata contract: members advertise the
+        // requirement and the declaring type advertises the required-member list.
+        if (GetMembers().Any(member =>
+                SymbolEqualityComparer.Default.Equals(member.ContainingType, this) &&
+                member is PropertySymbol { IsRequired: true } or FieldSymbol { IsRequired: true }) &&
+            CreateRequiredMemberAttribute() is { } requiredMember)
+            attributes = attributes.Add(requiredMember);
 
-        return baseAttributes.Add(extensionAttribute);
+        return attributes;
     }
 
     private AttributeData? CreateExtensionAttributeData()
     {
-        var compilation = GetDeclaringCompilation();
+        var compilation = GetDeclaringServices();
         if (compilation is null)
             return null;
 
@@ -617,7 +605,7 @@ internal partial class SourceNamedTypeSymbol : SourceSymbol, INamedTypeSymbol, R
             return null;
 
         var attributeType = compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.ExtensionAttribute");
-        if (attributeType is not INamedTypeSymbol namedAttributeType)
+        if (attributeType is not NamedTypeSymbol namedAttributeType)
             return null;
 
         var constructor = namedAttributeType.Constructors.FirstOrDefault(c => !c.IsStatic && c.Parameters.Length == 0);
@@ -632,7 +620,7 @@ internal partial class SourceNamedTypeSymbol : SourceSymbol, INamedTypeSymbol, R
             syntaxReference);
     }
 
-    private static TypeKind DetermineTypeKind(TypeKind declaredTypeKind, INamedTypeSymbol? baseType)
+    private static TypeKind DetermineTypeKind(TypeKind declaredTypeKind, NamedTypeSymbol? baseType)
     {
         if (declaredTypeKind == TypeKind.Class && baseType is not null)
         {
@@ -649,12 +637,12 @@ internal partial class SourceNamedTypeSymbol : SourceSymbol, INamedTypeSymbol, R
     internal void MarkAsSealedHierarchy(string sourceFile, bool hasExplicitPermits)
     {
         _isSealedHierarchy = true;
-        _hasExplicitPermits = hasExplicitPermits;
+        _hasExplicitPermits |= hasExplicitPermits;
         _sealedHierarchySourceFile = sourceFile;
         IsClosed = false;
     }
 
-    internal void SetPermittedDirectSubtypes(ImmutableArray<INamedTypeSymbol> subtypes)
+    internal void SetPermittedDirectSubtypes(ImmutableArray<NamedTypeSymbol> subtypes)
     {
         if (!subtypes.IsDefault)
             _permittedDirectSubtypes = subtypes;
@@ -675,11 +663,11 @@ internal partial class SourceNamedTypeSymbol : SourceSymbol, INamedTypeSymbol, R
 
         try
         {
-            var compilation = GetDeclaringCompilation();
+            var compilation = GetDeclaringServices();
             if (compilation is null)
                 return;
 
-            compilation.EnsureSourceDeclarationsComplete();
+            (compilation as SourceTypeDeclarationServices)?.EnsureSourceDeclarationsComplete();
         }
         finally
         {
@@ -691,7 +679,7 @@ internal partial class SourceNamedTypeSymbol : SourceSymbol, INamedTypeSymbol, R
         }
     }
 
-    public void SetEnumUnderlyingType(ITypeSymbol underlyingType)
+    public void SetEnumUnderlyingType(TypeSymbol underlyingType)
     {
         EnumUnderlyingType = underlyingType;
     }

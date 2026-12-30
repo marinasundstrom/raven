@@ -1,0 +1,91 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+
+internal interface BlockLoweringServices : PropagationInitializerServices {
+    func CreateBranchLabel(prefix: string) -> LabelSymbol
+}
+
+internal readonly struct BlockLowering(visitor: BoundTreeRewriter, services: BlockLoweringServices) {
+    internal func Lower(node: BoundBlockStatement, creation: ObjectCreationLowering,
+        disposal: UseDeclarationLowering, usesPropagationContract: bool, useExceptionHandling: bool) -> BoundBlockStatement {
+        let input = node.Statements.ToImmutableArray()
+        if input.IsEmpty {
+            return node
+        }
+
+        let statements = List<BoundStatement>(input.Length)
+        let propagation = PropagationStatements(visitor, services)
+        var unchanged = true
+        for i in 0..input.Length {
+            let statement = input[i]
+            if propagation.TryAppendDiscard(statement, statements) {
+                unchanged = false
+                continue
+            }
+
+            match statement {
+                BoundLocalDeclarationStatement declaration => {
+                    if !creation.TryAppendLocal(declaration, statements) {
+                        propagation.AppendDeclaration(declaration, statements)
+                    }
+                    // An unchanged use declaration can still introduce a cleanup scope.
+                    if useExceptionHandling && declaration.IsUsing {
+                        unchanged = false
+                    }
+                }
+                BoundExpressionStatement expression => {
+                    propagation.AppendExpression(expression, statements, usesPropagationContract)
+                }
+                _ => {
+                    statements.Add(visitor.VisitStatement(statement))
+                }
+            }
+
+            unchanged = unchanged && statements.Count == i + 1 && object.ReferenceEquals(statement, statements[i])
+        }
+
+        if unchanged {
+            return node
+        }
+        if !useExceptionHandling {
+            return BoundBlockStatement(statements, node.LocalsToDispose, node.IntroduceILScope)
+        }
+
+        let scope = disposal.Rewrite(statements.ToImmutableArray(), node.LocalsToDispose)
+        return BoundBlockStatement(scope.Statements, scope.LocalsToDispose, node.IntroduceILScope)
+    }
+
+    internal func LowerIf(node: BoundIfStatement) -> BoundNode? {
+        if let propagation: PropagateLowering = PropagationInitializers(visitor, services).Rewrite(node.Condition) {
+            propagation.Statements.Add(BoundIfStatement(propagation.SuccessExpression, node.ThenNode, node.ElseNode))
+            return visitor.VisitBlockStatement(BoundBlockStatement(propagation.Statements))
+        }
+
+        let condition = visitor.VisitExpression(node.Condition)!
+        let thenStatement = visitor.VisitStatement(node.ThenNode)
+        let alternativeNode: BoundStatement = node.ElseNode else {
+            let end = services.CreateBranchLabel("if_end")
+            return BoundBlockStatement([
+                BoundConditionalGotoStatement(end, condition, false),
+                thenStatement,
+                Mark(end)
+            ])
+        }
+
+        let elseStatement = visitor.VisitStatement(alternativeNode)
+        let alternative = services.CreateBranchLabel("if_else")
+        let done = services.CreateBranchLabel("if_end")
+        return BoundBlockStatement([
+            BoundConditionalGotoStatement(alternative, condition, false),
+            thenStatement,
+            BoundGotoStatement(done),
+            BoundLabeledStatement(alternative, elseStatement),
+            Mark(done)
+        ])
+    }
+
+    private static func Mark(label: LabelSymbol) -> BoundStatement =>
+        BoundLabeledStatement(label, BoundBlockStatement(ImmutableArray<BoundStatement>.Empty))
+}

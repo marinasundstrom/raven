@@ -1,0 +1,149 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal readonly record struct IteratorCancellationAnalysis(FirstToken: ParameterSymbol?, Marked: ParameterSymbol?, Duplicate: ParameterSymbol?) {
+    internal val Missing: ParameterSymbol? => if Marked is null {
+        FirstToken
+    } else {
+        null
+    }
+}
+
+internal static class AsyncIteratorCancellationUtilities {
+    private const CancellationTokenMetadataName: string = "CancellationToken"
+
+    private const EnumeratorCancellationAttributeMetadataName: string = "EnumeratorCancellationAttribute"
+
+    private const CancellationTokenNamespace: string = "System.Threading"
+
+    private const RuntimeCompilerServicesNamespace: string = "System.Runtime.CompilerServices"
+
+    private const AsyncEnumerableMetadataName: string = "IAsyncEnumerable`1"
+
+    private const CollectionsGenericNamespace: string = "System.Collections.Generic"
+
+    internal static func Analyze(compilation: AttributeValidationServices, method: MethodSymbol, iteratorKind: IteratorMethodKind) -> IteratorCancellationAnalysis {
+        if iteratorKind != IteratorMethodKind.AsyncEnumerable || !method.IsAsync {
+            return default
+        }
+
+        let parameters = method.Parameters
+        if parameters.IsDefaultOrEmpty {
+            return default
+        }
+        let tokenType: NamedTypeSymbol = GetCancellationTokenType(compilation) else {
+            return default
+        }
+
+        var first: ParameterSymbol? = null
+        var marked: ParameterSymbol? = null
+        for parameter in parameters {
+            if !SymbolEqualityComparer.Default.Equals(parameter.Type, tokenType) {
+                continue
+            }
+
+            first ??= parameter
+            if !HasEnumeratorCancellationAttribute(parameter) {
+                continue
+            }
+
+            if marked is not null {
+                return IteratorCancellationAnalysis(first, marked, parameter)
+            }
+
+            marked = parameter
+        }
+
+        return IteratorCancellationAnalysis(first, marked, null)
+    }
+
+    static func GetEffectiveEnumeratorCancellationParameter(compilation: AttributeValidationServices, method: MethodSymbol, iteratorKind: IteratorMethodKind) -> ParameterSymbol? {
+        let analysis = Analyze(compilation, method, iteratorKind)
+        return if analysis.Duplicate is null {
+            analysis.Marked
+        } else {
+            null
+        }
+    }
+
+    internal static func ReportDiagnostics(compilation: AttributeValidationServices, method: MethodSymbol, iteratorKind: IteratorMethodKind, diagnostics: DiagnosticBag) {
+        let analysis = Analyze(compilation, method, iteratorKind)
+        let parameter: ParameterSymbol = analysis.Duplicate ?? analysis.Missing else {
+            return
+        }
+
+        let memberName = method.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)
+        let location = parameter.Locations.FirstOrDefault() ?? method.Locations.FirstOrDefault() ?? Location.None
+        if analysis.Duplicate is not null {
+            diagnostics.ReportMultipleEnumeratorCancellationParameters(memberName, location)
+        } else {
+            diagnostics.ReportEnumeratorCancellationAttributeMissing(memberName, parameter.Name, location)
+        }
+    }
+
+    static func IsAsyncEnumerable(compilation: AttributeValidationServices, type: TypeSymbol) -> bool {
+        let named: NamedTypeSymbol = type else {
+            return false
+        }
+        let definition = named.ConstructedFrom as NamedTypeSymbol ?? named
+        return definition.MetadataName == AsyncEnumerableMetadataName &&
+            NamespaceEquals(definition.ContainingNamespace, CollectionsGenericNamespace)
+    }
+
+    internal static func GetCancellationTokenType(compilation: AttributeValidationServices) -> NamedTypeSymbol? =>
+        compilation.GetTypeByMetadataName("${CancellationTokenNamespace}.${CancellationTokenMetadataName}")
+
+    static func HasEnumeratorCancellationAttribute(parameter: ParameterSymbol) -> bool {
+        for attribute in parameter.GetAttributes() {
+            if attribute.AttributeClass is { MetadataName: EnumeratorCancellationAttributeMetadataName } attributeClass &&
+                NamespaceEquals(attributeClass.ContainingNamespace, RuntimeCompilerServicesNamespace) {
+                return true
+            }
+        }
+
+        for reference in parameter.DeclaringSyntaxReferences {
+            let syntax: ParameterSyntax = reference.GetSyntax() else {
+                continue
+            }
+
+            for list in syntax.AttributeLists {
+                for attribute in list.Attributes {
+                    if MatchesEnumeratorCancellationAttributeName(attribute.Name) {
+                        return true
+                    }
+                }
+            }
+        }
+
+        return false
+    }
+
+    private static func NamespaceEquals(namespaceSymbol: NamespaceSymbol?, qualifiedMetadataName: string) -> bool {
+        if namespaceSymbol is null {
+            return false
+        }
+        var current: NamespaceSymbol? = namespaceSymbol
+        let builder = ImmutableArray.CreateBuilder<string>()
+        while let namespacePart: NamespaceSymbol = current {
+            if namespacePart.IsGlobalNamespace {
+                break
+            }
+            builder.Insert(0, namespacePart.MetadataName)
+            current = namespacePart.ContainingNamespace
+        }
+        return string.Join(".", builder) == qualifiedMetadataName
+    }
+
+    private static func MatchesEnumeratorCancellationAttributeName(attributeName: TypeSyntax) -> bool {
+        let text = attributeName.ToString()
+        return text == "EnumeratorCancellation" ||
+            text == "EnumeratorCancellationAttribute" ||
+            text.EndsWith(".EnumeratorCancellation", StringComparison.Ordinal) ||
+            text.EndsWith(".EnumeratorCancellationAttribute", StringComparison.Ordinal)
+    }
+}

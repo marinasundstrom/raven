@@ -1,5 +1,5 @@
 using System;
-using System.Linq;
+using System.Collections.Immutable;
 using System.Reflection;
 
 using Raven.CodeAnalysis.Symbols;
@@ -12,190 +12,137 @@ internal static class ConstructedTypeCodeGenResolver
 {
     internal static System.Reflection.TypeInfo GetTypeInfo(ConstructedNamedTypeSymbol symbol, CodeGenerator codeGen)
     {
-        if (symbol.ConstructedFrom is PENamedTypeSymbol pen)
+        if (symbol.ConstructedFrom is PENamedTypeSymbol imported)
         {
-            var genericTypeDef = TypeSymbolExtensionsForCodeGen.GetClrType(pen, codeGen);
-            var runtimeArguments = TypeSymbolExtensionsForCodeGen.GetRuntimeTypeArguments(symbol, genericTypeDef);
-            if (runtimeArguments.IsDefaultOrEmpty)
-                return genericTypeDef.GetTypeInfo();
+            var definition = TypeSymbolExtensionsForCodeGen.GetClrType(imported, codeGen);
+            var arguments = TypeSymbolExtensionsForCodeGen.GetRuntimeTypeArguments(symbol, definition);
+            if (arguments.IsDefaultOrEmpty)
+                return definition.GetTypeInfo();
 
-            var resolved = runtimeArguments
-                .Select(arg => ResolveRuntimeTypeArgument(symbol, arg, codeGen))
-                .ToArray();
-            return genericTypeDef.MakeGenericType(resolved).GetTypeInfo();
+            return definition.MakeGenericType(ResolveArguments(symbol, arguments, codeGen)).GetTypeInfo();
         }
 
-        if (symbol.ConstructedFrom is SourceNamedTypeSymbol source)
+        if (symbol.ConstructedFrom is not SourceNamedTypeSymbol source)
+            throw new InvalidOperationException("ConstructedNamedTypeSymbol is not based on a supported symbol type.");
+
+        var builder = codeGen.GetTypeBuilder(source) ??
+            throw new InvalidOperationException("Missing type builder for generic definition.");
+        if (source.IsExtensionDeclaration)
+            return builder.GetTypeInfo();
+
+        // Hoisted cases may have fewer parameters than their lexical owner.
+        var runtimeArguments = TypeSymbolExtensionsForCodeGen.GetRuntimeTypeArguments(symbol, builder);
+        if (runtimeArguments.IsDefaultOrEmpty)
+            return builder.GetTypeInfo();
+
+        var resolved = ResolveArguments(symbol, runtimeArguments, codeGen);
+        try
         {
-            var definitionType = codeGen.GetTypeBuilder(source) ?? throw new InvalidOperationException("Missing type builder for generic definition.");
-            if (source.IsExtensionDeclaration)
-                return definitionType.GetTypeInfo();
-            // Hoisted sealed-hierarchy cases do not carry their lexical owner's
-            // parameters. Match member owners to the actual emitted definition.
-            var runtimeArguments = TypeSymbolExtensionsForCodeGen.GetRuntimeTypeArguments(symbol, definitionType);
-            if (runtimeArguments.IsDefaultOrEmpty)
-                return definitionType.GetTypeInfo();
-
-            var runtimeArgs = runtimeArguments
-                .Select(arg => ResolveRuntimeTypeArgument(symbol, arg, codeGen))
-                .ToArray();
-            try
-            {
-                var constructed = definitionType.MakeGenericType(runtimeArgs);
-                return constructed.GetTypeInfo();
-            }
-            catch (InvalidOperationException exception)
-            {
-                throw new InvalidOperationException(
-                    $"Unable to construct runtime type '{source.ToFullyQualifiedMetadataName()}' " +
-                    $"from builder '{definitionType}' with {runtimeArgs.Length} type argument(s).",
-                    exception);
-            }
+            return builder.MakeGenericType(resolved).GetTypeInfo();
         }
-
-        throw new InvalidOperationException("ConstructedNamedTypeSymbol is not based on a supported symbol type.");
+        catch (InvalidOperationException exception)
+        {
+            throw new InvalidOperationException(
+                $"Unable to construct runtime type '{source.ToFullyQualifiedMetadataName()}' " +
+                $"from builder '{builder}' with {resolved.Length} type argument(s).",
+                exception);
+        }
     }
 
-    private static Type ResolveRuntimeTypeArgument(ConstructedNamedTypeSymbol symbol, ITypeSymbol typeArgument, CodeGenerator codeGen)
+    private static Type[] ResolveArguments(ConstructedNamedTypeSymbol symbol, ImmutableArray<TypeSymbol> arguments, CodeGenerator codeGen)
     {
-        if (typeArgument is ITypeParameterSymbol { OwnerKind: TypeParameterOwnerKind.Method } methodTypeParameter &&
-            methodTypeParameter.DeclaringMethodParameterOwner is IMethodSymbol methodSymbol)
-        {
-            if (codeGen.TryResolveRuntimeTypeParameter(methodTypeParameter, RuntimeTypeUsage.MethodBody, out var methodBodyResolved))
-                return methodBodyResolved;
+        var resolved = new Type[arguments.Length];
+        for (var index = 0; index < arguments.Length; index++)
+            resolved[index] = ResolveRuntimeTypeArgument(symbol, arguments[index], codeGen);
 
-            if (TryGetMethodGenericParameter(methodSymbol, methodTypeParameter.Ordinal, codeGen, out var methodParameter))
-                return methodParameter;
-
-            if (codeGen.TryGetRuntimeTypeForTypeParameter(methodTypeParameter, out var resolved))
-            {
-                if (IsMethodGenericParameter(resolved))
-                    return resolved;
-
-                if (TryGetMethodGenericParameter(methodSymbol, methodTypeParameter.Ordinal, codeGen, out var refreshedMethodParameter))
-                {
-                    codeGen.CacheRuntimeTypeParameter(methodTypeParameter, refreshedMethodParameter);
-                    return refreshedMethodParameter;
-                }
-
-                if (symbol.ConstructedFrom is SynthesizedAsyncStateMachineTypeSymbol stateMachine &&
-                    TryGetMethodGenericParameter(stateMachine.AsyncMethod, methodTypeParameter.Ordinal, codeGen, out var asyncMethodParameter))
-                {
-                    codeGen.CacheRuntimeTypeParameter(methodTypeParameter, asyncMethodParameter);
-                    return asyncMethodParameter;
-                }
-
-                return resolved;
-            }
-
-            if (symbol.ConstructedFrom is SynthesizedAsyncStateMachineTypeSymbol fallbackStateMachine &&
-                TryGetMethodGenericParameter(fallbackStateMachine.AsyncMethod, methodTypeParameter.Ordinal, codeGen, out var mappedFallback))
-            {
-                codeGen.CacheRuntimeTypeParameter(methodTypeParameter, mappedFallback);
-                return mappedFallback;
-            }
-        }
-
-        if (typeArgument is ITypeParameterSymbol typeParameter)
-        {
-            if (codeGen.TryResolveRuntimeTypeParameter(typeParameter, RuntimeTypeUsage.MethodBody, out var methodBodyResolved))
-                return methodBodyResolved;
-
-            if (codeGen.TryGetRuntimeTypeForTypeParameter(typeParameter, out var runtimeType))
-                return runtimeType;
-
-            if (TryGetMappedAsyncParameter(typeParameter, out var stateMachine, out var asyncParameter) &&
-                stateMachine is not null &&
-                asyncParameter is not null)
-            {
-                if (TryGetMethodGenericParameter(stateMachine.AsyncMethod, asyncParameter.Ordinal, codeGen, out var asyncMethodParameter))
-                {
-                    codeGen.CacheRuntimeTypeParameter(asyncParameter, asyncMethodParameter);
-                    return asyncMethodParameter;
-                }
-
-                if (codeGen.TryGetRuntimeTypeForTypeParameter(asyncParameter, out var asyncResolved))
-                {
-                    if (IsMethodGenericParameter(asyncResolved))
-                        return asyncResolved;
-
-                    if (TryGetMethodGenericParameter(stateMachine.AsyncMethod, asyncParameter.Ordinal, codeGen, out var refreshedAsyncMethodParameter))
-                    {
-                        codeGen.CacheRuntimeTypeParameter(asyncParameter, refreshedAsyncMethodParameter);
-                        return refreshedAsyncMethodParameter;
-                    }
-
-                    throw new InvalidOperationException("Unable to map async method type parameter to runtime generic parameter.");
-                }
-
-                if (TryGetMethodGenericParameter(stateMachine.AsyncMethod, asyncParameter.Ordinal, codeGen, out var mappedFallback))
-                {
-                    codeGen.CacheRuntimeTypeParameter(asyncParameter, mappedFallback);
-                    return mappedFallback;
-                }
-
-                throw new InvalidOperationException("Unable to resolve async method generic parameter for state machine mapping.");
-            }
-            throw new InvalidOperationException("Unable to map state machine type parameter to async method generic parameter.");
-        }
-
-        return TypeSymbolExtensionsForCodeGen.GetClrType(typeArgument, codeGen);
+        return resolved;
     }
 
-    private static bool TryGetMappedAsyncParameter(
-        ITypeParameterSymbol typeParameter,
-        out SynthesizedAsyncStateMachineTypeSymbol? stateMachine,
-        out ITypeParameterSymbol? asyncParameter)
+    private static Type ResolveRuntimeTypeArgument(ConstructedNamedTypeSymbol symbol, TypeSymbol typeArgument, CodeGenerator codeGen)
     {
-        stateMachine = null;
-        asyncParameter = null;
+        if (typeArgument is not TypeParameterSymbol parameter)
+            return TypeSymbolExtensionsForCodeGen.GetClrType(typeArgument, codeGen);
 
-        var containingType = typeParameter.ContainingType;
-        if (containingType is SynthesizedAsyncStateMachineTypeSymbol direct &&
-            direct.TryMapToAsyncMethodTypeParameter(typeParameter, out var mapped))
+        if (codeGen.TryResolveRuntimeTypeParameter(parameter, RuntimeTypeUsage.MethodBody, out var bodyType))
+            return bodyType;
+
+        if (parameter.OwnerKind == TypeParameterOwnerKind.Method &&
+            parameter.DeclaringMethodParameterOwner is MethodSymbol method)
         {
-            stateMachine = direct;
-            asyncParameter = mapped;
-            return true;
+            var ordinal = parameter.Ordinal;
+            if (GetMethodParameter(method, ordinal, codeGen) is Type direct)
+                return direct;
+
+            codeGen.TryGetRuntimeTypeForTypeParameter(parameter, out var signature);
+            if (signature is not null)
+            {
+                if (IsMethodGenericParameter(signature))
+                    return signature;
+
+                if (GetMethodParameter(method, ordinal, codeGen) is Type refreshed)
+                    return codeGen.CacheRuntimeTypeParameter(parameter, refreshed);
+            }
+
+            if (symbol.ConstructedFrom is SynthesizedAsyncStateMachineTypeSymbol machine &&
+                GetMethodParameter(machine.AsyncMethod, ordinal, codeGen) is Type mapped)
+                return codeGen.CacheRuntimeTypeParameter(parameter, mapped);
+
+            if (signature is not null)
+                return signature;
+        }
+        else if (codeGen.TryGetRuntimeTypeForTypeParameter(parameter, out var runtimeType))
+        {
+            return runtimeType;
         }
 
-        if (containingType is ConstructedNamedTypeSymbol constructed &&
-            constructed.ConstructedFrom is SynthesizedAsyncStateMachineTypeSymbol constructedStateMachine &&
-            typeParameter.OriginalDefinition is ITypeParameterSymbol original &&
-            constructedStateMachine.TryMapToAsyncMethodTypeParameter(original, out mapped))
-        {
-            stateMachine = constructedStateMachine;
-            asyncParameter = mapped;
-            return true;
-        }
+        var owner = parameter.ContainingType;
+        if (owner is SynthesizedAsyncStateMachineTypeSymbol directOwner &&
+            directOwner.TryMapToAsyncMethodTypeParameter(parameter, out var asyncParameter))
+            return ResolveAsyncParameter(directOwner, asyncParameter, codeGen);
 
-        return false;
+        if (owner is ConstructedNamedTypeSymbol constructed &&
+            constructed.ConstructedFrom is SynthesizedAsyncStateMachineTypeSymbol constructedOwner &&
+            parameter.OriginalDefinition is TypeParameterSymbol original &&
+            constructedOwner.TryMapToAsyncMethodTypeParameter(original, out var mappedParameter))
+            return ResolveAsyncParameter(constructedOwner, mappedParameter, codeGen);
+
+        throw new InvalidOperationException("Unable to map state machine type parameter to async method generic parameter.");
     }
 
-    private static bool TryGetMethodGenericParameter(IMethodSymbol methodSymbol, int ordinal, CodeGenerator codeGen, out Type parameter)
+    private static Type ResolveAsyncParameter(SynthesizedAsyncStateMachineTypeSymbol machine, TypeParameterSymbol parameter, CodeGenerator codeGen)
     {
-        if (methodSymbol is null)
-            throw new ArgumentNullException(nameof(methodSymbol));
+        var method = machine.AsyncMethod;
+        var ordinal = parameter.Ordinal;
+        if (GetMethodParameter(method, ordinal, codeGen) is Type direct)
+            return codeGen.CacheRuntimeTypeParameter(parameter, direct);
 
-        parameter = null!;
+        codeGen.TryGetRuntimeTypeForTypeParameter(parameter, out var signature);
+        if (signature is not null && IsMethodGenericParameter(signature))
+            return signature;
 
-        if (TryGetSourceMethod(methodSymbol, out var sourceMethod) &&
-            codeGen.TryGetMemberBuilder(sourceMethod, out var member) &&
-            member is MethodInfo methodInfo)
+        if (GetMethodParameter(method, ordinal, codeGen) is Type refreshed)
+            return codeGen.CacheRuntimeTypeParameter(parameter, refreshed);
+
+        if (signature is not null)
+            throw new InvalidOperationException("Unable to map async method type parameter to runtime generic parameter.");
+
+        throw new InvalidOperationException("Unable to resolve async method generic parameter for state machine mapping.");
+    }
+
+    private static Type? GetMethodParameter(MethodSymbol method, int ordinal, CodeGenerator codeGen)
+    {
+        ArgumentNullException.ThrowIfNull(method);
+        if (GetSourceMethod(method) is SourceMethodSymbol source &&
+            codeGen.TryGetMemberBuilder(source, out var member) &&
+            member is MethodInfo info)
         {
-            var definition = methodInfo.IsGenericMethodDefinition
-                ? methodInfo
-                : methodInfo.GetGenericMethodDefinition();
-
+            var definition = info.IsGenericMethodDefinition ? info : info.GetGenericMethodDefinition();
             var arguments = definition.GetGenericArguments();
-            if ((uint)ordinal < (uint)arguments.Length)
-            {
-                parameter = arguments[ordinal];
-                return true;
-            }
+            if (ordinal >= 0 && ordinal < arguments.Length)
+                return arguments[ordinal];
         }
 
-        return false;
+        return null;
     }
 
     private static bool IsMethodGenericParameter(Type runtimeType)
@@ -210,43 +157,28 @@ internal static class ConstructedTypeCodeGenResolver
         }
     }
 
-    private static bool TryGetSourceMethod(IMethodSymbol methodSymbol, out SourceMethodSymbol sourceMethod)
+    private static SourceMethodSymbol? GetSourceMethod(MethodSymbol method)
     {
-        switch (methodSymbol)
-        {
-            case SourceMethodSymbol source:
-                sourceMethod = source;
-                return true;
-            case IAliasSymbol alias when alias.UnderlyingSymbol is IMethodSymbol aliasMethod &&
-                TryGetSourceMethod(aliasMethod, out sourceMethod):
-                return true;
-        }
+        if (method is SourceMethodSymbol source)
+            return source;
 
-        if (methodSymbol.UnderlyingSymbol is IMethodSymbol underlying &&
-            !ReferenceEquals(underlying, methodSymbol) &&
-            TryGetSourceMethod(underlying, out sourceMethod))
-        {
-            return true;
-        }
+        if (method is AliasSymbol alias && alias.UnderlyingSymbol is MethodSymbol aliasMethod &&
+            GetSourceMethod(aliasMethod) is SourceMethodSymbol aliasSource)
+            return aliasSource;
 
-        var originalDefinition = methodSymbol.OriginalDefinition;
-        if (originalDefinition is not null &&
-            !ReferenceEquals(originalDefinition, methodSymbol) &&
-            TryGetSourceMethod(originalDefinition, out sourceMethod))
-        {
-            return true;
-        }
+        if (method.UnderlyingSymbol is MethodSymbol underlying && !ReferenceEquals(underlying, method) &&
+            GetSourceMethod(underlying) is SourceMethodSymbol underlyingSource)
+            return underlyingSource;
 
-        var constructedFrom = methodSymbol.ConstructedFrom;
-        if (constructedFrom is not null &&
-            !ReferenceEquals(constructedFrom, methodSymbol) &&
-            TryGetSourceMethod(constructedFrom, out sourceMethod))
-        {
-            return true;
-        }
+        var original = method.OriginalDefinition;
+        if (original is not null && !ReferenceEquals(original, method) &&
+            GetSourceMethod(original) is SourceMethodSymbol originalSource)
+            return originalSource;
 
-        sourceMethod = null!;
-        return false;
+        var definition = method.ConstructedFrom;
+        if (definition is not null && !ReferenceEquals(definition, method))
+            return GetSourceMethod(definition);
+
+        return null;
     }
-
 }

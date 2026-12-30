@@ -91,7 +91,7 @@ internal class CompilationUnitSyntaxParser : SyntaxParser
         List<ImportDirectiveSyntax> imports = [];
         List<AliasDirectiveSyntax> aliases = [];
         List<MemberDeclarationSyntax> members = [];
-        var order = MemberOrder.Members;
+        var order = MemberOrder.Imports;
         ParseNamespaceMemberDeclarations(PeekToken(), imports, aliases, members, ref order);
 
         return imports.Count == 0 && aliases.Count == 0 && members.Count == 1
@@ -159,6 +159,9 @@ internal class CompilationUnitSyntaxParser : SyntaxParser
                     DiagnosticInfo.Create(
                         CompilerDiagnostics.ImportDirectiveOutOfOrder,
                         GetActualTextSpan(start, importDirective)));
+                memberDeclarations.Add(PreserveMisplacedDirective(importDirective));
+                order = MemberOrder.Members;
+                return;
             }
 
             importDirectives.Add(importDirective);
@@ -192,6 +195,9 @@ internal class CompilationUnitSyntaxParser : SyntaxParser
                     DiagnosticInfo.Create(
                         CompilerDiagnostics.AliasDirectiveOutOfOrder,
                         GetActualTextSpan(start, aliasDirective)));
+                memberDeclarations.Add(PreserveMisplacedDirective(aliasDirective));
+                order = MemberOrder.Members;
+                return;
             }
 
             aliasDirectives.Add(aliasDirective);
@@ -222,7 +228,8 @@ internal class CompilationUnitSyntaxParser : SyntaxParser
             AddMemberDeclaration(memberDeclarations, declaration);
             order = MemberOrder.Members;
         }
-        else if (nextToken.IsKind(SyntaxKind.ConstKeyword) ||
+        else if (TypeDeclarationParser.IsNominalCallableStart(this, nextToken) ||
+                 nextToken.IsKind(SyntaxKind.ConstKeyword) ||
                  nextToken.IsKind(SyntaxKind.EnumKeyword) ||
                  nextToken.IsKind(SyntaxKind.UnionKeyword) ||
                  nextToken.IsKind(SyntaxKind.DelegateKeyword) ||
@@ -268,12 +275,12 @@ internal class CompilationUnitSyntaxParser : SyntaxParser
                 return;
             }
 
-            if (attributeLists.GetChildren()
+            // [a, b] is a valid attribute list until the assignment token identifies a pattern.
+            if ((nextToken.IsKind(SyntaxKind.OpenBracketToken) && tokenAfterModifiers.IsKind(SyntaxKind.EqualsToken)) ||
+                attributeLists.GetChildren()
                     .OfType<AttributeListSyntax>()
                     .Any(attributeList => attributeList.CloseBracketToken.IsMissing))
             {
-                // Malformed attribute prelude (for example collection expressions like
-                // `[1, 2] |> ...`) should be reparsed as a normal statement.
                 checkpoint.Rewind();
 
                 var bracketStatement = new StatementSyntaxParser(this).ParseStatement();
@@ -296,9 +303,7 @@ internal class CompilationUnitSyntaxParser : SyntaxParser
                 return;
             }
 
-            if (tokenAfterModifiers.Kind == SyntaxKind.IdentifierToken && tokenAfterModifiers.GetValueText() == "type" &&
-                CanTokenBeIdentifier(PeekToken(1)) && (PeekToken(2).Kind == SyntaxKind.LessThanToken ||
-                PeekToken(2).Kind == SyntaxKind.EqualsToken && PeekToken(3).Kind == SyntaxKind.OpenParenToken))
+            if (TypeDeclarationParser.IsNominalCallableStart(this, tokenAfterModifiers))
             {
                 var declaration = new TypeDeclarationParser(this).ParseNominalCallable(attributeLists, modifiers);
                 AddMemberDeclaration(memberDeclarations, declaration);
@@ -469,16 +474,26 @@ internal class CompilationUnitSyntaxParser : SyntaxParser
         ConsumeTokenOrMissing(SyntaxKind.OpenBraceToken, out var openBraceToken);
 
         List<ImportDirectiveSyntax> imports = [];
+        var skippedTrivia = SyntaxTriviaList.Empty;
         while (!IsNextToken(SyntaxKind.EndOfFileToken, out var nextToken) &&
                !nextToken.IsKind(SyntaxKind.CloseBraceToken))
         {
             if (nextToken.IsKind(SyntaxKind.ImportKeyword))
             {
-                imports.Add(new ImportDirectiveSyntaxParser(this).ParseImportDirective());
+                var import = new ImportDirectiveSyntaxParser(this).ParseImportDirective();
+                if (skippedTrivia.Count > 0)
+                {
+                    import = import.Update(import.ImportKeyword.WithLeadingTrivia(skippedTrivia.AddRange(import.ImportKeyword.LeadingTrivia)),
+                        import.Name, import.TerminatorToken);
+                    skippedTrivia = SyntaxTriviaList.Empty;
+                }
+                imports.Add(import);
                 continue;
             }
 
-            ReadToken();
+            var span = GetSpanOfPeekedToken();
+            var skippedToken = CreateSkippedToken([ReadToken()], span);
+            skippedTrivia = skippedTrivia.AddRange(skippedToken.LeadingTrivia);
         }
 
         if (!ConsumeTokenOrMissing(SyntaxKind.CloseBraceToken, out var closeBraceToken))
@@ -489,6 +504,9 @@ internal class CompilationUnitSyntaxParser : SyntaxParser
                     GetEndOfLastToken(),
                     ['}']));
         }
+
+        if (skippedTrivia.Count > 0)
+            closeBraceToken = closeBraceToken.WithLeadingTrivia(skippedTrivia.AddRange(closeBraceToken.LeadingTrivia));
 
         TryConsumeTerminator(out var terminatorToken);
 
@@ -573,7 +591,6 @@ internal class CompilationUnitSyntaxParser : SyntaxParser
 
     private SyntaxToken ParseIncompleteMemberTokens()
     {
-        var peek = PeekToken();
         var span = GetSpanOfPeekedToken();
 
         var skippedTokens = ConsumeSkippedTokensUntil(token =>
@@ -610,7 +627,8 @@ internal class CompilationUnitSyntaxParser : SyntaxParser
                      SyntaxKind.OpenKeyword or
                      SyntaxKind.RecordKeyword or
                      SyntaxKind.OverrideKeyword ||
-                (kind == SyntaxKind.ExternKeyword && IsExternConstDeclarationStart()))
+                (kind == SyntaxKind.ExternKeyword &&
+                 (IsExternConstDeclarationStart() || new MacroDeclarationParser(this).IsDeclarationStartAfterModifiers())))
             {
                 modifiers = modifiers.Add(ReadToken());
             }

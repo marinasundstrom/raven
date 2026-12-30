@@ -13,6 +13,88 @@ namespace Raven.CodeAnalysis.Tests.Workspaces;
 
 public sealed class MsBuildSampleProjectCompilationTests(ITestOutputHelper output)
 {
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("net10.0")]
+    [InlineData("net11.0")]
+    public void RavenProject_EmbedsResourcesAndTracksContentAndMetadataChanges(string framework)
+    {
+        var repoRoot = GetRepositoryRoot();
+        var compiler = EnsureCompilerBuilt(repoRoot);
+        var root = CreateTempDirectory();
+        try
+        {
+            var projectPath = Path.Combine(root, "Resources.rvnproj");
+            var propsPath = Path.Combine(root, "Resources.props");
+            var dataPath = Path.Combine(root, "data.bin");
+            File.WriteAllText(projectPath, $$"""
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <LanguageTargets>{{Path.Combine(repoRoot, "build", "Raven.Language.targets")}}</LanguageTargets>
+                    <RavenCompilerHost>{{compiler}}</RavenCompilerHost>
+                    <TargetFramework>{{framework}}</TargetFramework>
+                    <OutputType>Library</OutputType>
+                    <RavenGenerateDocumentation>false</RavenGenerateDocumentation>
+                    <RavenEmitCoreTypesOnly>true</RavenEmitCoreTypesOnly>
+                  </PropertyGroup>
+                  <Import Project="Resources.props" />
+                </Project>
+                """);
+            File.WriteAllText(Path.Combine(root, "main.rvn"), "class Marker { }");
+            WriteItems("Original");
+            File.WriteAllText(dataPath, "first");
+            Build();
+            CheckResource("Original", "first");
+            var assemblyPath = Path.Combine(root, "bin", "Debug", framework, "Resources.dll");
+            var timestamp = File.GetLastWriteTimeUtc(assemblyPath);
+            Build();
+            Assert.Equal(timestamp, File.GetLastWriteTimeUtc(assemblyPath));
+            File.WriteAllText(dataPath, "second");
+            Build();
+            CheckResource("Original", "second");
+            WriteItems("Renamed");
+            Build();
+            CheckResource("Renamed", "second");
+            foreach (var prefix in new[] { "FirstRoot", "SecondRoot" })
+            {
+                File.WriteAllText(propsPath, $"<Project><PropertyGroup><RootNamespace>{prefix}</RootNamespace></PropertyGroup><ItemGroup><EmbeddedResource Include='data.bin' Access='Private'/></ItemGroup></Project>");
+                Build();
+                CheckResource(prefix + ".data.bin", "second");
+            }
+            File.WriteAllText(propsPath, "<Project />");
+            Build();
+            using (var empty = AssemblyDefinition.ReadAssembly(assemblyPath))
+                Assert.Empty(empty.MainModule.Resources);
+            var previousOutput = File.ReadAllBytes(assemblyPath);
+            WriteItems("Missing");
+            File.Delete(dataPath);
+            var failure = RunProcess("dotnet", $"build \"{projectPath}\" /property:WarningLevel=0", root, timeoutMilliseconds: 300_000);
+            Assert.NotEqual(0, failure.ExitCode);
+            Assert.Contains("Cannot emit", failure.StdOut + failure.StdErr);
+            Assert.Equal(previousOutput, File.ReadAllBytes(assemblyPath));
+            Assert.Empty(Directory.GetFiles(Path.Combine(root, "obj", "Debug", framework), "*.tmp"));
+
+            void WriteItems(string name) => File.WriteAllText(propsPath,
+                $"<Project><ItemGroup><EmbeddedResource Include='data.bin' LogicalName='{name}' Access='Private'/></ItemGroup></Project>");
+
+            void Build()
+            {
+                var result = RunProcess("dotnet", $"build \"{projectPath}\" /property:WarningLevel=0", root, timeoutMilliseconds: 300_000);
+                Assert.True(result.ExitCode == 0, result.StdOut + Environment.NewLine + result.StdErr);
+            }
+
+            void CheckResource(string name, string content)
+            {
+                using var assembly = AssemblyDefinition.ReadAssembly(Path.Combine(root, "bin", "Debug", framework, "Resources.dll"));
+                var resource = Assert.IsType<EmbeddedResource>(Assert.Single(assembly.MainModule.Resources));
+                Assert.Equal(name, resource.Name);
+                Assert.True(resource.IsPrivate);
+                Assert.Equal(content, Encoding.UTF8.GetString(resource.GetResourceData()));
+            }
+        }
+        finally { DeleteDirectoryIfExists(root); }
+    }
+
     [Fact]
     public void RavenSdkProps_DeclaresImplicitImportItems()
     {
@@ -66,6 +148,54 @@ public sealed class MsBuildSampleProjectCompilationTests(ITestOutputHelper outpu
         Assert.Contains(
             targets.Descendants("Import"),
             static element => element.Attribute("Project")?.Value.EndsWith("Raven.Web.targets", StringComparison.Ordinal) == true);
+    }
+
+    [Fact]
+    [Trait("Target", "NeoCLR")]
+    public void RavenLanguageTargets_NeoClrMetadataDoesNotImportCliCore()
+        => AssertCoreReference("NeoCLR", expected: false);
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("")]
+    [InlineData("CLI")]
+    public void RavenLanguageTargets_DotNetDiscoversCliCore(string format)
+        => AssertCoreReference(format, expected: true);
+
+    private static void AssertCoreReference(string format, bool expected)
+    {
+        var root = CreateTempDirectory();
+        try
+        {
+            var targets = Path.Combine(GetRepositoryRoot(), "build", "Raven.Language.targets");
+            Directory.CreateDirectory(Path.Combine(root, "sdk"));
+            File.WriteAllBytes(Path.Combine(root, "sdk", "Raven.Core.dll"), []);
+            File.WriteAllText(Path.Combine(root, "App.rvnproj"), $$"""
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <LanguageTargets>{{targets}}</LanguageTargets>
+                    <TargetFramework>net11.0</TargetFramework>
+                    <RavenSdkRoot>$(MSBuildProjectDirectory)</RavenSdkRoot>
+                    <RavenMetadataFormat>{{format}}</RavenMetadataFormat>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <Reference Include="ExplicitReference" />
+                  </ItemGroup>
+                </Project>
+                """);
+
+            var result = RunProcess("dotnet", "msbuild App.rvnproj -getItem:Reference -p:WarningLevel=0", root, timeoutMilliseconds: 60_000);
+            Assert.True(result.ExitCode == 0, result.StdOut + result.StdErr);
+            using var evaluation = System.Text.Json.JsonDocument.Parse(result.StdOut);
+            var references = evaluation.RootElement.GetProperty("Items").GetProperty("Reference")
+                .EnumerateArray().Select(item => item.GetProperty("Identity").GetString()).ToArray();
+            Assert.Contains("ExplicitReference", references);
+            Assert.Equal(expected, references.Contains("Raven.Core"));
+        }
+        finally
+        {
+            DeleteDirectoryIfExists(root);
+        }
     }
 
     [Fact]

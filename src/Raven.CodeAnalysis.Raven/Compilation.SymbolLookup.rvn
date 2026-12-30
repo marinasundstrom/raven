@@ -1,0 +1,90 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class Compilation : CompilationLookupServices, NamespaceLookupServices {
+    private field _symbolLookup: CompilationSymbolLookup?
+
+    internal val SymbolLookup: CompilationSymbolLookup {
+        get {
+            if let cached: CompilationSymbolLookup = _symbolLookup {
+                return cached
+            }
+
+            let lookup = CompilationSymbolLookup(self)
+            _symbolLookup = lookup
+            return lookup
+        }
+    }
+
+    func NamespaceLookupServices.EnsureSetup() => EnsureSetup()
+
+    val NamespaceLookupServices.SourceDeclarationsComplete: bool => SourceDeclarationsDeclared
+
+    val NamespaceLookupServices.References: ImmutableArray<AssemblySymbol> => Module.ReferencedAssemblySymbols
+
+    func CompilationLookupServices.EnsureSetup() => EnsureSetup()
+
+    val CompilationLookupServices.SourceGlobalNamespace: SourceNamespaceSymbol? => _sourceGlobalNamespace
+
+    val CompilationLookupServices.ReferencedAssemblySymbols: ImmutableArray<AssemblySymbol> => Module.ReferencedAssemblySymbols
+
+    val CompilationLookupServices.SourceDeclarationsDeclared: bool => SourceDeclarationsDeclared
+
+    val CompilationLookupServices.IsSourceNamespaceLookupDeclarationCompletionSuppressed: bool =>
+        IsSourceNamespaceLookupDeclarationCompletionSuppressed
+
+    func CompilationLookupServices.DeclareIndexedSourceNamespace(parent: NamespaceSymbol?, name: string) =>
+        DeclareIndexedSourceNamespace(parent, name)
+
+    func CompilationLookupServices.DeclareIndexedSourceType(parent: NamespaceSymbol?, name: string) -> NamedTypeSymbol? =>
+        if TryDeclareIndexedSourceType(parent, name, out let type) then type else null
+
+    func CompilationLookupServices.TryGetMetadataReferenceTypeByMetadataName(metadataName: string) -> NamedTypeSymbol? =>
+        TryGetMetadataReferenceTypeByMetadataName(metadataName)
+
+    internal func DeclareIndexedSourceNamespace(parent: NamespaceSymbol?, name: string) =>
+        DeclareIndexedSourceNamespace(self, parent, name)
+
+    internal func EnsureSourceExtensionScopeDeclared(namespaceSymbol: NamespaceSymbol) {
+        // Only declare signatures in files with extension candidates in this namespace.
+        let name = GetNamespaceMetadataName(namespaceSymbol)
+        for tree in SourceDeclarationIndex.GetNamespaceExtensionDeclarationTrees(name) {
+            if TryGetSemanticModelForDeclarationBinding(tree, out let candidate) && candidate is SemanticModel model {
+                model.EnsureMemberSignaturesDeclared()
+            }
+        }
+    }
+
+    internal func TryDeclareIndexedSourceType(namespaceSymbol: NamespaceSymbol?, name: string,
+        [NotNullWhen(true)] out type: NamedTypeSymbol?, arity: int? = null) -> bool {
+        type = null
+        let namespaceName = if let scope: NamespaceSymbol = namespaceSymbol {
+            GetNamespaceMetadataName(scope)
+        } else {
+            string.Empty
+        }
+
+        for declaration in SourceDeclarationIndex.GetNamespaceTypes(namespaceName, name) {
+            if !TryGetSemanticModelForDeclarationBinding(declaration.SyntaxTree!, out let candidate) ||
+                candidate is not SemanticModel model ||
+                !model.TryDeclareAvailableSourceTypeSymbol(declaration, out let available) ||
+                available is not SourceNamedTypeSymbol declaredType ||
+                (arity is not null && declaredType.Arity != arity) {
+                continue
+            }
+
+            // Binding unrelated signatures here can re-enter override binding.
+            if declaration is InterfaceDeclarationSyntax { BaseList: not null } contract {
+                model.EnsureIndexedInterfaceHeader(contract, declaredType)
+            }
+            type = declaredType
+            return true
+        }
+
+        return false
+    }
+}

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 
 using Raven.CodeAnalysis;
 using Raven.CodeAnalysis.Symbols;
@@ -13,6 +14,81 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class EntryPointDiagnosticsTests
 {
+    [Fact]
+    [Trait("Target", "Shared")]
+    public void TopLevelSynthesisRejectsDetachedCompilationUnit()
+    {
+        var tree = SyntaxTree.ParseText("let value = 42");
+        var compilation = Compilation.Create("app", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.ConsoleApplication));
+        compilation.EnsureSetup();
+        var root = tree.GetRoot();
+        var detached = SyntaxFactory.CompilationUnit(root.Imports, root.Aliases, root.AttributeLists, root.Members);
+
+        Assert.Null(detached.SyntaxTree);
+        Assert.Throws<ArgumentException>("compilationUnit", () =>
+            compilation.GetOrCreateTopLevelProgram(detached, compilation.SourceGlobalNamespace, []));
+        Assert.NotNull(compilation.GetEntryPoint());
+    }
+
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void EntryPointQueriesHonorCancellationAndPreserveResults(bool diagnostics, bool cached)
+    {
+        var tree = SyntaxTree.ParseText("let value = 42");
+        var compilation = Compilation.Create("app", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.ConsoleApplication));
+        var original = cached ? compilation.GetEntryPoint() : null;
+        var token = new CancellationToken(canceled: true);
+
+        var error = Assert.Throws<OperationCanceledException>(() =>
+        {
+            if (diagnostics)
+                compilation.GetEntryPointDiagnostics(token);
+            else
+                compilation.GetEntryPoint(token);
+        });
+
+        Assert.Equal(token, error.CancellationToken);
+        var entryPoint = compilation.GetEntryPoint();
+        Assert.NotNull(entryPoint);
+        if (cached)
+            Assert.Same(original, entryPoint);
+        Assert.Empty(compilation.GetEntryPointDiagnostics());
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void MultidimensionalStringArrayIsNotACommandLineParameter()
+    {
+        var tree = SyntaxTree.ParseText("class Program { static func Main(args: string[,]) { } }");
+        var compilation = Compilation.Create("app", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.ConsoleApplication));
+
+        Assert.Null(compilation.GetEntryPoint());
+        Assert.Contains(compilation.GetDiagnostics(), diagnostic =>
+            diagnostic.Descriptor == CompilerDiagnostics.EntryPointHasInvalidSignature ||
+            diagnostic.Descriptor == CompilerDiagnostics.ConsoleApplicationRequiresEntryPoint);
+    }
+
+    [Fact]
+    [Trait("Target", "Shared")]
+    public void SynthesizedProgramHasTheStaticClassSymbolShape()
+    {
+        var compilation = Compilation.Create("app", [SyntaxTree.ParseText("let value = 1")],
+            TestMetadataReferences.Default, new CompilationOptions(OutputKind.ConsoleApplication));
+        var program = Assert.IsAssignableFrom<NamedTypeSymbol>(compilation.GetEntryPoint()!.ContainingType);
+
+        Assert.True(program.IsStatic);
+        Assert.True(program.IsAbstract);
+        Assert.True(program.IsClosed);
+        Assert.True(program.IsImplicitlyDeclared);
+    }
+
     public static IEnumerable<object[]> LegalMainSignatures()
     {
         var returnShapes = new (string Modifier, string ReturnType, string Body, SpecialType BridgeReturnType)[]
@@ -50,6 +126,7 @@ public class EntryPointDiagnosticsTests
 
     [Theory]
     [MemberData(nameof(LegalMainSignatures))]
+    [Trait("Target", "DotNet")]
     public void ConsoleApp_AllLegalMainReturnAndParameterShapes_AreAccepted(
         string modifier,
         string returnType,
@@ -80,11 +157,12 @@ class Program {
             diagnostic.Descriptor == CompilerDiagnostics.EntryPointHasInvalidSignature ||
             diagnostic.Descriptor == CompilerDiagnostics.ConsoleApplicationRequiresEntryPoint);
 
-        var entryPoint = Assert.IsAssignableFrom<IMethodSymbol>(compilation.GetEntryPoint());
+        var entryPoint = Assert.IsAssignableFrom<MethodSymbol>(compilation.GetEntryPoint());
         Assert.Equal(bridgeReturnType, entryPoint.ReturnType.SpecialType);
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
     public void SynthesizedEntryPointArguments_UseCompilationStringArrayType()
     {
         var compilation = Compilation.Create(
@@ -93,9 +171,9 @@ class Program {
             TestMetadataReferences.Default,
             new CompilationOptions(OutputKind.ConsoleApplication));
 
-        var entryPoint = Assert.IsAssignableFrom<IMethodSymbol>(compilation.GetEntryPoint());
+        var entryPoint = Assert.IsAssignableFrom<MethodSymbol>(compilation.GetEntryPoint());
         var parameter = Assert.Single(entryPoint.Parameters);
-        var argsType = Assert.IsAssignableFrom<IArrayTypeSymbol>(parameter.Type);
+        var argsType = Assert.IsAssignableFrom<ArrayTypeSymbol>(parameter.Type);
 
         Assert.Equal(1, argsType.Rank);
         Assert.Equal(SpecialType.System_String, argsType.ElementType.SpecialType);
@@ -103,6 +181,7 @@ class Program {
     }
 
     [Fact]
+    [Trait("Target", "Shared")]
     public void ConsoleApp_WithoutMain_ProducesDiagnostic()
     {
         var tree = SyntaxTree.ParseText("");
@@ -112,6 +191,7 @@ class Program {
     }
 
     [Fact]
+    [Trait("Target", "Shared")]
     public void ConsoleApp_WithMultipleMainMethods_ProducesAmbiguousDiagnostic()
     {
         var code = """
@@ -137,6 +217,7 @@ class Helper {
     }
 
     [Fact]
+    [Trait("Target", "Shared")]
     public void TopLevelStatements_WithUserDefinedMain_ProducesAmbiguousDiagnostic()
     {
         var topLevel = SyntaxTree.ParseText("let x = 0");
@@ -156,6 +237,7 @@ class App {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
     public void ConsoleApp_WithValueTaskMain_ProducesInvalidSignatureDiagnostic()
     {
         var code = """
@@ -185,6 +267,7 @@ class Program {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
     public void ConsoleApp_WithResultOfStringMain_ProducesInvalidSignatureDiagnostic()
     {
         var code = """
@@ -214,6 +297,7 @@ class Program {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
     public void ConsoleApp_WithTaskMain_SynthesizesBridge()
     {
         var code = """
@@ -243,7 +327,7 @@ class Program {
 
         var methods = compilation.SourceGlobalNamespace
             .GetAllMembersRecursive()
-            .OfType<IMethodSymbol>()
+            .OfType<MethodSymbol>()
             .ToArray();
         var main = Assert.Single(methods, m => m.Name == EntryPointSignature.EntryPointName);
 
@@ -264,6 +348,7 @@ class Program {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
     public void WindowsApp_WithTaskOfIntMain_SynthesizesBridge()
     {
         var code = """
@@ -293,7 +378,7 @@ class Program {
 
         var methods = compilation.SourceGlobalNamespace
             .GetAllMembersRecursive()
-            .OfType<IMethodSymbol>()
+            .OfType<MethodSymbol>()
             .ToArray();
         Assert.Contains(methods, m => m.Name == EntryPointSignature.EntryPointName);
 
@@ -305,6 +390,7 @@ class Program {
     }
 
     [Fact]
+    [Trait("Target", "Shared")]
     public void ClassLibrary_SynthesizesTopLevelProgramWithoutEntryPointDiagnostic()
     {
         var tree = SyntaxTree.ParseText("");
@@ -325,6 +411,7 @@ class Program {
     }
 
     [Fact]
+    [Trait("Target", "Shared")]
     public void TopLevelStatements_SynthesizeImplicitEntryPoint()
     {
         var tree = SyntaxTree.ParseText("let x = 0");
@@ -336,7 +423,7 @@ class Program {
 
         var entryPoint = compilation.GetEntryPoint();
 
-        var method = Assert.IsAssignableFrom<IMethodSymbol>(entryPoint);
+        var method = Assert.IsAssignableFrom<MethodSymbol>(entryPoint);
         Assert.True(method.IsImplicitlyDeclared);
         Assert.True(method.CanBeReferencedByName);
     }

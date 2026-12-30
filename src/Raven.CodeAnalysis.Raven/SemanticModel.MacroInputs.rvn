@@ -1,0 +1,168 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Concurrent.*
+import System.Collections.Immutable.*
+import System.Threading.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public open partial class SemanticModel {
+    private readonly field _macroFragmentRegionCache = ConcurrentDictionary<SyntaxNode, ImmutableArray<MacroFragmentRegion>>()
+
+    private readonly field _macroTokenInfoCache = ConcurrentDictionary<SyntaxNode, ImmutableArray<MacroTokenInfo>>()
+
+    private readonly field _macroInputSnapshotCache = ConcurrentDictionary<SyntaxNode, MacroInputSnapshot>()
+
+    private readonly field _macroEmbeddedLanguageProjectionCache = ConcurrentDictionary<SyntaxNode, MacroEmbeddedLanguageProjection>()
+
+    func GetMacroSignatureHelp(position: int) -> MacroSignatureHelp? {
+        use semanticAccess = EnterSemanticAccess(CancellationToken.None)
+        if position < 0 || position > SyntaxTree.GetRoot().FullSpan.End {
+            throw ArgumentOutOfRangeException(nameof(position))
+        }
+        return MacroSignatureHelpService.GetSignatureHelp(SemanticModelMacroToolingServices(self), position)
+    }
+
+    func GetMacroFragmentRegions(expression: FreestandingMacroExpressionSyntax,
+        cancellationToken: CancellationToken = default) -> ImmutableArray<MacroFragmentRegion> =>
+        GetMacroFragmentRegionsCore(expression, cancellationToken)
+
+    func GetMacroFragmentRegions(declaration: FreestandingMacroDeclarationSyntax,
+        cancellationToken: CancellationToken = default) -> ImmutableArray<MacroFragmentRegion> =>
+        GetMacroFragmentRegionsCore(declaration, cancellationToken)
+
+    func GetMacroFragmentRegions(member: FreestandingMacroMemberDeclarationSyntax,
+        cancellationToken: CancellationToken = default) -> ImmutableArray<MacroFragmentRegion> =>
+        GetMacroFragmentRegionsCore(member, cancellationToken)
+
+    internal func GetMacroFragmentRegionsCore(syntax: SyntaxNode, cancellationToken: CancellationToken) -> ImmutableArray<MacroFragmentRegion> {
+        ValidateMacroInvocationSyntax(syntax)
+        use semanticAccess = EnterSemanticAccess(cancellationToken)
+        if _macroFragmentRegionCache.TryGetValue(syntax, out let cached) {
+            return cached
+        }
+
+        let regions = MacroFragmentRegionService.GetFragmentRegions(SemanticModelMacroToolingServices(self), syntax, syntax, cancellationToken)
+        return _macroFragmentRegionCache.GetOrAdd(syntax, regions)
+    }
+
+    func GetMacroTokens(expression: FreestandingMacroExpressionSyntax,
+        cancellationToken: CancellationToken = default) -> ImmutableArray<MacroTokenInfo> =>
+        GetMacroTokensCore(expression, cancellationToken)
+
+    func GetMacroTokens(declaration: FreestandingMacroDeclarationSyntax,
+        cancellationToken: CancellationToken = default) -> ImmutableArray<MacroTokenInfo> =>
+        GetMacroTokensCore(declaration, cancellationToken)
+
+    func GetMacroTokens(member: FreestandingMacroMemberDeclarationSyntax,
+        cancellationToken: CancellationToken = default) -> ImmutableArray<MacroTokenInfo> =>
+        GetMacroTokensCore(member, cancellationToken)
+
+    internal func GetMacroTokensCore(syntax: SyntaxNode, cancellationToken: CancellationToken) -> ImmutableArray<MacroTokenInfo> {
+        ValidateMacroInvocationSyntax(syntax)
+        use semanticAccess = EnterSemanticAccess(cancellationToken)
+        if _macroTokenInfoCache.TryGetValue(syntax, out let cached) {
+            return cached
+        }
+
+        let tokens = MacroTokenInfoService.GetTokens(SemanticModelMacroToolingServices(self), syntax, syntax, cancellationToken)
+        return _macroTokenInfoCache.GetOrAdd(syntax, tokens)
+    }
+
+    func GetMacroInputSnapshot(expression: FreestandingMacroExpressionSyntax,
+        cancellationToken: CancellationToken = default) -> MacroInputSnapshot =>
+        GetMacroInputSnapshotCore(expression, cancellationToken)
+
+    func GetMacroInputSnapshot(declaration: FreestandingMacroDeclarationSyntax,
+        cancellationToken: CancellationToken = default) -> MacroInputSnapshot =>
+        GetMacroInputSnapshotCore(declaration, cancellationToken)
+
+    func GetMacroInputSnapshot(member: FreestandingMacroMemberDeclarationSyntax,
+        cancellationToken: CancellationToken = default) -> MacroInputSnapshot =>
+        GetMacroInputSnapshotCore(member, cancellationToken)
+
+    internal func GetMacroInputSnapshotCore(syntax: SyntaxNode, cancellationToken: CancellationToken) -> MacroInputSnapshot {
+        ValidateMacroInvocationSyntax(syntax, out let invocation)
+        use semanticAccess = EnterSemanticAccess(cancellationToken)
+        if _macroInputSnapshotCache.TryGetValue(syntax, out let cached) {
+            return cached
+        }
+
+        let span = if let tree: MacroTokenTreeSyntax = invocation.TokenTree {
+            let end = if tree.CloseBraceToken.IsMissing then tree.BodyToken.Span.End else tree.CloseBraceToken.SpanStart
+            TextSpan.FromBounds(tree.OpenBraceToken.Span.End, end)
+        } else {
+            TextSpan(syntax.Span.End, 0)
+        }
+        let snapshot = MacroInputSnapshot(span, GetMacroTokensCore(syntax, cancellationToken),
+            GetMacroFragmentRegionsCore(syntax, cancellationToken))
+        return _macroInputSnapshotCache.GetOrAdd(syntax, snapshot)
+    }
+
+    func GetMacroEmbeddedLanguageProjection(expression: FreestandingMacroExpressionSyntax,
+        cancellationToken: CancellationToken = default) -> MacroEmbeddedLanguageProjection? =>
+        GetMacroEmbeddedLanguageProjectionCore(expression, cancellationToken)
+
+    func GetMacroEmbeddedLanguageProjection(declaration: FreestandingMacroDeclarationSyntax,
+        cancellationToken: CancellationToken = default) -> MacroEmbeddedLanguageProjection? =>
+        GetMacroEmbeddedLanguageProjectionCore(declaration, cancellationToken)
+
+    func GetMacroEmbeddedLanguageProjection(member: FreestandingMacroMemberDeclarationSyntax,
+        cancellationToken: CancellationToken = default) -> MacroEmbeddedLanguageProjection? =>
+        GetMacroEmbeddedLanguageProjectionCore(member, cancellationToken)
+
+    func GetMacroEmbeddedLanguageProjection(position: int,
+        cancellationToken: CancellationToken = default) -> MacroEmbeddedLanguageProjection? {
+        let length = SyntaxTree.GetRoot(cancellationToken).FullSpan.End
+        if position < 0 || position > length {
+            throw ArgumentOutOfRangeException(nameof(position))
+        }
+
+        use semanticAccess = EnterSemanticAccess(cancellationToken)
+        let services = SemanticModelMacroToolingServices(self)
+        if !MacroEmbeddedLanguageProjectionService.TryFindInvocationAtPosition(services, position, cancellationToken,
+            out let syntax, out let resolutionContext) {
+            return null
+        }
+        let invocation: SyntaxNode = syntax else {
+            return null
+        }
+        let context: SyntaxNode = resolutionContext else {
+            return null
+        }
+        return if object.ReferenceEquals(invocation.SyntaxTree, SyntaxTree) {
+            GetMacroEmbeddedLanguageProjectionCore(invocation, cancellationToken)
+        } else {
+            MacroEmbeddedLanguageProjectionService.GetProjection(services, invocation, context, cancellationToken)
+        }
+    }
+
+    internal func GetMacroEmbeddedLanguageProjectionCore(syntax: SyntaxNode, cancellationToken: CancellationToken) -> MacroEmbeddedLanguageProjection? {
+        ValidateMacroInvocationSyntax(syntax)
+        use semanticAccess = EnterSemanticAccess(cancellationToken)
+        if _macroEmbeddedLanguageProjectionCache.TryGetValue(syntax, out let cached) {
+            return cached
+        }
+
+        let projection: MacroEmbeddedLanguageProjection = MacroEmbeddedLanguageProjectionService.GetProjection(
+            SemanticModelMacroToolingServices(self), syntax, syntax, cancellationToken) else {
+            return null
+        }
+        return _macroEmbeddedLanguageProjectionCache.GetOrAdd(syntax, projection)
+    }
+
+    private func ValidateMacroInvocationSyntax(syntax: SyntaxNode) =>
+        ValidateMacroInvocationSyntax(syntax, out _)
+
+    private func ValidateMacroInvocationSyntax(syntax: SyntaxNode, out invocation: FreestandingMacroInvocation) {
+        ArgumentNullException.ThrowIfNull(syntax, nameof(syntax))
+        if syntax.SyntaxTree != SyntaxTree {
+            throw ArgumentException("Macro invocation is not part of this semantic model's syntax tree.", nameof(syntax))
+        }
+        if !FreestandingMacroInvocation.TryCreate(syntax, out invocation) {
+            throw ArgumentException("Syntax is not a freestanding macro carrier.", nameof(syntax))
+        }
+    }
+}

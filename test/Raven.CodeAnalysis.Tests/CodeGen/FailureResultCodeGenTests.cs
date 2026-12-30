@@ -4,6 +4,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Tests;
 
+[Trait("Target", "DotNet")]
 public class FailureResultCodeGenTests
 {
     private const string Contracts = """

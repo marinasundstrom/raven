@@ -1,0 +1,97 @@
+namespace Raven.CodeAnalysis.Documentation
+
+import System.*
+import System.Collections.Generic.*
+import System.Diagnostics.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static partial class ExternalDocumentationEmitter {
+    static func Collect(sourceNamespace: NamespaceSymbol, additionalSymbols: IEnumerable<Symbol>,
+        includeMarkdown: bool = true) -> IEnumerable<DocumentationEmissionEntry> {
+        let seen = HashSet<string>(StringComparer.Ordinal)
+        for symbol in EnumerateDocumentableSymbols(sourceNamespace) {
+            if TryCreateEntry(symbol, includeMarkdown, seen, out let entry) {
+                if let collected: DocumentationEmissionEntry = entry {
+                    yield collected
+                }
+            }
+        }
+        for symbol in additionalSymbols {
+            if TryCreateEntry(symbol, includeMarkdown, seen, out let entry) {
+                if let collected: DocumentationEmissionEntry = entry {
+                    yield collected
+                }
+            }
+        }
+    }
+
+    private static func TryCreateEntry(symbol: Symbol, includeMarkdown: bool, seen: HashSet<string>,
+        [NotNullWhen(true)] out entry: DocumentationEmissionEntry?) -> bool {
+        entry = null
+        if symbol.IsImplicitlyDeclared {
+            return false
+        }
+        let comment: DocumentationComment = symbol.GetDocumentationComment() else {
+            return false
+        }
+        if string.IsNullOrWhiteSpace(comment.Content) {
+            return false
+        }
+        if !includeMarkdown && comment.Format == DocumentationFormat.Markdown && !LooksLikeXmlDocumentation(comment.Content) {
+            return false
+        }
+        if !DocumentationCommentIdBuilder.TryGetMemberId(symbol, out let memberId) {
+            return false
+        }
+        if !seen.Add(memberId) {
+            return false
+        }
+        entry = DocumentationEmissionEntry(memberId, comment)
+        return true
+    }
+
+    private static func EnumerateDocumentableSymbols(namespaceSymbol: NamespaceSymbol) -> IEnumerable<Symbol> {
+        for member in namespaceSymbol.GetMembers() {
+            match member {
+                NamespaceSymbol nestedNamespace => {
+                    yield nestedNamespace
+                    for nested in EnumerateDocumentableSymbols(nestedNamespace) {
+                        yield nested
+                    }
+                }
+                NamedTypeSymbol namedType => {
+                    for nested in EnumerateDocumentableSymbols(namedType) {
+                        yield nested
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    private static func EnumerateDocumentableSymbols(typeSymbol: NamedTypeSymbol) -> IEnumerable<Symbol> {
+        yield typeSymbol
+        for member in typeSymbol.GetMembers() {
+            if let nestedType: NamedTypeSymbol = member {
+                for nested in EnumerateDocumentableSymbols(nestedType) {
+                    yield nested
+                }
+                continue
+            }
+            if member is MethodSymbol { AssociatedSymbol: not null } {
+                continue
+            }
+            if member is not MethodSymbol and not PropertySymbol and not FieldSymbol and not EventSymbol {
+                continue
+            }
+            yield member
+        }
+    }
+
+    private static func LooksLikeXmlDocumentation(content: string) -> bool {
+        if string.IsNullOrWhiteSpace(content) {
+            return false
+        }
+        return content.TrimStart().StartsWith("<", StringComparison.Ordinal)
+    }
+}

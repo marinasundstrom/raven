@@ -20,31 +20,106 @@ let colors = [
 ]
 ```
 
-## Immutable, mutable, and array forms
+## Arrays with a runtime length
 
-When no surrounding type determines the collection kind, Raven uses the
-literal's opening syntax to choose a default:
-
-| Form | Default type |
-| --- | --- |
-| `[a, b]` | `ImmutableList<T>` |
-| `![a, b]` | `List<T>` |
-| `[|a, b|]` | CLR array `T[N]` or `T[]` |
+Construct an array type with a count to allocate default-initialized storage:
 
 ```raven
-let immutable = [1, 2, 3]       // ImmutableList<int>
-let mutable = ![1, 2, 3]        // List<int>
-let array = [|1, 2, 3|]         // int[3]
+let values = int[](10)
+let tokens = Token[](count)
+let references = object?[](count: 10)
+let rows = int[][](3)
+let entries = (string?, int)[](3)
 ```
 
-The same defaults apply when elements use newline or semicolon separators. The
-`!` marker makes mutable collection creation intentional; an explicit target
-type can choose a different mutable or immutable collection without it:
+The count is evaluated once and must be implicitly convertible to `int`. Zero
+creates an empty array. Negative constants are diagnosed; negative runtime
+counts throw `OverflowException` on .NET. This form allocates a rank-one array;
+`T[][](count)` allocates only the outer array, leaving inner arrays null.
+Tuple element types use the same form, including named and nested tuple types.
+For example, `(name: string?, value: int)[](count)` allocates tuple storage;
+the parenthesized part is a type, not a tuple value being indexed.
+
+Elements receive their runtime default values, without invoking element
+constructors: zero for numeric values, default storage for structs, and null for
+references. As with .NET array allocation, writing a non-nullable reference
+element type does not initialize those references. Fill the elements before
+reading them as non-null values, or use a nullable element type when null is an
+intended element value. A constant count retains fixed-size type information (`int[](10)` has type
+`int[10]`); a runtime count produces `T[]`. Both use the same array storage.
+Array literals and comprehensions remain available for initialized contents.
+
+## Contextual types and defaults
+
+An expected collection type determines the representation of `[...]`. Without
+one, the .NET target infers `List<T>` for item literals and `Dictionary<K, V>` for
+key/value literals. These inferred types expose mutation operations. A `let`
+binding prevents reassignment of the variable, not mutation of the collection.
 
 ```raven
-let queue: Queue<int> = [1, 2, 3]
-let list: List<int> = [1, 2, 3]
+let values = [1, 2, 3]         // List<int>
+values.Add(4)
+let byName = ["Ada": 10]       // Dictionary<string, int>
+let array: int[] = [1, 2, 3]
+let immutable: ImmutableList<int> = [1, 2, 3]
+let explicitArray = [|1, 2, 3|] // int[3]
 ```
+
+The same rules apply to spreads, ranges, comprehensions and separators. Empty
+`[]` still requires an expected type because it supplies no element type.
+
+There is no special `![...]` collection form. `!` is ordinary logical negation,
+so applying it to a list or dictionary reports the unsupported-operator diagnostic.
+Named macro forms such as `name![...]` remain a separate syntax concern.
+
+### neoCLR defaults and current runtime gaps
+
+The neoCLR target selects the readonly `System.Collections.List<T>` and
+`System.Collections.Map<K,V>` interface contracts, with `ArrayList<T>` and
+`HashMap<K,V>` construction providers. Readonly access does not imply immutable
+backing storage; existing mutable implementations may provide storage.
+
+For example, neoCLR infers `Map<string, int>` for this literal.
+
+```raven
+let scores = ["Ada": 10, "Lin": 12]
+```
+
+With a compatible neoCLR library, inferred string maps use the same checked
+`HashMap` constructor as an explicit `Map<string, V>` or `MutableMap<string, V>`
+target. Keys use ordinal string comparison. Each key and value is evaluated
+once in source order before construction rejects any duplicate keys.
+This path supports individual entries and single-entry spreads. Whole-map
+spreads and comprehensions remain unsupported. Empty `[]` needs a target.
+
+Other inferred collections require an accessible parameterless constructor
+and an accessible instance `Add`. In particular, maps with non-string keys
+can still fail when the provider requires an explicit comparer. Raven
+reports a diagnostic at the literal if the required construction contract
+is missing. It never substitutes a .NET collection.
+
+## Collection-builder factories
+
+A target collection type marked with the framework `CollectionBuilderAttribute`
+can supply a static factory accepting `ReadOnlySpan<T>`. Raven converts the
+literal elements to `T` and supplies one span argument; the factory parameter
+does not need a `params` annotation. Empty literals supply an empty span.
+Incompatible element types remain errors. This also applies when a method's
+parameter supplies the collection target type. Spreads are collected into the
+same span argument, including when `T` is a source-declared class or interface.
+An explicitly supplied span is a normal argument even when the factory parameter
+is marked `params`; it is not expanded into individual elements.
+
+On .NET, a `params` parameter whose type uses a collection builder also
+accepts individual arguments and spreads. For example, with
+`params items: ImmutableArray<object>`, the call `Collect(1, ...more)`
+places `1` first, followed by each item in `more`. Passing an existing
+`ImmutableArray<object>` as the sole argument uses the normal parameter
+form.
+
+This framework interop path is validated on .NET. Other targets require the
+corresponding metadata, collection and span contracts; the annotation alone does
+not establish runtime support.
 
 ## Spreading existing collections
 
@@ -60,7 +135,31 @@ let array = [|0, ...middle, 6|]
 The spread source must implement `System.Collections.IEnumerable`, either
 directly or through a generic interface such as `IEnumerable<T>`. Its elements
 must be convertible to the destination element type. A source that is not
-enumerable reports `RAV2022`.
+enumerable reports `RAV2022`. When a source implements `IEnumerable<T>`,
+the spread contributes `T` to element inference. For example, spreading a
+`Container<string>` that implements `IEnumerable<int>` contributes `int`.
+
+A type parameter constrained to `IEnumerable<T>` also contributes `T`.
+When only non-generic `IEnumerable` is available, the element type is
+`object`, even if the container itself has a type argument. Comprehensions
+use the same rule for the iteration variable.
+
+```raven
+func copy<T, TSource>(items: TSource) -> T[]
+    where TSource: System.Collections.Generic.IEnumerable<T> {
+    return [|...items|]
+}
+```
+
+Elements and spread sources are evaluated once, from left to right. In
+`[first(), ...read(), last()]`, the spread contributes the values it reads
+before `last()` runs. If two calls to `read()` return the same mutable array,
+each spread copies the values present at that point.
+
+Spreading an array copies its elements into the destination collection. A lone
+array spread does not alias the source array, including when the expected type
+is `IEnumerable<T>`. The source expression is evaluated once. Copying is shallow:
+reference-valued elements retain their identity.
 
 A bare range element expands in the same way:
 
@@ -84,7 +183,11 @@ let rangeSquares = [for n in 1..=10 => n * n]
 ```
 
 The optional `if` filters values before the selector runs. The source may be a
-range or any value accepted by `for`.
+range or any value accepted by `for`. The iteration variable is in scope in
+the filter and selectors, including both the key and value of a dictionary
+entry. It shadows an outer local of the same name only within that scope.
+For example, `x` and `extra` refer to distinct locals in
+`[for x in values if x < extra => x: extra - x]`.
 
 The iteration target can be a pattern:
 
@@ -103,16 +206,20 @@ target typing and element conversions as ordinary collection elements.
 
 ## Dictionary expressions
 
-Write `key: value` to create a dictionary entry:
+Write `key: value` to create a dictionary entry. Both expressions are
+required, including in `...key: value` and comprehension selectors.
+A missing key or value produces `RAV1000` (expression expected).
+Use `Dictionary<int, int>()` for an empty .NET dictionary. The syntax
+`[:]` leaves both expressions missing.
 
 ```raven
 let byName = ["Ada": 10, "Lin": 12]
-let mutableByName = !["Ada": 10, "Lin": 12]
 ```
 
-Without a target type, the bare form produces
-`ImmutableDictionary<TKey, TValue>` and the `!` form produces
-`Dictionary<TKey, TValue>`.
+Without an expected type, the .NET target produces `Dictionary<TKey, TValue>`.
+Duplicate keys fail during construction with `ArgumentException`; insertion does
+not silently replace an earlier entry. Explicit immutable target types remain
+available.
 
 Dictionary expressions support spreads and comprehensions:
 
@@ -128,6 +235,18 @@ let doubled = [for let (key, value) in [("a", 1), ("b", 2)] =>
 `...key: value` inserts one entry in spread position. A dictionary spread must
 provide values compatible with
 `IEnumerable<KeyValuePair<TKey, TValue>>` after key and value conversions.
+
+A generic source can supply this contract through a type parameter constraint.
+The same requirement applies to inferred and explicitly typed dictionaries.
+
+```raven
+import System.Collections.Generic.*
+
+func withFirst<TSource>(items: TSource) -> Dictionary<string, int>
+    where TSource: IEnumerable<KeyValuePair<string, int>> {
+    return ["first": 2, ...items]
+}
+```
 
 If any element has dictionary shape, the whole expression is dictionary-shaped.
 It cannot mix dictionary entries with positional elements, range elements, or a
@@ -162,6 +281,12 @@ For a fixed-length target `T[N]`, Raven checks the element count whenever it can
 prove it statically. Ordinary elements contribute one item, and a spread from a
 fixed-length `T[M]` contributes `M`. A proven mismatch is a compile-time error.
 
+For both inferred arrays and explicit array targets, a statically known
+length greater than 2,147,483,647 produces `RAV0385`. For example,
+`[|0..=2147483647|]` has one element too many because the range includes
+both endpoints. The compiler counts these elements without allocating the
+array. Runtime allocation limits can be lower.
+
 Multidimensional arrays such as `T[,]` are not created by collection-expression
 syntax. Create them through a runtime API or another existing value, then use
 normal indexing and assignment.
@@ -172,13 +297,20 @@ elements are supported.
 
 ### Collection targets
 
-A non-array target must have an accessible parameterless constructor and an
-instance `Add` method. Raven constructs the target and calls `Add` for each
-element. The method's parameter type determines element conversions.
+For construction through `Add`, the concrete target needs an accessible
+parameterless constructor and an accessible instance `Add` method. Raven
+constructs the target and calls `Add` for each element. The selected
+method's parameter type determines element conversions. Inaccessible
+overloads do not supply a contextual type.
 
-A dictionary target uses the same builder model but requires an accessible
+A dictionary constructed this way requires an accessible
 `Add(key, value)` method. Keys and values are converted to its two parameter
-types.
+types. Collection builders and array conversions use their own construction
+rules.
+
+**.NET only.** An `ImmutableDictionary<TKey, TValue>` literal uses
+`ImmutableDictionary.CreateRange` after collecting the entries. It does
+not need a public constructor on the immutable type.
 
 ### Inference without a target
 
@@ -187,7 +319,7 @@ ranges contribute their element types. Numeric conversions can produce a common
 type:
 
 ```raven
-let values = [1, 2.0] // ImmutableList<double>
+let values = [1, 2.0] // List<double>
 ```
 
 Inference does not fall back to `object`, `System.ValueType`, or an interface
@@ -216,6 +348,22 @@ let span: System.Span<byte> = []
 
 With a target, Raven creates the corresponding empty array, initialized
 collection, or empty span.
+
+An `if` expression can obtain this target from its other branch when no
+surrounding target is available. This works in either branch order, including
+an empty collection as the final expression of a branch block:
+
+```raven
+func Select(flag: bool, values: int[]) -> int[] {
+    let selected = if flag { values } else { [] }
+    return selected
+}
+```
+
+Only the selected branch executes. Two empty branches still need an external
+target; neither supplies an independently known collection type. An explicit
+surrounding target takes precedence. This does not change the default collection
+kind for nonempty literals without a target.
 
 ## Element access
 

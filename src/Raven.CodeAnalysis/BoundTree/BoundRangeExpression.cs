@@ -2,12 +2,12 @@ using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
 
-internal partial class BoundRangeExpression : BoundExpression
+internal sealed partial class BoundRangeExpression : BoundExpression
 {
     public BoundRangeExpression(
         BoundIndexExpression? left,
         BoundIndexExpression? right,
-        ITypeSymbol type,
+        TypeSymbol type,
         bool isUpperExclusive = true)
         : base(type, null, BoundExpressionReason.None)
     {
@@ -15,6 +15,8 @@ internal partial class BoundRangeExpression : BoundExpression
         Right = right;
         IsUpperExclusive = isUpperExclusive;
     }
+
+    public override TypeSymbol Type => base.Type ?? throw new System.InvalidOperationException("A bound range must have a type.");
 
     public BoundIndexExpression? Left { get; }
 

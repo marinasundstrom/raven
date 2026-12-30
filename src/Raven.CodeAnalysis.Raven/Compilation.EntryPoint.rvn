@@ -1,0 +1,60 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import System.Threading.*
+import Raven.CodeAnalysis.Symbols.*
+
+public open partial class Compilation : EntryPointServices {
+    private readonly field _entryPointGate: object = object()
+
+    private field _entryPointComputed: bool
+
+    private field _entryPoint: MethodSymbol?
+
+    private field _entryPointDiagnostics: ImmutableArray<Diagnostic> = ImmutableArray<Diagnostic>.Empty
+
+    // Heap-async targets own startup and result adaptation.
+    val EntryPointServices.UsesTargetEntryPoint: bool =>
+        Options.UseHeapAsyncStateMachines && Options.TargetCoreAssemblyName is not null
+
+    func GetEntryPoint(cancellationToken: CancellationToken = default) -> MethodSymbol? {
+        EnsureEntryPointComputed(cancellationToken)
+        return _entryPoint
+    }
+
+    internal func GetEntryPointDiagnostics(cancellationToken: CancellationToken = default) -> ImmutableArray<Diagnostic> {
+        EnsureEntryPointComputed(cancellationToken)
+        return _entryPointDiagnostics
+    }
+
+    internal func IsEntryPointCandidate(method: MethodSymbol) -> bool =>
+        IsEntryPointCandidate(self, method)
+
+    private func EnsureEntryPointComputed(cancellationToken: CancellationToken) {
+        cancellationToken.ThrowIfCancellationRequested()
+        if Volatile.Read(ref _entryPointComputed) {
+            return
+        }
+
+        EnsureSetup()
+        EnsureSourceDeclarationsComplete()
+        lock _entryPointGate {
+            cancellationToken.ThrowIfCancellationRequested()
+            if _entryPointComputed {
+                return
+            }
+
+            EnsureSemanticModelsCreated()
+            for model in _semanticModels.SourceModels {
+                cancellationToken.ThrowIfCancellationRequested()
+                model.EnsureTopLevelFunctionDeclarations(model.SyntaxTree.GetRoot(cancellationToken))
+            }
+
+            let entryPoint = ResolveEntryPointCore(self, NamespaceSymbolExtensions.GetAllMembersRecursive(SourceGlobalNamespace),
+                out let diagnostics, cancellationToken)
+            _entryPoint = entryPoint
+            _entryPointDiagnostics = diagnostics
+            Volatile.Write(ref _entryPointComputed, true)
+        }
+    }
+}

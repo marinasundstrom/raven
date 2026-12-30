@@ -1,9 +1,64 @@
+using System.Runtime.Loader;
+
 using Raven.CodeAnalysis.Scripting;
 
 namespace Raven.CodeAnalysis.Tests.CodeGen.Scripting;
 
+[Trait("Target", "DotNet")]
 public sealed class ScriptExecutionTests
 {
+    [Fact]
+    public async Task ContinuationsKeepDistinctVariableAndResultTypes()
+    {
+        using var first = await RavenScript.RunAsync("""
+            var count = 40
+            var label = "before"
+            count
+            """);
+        Assert.Equal(40, first.ReturnValue);
+
+        using var next = await first.ContinueWithAsync("""
+            count = count + 2
+            label = "after"
+            label
+            """);
+        Assert.Equal("after", next.ReturnValue);
+
+        using var last = await next.ContinueWithAsync("count + label.Length");
+        Assert.Equal(47, last.ReturnValue);
+    }
+
+    [Fact]
+    public async Task FailedAndCanceledContinuationsLeaveLatestStateUsable()
+    {
+        using var first = await RavenScript.RunAsync("var value = 40");
+        await Assert.ThrowsAsync<RavenCompilationException>(() => first.ContinueWithAsync("missingName"));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            first.ContinueWithAsync("value = 0", new CancellationToken(canceled: true)));
+
+        using var next = await first.ContinueWithAsync("value + 2");
+        Assert.Equal(42, next.ReturnValue);
+        Assert.Same(first.Script.Options, next.Script.Options);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => first.ContinueWithAsync("value"));
+    }
+
+    [Fact]
+    public async Task DisposingEarlierStateClosesWholeChain()
+    {
+        using var first = await RavenScript.RunAsync("let value = 42");
+        using var next = await first.ContinueWithAsync("value");
+        first.Dispose();
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => next.ContinueWithAsync("value"));
+    }
+
+    [Fact]
+    public async Task ScriptRuntimeFailureExposesOriginalException()
+    {
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            RavenScript.RunAsync("throw System.InvalidOperationException(\"script failure\")"));
+        Assert.Equal("script failure", failure.Message);
+    }
+
     [Fact]
     public async Task RunAsync_ExecutesSubmission()
     {
@@ -92,6 +147,12 @@ public sealed class ScriptExecutionTests
         using var second = await first.ContinueWithAsync("let widget = Widget()");
         using var third = await second.ContinueWithAsync("widget.GetType().Name");
 
+        var name = first.Compilation.AssemblyName;
+        Assert.DoesNotContain(AssemblyLoadContext.Default.Assemblies, a => a.GetName().Name == name);
+        var host = new Targets.DotNetHostRuntime();
+        Assert.DoesNotContain(first.EmittedReference, RuntimeMetadataReferenceResolver.CreateReferences());
+        Assert.DoesNotContain(((PortableExecutableReference)first.EmittedReference).FilePath,
+            host.GetHostMetadataAssemblyPaths());
         Assert.Equal("Widget", third.ReturnValue);
     }
 

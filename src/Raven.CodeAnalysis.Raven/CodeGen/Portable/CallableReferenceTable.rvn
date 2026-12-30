@@ -1,0 +1,19 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import System.Collections.Generic.*
+
+// Keep compiler-symbol identity distinct from backend-owned handles.
+internal class CallableReferenceTable<THandle>(@import: (MethodSymbol) -> THandle) where THandle: class {
+    private readonly field _handles: Dictionary<MethodSymbol, THandle> = Dictionary<MethodSymbol, THandle>(SymbolEqualityComparer.Default)
+
+    internal func Declare(symbol: MethodSymbol, handle: THandle) => _handles.Add(symbol, handle)
+
+    internal func Resolve(symbol: MethodSymbol) -> THandle {
+        if _handles.TryGetValue(symbol, out let handle) {
+            return handle
+        }
+        let imported = @import(symbol)
+        _handles.Add(symbol, imported)
+        return imported
+    }
+}

@@ -29,167 +29,124 @@ public sealed class MatchExhaustivenessCodeFixProvider : CodeFixProvider
         if (!diagnostic.Location.IsInSource)
             return;
 
-        if (string.Equals(diagnostic.Id, CompilerDiagnostics.MatchExpressionNotExhaustive.Id, StringComparison.OrdinalIgnoreCase))
+        var add = string.Equals(diagnostic.Id, CompilerDiagnostics.MatchExpressionNotExhaustive.Id, StringComparison.OrdinalIgnoreCase);
+        if (add)
         {
-            RegisterAddMissingArmFix(context, diagnostic);
+            if (!IsPrimaryMissingCaseDiagnostic(context, diagnostic))
+                return;
+        }
+        else if (!string.Equals(diagnostic.Id, CompilerDiagnostics.MatchExpressionCatchAllRedundant.Id, StringComparison.OrdinalIgnoreCase))
+        {
             return;
         }
 
-        if (string.Equals(diagnostic.Id, CompilerDiagnostics.MatchExpressionCatchAllRedundant.Id, StringComparison.OrdinalIgnoreCase))
-            RegisterReplaceCatchAllFix(context, diagnostic);
+        var position = diagnostic.Location.SourceSpan.Start;
+        var node = context.Document.SyntaxTree?.GetRoot(context.CancellationToken).FindToken(position).Parent;
+        if (FindContainingMatch(node) is not { } syntax)
+            return;
+
+        var model = context.Document.GetSemanticModelAsync(position, context.CancellationToken).GetAwaiter().GetResult();
+        if (model is null)
+            return;
+
+        var semanticNode = model.SyntaxTree.GetRoot(context.CancellationToken).FindToken(position).Parent;
+        if (FindContainingMatch(semanticNode) is not { } semanticMatch)
+            return;
+
+        var missing = GetMatchExhaustiveness(model, semanticMatch, new MatchExhaustivenessOptions(ignoreCatchAllPatterns: !add)).MissingCases;
+        if (add)
+            RegisterAddMissingArmFix(context, syntax, model, semanticMatch, missing);
+        else if (node?.FirstAncestorOrSelf<MatchArmSyntax>() is { } arm)
+            RegisterCatchAllFix(context, arm, model, semanticMatch, missing);
     }
 
-    private static void RegisterAddMissingArmFix(CodeFixContext context, Diagnostic diagnostic)
+    private static void RegisterAddMissingArmFix(CodeFixContext context, SyntaxNode syntax, SemanticModel model,
+        SyntaxNode semanticMatch, ImmutableArray<string> missing)
     {
-        if (!IsPrimaryMissingCaseDiagnostic(context, diagnostic))
-            return;
-
-        var syntaxTree = context.Document.GetSyntaxTreeAsync(context.CancellationToken).GetAwaiter().GetResult();
-        var root = syntaxTree?.GetRoot(context.CancellationToken);
-        if (root is null)
-            return;
-
-        var matchSyntax = FindMatch(root, diagnostic.Location.SourceSpan);
-        if (matchSyntax is null)
-            return;
-
-        var semanticModel = context.Document
-            .GetSemanticModelAsync(diagnostic.Location.SourceSpan.Start, context.CancellationToken)
-            .GetAwaiter()
-            .GetResult();
-        if (semanticModel is null)
-            return;
-
-        var semanticMatch = FindMatch(
-            semanticModel.SyntaxTree.GetRoot(context.CancellationToken),
-            diagnostic.Location.SourceSpan);
-        if (semanticMatch is null)
-            return;
-
-        var missingCases = GetMatchExhaustiveness(
-            semanticModel,
-            semanticMatch,
-            new MatchExhaustivenessOptions(ignoreCatchAllPatterns: false)).MissingCases;
-        if (missingCases.IsDefaultOrEmpty)
+        if (missing.IsDefaultOrEmpty)
         {
-            if (!TryGetMissingCase(diagnostic, out var missingCase))
+            if (!TryGetMissingCase(context.Diagnostic, out var missingCase))
                 return;
-
-            missingCases = [missingCase];
+            missing = [missingCase];
         }
 
-        var patternTexts = missingCases
-            .Select(missingCase => FormatPatternText(missingCase, semanticModel, semanticMatch))
-            .Distinct(StringComparer.Ordinal)
-            .ToImmutableArray();
-        if (patternTexts.IsDefaultOrEmpty)
-            return;
+        var domain = model.GetTypeInfo(GetMatchScrutinee(semanticMatch)).Type?.GetNonNullableType();
+        var hierarchy = IndexHierarchy(domain);
+        var patterns = missing.Select(item => FormatPatternText(item, domain, hierarchy)).Distinct(StringComparer.Ordinal).ToArray();
+        var text = context.Document.Text;
+        var close = GetMatchCloseBraceToken(syntax).Span.Start;
+        var line = CodeFixLine.GetLineStart(text, close);
+        var indentEnd = CodeFixLine.GetIndentEnd(text, line, close);
+        var ownLine = indentEnd == close;
+        var indent = text.ToString(TextSpan.FromBounds(line, indentEnd));
+        var newline = CodeFixLine.GetNewline(text, line);
+        var armIndent = GetArmIndent(text, syntax, indent);
+        var builder = new System.Text.StringBuilder();
+        var start = line;
+        if (!ownLine)
+        {
+            start = close;
+            while (start > indentEnd && text[start - 1] is ' ' or '\t')
+                start--;
+            builder.Append(newline);
+        }
 
-        var sourceText = context.Document.GetTextAsync(context.CancellationToken).GetAwaiter().GetResult();
-        var text = sourceText.ToString();
-        var armText = string.Concat(patternTexts.Select(patternText =>
-            CreateMissingArmText(text, matchSyntax, patternText)));
-        var insertionPosition = GetLineStart(text, GetMatchCloseBraceToken(matchSyntax).Span.Start);
-        var change = new TextChange(new TextSpan(insertionPosition, 0), armText);
-        var title = patternTexts.Length == 1
-            ? $"Add missing match arm for '{patternTexts[0]}'"
-            : "Add all missing match arms";
+        foreach (var pattern in patterns)
+            builder.Append(armIndent).Append(pattern).Append(" => ").Append(ThrowPlaceholderExpression).Append(newline);
+        if (!ownLine)
+            builder.Append(indent);
 
-        context.RegisterCodeFix(
-            CodeAction.CreateTextChange(
-                title,
-                context.Document.Id,
-                change,
-                AddMissingArmsEquivalenceKey));
+        var change = new TextChange(TextSpan.FromBounds(start, ownLine ? line : close), builder.ToString());
+        var title = patterns.Length == 1 ? $"Add missing match arm for '{patterns[0]}'" : "Add all missing match arms";
+        context.RegisterCodeFix(CodeAction.CreateTextChange(title, context.Document.Id, change, AddMissingArmsEquivalenceKey));
+    }
+
+    private static string GetArmIndent(SourceText text, SyntaxNode syntax, string indent)
+    {
+        var arms = GetMatchArms(syntax);
+        if (arms.Count > 0)
+        {
+            var start = arms[0].Span.Start;
+            var line = CodeFixLine.GetLineStart(text, start);
+            if (CodeFixLine.GetIndentEnd(text, line, start) == start)
+                return text.ToString(TextSpan.FromBounds(line, start));
+        }
+
+        return indent + "    ";
     }
 
     private static bool IsPrimaryMissingCaseDiagnostic(CodeFixContext context, Diagnostic diagnostic)
     {
-        var first = context.Diagnostics.FirstOrDefault(candidate =>
-            string.Equals(
-                candidate.Id,
-                CompilerDiagnostics.MatchExpressionNotExhaustive.Id,
-                StringComparison.OrdinalIgnoreCase) &&
-            candidate.Location.SourceSpan.Equals(diagnostic.Location.SourceSpan) &&
-            ReferenceEquals(candidate.Location.SourceTree, diagnostic.Location.SourceTree));
+        foreach (var candidate in context.Diagnostics)
+        {
+            if (string.Equals(candidate.Id, diagnostic.Id, StringComparison.OrdinalIgnoreCase) &&
+                candidate.Location.SourceSpan == diagnostic.Location.SourceSpan &&
+                ReferenceEquals(candidate.Location.SourceTree, diagnostic.Location.SourceTree))
+                return ReferenceEquals(candidate, diagnostic);
+        }
 
-        return first is null || ReferenceEquals(first, diagnostic);
+        return true;
     }
 
-    private static void RegisterReplaceCatchAllFix(CodeFixContext context, Diagnostic diagnostic)
+    private static void RegisterCatchAllFix(CodeFixContext context, MatchArmSyntax arm, SemanticModel model,
+        SyntaxNode semanticMatch, ImmutableArray<string> missing)
     {
-        var syntaxTree = context.Document.GetSyntaxTreeAsync(context.CancellationToken).GetAwaiter().GetResult();
-        var root = syntaxTree?.GetRoot(context.CancellationToken);
-        if (root is null)
-            return;
-
-        var token = root.FindToken(diagnostic.Location.SourceSpan.Start);
-        var arm = token.Parent?.FirstAncestorOrSelf<MatchArmSyntax>();
-        var matchSyntax = FindContainingMatch(arm);
-        if (arm is null || matchSyntax is null)
-            return;
-
-        var semanticModel = context.Document
-            .GetSemanticModelAsync(diagnostic.Location.SourceSpan.Start, context.CancellationToken)
-            .GetAwaiter()
-            .GetResult();
-        if (semanticModel is null)
-            return;
-
-        var semanticMatch = FindMatch(
-            semanticModel.SyntaxTree.GetRoot(context.CancellationToken),
-            diagnostic.Location.SourceSpan);
-        if (semanticMatch is null)
-            return;
-
-        var ignoreCatchAllInfo = GetMatchExhaustiveness(
-            semanticModel,
-            semanticMatch,
-            new MatchExhaustivenessOptions(ignoreCatchAllPatterns: true));
-
-        if (!TryGetSingleMissingCase(ignoreCatchAllInfo.MissingCases, out var missingCase))
+        if (missing.IsDefaultOrEmpty)
         {
-            RegisterRemoveCatchAllFix(context, arm);
+            var span = LineRemoval.GetSpan(context.Document.Text, arm.Span);
+            if (span.Length > 0)
+                context.RegisterCodeFix(CodeAction.CreateTextChange("Remove redundant catch-all arm", context.Document.Id,
+                    new TextChange(span, string.Empty), RemoveCatchAllEquivalenceKey));
             return;
         }
 
-        if (missingCase == "_")
-        {
-            RegisterRemoveCatchAllFix(context, arm);
-            return;
-        }
-
-        var patternText = FormatPatternText(missingCase, semanticModel, semanticMatch);
-        var change = new TextChange(arm.Pattern.Span, patternText);
-
-        context.RegisterCodeFix(
-            CodeAction.CreateTextChange(
-                $"Replace catch-all with '{patternText}'",
-                context.Document.Id,
-                change,
-                ReplaceCatchAllEquivalenceKey));
-    }
-
-    private static void RegisterRemoveCatchAllFix(CodeFixContext context, MatchArmSyntax arm)
-    {
-        var sourceText = context.Document.GetTextAsync(context.CancellationToken).GetAwaiter().GetResult();
-        var text = sourceText.ToString();
-        var span = GetLineRemovalSpan(text, arm.Span);
-        if (span.Length == 0)
+        if (missing.Length != 1 || missing[0] == "_")
             return;
 
-        context.RegisterCodeFix(
-            CodeAction.CreateTextChange(
-                "Remove redundant catch-all arm",
-                context.Document.Id,
-                new TextChange(span, string.Empty),
-                RemoveCatchAllEquivalenceKey));
-    }
-
-    private static SyntaxNode? FindMatch(SyntaxNode root, TextSpan diagnosticSpan)
-    {
-        var token = root.FindToken(diagnosticSpan.Start);
-        return FindContainingMatch(token.Parent);
+        var domain = model.GetTypeInfo(GetMatchScrutinee(semanticMatch)).Type?.GetNonNullableType();
+        var pattern = FormatPatternText(missing[0], domain, IndexHierarchy(domain));
+        context.RegisterCodeFix(CodeAction.CreateTextChange($"Replace catch-all with '{pattern}'", context.Document.Id,
+            new TextChange(arm.Pattern.Span, pattern), ReplaceCatchAllEquivalenceKey));
     }
 
     private static bool TryGetMissingCase(Diagnostic diagnostic, out string missingCase)
@@ -220,30 +177,27 @@ public sealed class MatchExhaustivenessCodeFixProvider : CodeFixProvider
         return value.Substring(prefix.Length).Trim().TrimEnd('.');
     }
 
-    private static bool TryGetSingleMissingCase(ImmutableArray<string> missingCases, out string missingCase)
+    private static Dictionary<string, NamedTypeSymbol>? IndexHierarchy(TypeSymbol? domain)
     {
-        missingCase = string.Empty;
+        if (domain is null || !TypeCoverageHelper.TryGetSealedHierarchy(domain, out var root, out var projected))
+            return null;
 
-        if (missingCases.Length != 1)
-            return false;
-
-        missingCase = missingCases[0];
-        return true;
+        var cases = new Dictionary<string, NamedTypeSymbol>(StringComparer.Ordinal);
+        foreach (var type in TypeCoverageHelper.GetSealedHierarchyCoverageTypes(root, projected))
+        {
+            cases.TryAdd(type.Name, type);
+            cases.TryAdd(type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), type);
+        }
+        return cases;
     }
 
-    private static string FormatPatternText(
-        string missingCase,
-        SemanticModel semanticModel,
-        SyntaxNode matchSyntax)
+    private static string FormatPatternText(string missingCase, TypeSymbol? patternDomainType,
+        Dictionary<string, NamedTypeSymbol>? hierarchy)
     {
-        if (missingCase is "_" or "null" or "true" or "false" or "()" ||
+        if (patternDomainType is null || missingCase is "_" or "null" or "true" or "false" or "()" ||
             missingCase.StartsWith(".", StringComparison.Ordinal))
-        {
             return missingCase;
-        }
 
-        var scrutineeType = semanticModel.GetTypeInfo(GetMatchScrutinee(matchSyntax)).Type;
-        var patternDomainType = scrutineeType.GetNonNullableType();
         var union = patternDomainType.TryGetUnion() ?? patternDomainType.TryGetUnionCase()?.Union;
         if (union is not null)
         {
@@ -264,8 +218,8 @@ public sealed class MatchExhaustivenessCodeFixProvider : CodeFixProvider
                 return FormatTypedDeclarationPattern(missingCase);
         }
 
-        if (patternDomainType is INamedTypeSymbol { TypeKind: TypeKind.Enum } enumType &&
-            enumType.GetMembers().OfType<IFieldSymbol>().Any(field =>
+        if (patternDomainType is NamedTypeSymbol { TypeKind: TypeKind.Enum } enumType &&
+            enumType.GetMembers().OfType<FieldSymbol>().Any(field =>
                 field.IsConst &&
                 field.ContainingType?.TypeKind == TypeKind.Enum &&
                 string.Equals(field.Name, missingCase, StringComparison.Ordinal)))
@@ -273,22 +227,14 @@ public sealed class MatchExhaustivenessCodeFixProvider : CodeFixProvider
             return "." + missingCase;
         }
 
-        if (TypeCoverageHelper.TryGetSealedHierarchy(patternDomainType, out var sealedRoot))
-        {
-            var projectedHierarchy = patternDomainType as INamedTypeSymbol ?? sealedRoot;
-            var caseType = TypeCoverageHelper
-                .GetSealedHierarchyCoverageTypes(sealedRoot, projectedHierarchy)
-                .FirstOrDefault(candidate => MatchesTypeDisplay(candidate, missingCase));
-            if (caseType is not null)
-                return FormatSealedHierarchyPattern(caseType, missingCase);
-        }
-
-        return missingCase;
+        return hierarchy is not null && hierarchy.TryGetValue(missingCase, out var candidate)
+            ? FormatSealedHierarchyPattern(candidate, missingCase)
+            : missingCase;
     }
 
-    private static string FormatSealedHierarchyPattern(INamedTypeSymbol caseType, string typeDisplay)
+    private static string FormatSealedHierarchyPattern(NamedTypeSymbol caseType, string typeDisplay)
     {
-        var definition = caseType.OriginalDefinition as INamedTypeSymbol ?? caseType;
+        var definition = caseType.OriginalDefinition as NamedTypeSymbol ?? caseType;
         if (definition is SourceNamedTypeSymbol { IsRecord: true } or
             ConstructedNamedTypeSymbol { OriginalDefinition: SourceNamedTypeSymbol { IsRecord: true } })
         {
@@ -308,13 +254,6 @@ public sealed class MatchExhaustivenessCodeFixProvider : CodeFixProvider
 
         return $"{typeDisplay} {CreateTypeBindingName(caseType.Name)}";
     }
-
-    private static bool MatchesTypeDisplay(INamedTypeSymbol type, string display)
-        => string.Equals(type.Name, display, StringComparison.Ordinal) ||
-           string.Equals(
-               type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-               display,
-               StringComparison.Ordinal);
 
     private static string FormatTypedDeclarationPattern(string typeDisplay)
         => typeDisplay is "null" or "true" or "false" or "()"
@@ -358,27 +297,16 @@ public sealed class MatchExhaustivenessCodeFixProvider : CodeFixProvider
         return CreateBindingName(typeName, "value");
     }
 
-    private static string CreateMissingArmText(string sourceText, SyntaxNode matchSyntax, string patternText)
-    {
-        var newLine = sourceText.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
-        var armIndent = GetArmIndent(sourceText, matchSyntax);
-
-        return $"{armIndent}{patternText} => {ThrowPlaceholderExpression}{newLine}";
-    }
-
-    private static string GetArmIndent(string sourceText, SyntaxNode matchSyntax)
-    {
-        var arms = GetMatchArms(matchSyntax);
-        if (arms.Count > 0)
-            return GetLineIndent(sourceText, arms[0].Span.Start);
-
-        return GetLineIndent(sourceText, GetMatchCloseBraceToken(matchSyntax).Span.Start) + "    ";
-    }
-
     private static SyntaxNode? FindContainingMatch(SyntaxNode? node)
-        => node?.FirstAncestorOrSelf<MatchExpressionSyntax>()
-            ?? (SyntaxNode?)node?.FirstAncestorOrSelf<PostfixMatchExpressionSyntax>()
-            ?? node?.FirstAncestorOrSelf<MatchStatementSyntax>();
+    {
+        for (var current = node; current is not null; current = current.Parent)
+        {
+            if (current is MatchExpressionSyntax or PostfixMatchExpressionSyntax or MatchStatementSyntax)
+                return current;
+        }
+
+        return null;
+    }
 
     private static MatchExhaustivenessInfo GetMatchExhaustiveness(
         SemanticModel semanticModel,
@@ -418,36 +346,4 @@ public sealed class MatchExhaustivenessCodeFixProvider : CodeFixProvider
             MatchStatementSyntax statement => statement.CloseBraceToken,
             _ => default,
         };
-
-    private static string GetLineIndent(string sourceText, int position)
-    {
-        var lineStart = sourceText.LastIndexOf('\n', Math.Max(0, position - 1));
-        lineStart = lineStart < 0 ? 0 : lineStart + 1;
-
-        var index = lineStart;
-        while (index < sourceText.Length && (sourceText[index] == ' ' || sourceText[index] == '\t'))
-            index++;
-
-        return sourceText.Substring(lineStart, index - lineStart);
-    }
-
-    private static int GetLineStart(string sourceText, int position)
-    {
-        var lineStart = sourceText.LastIndexOf('\n', Math.Max(0, position - 1));
-        return lineStart < 0 ? 0 : lineStart + 1;
-    }
-
-    private static TextSpan GetLineRemovalSpan(string sourceText, TextSpan span)
-    {
-        var start = sourceText.LastIndexOf('\n', Math.Max(0, span.Start - 1));
-        start = start < 0 ? 0 : start + 1;
-
-        var end = sourceText.IndexOf('\n', span.End);
-        if (end >= 0)
-            end++;
-        else
-            end = span.End;
-
-        return new TextSpan(start, Math.Max(0, end - start));
-    }
 }
