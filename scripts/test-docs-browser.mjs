@@ -55,8 +55,16 @@ try {
           });
           assert.equal(inline.border, '1px', 'Inline code has a visible outline');
           assert.ok(contrast(inline.fg, inline.bg) >= 4.5, `${theme}: inline code contrast`);
-          assert.equal(await page.locator('pre code').first().evaluate(element =>
-            getComputedStyle(element).borderTopWidth), '0px', 'Fenced code has no inner outline');
+          const sample = await page.locator('pre code').first().evaluate(code => {
+            const style = getComputedStyle(code);
+            const colors = [style.color, ...Array.from(code.querySelectorAll('span'), token => getComputedStyle(token).color)];
+            return { border: style.borderTopWidth, bg: getComputedStyle(code.closest('pre')).backgroundColor, colors: [...new Set(colors)] };
+          });
+          assert.equal(sample.border, '0px', 'Fenced code has no inner outline');
+          assert.equal(sample.bg, inline.bg, 'Code samples and inline code share the theme background');
+          for (const color of sample.colors) {
+            assert.ok(contrast(color, sample.bg) >= 4.5, `${theme}: sample contrast for ${color}`);
+          }
         }
         if (path === 'index.html') {
           const colors = await page.locator('.raven-button-primary').first().evaluate(e => ({ fg: getComputedStyle(e).color, bg: getComputedStyle(e).backgroundColor }));

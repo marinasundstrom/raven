@@ -12,14 +12,13 @@
     --raven-secondary: #188d98;
     --raven-success: #21866f;
     --raven-danger: #bf4b56;
-    --raven-inline-code-bg: #fafafa;
-    --raven-code-bg: #ffffff;
+    --raven-code-bg: #fafafa;
     --raven-code-fg: #000000;
     --raven-syntax-keyword: #0000ff;
-    --raven-syntax-type: #267f99;
+    --raven-syntax-type: #247b95;
     --raven-syntax-function: #795e26;
     --raven-syntax-string: #a31515;
-    --raven-syntax-number: #098658;
+    --raven-syntax-number: #088255;
     --raven-syntax-comment: #008000;
     --raven-syntax-meta: #af00db;
     --raven-syntax-invalid: #cd3131;
@@ -45,8 +44,7 @@
     --raven-secondary: #65cad2;
     --raven-success: #69cbb2;
     --raven-danger: #ff8992;
-    --raven-inline-code-bg: var(--raven-surface-raised);
-    --raven-code-bg: #1e1e1e;
+    --raven-code-bg: var(--raven-surface-raised);
     --raven-code-fg: #d4d4d4;
     --raven-syntax-keyword: #569cd6;
     --raven-syntax-type: #4ec9b0;
@@ -74,8 +72,7 @@
         --raven-secondary: #65cad2;
         --raven-success: #69cbb2;
         --raven-danger: #ff8992;
-        --raven-inline-code-bg: var(--raven-surface-raised);
-        --raven-code-bg: #1e1e1e;
+        --raven-code-bg: var(--raven-surface-raised);
         --raven-code-fg: #d4d4d4;
         --raven-syntax-keyword: #569cd6;
         --raven-syntax-type: #4ec9b0;
