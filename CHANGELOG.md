@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Restored the C# compiler library's inheritance metadata in the Raven port.
+  .NET consumers can derive from `CompletionService` and `SyntaxReference`.
+  `SourceText`, `TextLine` and `TextLineCollection` retain their existing
+  constructor restrictions.
+
 - Fixed a .NET host issue where a library loaded for a previous compilation
   could supply the wrong namespace marker and hide functions from consumers.
 

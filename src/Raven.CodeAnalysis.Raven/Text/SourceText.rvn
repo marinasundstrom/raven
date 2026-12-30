@@ -9,7 +9,7 @@ import System.Security.Cryptography.*
 import System.Text.*
 import System.Threading.*
 
-public class SourceText {
+public open class SourceText {
     private const ChangeRangeChainScanLimit: int = 32
 
     private readonly field _text: string

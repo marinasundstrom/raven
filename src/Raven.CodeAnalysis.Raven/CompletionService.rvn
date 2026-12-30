@@ -11,7 +11,7 @@ import Raven.CodeAnalysis.Macros.*
 import Raven.CodeAnalysis.Syntax.*
 
 /// Provides completion items for a given position in a syntax tree.
-public class CompletionService {
+public open class CompletionService {
     internal readonly record struct CompletionComputation(Items: ImmutableArray<CompletionItem>,
         SemanticModelMs: double, ProviderMs: double, UsedFallback: bool, FailureType: string?)
 

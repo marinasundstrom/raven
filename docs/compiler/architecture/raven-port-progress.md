@@ -22,6 +22,21 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Preserve public compiler class inheritance on .NET (2026-12-30)
+
+Raven seals ordinary classes by default. Comparing public type flags found
+five differences from the C# seed. Declare `CompletionService`,
+`SyntaxReference`, `SourceText`, `TextLine` and `TextLineCollection` as
+`open` in Raven. The text types retain their private or internal constructors.
+No C# API change was needed.
+
+The baseline matched 62 completion and text cases. Five differential C#
+tests failed against the earlier Raven library and passed against the five
+recompiled classes linked to that library on .NET 11. A C# consumer also
+compiled subclasses of the two publicly constructible types. The full
+compiler run already underway uses the earlier snapshot, so include this
+change and the five tests in the next whole-library qualification.
+
 ## Share remaining stable code generation tests (2026-12-30)
 
 Both parity projects now include all 471 stable CodeGen files exactly once.

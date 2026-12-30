@@ -1,6 +1,6 @@
 namespace Raven.CodeAnalysis.Text
 
-public class TextLine {
+public open class TextLine {
     private readonly field _text: SourceText
 
     internal init(text: SourceText, lineNumber: int, start: int, end: int, endIncludingLineBreak: int) {

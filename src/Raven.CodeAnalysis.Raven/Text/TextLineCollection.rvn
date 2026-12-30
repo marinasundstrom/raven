@@ -4,7 +4,7 @@ import System.Collections.*
 import System.Collections.Generic.*
 import System.Collections.Immutable.*
 
-public class TextLineCollection : IEnumerable<TextLine> {
+public open class TextLineCollection : IEnumerable<TextLine> {
     private readonly field _lines: ImmutableArray<TextLine>
 
     internal init(text: SourceText, lineStarts: IReadOnlyList<int>) {

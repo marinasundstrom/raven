@@ -4,7 +4,7 @@ import System.Threading.*
 import Raven.CodeAnalysis.Syntax.*
 import Raven.CodeAnalysis.Text.*
 
-public class SyntaxReference {
+public open class SyntaxReference {
     private readonly field _node: SyntaxNode?
 
     init(syntaxTree: SyntaxTree, node: SyntaxNode) {
