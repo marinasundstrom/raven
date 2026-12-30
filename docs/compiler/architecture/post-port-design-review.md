@@ -75,6 +75,27 @@ a negative test for a mismatched plugin and verify expansion in a fresh process.
 | [Compilation.Emit](../../../src/Raven.CodeAnalysis/Compilation.Emit.cs) | Keep the convenient .NET PE/PDB overloads. Define a portable emit request and outcome only for genuinely shared inputs, diagnostics and artifacts. | Keep PE/PDB and native assembly writers behind separate target contracts. Verify stream ownership, failed writes, diagnostics and round trips with each reader. |
 | [Compiler result shapes](../api/result-shapes.md) | Pilot Optional for ordinary absence and Result for expected failures in one portable service. Preserve candidates, diagnostics and partial results when a lookup has several outcomes. | Use C# adapters while both compilers evolve. Check cancellation separately from failure, nullable annotations, C# consumption and allocation cost before expanding the change. |
 
+### Preserve .NET source compatibility when changing compiler implementations
+
+A metadata comparison of the C# library at `89bcbc712` and the self-built Raven
+library at `b7d9263d9` found 19 parameter-name differences in public or protected
+members. Repeat this comparison on matching revisions before freezing the seed.
+Classify the impact by how a consumer calls the API.
+
+- **Named arguments.** Seven outputs of `TypedConstant.Deconstruct` and
+  `MacroParameterBinding.Deconstruct` use camel case in C# and property casing in
+  Raven. Preserve existing named calls. Compile a C# consumer with named `out`
+  arguments against both libraries alongside ordinary tuple deconstruction.
+- **Extensions.** Nine extension receiver parameters use `self` in Raven. Test
+  static calls that name the receiver as well as receiver-style calls. Also
+  check whether existing consumers reference the C# `SymbolExtensions` container
+  directly. Raven emits some extension properties in separate containers. Decide
+  which static entry points need forwarding members before changing the library.
+- **Generated members.** The copy constructors of `CompletionItem` and `TypeInfo`
+  use `original` versus `other`. The conversion from `ChildSyntaxListItem` uses
+  `childSyntaxListItem` versus `item`. Check derived constructors and reflection
+  consumers before treating those names as a compatibility commitment.
+
 ## Legacy and experimental behavior
 
 | Candidate | Recommendation and reason | Condition for changing it |
