@@ -65,6 +65,30 @@ function contrast(a, b) {
   return (Math.max(x, y) + .05) / (Math.min(x, y) + .05);
 }
 try {
+  const samples = {
+    xml: '<Project Sdk="Raven.Sdk" />', bash: 'echo "$HOME"', sh: 'echo "$PATH"',
+    javascript: 'const x = 1 < 2;', js: 'let x = true;', json: '{"name": "Raven"}',
+    csharp: 'public class Box {}', c: 'int main(void) {}', rust: 'fn main() {}',
+    sql: 'SELECT 1', http: 'GET / HTTP/1.1', ini: '[settings]', toml: 'name = "app"',
+    markdown: '# Title', powershell: 'Write-Host "Hello"', neoil: '.module Example',
+  };
+  await page.route('**/code-samples.html', route => route.fulfill({
+    contentType: 'text/html',
+    body: '<script type="module" src="/site.js"></script>' +
+      Object.entries(samples).map(([lang, text]) =>
+        `<pre><code id="${lang}" class="language-${lang}">${text.replaceAll('<', '&lt;')}</code></pre>`).join('') +
+      '<pre><code class="language-text">const x = true</code></pre>' +
+      '<pre><code class="language-unknown">const x = true</code></pre><pre><code>let x = 1</code></pre>'
+  }));
+  await page.goto(base + '/code-samples.html');
+  await page.waitForSelector('code.language-js.hljs');
+  for (const [lang, text] of Object.entries(samples)) {
+    const code = page.locator('code#' + lang);
+    assert.equal(await code.textContent(), text, lang);
+    assert.ok(await code.locator('span').count(), lang);
+  }
+  assert.equal(await page.locator('pre code:not(.hljs)').count(), 3);
+
   for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     for (const path of ['index.html', 'lang/spec/index.html', 'introduction.html', 'raven-for-csharp-developers.html']) {

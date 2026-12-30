@@ -2,9 +2,35 @@ import hljs from './highlight-core.js';
 import raven from './raven-language.js';
 
 hljs.registerLanguage('raven', raven);
-for (const code of document.querySelectorAll(
-    'pre code.language-raven, pre code.language-rvn, pre code.language-rav, pre code.lang-raven')) {
-    hljs.highlightElement(code);
+hljs.registerLanguage('neoil', core => ({
+    name: 'neoIL',
+    keywords: {
+        $pattern: /[a-z][\w.]*/,
+        keyword: 'ldarg starg ldloc stloc ldc.i4 ldstr ldvoid call function.bind ret add instance',
+        type: 'int32 void fn'
+    },
+    contains: [
+        { scope: 'meta', begin: /^\s*\.\w+/ },
+        core.C_LINE_COMMENT_MODE, core.QUOTE_STRING_MODE, core.NUMBER_MODE
+    ]
+}));
+
+const samples = [];
+for (const code of document.querySelectorAll('pre code[class]')) {
+    const language = code.className.match(/(?:^|\s)lang(?:uage)?-([\w-]+)(?=\s|$)/i)?.[1]?.toLowerCase();
+    if (!language || code.children.length || ['text', 'plaintext', 'console', 'nohighlight'].includes(language)) continue;
+    if (hljs.getLanguage(language)) hljs.highlightElement(code);
+    else samples.push({ code, language });
+}
+
+if (samples.length) {
+    import('./sample-languages.js').then(languages => {
+        for (const [name, grammar] of Object.entries(languages)) hljs.registerLanguage(name, grammar);
+        hljs.registerAliases('shell', { languageName: 'bash' });
+        for (const { code, language } of samples) {
+            if (hljs.getLanguage(language)) hljs.highlightElement(code);
+        }
+    });
 }
 
 (() => {

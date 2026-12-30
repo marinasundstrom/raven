@@ -17,6 +17,7 @@ internal sealed class RavenDocSiteTemplate
         WriteResource(outputDirectory, "Raven.Language.js", "raven-language.js");
         WriteResource(outputDirectory, "Raven.Highlight.css", "raven-highlight.css");
         WriteResource(outputDirectory, "RavenDoc.Highlight.js", "highlight-core.js");
+        WriteResource(outputDirectory, "RavenDoc.SampleLanguages.js", "sample-languages.js");
         WriteResource(outputDirectory, "RavenDoc.Highlight.License", "highlight-LICENSE");
     }
 

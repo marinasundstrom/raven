@@ -38,6 +38,19 @@ without importing unrelated framework extensions. Extensions of external .NET
 types remain browsable on their extension pages; the site does not publish a copy
 of the entire .NET API reference.
 
+## Code samples
+
+Label fenced examples with their language. Use `xml` for project files,
+`bash` or `sh` for shell commands, and `javascript` or `js` for browser scripts.
+RavenDoc also recognizes JSON, C#, C, Rust, SQL, HTTP, TOML, INI, Markdown,
+PowerShell and neoIL. Use `text` for output. Unknown and unlabeled examples
+stay plain. Highlighting runs locally in the browser.
+
+To refresh the bundled grammars, install the Playground dependencies and run
+`scripts/update-ravendoc-languages.sh`. Keep the version aligned with the
+vendored Highlight.js core. Run `node scripts/test-docs-browser.mjs` after
+rebuilding the site to check rendering and sample text.
+
 ## What belongs on the website
 
 Publish primary documentation directly when it helps someone write, run,

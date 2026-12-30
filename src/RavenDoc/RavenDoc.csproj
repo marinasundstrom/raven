@@ -35,6 +35,7 @@
     <EmbeddedResource Include="../../docs/assets/raven-language.js" LogicalName="Raven.Language.js" />
     <EmbeddedResource Include="../../docs/assets/raven-highlight.css" LogicalName="Raven.Highlight.css" />
     <EmbeddedResource Include="Assets/highlight-core.js" LogicalName="RavenDoc.Highlight.js" />
+    <EmbeddedResource Include="Assets/sample-languages.js" LogicalName="RavenDoc.SampleLanguages.js" />
     <EmbeddedResource Include="Assets/highlight-LICENSE" LogicalName="RavenDoc.Highlight.License" />
     <EmbeddedResource Include="Assets/copy-code.js" LogicalName="RavenDoc.CopyCode.js" />
     <EmbeddedResource Include="Assets/search.js" LogicalName="RavenDoc.Search.js" />

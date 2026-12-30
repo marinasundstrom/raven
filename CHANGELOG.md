@@ -6,6 +6,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-12-30**.
 
 ### Documentation
 
+- RavenDoc highlights labeled XML, Bash, JavaScript, JSON, C#, C, Rust, SQL, HTTP, TOML, INI, Markdown, PowerShell and neoIL examples. Unlabeled samples stay plain.
+
 - RavenDoc highlights one topic at a time when several sidebar links point to headings on the same page. The highlight follows links and scrolling.
 
 - RavenDoc now gives inline code a subtle background and rounded border in both themes. Code samples use the same background. Linked identifiers are underlined, and long identifiers retain their outline when they wrap.

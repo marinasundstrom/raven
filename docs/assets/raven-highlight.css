@@ -1,10 +1,16 @@
 /* VS Code Light+ syntax colors. Raven's brand accent stays outside code. */
+.hljs-name,
+.hljs-section,
 .hljs-keyword,
 .hljs-literal,
 .hljs-symbol {
     color: var(--raven-syntax-keyword) !important;
 }
 
+.hljs-attr,
+.hljs-attribute,
+.hljs-variable,
+.hljs-title.class_,
 .hljs-built_in,
 .hljs-type {
     color: var(--raven-syntax-type) !important;
@@ -15,6 +21,8 @@
     color: var(--raven-syntax-function) !important;
 }
 
+.hljs-code,
+.hljs-link,
 .hljs-string,
 .hljs-meta .hljs-string {
     color: var(--raven-syntax-string) !important;
