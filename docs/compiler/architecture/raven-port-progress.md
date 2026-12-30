@@ -22,6 +22,18 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Share target framework and metadata contracts (2026-12-30)
+
+All 52 Utilities/Framework files resolve once per parity project. Across
+the 38 newly shared files the original project passed 349 cases, including
+two external driver tests. Both parity hosts matched all 347 in-process
+cases by name and count on .NET 11. The standalone host used the library
+built from `b7d9263d9`. Coverage includes metadata imports, runtime
+contracts, source root selection, .NET and neoCLR target profiles, and
+emission. These are compiler checks on .NET, not native execution.
+The original suite also passed all 16 platform and core-selection cases
+after the driver split, including both launches of rvnc.
+
 ## Share collection execution and diagnostic coverage (2026-12-30)
 
 The original suite passed 67 cases. Seven tests that inspected method
