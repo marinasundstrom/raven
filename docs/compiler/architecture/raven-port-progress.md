@@ -22,6 +22,14 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Share the remaining compiler semantics tests (2026-12-30)
+
+Linked 493 tracked semantic files exactly once in each parity project. Only AttributedCustomUnionTests stays with the RavenDoc end-to-end profile. Linked AttachedMacroCodeGenTests because its macro types are fixtures for the semantic queries.
+
+The original C# run had four failures when the compiler XML output was disabled. Kept the real C# XML check in CompilerXmlDocumentationTests and tested both readers with temporary files named after the actual assembly. This preserves lookup of the generic stored-property factory signature and checks Markdown precedence, refresh and fallback after a mismatched cross-reference.
+
+On .NET 11 the C# parity host and standalone Raven library at `6e8be086a` matched on 1,427 cases. The original host matched on 1,407 unchanged cases and 20 rerun metadata cases, plus the C# XML build artifact check. RavenDoc site generation and native runtime execution were outside this run.
+
 ## Share isolated pattern execution coverage (2026-12-30)
 
 Both parity projects resolve the complete CodeGen/Patterns directory once. The statement and expression match suites now share a collectible program loader with the standard references. Removed the statement suite's host assembly enumeration and the duplicated entry point and console capture setup, preserving the release case.

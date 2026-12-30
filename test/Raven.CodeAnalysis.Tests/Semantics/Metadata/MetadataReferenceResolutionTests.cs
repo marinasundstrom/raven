@@ -1,8 +1,6 @@
 using System;
 using System.IO;
-using System.Security.Cryptography;
 using System.Linq;
-using System.Text;
 using System.Text.Json;
 
 using Raven.CodeAnalysis;
@@ -202,260 +200,128 @@ WriteLine(message)
     }
 
     [Fact]
-    public void MetadataReferences_LoadSidecarXmlDocumentation_ForRavenCodeAnalysis()
+    public void MetadataReferences_LoadSidecarXmlDocumentation()
     {
-        var ravenCodeAnalysisPath = typeof(Compilation).Assembly.Location;
-        Assert.True(File.Exists(ravenCodeAnalysisPath), $"Expected Raven.CodeAnalysis assembly at '{ravenCodeAnalysisPath}'.");
-        Assert.True(
-            File.Exists(Path.ChangeExtension(ravenCodeAnalysisPath, ".xml")),
-            $"Expected XML documentation next to '{ravenCodeAnalysisPath}'.");
-
-        var compilation = Compilation.Create(
-            "consumer",
-            syntaxTrees: [],
-            references: [.. TestMetadataReferences.Default, MetadataReference.CreateFromFile(ravenCodeAnalysisPath)],
-            options: new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-
-        var syntaxFactory = compilation.GetTypeByMetadataName("Raven.CodeAnalysis.Syntax.SyntaxFactory");
-        Assert.NotNull(syntaxFactory);
-
-        var storedPropertyDeclaration = syntaxFactory!
-            .GetMembers("StoredPropertyDeclaration")
-            .OfType<MethodSymbol>()
-            .Single();
-
-        var documentation = storedPropertyDeclaration.GetDocumentationComment();
-        Assert.NotNull(documentation);
-        Assert.Equal(Raven.CodeAnalysis.DocumentationFormat.Xml, documentation!.Format);
-        Assert.Contains("stored property", documentation!.Content, StringComparison.OrdinalIgnoreCase);
+        using var fixture = new DocumentationSidecar();
+        var documentation = fixture.Read();
+        Assert.Equal(DocumentationFormat.Xml, documentation.Format);
+        Assert.Contains("stored property", documentation.Content, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("PropertyDeclaration", documentation.Content, StringComparison.Ordinal);
     }
 
     [Fact]
     public void MetadataReferences_PreferMarkdownSidecarDocumentation_WhenAvailable()
     {
-        var sourceAssemblyPath = typeof(Compilation).Assembly.Location;
-        var sourceXmlPath = Path.ChangeExtension(sourceAssemblyPath, ".xml");
-        Assert.True(File.Exists(sourceAssemblyPath));
-        Assert.True(File.Exists(sourceXmlPath));
+        using var fixture = new DocumentationSidecar();
+        fixture.AddMarkdown("Markdown sidecar documentation wins over XML.");
 
-        var directory = Path.Combine(Path.GetTempPath(), $"raven-markdown-docs-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(directory);
-
-        var assemblyPath = Path.Combine(directory, Path.GetFileName(sourceAssemblyPath));
-        var xmlPath = Path.Combine(directory, Path.GetFileName(sourceXmlPath));
-        File.Copy(sourceAssemblyPath, assemblyPath);
-        File.Copy(sourceXmlPath, xmlPath);
-
-        var docsRoot = Path.Combine(directory, "Raven.CodeAnalysis.docs");
-        var symbolsRoot = Path.Combine(docsRoot, "invariant", "symbols", "M");
-        Directory.CreateDirectory(symbolsRoot);
-
-        var manifest = new
-        {
-            formatVersion = 1,
-            assemblyName = "Raven.CodeAnalysis",
-            documentationFormat = "markdown",
-            idFormat = "doc-comment-id",
-            defaultLocale = "invariant",
-            locales = new[] { "invariant" },
-            symbolsPath = "symbols"
-        };
-
-        File.WriteAllText(
-            Path.Combine(docsRoot, "manifest.json"),
-            JsonSerializer.Serialize(manifest));
-
-        const string memberId =
-            "M:Raven.CodeAnalysis.Syntax.SyntaxFactory.StoredPropertyDeclaration(Raven.CodeAnalysis.Syntax.SyntaxList{Raven.CodeAnalysis.Syntax.AttributeListSyntax},Raven.CodeAnalysis.Syntax.SyntaxTokenList,Raven.CodeAnalysis.Syntax.SyntaxToken,Raven.CodeAnalysis.Syntax.SyntaxToken,Raven.CodeAnalysis.Syntax.TypeAnnotationClauseSyntax,Raven.CodeAnalysis.Syntax.EqualsValueClauseSyntax)";
-        var encodedName = DocumentationCommentIdBuilder.GetMarkdownPathHash(memberId) + ".md";
-        File.WriteAllText(
-            Path.Combine(symbolsRoot, encodedName),
-            """
-            ---
-            xref: M:Raven.CodeAnalysis.Syntax.SyntaxFactory.StoredPropertyDeclaration(Raven.CodeAnalysis.Syntax.SyntaxList{Raven.CodeAnalysis.Syntax.AttributeListSyntax},Raven.CodeAnalysis.Syntax.SyntaxTokenList,Raven.CodeAnalysis.Syntax.SyntaxToken,Raven.CodeAnalysis.Syntax.SyntaxToken,Raven.CodeAnalysis.Syntax.TypeAnnotationClauseSyntax,Raven.CodeAnalysis.Syntax.EqualsValueClauseSyntax)
-            ---
-
-            # StoredPropertyDeclaration
-
-            Markdown sidecar documentation wins over XML.
-            """);
-
-        try
-        {
-            var compilation = Compilation.Create(
-                "consumer",
-                syntaxTrees: [],
-                references: [.. TestMetadataReferences.Default, MetadataReference.CreateFromFile(assemblyPath)],
-                options: new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-
-            var syntaxFactory = compilation.GetTypeByMetadataName("Raven.CodeAnalysis.Syntax.SyntaxFactory");
-            Assert.NotNull(syntaxFactory);
-
-            var storedPropertyDeclaration = syntaxFactory!
-                .GetMembers("StoredPropertyDeclaration")
-                .OfType<MethodSymbol>()
-                .Single();
-
-            var documentation = storedPropertyDeclaration.GetDocumentationComment();
-            Assert.NotNull(documentation);
-            Assert.Equal(Raven.CodeAnalysis.DocumentationFormat.Markdown, documentation!.Format);
-            Assert.Contains("Markdown sidecar documentation wins over XML.", documentation.Content, StringComparison.Ordinal);
-            Assert.DoesNotContain("xref:", documentation.Content, StringComparison.Ordinal);
-        }
-        finally
-        {
-            if (Directory.Exists(directory))
-                Directory.Delete(directory, recursive: true);
-        }
+        var documentation = fixture.Read();
+        Assert.Equal(DocumentationFormat.Markdown, documentation.Format);
+        Assert.Contains("Markdown sidecar documentation wins over XML.", documentation.Content, StringComparison.Ordinal);
+        Assert.DoesNotContain("xref:", documentation.Content, StringComparison.Ordinal);
     }
 
     [Fact]
     public void MetadataReferences_ReloadDocumentation_WhenMarkdownSidecarIsAdded()
     {
-        var sourceAssemblyPath = typeof(Compilation).Assembly.Location;
-        var sourceXmlPath = Path.ChangeExtension(sourceAssemblyPath, ".xml");
-        Assert.True(File.Exists(sourceAssemblyPath));
-        Assert.True(File.Exists(sourceXmlPath));
+        using var fixture = new DocumentationSidecar();
+        Assert.Equal(DocumentationFormat.Xml, fixture.Read().Format);
 
-        var directory = Path.Combine(Path.GetTempPath(), $"raven-markdown-docs-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(directory);
+        fixture.AddMarkdown("Documentation loaded from the newly added Markdown sidecar.");
 
-        var assemblyPath = Path.Combine(directory, Path.GetFileName(sourceAssemblyPath));
-        File.Copy(sourceAssemblyPath, assemblyPath);
-        File.Copy(sourceXmlPath, Path.Combine(directory, Path.GetFileName(sourceXmlPath)));
-
-        const string memberId =
-            "M:Raven.CodeAnalysis.Syntax.SyntaxFactory.StoredPropertyDeclaration(Raven.CodeAnalysis.Syntax.SyntaxList{Raven.CodeAnalysis.Syntax.AttributeListSyntax},Raven.CodeAnalysis.Syntax.SyntaxTokenList,Raven.CodeAnalysis.Syntax.SyntaxToken,Raven.CodeAnalysis.Syntax.SyntaxToken,Raven.CodeAnalysis.Syntax.TypeAnnotationClauseSyntax,Raven.CodeAnalysis.Syntax.EqualsValueClauseSyntax)";
-
-        DocumentationComment GetDocumentation()
-        {
-            var compilation = Compilation.Create(
-                "consumer",
-                syntaxTrees: [],
-                references: [.. TestMetadataReferences.Default, MetadataReference.CreateFromFile(assemblyPath)],
-                options: new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-            var syntaxFactory = compilation.GetTypeByMetadataName("Raven.CodeAnalysis.Syntax.SyntaxFactory");
-            var method = Assert.Single(syntaxFactory!
-                .GetMembers("StoredPropertyDeclaration")
-                .OfType<MethodSymbol>());
-            return Assert.IsType<DocumentationComment>(method.GetDocumentationComment());
-        }
-
-        try
-        {
-            Assert.Equal(DocumentationFormat.Xml, GetDocumentation().Format);
-
-            var docsRoot = Path.Combine(directory, "Raven.CodeAnalysis.docs");
-            var symbolsRoot = Path.Combine(docsRoot, "invariant", "symbols", "M");
-            Directory.CreateDirectory(symbolsRoot);
-            File.WriteAllText(
-                Path.Combine(docsRoot, "manifest.json"),
-                JsonSerializer.Serialize(new
-                {
-                    formatVersion = 1,
-                    assemblyName = "Raven.CodeAnalysis",
-                    documentationFormat = "markdown",
-                    idFormat = "doc-comment-id",
-                    defaultLocale = "invariant",
-                    locales = new[] { "invariant" },
-                    symbolsPath = "symbols"
-                }));
-            File.WriteAllText(
-                Path.Combine(symbolsRoot, DocumentationCommentIdBuilder.GetMarkdownPathHash(memberId) + ".md"),
-                $$"""
-                ---
-                xref: {{memberId}}
-                ---
-
-                Documentation loaded from the newly added Markdown sidecar.
-                """);
-
-            var documentation = GetDocumentation();
-            Assert.Equal(DocumentationFormat.Markdown, documentation.Format);
-            Assert.Contains("newly added Markdown sidecar", documentation.Content, StringComparison.Ordinal);
-        }
-        finally
-        {
-            if (Directory.Exists(directory))
-                Directory.Delete(directory, recursive: true);
-        }
+        var documentation = fixture.Read();
+        Assert.Equal(DocumentationFormat.Markdown, documentation.Format);
+        Assert.Contains("newly added Markdown sidecar", documentation.Content, StringComparison.Ordinal);
     }
 
     [Fact]
     public void MetadataReferences_SkipMarkdownSidecar_WhenFrontMatterXrefDoesNotMatch()
     {
-        var sourceAssemblyPath = typeof(Compilation).Assembly.Location;
-        var sourceXmlPath = Path.ChangeExtension(sourceAssemblyPath, ".xml");
-        Assert.True(File.Exists(sourceAssemblyPath));
-        Assert.True(File.Exists(sourceXmlPath));
+        using var fixture = new DocumentationSidecar();
+        fixture.AddMarkdown("Wrong symbol documentation.", "M:Raven.CodeAnalysis.Syntax.SyntaxFactory.PropertyDeclaration");
 
-        var directory = Path.Combine(Path.GetTempPath(), $"raven-markdown-docs-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(directory);
+        var documentation = fixture.Read();
+        Assert.Equal(DocumentationFormat.Xml, documentation.Format);
+        Assert.Contains("stored property", documentation.Content, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Wrong symbol documentation.", documentation.Content, StringComparison.Ordinal);
+    }
 
-        var assemblyPath = Path.Combine(directory, Path.GetFileName(sourceAssemblyPath));
-        var xmlPath = Path.Combine(directory, Path.GetFileName(sourceXmlPath));
-        File.Copy(sourceAssemblyPath, assemblyPath);
-        File.Copy(sourceXmlPath, xmlPath);
-
-        var docsRoot = Path.Combine(directory, "Raven.CodeAnalysis.docs");
-        var symbolsRoot = Path.Combine(docsRoot, "invariant", "symbols", "M");
-        Directory.CreateDirectory(symbolsRoot);
-
-        var manifest = new
-        {
-            formatVersion = 1,
-            assemblyName = "Raven.CodeAnalysis",
-            documentationFormat = "markdown",
-            idFormat = "doc-comment-id",
-            defaultLocale = "invariant",
-            locales = new[] { "invariant" },
-            symbolsPath = "symbols"
-        };
-
-        File.WriteAllText(
-            Path.Combine(docsRoot, "manifest.json"),
-            JsonSerializer.Serialize(manifest));
-
-        const string memberId =
+    private sealed class DocumentationSidecar : IDisposable
+    {
+        private const string MemberId =
             "M:Raven.CodeAnalysis.Syntax.SyntaxFactory.StoredPropertyDeclaration(Raven.CodeAnalysis.Syntax.SyntaxList{Raven.CodeAnalysis.Syntax.AttributeListSyntax},Raven.CodeAnalysis.Syntax.SyntaxTokenList,Raven.CodeAnalysis.Syntax.SyntaxToken,Raven.CodeAnalysis.Syntax.SyntaxToken,Raven.CodeAnalysis.Syntax.TypeAnnotationClauseSyntax,Raven.CodeAnalysis.Syntax.EqualsValueClauseSyntax)";
-        var encodedName = DocumentationCommentIdBuilder.GetMarkdownPathHash(memberId) + ".md";
-        File.WriteAllText(
-            Path.Combine(symbolsRoot, encodedName),
-            """
-            ---
-            xref: M:Raven.CodeAnalysis.Syntax.SyntaxFactory.PropertyDeclaration
-            ---
 
-            Wrong symbol documentation.
-            """);
+        private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("raven-sidecar-");
+        private readonly string _assemblyPath;
+        private readonly string _assemblyName;
 
-        try
+        public DocumentationSidecar()
+        {
+            var source = typeof(Compilation).Assembly.Location;
+            _assemblyName = Path.GetFileNameWithoutExtension(source);
+            _assemblyPath = Path.Combine(_directory.FullName, Path.GetFileName(source));
+            try
+            {
+                File.Copy(source, _assemblyPath);
+                File.WriteAllText(Path.ChangeExtension(_assemblyPath, ".xml"), $$"""
+                    <doc>
+                      <assembly><name>{{_assemblyName}}</name></assembly>
+                      <members>
+                        <member name="{{MemberId}}">
+                          <summary>Creates a stored property declaration with an initializer.</summary>
+                          <remarks>Alias for <c>PropertyDeclaration</c>.</remarks>
+                        </member>
+                      </members>
+                    </doc>
+                    """);
+            }
+            catch
+            {
+                Dispose();
+                throw;
+            }
+        }
+
+        public void AddMarkdown(string content, string xref = MemberId)
+        {
+            var root = Path.ChangeExtension(_assemblyPath, ".docs");
+            var symbols = Path.Combine(root, "invariant", "symbols", "M");
+            Directory.CreateDirectory(symbols);
+            File.WriteAllText(Path.Combine(root, "manifest.json"), JsonSerializer.Serialize(new
+            {
+                formatVersion = 1,
+                assemblyName = _assemblyName,
+                documentationFormat = "markdown",
+                idFormat = "doc-comment-id",
+                defaultLocale = "invariant",
+                locales = new[] { "invariant" },
+                symbolsPath = "symbols"
+            }));
+            File.WriteAllText(Path.Combine(symbols, DocumentationCommentIdBuilder.GetMarkdownPathHash(MemberId) + ".md"), $$"""
+                ---
+                xref: {{xref}}
+                ---
+
+                # StoredPropertyDeclaration
+
+                {{content}}
+                """);
+        }
+
+        public DocumentationComment Read()
         {
             var compilation = Compilation.Create(
                 "consumer",
                 syntaxTrees: [],
-                references: [.. TestMetadataReferences.Default, MetadataReference.CreateFromFile(assemblyPath)],
+                references: [.. TestMetadataReferences.Default, MetadataReference.CreateFromFile(_assemblyPath)],
                 options: new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-
-            var syntaxFactory = compilation.GetTypeByMetadataName("Raven.CodeAnalysis.Syntax.SyntaxFactory");
-            Assert.NotNull(syntaxFactory);
-
-            var storedPropertyDeclaration = syntaxFactory!
-                .GetMembers("StoredPropertyDeclaration")
-                .OfType<MethodSymbol>()
-                .Single();
-
-            var documentation = storedPropertyDeclaration.GetDocumentationComment();
-            Assert.NotNull(documentation);
-            Assert.Equal(Raven.CodeAnalysis.DocumentationFormat.Xml, documentation!.Format);
-            Assert.DoesNotContain("Wrong symbol documentation.", documentation.Content, StringComparison.Ordinal);
+            var factory = compilation.GetTypeByMetadataName("Raven.CodeAnalysis.Syntax.SyntaxFactory");
+            Assert.NotNull(factory);
+            var method = Assert.Single(factory!.GetMembers("StoredPropertyDeclaration").OfType<MethodSymbol>());
+            return Assert.IsType<DocumentationComment>(method.GetDocumentationComment());
         }
-        finally
-        {
-            if (Directory.Exists(directory))
-                Directory.Delete(directory, recursive: true);
-        }
+
+        public void Dispose() => _directory.Delete(recursive: true);
     }
 
     [Fact]

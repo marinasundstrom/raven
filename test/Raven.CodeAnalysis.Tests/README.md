@@ -63,6 +63,23 @@ Run suites because their owning behavior changed, not because they are nearby:
 
 Do not run `Raven.LanguageServer.Tests` merely because a language feature changed. Run it when the change touches language-server code, editor-facing presentation, or a bug was observed only through the language-server path and needs an LSP-specific guard.
 
+## Compiler documentation sidecars
+
+The metadata reader tests in `MetadataReferenceResolutionTests` use a copy
+of the compiler under test and small XML and Markdown files in a temporary
+directory. Both parity hosts check XML lookup, Markdown precedence, refresh
+and mismatched cross-references. The original C# project also runs
+`CompilerXmlDocumentationTests` against the real XML file produced by
+Raven.CodeAnalysis.csproj. Leave the project's XML output and reference
+copying enabled when checking that artifact.
+
+```bash
+dotnet test test/Raven.CodeAnalysis.Tests/Raven.CodeAnalysis.Tests.csproj --filter 'FullyQualifiedName~MetadataReferenceResolutionTests|FullyQualifiedName~CompilerXmlDocumentationTests' -p:WarningLevel=0 -p:RavenGenerateDocumentation=false
+```
+
+The `documentation-e2e` profile owns the separate RavenDoc site assertions
+in `AttributedCustomUnionTests`. Routine compiler parity does not generate a site.
+
 ## Coverage Gaps
 
 A skipped test is not covered by the baseline. Keep skipped tests visible and either restore them as fast syntax/semantic coverage, move them into isolated runtime coverage, or delete/replace them when they are stale.
