@@ -39,7 +39,7 @@ implementations remain in the repository and share regression tests.
   through `: self(...)`, stored properties and additional constructors in
   records, the uninhabited type `!`, and bare rethrow in catch bodies.
 - **.NET code generation.** Preserved present null values in unconstrained
-  generic captures.
+  generic captures and fixed cancellation token reads in async iterator loops.
 - **Editor.** Fixed missing .NET framework types and event parameter hover
   in SDK projects. Preserved inlay hints during partial refreshes and added
   optional propagation hints and metadata polling.

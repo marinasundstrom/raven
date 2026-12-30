@@ -7,6 +7,15 @@ internal class AsyncIteratorReceiverRewriter(
     internal func Rewrite(body: BoundBlockStatement) -> BoundBlockStatement =>
         (VisitBlockStatement(body) as BoundBlockStatement) ?? throw InvalidOperationException("Expected an iterator block.")
 
+    override func VisitFieldAccess(node: BoundFieldAccess) -> BoundNode? {
+        if node.Receiver is not null || node.Field.IsStatic ||
+            !SymbolEqualityComparer.Default.Equals(node.Field.ContainingType, iteratorType) {
+            return base.VisitFieldAccess(node)
+        }
+
+        return node.Update(CapturedIterator(), node.Field, node.Reason)
+    }
+
     override func VisitFieldAssignmentExpression(node: BoundFieldAssignmentExpression) -> BoundNode? {
         // Explicit receivers can designate another iterator. Visit their self references normally.
         if node.Receiver is not null || node.Field.IsStatic ||

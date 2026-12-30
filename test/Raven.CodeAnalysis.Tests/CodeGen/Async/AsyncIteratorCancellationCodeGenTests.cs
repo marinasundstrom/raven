@@ -16,6 +16,36 @@ namespace Raven.CodeAnalysis.Tests.CodeGen.Async;
 public sealed class AsyncIteratorCancellationCodeGenTests
 {
     [Fact]
+    public async Task AsyncIterator_LoopReadsCapturedTokenAfterAwait()
+    {
+        const string code = """
+            import System.Collections.Generic.*
+            import System.Runtime.CompilerServices.*
+            import System.Threading.*
+            import System.Threading.Tasks.*
+
+            class Counter {
+                async func Values([EnumeratorCancellation] token: CancellationToken) -> IAsyncEnumerable<int> {
+                    while !token.IsCancellationRequested {
+                        yield 1
+                        await Task.Delay(1)
+                    }
+                }
+            }
+            """;
+
+        var method = CompileValuesMethod(code);
+        var instance = Activator.CreateInstance(method.DeclaringType!)!;
+        var values = (IAsyncEnumerable<int>)method.Invoke(instance, [CancellationToken.None])!;
+        using var cts = new CancellationTokenSource();
+        await using var enumerator = values.GetAsyncEnumerator(cts.Token);
+
+        Assert.True(await enumerator.MoveNextAsync());
+        cts.Cancel();
+        Assert.False(await enumerator.MoveNextAsync());
+    }
+
+    [Fact]
     public async Task AsyncIterator_IncompleteAwait_ReturnsPendingMoveNextWithoutBlocking()
     {
         const string code = """

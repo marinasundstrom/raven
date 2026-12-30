@@ -454,7 +454,9 @@ Classic async lowering (runtime-async off):
   `<name>__ordinal` capture names for locals and parameters. A backing field such as
   `<Value>k__BackingField` does not allocate a new state-machine field.
 - For .NET async iterators, the generated async state machine captures the
-  iterator instance. An implicit instance field assignment uses that capture.
+  iterator instance. Implicit reads and writes of iterator fields use
+  that capture, including address loads for value-type parameters such as
+  `CancellationToken` in a loop condition.
   An explicit receiver still selects its original instance, and a static field
   has no receiver. Rewriting preserves the receiver address requirement.
 - Generated IL uses `GetAwaiter` / `GetResult` patterns from compiler-generated machinery.
