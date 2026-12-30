@@ -187,9 +187,17 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
                 break;
 
             ReadToken();
-            ret = InfixOperatorExpression(SyntaxKind.LogicalOrExpression, ret, token, ParseAndExpression());
+            ret = InfixOperatorExpression(SyntaxKind.LogicalOrExpression, ret, token, RequireRightOperand(ParseAndExpression()));
         }
         return ret;
+    }
+
+    private ExpressionSyntax RequireRightOperand(ExpressionSyntax operand)
+    {
+        if (operand is ExpressionSyntax.Missing && PeekToken().Kind is SyntaxKind.CloseBraceToken or SyntaxKind.EndOfFileToken)
+            AddDiagnostic(DiagnosticInfo.Create(CompilerDiagnostics.ExpressionExpected, GetEndOfLastToken()));
+
+        return operand;
     }
 
     private SyntaxKind GetBinaryExpressionKind(SyntaxToken operatorToken)
@@ -272,7 +280,7 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
                 break;
 
             ReadToken();
-            ret = InfixOperatorExpression(SyntaxKind.LogicalAndExpression, ret, token, ParseAndExpression());
+            ret = InfixOperatorExpression(SyntaxKind.LogicalAndExpression, ret, token, RequireRightOperand(ParseAndExpression()));
         }
         return ret;
     }
@@ -343,7 +351,7 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
                     return expr;
             }
             ExpressionSyntax rhs = ParseComparisonExpression();
-            expr = InfixOperatorExpression(GetBinaryExpressionKind(token), expr, token, rhs);
+            expr = InfixOperatorExpression(GetBinaryExpressionKind(token), expr, token, RequireRightOperand(rhs));
         }
     }
 
@@ -472,7 +480,7 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
             {
                 ReadToken();
                 var right = ParseExpressionCore(prec + 1);
-                expr = InfixOperatorExpression(GetBinaryExpressionKind(operatorCandidate), expr!, operatorCandidate, right);
+                expr = InfixOperatorExpression(GetBinaryExpressionKind(operatorCandidate), expr!, operatorCandidate, RequireRightOperand(right));
             }
             else
             {

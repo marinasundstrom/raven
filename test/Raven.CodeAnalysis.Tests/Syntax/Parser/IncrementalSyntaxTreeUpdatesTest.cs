@@ -453,6 +453,40 @@ union RepositoryError {
         Assert.Empty(tree.GetDiagnostics());
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("*")]
+    [InlineData("+")]
+    [InlineData("==")]
+    [InlineData("&&")]
+    [InlineData("||")]
+    public void RemovingAndRestoringRightOperand_ReportsExactlyOneErrorAtOperator(string op)
+    {
+        var prefix = $"func Price() -> int {{\n    return units {op}";
+        var original = SourceText.From(prefix + " 2\n}");
+        var tree = SyntaxTree.ParseText(original);
+        Assert.Empty(tree.GetDiagnostics());
+
+        var broken = original.Replace(prefix.Length + 1, 1, "");
+        var edited = tree.WithChangedText(broken);
+        AssertEquivalentSyntaxAndDiagnostics(SyntaxTree.ParseText(broken), edited);
+        var diagnostic = Assert.Single(edited.GetDiagnostics());
+        Assert.Equal("RAV1000", diagnostic.Id);
+        Assert.Equal(new TextSpan(prefix.Length, 0), diagnostic.Location.SourceSpan);
+
+        var restored = broken.Replace(prefix.Length + 1, 0, "2");
+        var repaired = edited.WithChangedText(restored);
+        AssertEquivalentSyntaxAndDiagnostics(tree, repaired);
+        Assert.Empty(repaired.GetDiagnostics());
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void EndOfFileAfterBinaryOperator_RequiresOperandButOpenRangeDoesNot()
+    {
+        var tree = SyntaxTree.ParseText("let value = 2 *");
+        Assert.Equal("RAV1000", Assert.Single(tree.GetDiagnostics()).Id);
+        Assert.Empty(SyntaxTree.ParseText("let values = 2..").GetDiagnostics());
+    }
+
     [Fact]
     public void EditingValidTreeToMissingExpression_MatchesFullParseDiagnostics()
     {

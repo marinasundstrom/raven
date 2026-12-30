@@ -159,9 +159,17 @@ internal open class ExpressionSyntaxParser : SyntaxParser {
                 break
             }
             ReadToken()
-            ret = InfixOperatorExpression(SyntaxKind.LogicalOrExpression, ret, token, ParseAndExpression())
+            ret = InfixOperatorExpression(SyntaxKind.LogicalOrExpression, ret, token, RequireRightOperand(ParseAndExpression()))
         }
         return ret
+    }
+
+    private func RequireRightOperand(operand: ExpressionSyntax) -> ExpressionSyntax {
+        if operand is ExpressionSyntax.Missing && PeekToken().Kind is SyntaxKind.CloseBraceToken or SyntaxKind.EndOfFileToken {
+            AddDiagnostic(DiagnosticInfo.Create(CompilerDiagnostics.ExpressionExpected, GetEndOfLastToken()))
+        }
+
+        return operand
     }
 
     private func GetBinaryExpressionKind(operatorToken: SyntaxToken) -> SyntaxKind {
@@ -239,7 +247,7 @@ internal open class ExpressionSyntaxParser : SyntaxParser {
                 break
             }
             ReadToken()
-            ret = InfixOperatorExpression(SyntaxKind.LogicalAndExpression, ret, token, ParseAndExpression())
+            ret = InfixOperatorExpression(SyntaxKind.LogicalAndExpression, ret, token, RequireRightOperand(ParseAndExpression()))
         }
         return ret
     }
@@ -291,7 +299,7 @@ internal open class ExpressionSyntaxParser : SyntaxParser {
                 }
             }
             let rhs: ExpressionSyntax = ParseComparisonExpression()
-            expr = InfixOperatorExpression(GetBinaryExpressionKind(token), expr, token, rhs)
+            expr = InfixOperatorExpression(GetBinaryExpressionKind(token), expr, token, RequireRightOperand(rhs))
         }
     }
 
@@ -389,7 +397,7 @@ internal open class ExpressionSyntaxParser : SyntaxParser {
             if (prec >= precedence) {
                 ReadToken()
                 let right = ParseExpressionCore(prec + 1)
-                expr = InfixOperatorExpression(GetBinaryExpressionKind(operatorCandidate), expr!, operatorCandidate, right)
+                expr = InfixOperatorExpression(GetBinaryExpressionKind(operatorCandidate), expr!, operatorCandidate, RequireRightOperand(right))
             } else {
                 return expr ?? ExpressionSyntax.Missing()
             }

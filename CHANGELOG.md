@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Both parsers now report `RAV1000` for a missing right operand before a
+  closing brace or end of file. Restoring the operand clears the error.
+
 - Compatible .NET compilation snapshots reuse successfully loaded reference
   images. New snapshots still validate inputs and own their symbols.
 

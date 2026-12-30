@@ -209,6 +209,12 @@ Recovery-only nodes are included explicitly; for example,
 `ExpressionSyntax.Missing` is a real expression shape that exhaustive consumers
 must handle or route through a discard arm.
 
+When an arithmetic, comparison or logical infix operator has no right
+operand before a closing brace or the end of the file, the parser preserves
+the missing expression and reports `RAV1000` at the end of the operator.
+Restoring the operand clears the diagnostic on an incremental parse.
+An open range such as `2..` still permits an omitted upper bound.
+
 This contract intentionally makes exhaustive consumers sensitive to compiler API
 evolution. Adding a syntax node extends the generated closed hierarchy, so code
 compiled against the newer API must handle the new case or retain a catch-all.
