@@ -22,6 +22,19 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Refresh generated C# sources after a rename (2026-12-30)
+
+The first build of integrated main `033f4ed77` failed with CS2001 for five
+old symbol names. The generator had already deleted them when MSBuild
+expanded the removal glob. The C# project now captures the generated names
+at evaluation and replaces those exact items with the current files after
+generation. Design-time evaluation still sees the existing sources.
+
+A temporary project reproduced the stale compile item before the fix.
+It now includes the replacement and unchanged file once each and omits the
+deleted file. All six focused MSBuild tests passed. This change affects the
+C# project build, leaving both generators and compiler semantics unchanged.
+
 ## Qualify the whole library before integration (2026-12-30)
 
 At `8cfef4d61` on macOS arm64 with .NET SDK 11.0.100, the C# seed and

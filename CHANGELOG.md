@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed first-build errors after compiler generators rename or delete
+  source files in an existing checkout.
+
 - Fixed automatic .NET `Raven.Core.dll` discovery in the repository MSBuild
   targets so native neoCLR projects no longer import a CLI assembly from
   the checkout. Default .NET and CLI bridge projects keep core discovery.

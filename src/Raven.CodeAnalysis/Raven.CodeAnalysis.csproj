@@ -62,18 +62,23 @@
     <BoundNodeGeneratorInput Include="..\..\tools\BoundNodeGenerator\BoundNodeGenerator.csproj" />
   </ItemGroup>
 
+  <!-- Capture the old names before the generators can delete or rename files.
+       A wildcard expanded afterwards only sees the surviving files. -->
+  <PropertyGroup>
+    <_GeneratedSourcePatterns>Syntax/generated/**/*.g.cs;Syntax/InternalSyntax/generated/**/*.g.cs;BoundTree/generated/**/*.g.cs;Symbols/generated/**/*.g.cs;CompilerDiagnostics.g.cs;DiagnosticBagExtensions.g.cs</_GeneratedSourcePatterns>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(DesignTimeBuild)' != 'true'">
+    <_PreviousGeneratedSource Include="$(_GeneratedSourcePatterns)" />
+  </ItemGroup>
+
   <!-- Single hook into CoreCompile; order is deterministic via DependsOnTargets -->
   <Target Name="GenerateSources"
     BeforeTargets="CoreCompile"
     DependsOnTargets="RunNodeGenerator;RunBoundNodeGenerator;RunDiagnosticsGenerator"
     Condition="'$(DesignTimeBuild)' != 'true'">
-    <!-- Default Compile globs are evaluated before this target runs. In a fresh
-         checkout the generated files do not exist at evaluation time, so add
-         them to Compile after generation. Remove first to avoid duplicates in
-         warm workspaces where the default glob already discovered them. -->
     <ItemGroup>
-      <Compile Remove="Syntax/generated/**/*.g.cs;Syntax/InternalSyntax/generated/**/*.g.cs;BoundTree/generated/**/*.g.cs;Symbols/generated/**/*.g.cs;CompilerDiagnostics.g.cs;DiagnosticBagExtensions.g.cs" />
-      <Compile Include="Syntax/generated/**/*.g.cs;Syntax/InternalSyntax/generated/**/*.g.cs;BoundTree/generated/**/*.g.cs;Symbols/generated/**/*.g.cs;CompilerDiagnostics.g.cs;DiagnosticBagExtensions.g.cs" />
+      <Compile Remove="@(_PreviousGeneratedSource)" />
+      <Compile Include="$(_GeneratedSourcePatterns)" />
     </ItemGroup>
   </Target>
 
