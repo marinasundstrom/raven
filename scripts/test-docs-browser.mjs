@@ -411,6 +411,27 @@ try {
     await followLink(target);
     assert.deepEqual(await readingLinks(), referenceHierarchy, 'Reference hierarchy stays stable');
   }
+  const selectedTopic = page.locator('.documentation-navigation a[aria-current]');
+  assert.equal(await selectedTopic.count(), 1, 'Only one entry represents the current topic');
+  await page.locator('.documentation-navigation a[href$="#native-self-contracts"]').click();
+  await page.locator('.documentation-navigation a[aria-current][href$="#native-self-contracts"]').waitFor();
+  assert.equal(await selectedTopic.count(), 1);
+  await page.locator('article #associated-types').evaluate(heading => heading.scrollIntoView());
+  await page.locator('.documentation-navigation a[aria-current][href$="#associated-types"]').waitFor();
+  assert.equal(await selectedTopic.count(), 1);
+  await page.locator('.documentation-navigation a[href$="#nominal-callable-declarations"]').click();
+  await page.locator('.documentation-navigation a[aria-current][href$="#nominal-callable-declarations"]').waitFor();
+  assert.equal(await selectedTopic.count(), 1);
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.goto(`${base}/lang/spec/neoclr-features.html?mobile#native-self-contracts`);
+  await page.waitForFunction(() => {
+    const heading = document.getElementById('native-self-contracts');
+    const active = document.querySelector('.documentation-navigation a[aria-current]');
+    return active?.hash === location.hash &&
+      Math.abs(heading.getBoundingClientRect().top - parseFloat(getComputedStyle(heading).scrollMarginTop)) < 2;
+  });
+  assert.deepEqual(await selectedTopic.allTextContents(), ['Self']);
+  await page.setViewportSize({ width: 1280, height: 900 });
   await followLink(page.locator('.site-navigation').getByRole('link', { name: 'Getting started', exact: true }));
   assert.deepEqual(await readingLinks(), hierarchy);
   assert.equal(await page.locator('#api-browser-heading').textContent(), 'Getting started');
