@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Compatible .NET compilation snapshots reuse successfully loaded reference
+  images. New snapshots still validate inputs and own their symbols.
+
 - Both compiler implementations now allocate macro expansion caches on first
   use. Diagnostic queries on ordinary files skip empty macro dependency scans.
 

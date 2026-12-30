@@ -24,6 +24,42 @@ public sealed partial class DotNetMetadataResolutionTests
     }
 
     [Fact]
+    public void ReusedSessionKeepsLoadedImageWhileReplacementGetsANewSession()
+    {
+        var path = CreateAssembly("input.dll", "1.0.0.0", "Original");
+        var first = OpenSession([path]);
+        var original = first.LoadFromPath(path, null);
+        var reused = OpenSession([path], first);
+        Assert.Same(first, reused);
+
+        File.Delete(path);
+        Assert.Same(original, reused.LoadFromPath(path, null));
+        Assert.NotSame(first, OpenSession([path], first));
+
+        CreateAssembly("input.dll", "1.0.0.0", "Replacement");
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddSeconds(5));
+        var updated = OpenSession([path], first);
+        Assert.NotSame(first, updated);
+        var replacement = updated.LoadFromPath(path, null);
+        Assert.NotNull(replacement.GetType("Contracts.Replacement"));
+        Assert.Null(replacement.GetType("Contracts.Original"));
+        Assert.NotNull(original.GetType("Contracts.Original"));
+    }
+
+    [Fact]
+    public void IdentityFallbackDoesNotPopulateTheFailedPath()
+    {
+        var bad = Path.Combine(_directory, "bad.dll");
+        File.WriteAllText(bad, "invalid");
+        var valid = CreateAssembly("other.dll", "1.0.0.0", "Other");
+        var session = OpenSession([bad, valid]);
+        var fallback = session.LoadFromPath(bad, AssemblyName.GetAssemblyName(valid));
+
+        Assert.NotNull(fallback.GetType("Contracts.Other"));
+        Assert.Throws<BadImageFormatException>(() => session.LoadFromPath(bad, null));
+    }
+
+    [Fact]
     public void MissingPathWithoutFallbackReportsMissingFile()
     {
         var session = DotNetMetadataSession.Create(

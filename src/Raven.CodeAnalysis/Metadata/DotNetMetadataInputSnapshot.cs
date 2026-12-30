@@ -38,6 +38,9 @@ internal sealed class DotNetMetadataInputSnapshot
         return new(files.ToImmutable(), importOptions);
     }
 
+    internal IEnumerable<string> GetExistingPaths() =>
+        _files.Where(static file => file.Exists).Select(static file => file.Path);
+
     internal bool Matches(DotNetMetadataInputSnapshot other)
         => _importOptions == other._importOptions && _files.SequenceEqual(other._files);
 

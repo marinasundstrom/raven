@@ -33,6 +33,9 @@ internal class DotNetMetadataInputSnapshot {
         return DotNetMetadataInputSnapshot(files.ToImmutable(), importOptions)
     }
 
+    internal func GetExistingPaths() -> IEnumerable<string> =>
+        _files.Where(static func(file) => file.Exists).Select(static func(file) => file.Path)
+
     internal func Matches(other: DotNetMetadataInputSnapshot) -> bool
         => _importOptions == other._importOptions && _files.SequenceEqual(other._files)
 

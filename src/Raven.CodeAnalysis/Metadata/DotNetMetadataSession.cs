@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.IO;
 using System.Reflection;
@@ -16,12 +17,20 @@ internal sealed class DotNetMetadataSession
     private readonly DotNetMetadataInputSnapshot? _inputs;
     private readonly string? _coreAssemblyName;
 
+    // Only explicit inputs validated by CanReuse get slots. A null slot is still retryable.
+    private readonly ConcurrentDictionary<string, Assembly?> _imagesByPath = new(StringComparer.Ordinal);
+
     private DotNetMetadataSession(MetadataLoadContext context, string? coreAssemblyName, DotNetMetadataInputSnapshot? inputs, DotNetInterfaceMetadata interfaceMetadata)
     {
         _context = context;
         _interfaceMetadata = interfaceMetadata;
         _coreAssemblyName = coreAssemblyName;
         _inputs = inputs;
+        if (inputs is not null)
+        {
+            foreach (var path in inputs.GetExistingPaths())
+                _imagesByPath.TryAdd(path, null);
+        }
     }
 
     internal static DotNetMetadataSession Create(
@@ -47,11 +56,18 @@ internal sealed class DotNetMetadataSession
 
     internal Assembly LoadFromPath(string fullPath, AssemblyName? fallbackIdentity)
     {
+        var tracked = _imagesByPath.TryGetValue(fullPath, out var cached);
+        if (cached is not null)
+            return cached;
+
         try
         {
             var bytes = File.ReadAllBytes(fullPath);
             var assembly = _context.LoadFromStream(new MemoryStream(bytes));
             _interfaceMetadata.Capture(assembly, bytes);
+            // Publish only after capturing interfaces. Never cache identity fallback by path.
+            if (tracked)
+                _imagesByPath.TryUpdate(fullPath, assembly, null);
             return assembly;
         }
         catch when (fallbackIdentity is not null)

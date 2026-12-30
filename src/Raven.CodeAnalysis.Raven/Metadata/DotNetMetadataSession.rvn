@@ -1,6 +1,7 @@
 namespace Raven.CodeAnalysis.Metadata
 
 import System.*
+import System.Collections.Concurrent.*
 import System.Collections.Immutable.*
 import System.IO.*
 import System.Reflection.*
@@ -15,12 +16,20 @@ internal class DotNetMetadataSession {
 
     private readonly field _coreAssemblyName: string?
 
+    // Only explicit inputs validated by CanReuse get slots. A null slot is still retryable.
+    private readonly field _imagesByPath = ConcurrentDictionary<string, Assembly?>(StringComparer.Ordinal)
+
     private init(context: MetadataLoadContext, coreAssemblyName: string?, inputs: DotNetMetadataInputSnapshot?,
         interfaceMetadata: DotNetInterfaceMetadata) {
         _context = context
         _coreAssemblyName = coreAssemblyName
         _inputs = inputs
         _interfaceMetadata = interfaceMetadata
+        if let snapshot: DotNetMetadataInputSnapshot = inputs {
+            for path in snapshot.GetExistingPaths() {
+                _imagesByPath.TryAdd(path, null)
+            }
+        }
     }
 
     internal static func Create(references: DotNetMetadataReferenceSet, coreAssemblyName: string?,
@@ -41,10 +50,19 @@ internal class DotNetMetadataSession {
     internal func LoadFromAssemblyName(identity: AssemblyName) -> Assembly => _context.LoadFromAssemblyName(identity)
 
     internal func LoadFromPath(fullPath: string, fallbackIdentity: AssemblyName?) -> Assembly {
+        let tracked = _imagesByPath.TryGetValue(fullPath, out let cached)
+        if let loaded: Assembly = cached {
+            return loaded
+        }
+
         try {
             let bytes = File.ReadAllBytes(fullPath)
             let assembly = _context.LoadFromStream(MemoryStream(bytes))
             _interfaceMetadata.Capture(assembly, bytes)
+            // Publish only after capturing interfaces. Never cache identity fallback by path.
+            if tracked {
+                _imagesByPath.TryUpdate(fullPath, assembly, null)
+            }
             return assembly
         } catch when fallbackIdentity is not null {
             return _context.LoadFromAssemblyName(fallbackIdentity!)

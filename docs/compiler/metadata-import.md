@@ -1839,6 +1839,22 @@ pass through normal core validation before reuse. Target selection and native-on
 semantic-loading policy remain in CompilationTarget; this split introduces no new
 CLI encoding or native runtime rule.
 
+### Reusing loaded reference images after an edit
+
+A .NET metadata session records successful path loads for explicit files
+present in its input snapshot. It publishes the reflected assembly after
+capturing interface metadata. A later loader in the same session can reuse
+that assembly without reading the whole file again. Each compilation still
+registers its own host mappings and builds its own symbols.
+
+The session checks the ordered paths, existence, sizes, UTC write times,
+import options and core identity before reuse. Replacing or deleting a file
+can invalidate the next session without changing an already loaded image
+in the previous snapshot. The existing size and timestamp check cannot
+detect an in-place rewrite that preserves both values. Failed loads and
+identity-based fallback results never fill a path slot. Native neoCLR
+semantic loading uses a separate loader.
+
 ## Assembly-reference normalizer source parity (2026-12-03)
 
 AssemblyReferenceNormalizer is maintained in C# and Raven. The Raven translation
