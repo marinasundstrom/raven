@@ -2,6 +2,13 @@
 
 Raven began as an experimental compiler exploring a Roslyn-style architecture on the .NET runtime. Early development focused on building a structured syntax tree and adopting immutable nodes similar to C#'s Roslyn, enabling integration with existing .NET tooling.
 
+## Compiler bootstrap
+
+From November 1 to December 30, 2026, we ported the compiler library from
+C# to Raven. The Raven implementation rebuilt itself on .NET 11 and joined
+the C# compiler on `main`. The [bootstrap retrospective](https://github.com/marinasundstrom/raven/blob/main/docs/compiler/architecture/bootstrap-retrospective.md)
+explains how the two implementations helped uncover compiler bugs.
+
 ## Key decisions and milestones
 
 - **Roslyn-inspired design** – The project adopted Roslyn's compiler-as-a-service model. This decision likely leveraged proven patterns, making the compiler approachable for contributors familiar with C# tooling.

@@ -665,7 +665,7 @@ owning semantic model within the same compilation snapshot. The public compiler
 API is unchanged. SourceSymbol retains its bound/validated attribute caches,
 documentation caches, declaration ordering and invalidation.
 
-C# compatibility helpers that expose Compilation/SemanticModel to unported source
+C# compatibility helpers that expose Compilation/SemanticModel to other source
 components remain in `SourceSymbol.Compilation.cs`. They delegate current-syntax
 resolution to compilation and are not simulated by the Raven implementation.
 The Raven source-symbol implementation depends on the service contracts instead.
@@ -683,7 +683,7 @@ Explicit display overrides take precedence over inferred Raven type names.
 of macro discovery. `MacroFacts.GetParameterTypeDisplay` delegates to it.
 `MacroExpressionTypeFacts` separates facade reflection from its Compilation
 partial, which still resolves CLR constraints through the actual compilation.
-The Raven reflection port does not substitute for that unported host dependency.
+Both compilers use the compilation for this step.
 Nullable constraint outputs carry `NotNullWhen(true)` metadata in both sources;
 Raven uses an explicit binding because conditional flow attributes do not narrow
 Raven storage locations. Facade construction preserves the authored syntax and

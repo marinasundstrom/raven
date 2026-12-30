@@ -971,4 +971,4 @@ parser diagnostics report the error. Callback discovery must also tolerate missi
 arguments. GetDiagnostics and Emit must return errors for malformed callback
 syntax instead of throwing, including an incomplete block lambda in an imported
 LINQ invocation or a source generic method invocation. This rule belongs to the
-shared binder and must be retained when that binder is ported to Raven.
+shared binder in both implementations.

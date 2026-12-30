@@ -1,5 +1,9 @@
 # Syntactic and semantic stabilization
 
+> The [compiler library bootstrap](bootstrap-retrospective.md) is complete.
+> Component status and validation notes below describe the source available
+> at each checkpoint. Both implementations now live on `main`.
+
 ## Calls to a constrained type parameter
 
 Both compilers reported RAV0103 at `T()` in a generic factory even with
@@ -3210,15 +3214,10 @@ introducing a Raven-specific conversion rule. Preserve source diagnostics and
 shared symbol contracts for lookalike types alongside valid expression-tree
 runtime coverage.
 
-Raven should stabilize the meaning of its language before the compiler is
-ported to Raven. The current C# compiler will be the behavioral reference for
-that port, so its syntax and semantic behavior must be dependable enough to
-distinguish an intentional language rule from an implementation accident.
-
-This is not only preparation for self-hosting. The current compiler is a
-product in its own right and should provide a great command-line, build, and
-editor experience. A future port is not a reason to defer correctness,
-recovery, diagnostics, or responsiveness.
+The maintained C# compiler provides a behavioral reference for the Raven
+compiler. When they disagree, check the language specification and reduce
+the case before treating either implementation as authoritative. Keep the
+command-line, build and editor experience in scope for stabilization.
 
 Stabilization does not mean preserving every current behavior or avoiding
 breaking changes. Raven is still free to revise syntax and semantics. It means
@@ -3812,18 +3811,11 @@ bootstrap even if the affected program happens to emit runnable code.
 
 ## Bootstrap compiler and port boundary
 
-The current C# compiler is the bootstrap compiler and must become a trusted
-reference implementation before a Raven compiler port starts. The port must
-not be the first compiler-shaped Raven workload. Raven-written libraries,
-macros, tools, generators, and reduced binder/semantic workloads should first
-exercise the compiler-writing subset and establish that the C# compiler can
-compile it reliably.
-
-Future port failures must be distinguishable between a bootstrap-compiler
-miscompilation, an error in the Raven-authored compiler, and an unspecified
-language rule. Keep deterministic compiler-shaped fixtures and, once a second
-implementation exists, run differential tests over public diagnostics, symbol
-and operation shapes, emitted metadata, and observable runtime behavior. Exact
+The C# bootstrap compiler and the self-built Raven library share a test
+suite. Distinguish a seed miscompilation from a defect in the Raven
+implementation or an unspecified language rule. Keep deterministic
+compiler fixtures and compare public diagnostics, symbol and operation
+shapes, emitted metadata and observable runtime behavior. Exact
 internal lowering or instruction sequences are not the compatibility oracle.
 
 ### Porting phases and defect feedback
@@ -3868,16 +3860,9 @@ The same approach applies to parsers, analyzers, metadata readers, lowering,
 and other separable passes when their inputs and outputs are sufficiently
 stable. Do not require a flag-day rewrite of the entire compiler.
 
-During this parity phase, prefer direct and reviewable translations. Local
-idiomatic Raven constructs are welcome when they are obviously equivalent,
-well tested, and reduce risk, but broad cleanup or architectural invention
-should remain limited. Public compiler API contracts are a separate boundary:
-the [pre-bootstrap adoption plan](../api/result-shapes.md) may introduce
-`Optional`, `Result`, and unions through the existing C# implementation before a
-source port begins. Once a port starts, those already-established contracts are
-part of the oracle rather than port-time cleanup. Broader internal reshaping
-still belongs in a distinct idiomatic cleanup phase after the Raven compiler
-agrees with the C# implementation.
+Keep changes easy to compare across implementations. Review broader
+[compiler API changes](../api/result-shapes.md) separately, especially
+changes to nullable signatures, `Optional`, `Result` or unions.
 
 ## Project-system boundary
 

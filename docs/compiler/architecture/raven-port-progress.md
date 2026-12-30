@@ -6,6 +6,11 @@ Raven. The Raven compiler core has rebuilt itself on .NET 11. The ordinary
 component tests and the whole-library self-build are separate checks.
 Native neoCLR hosting remains future work.
 
+Read the [bootstrap retrospective](bootstrap-retrospective.md) for the timeline,
+build times and lessons learned. The entries below record individual checkpoints.
+References to the former port branch and worktree describe historical builds.
+Use `main` for current sources and the self-build.
+
 The [.NET API inventory](neoclr-host-api-inventory.md) records current
 dependencies, high-risk differences and the proposed first native checks.
 
@@ -25319,7 +25324,7 @@ No tests have been ported to Raven and no C# compiler component has been removed
 
 ## Separate-worktree validation
 
-The new `Raven-compiler-port` worktree uses SDK `11.0.100-rc.1.26425.128` from
+The former port worktree used SDK `11.0.100-rc.1.26425.128` from
 `/usr/local/share/dotnet` (the original checkout used the separately installed
 rc.3 SDK). Its required fresh-workspace `scripts/codex-build.sh` completed,
 building the compiler for .NET 10 and .NET 11, Core and Macros. The original
@@ -30117,7 +30122,7 @@ failed. The implementation adds readonly record struct support, readonly/generat
 member metadata, correct import, immutable union storage metadata and diagnostics
 for ignored union case binding prefixes. Ten focused tests pass, including C# differential metadata and mutable getter
 behavior. All 301 adjacent record/union/struct tests pass. The validated slice is
-integrated into codex/raven-compiler-port as 80b21ece7. RavenDoc was not run.
+integrated into the port as 80b21ece7. RavenDoc was not run.
 
 The earlier full port baseline stopped with six nullable generic-inference failures
 in GenericMethodTests after the shared conversion correction. A Roslyn probe
@@ -30160,14 +30165,11 @@ have not yet been ported to Raven. MetadataImportOptions remains a validated dra
 until its shared tests and source are integrated after the PE helper slice.
 
 
-Workspace consolidation (author direction): keep porting and port-discovered
-compiler stabilization in the single Raven-compiler-port worktree on
-codex/raven-compiler-port. The temporary record-copy workspace has been removed;
-3a1db06ce and 34bbd0a07 are integrated, and pending metadata-import options and
-runtime-contract translations are consolidated beside the PE/readonly slice.
-Continue committing separately validated slices within this worktree. Long-running
-validation started before consolidation retains its original source/binary scope;
-it is not validation of newly added port files.
+At this checkpoint the port and stabilization work moved into one worktree.
+The temporary record-copy workspace was removed after integrating 3a1db06ce
+and 34bbd0a07. Metadata-import options and runtime-contract translations
+were consolidated beside the PE/readonly changes. Validation that started
+before consolidation covered only the original sources and binaries.
 
 
 Prepared compiler-option dependencies: MetadataImportOptions has twelve shared

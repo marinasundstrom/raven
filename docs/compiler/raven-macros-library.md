@@ -319,7 +319,7 @@ expression types, type/symbol information, macro argument services and canonical
 sequence identities. The core retains the invocation syntax and passes it with
 each fragment query. Syntax-only parsing does not request semantic binding.
 
-The C# host partial preserves the public `Compilation`/`SemanticModel`
+Each host partial preserves the public `Compilation`/`SemanticModel`
 constructors and properties. Its adapter delegates to the existing semantic model
 and compilation, including configured runtime sequence contracts; it does not
 cache or approximate semantic results. Service-only construction is internal.
@@ -327,11 +327,9 @@ Such internally constructed contexts cannot expose a concrete semantic-model
 host through those compatibility properties. All public constructors install
 the host adapter.
 
-The Raven core currently uses the internal service constructor. The host partial
-must be translated when `Compilation` and `SemanticModel` are ported; this slice
-does not claim complete public host API parity. C# tests share the parsing and
-service-contract cases across implementations. Real semantic-model integration
-cases remain in the C# host test project until those dependencies are translated.
+In the Raven compiler, `MacroContext.SemanticModel.rvn` supplies
+`SemanticModelMacroServices`. The shared C# suite exercises the macro
+contracts against both implementations.
 
 ### Literal construction and inspection
 

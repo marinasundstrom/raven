@@ -1,6 +1,23 @@
 # Staged bootstrap procedure
 
-Before freezing the seed, review the [compiler API, language and legacy behavior proposals](post-port-design-review.md). Record a decision for each affected contract.
+## Current status
+
+The .NET compiler library bootstrap is complete. Both implementations
+are on `main`. The [C# seed](../../../src/Raven.CodeAnalysis/) builds the
+[Raven library](../../../src/Raven.CodeAnalysis.Raven/), which can then
+rebuild itself on .NET 11. Maintain both versions until the explicit C#
+freeze. The driver, generators and test harness remain separate from the
+self-built compiler library.
+
+To repeat the check, run `scripts/test-compiler-self-build.sh` from the
+repository root. See the [build instructions](#rebuild-the-compiler-library-with-itself-net-only)
+and [report comparison](#compare-completed-parity-runs). For the timeline,
+lessons and measured durations, read the [bootstrap retrospective](bootstrap-retrospective.md).
+The [integrated results](raven-port-progress.md#integrated-qualification-on-main-2026-12-30)
+record the compiler identities and scope of validation.
+
+Before freezing the seed, review the [compiler API, language and legacy behavior proposals](post-port-design-review.md).
+Record a decision for each affected contract.
 
 ## Long-term goal
 
@@ -10,14 +27,12 @@ compatibility package provides those contracts over .NET libraries, with
 compiler rewrites where the mapping experiments justify them. The compiler host and the target of programs it compiles remain
 independent. .NET stays the default output target.
 
-The five stages below reflect the author’s 2026-12-20 direction. We are in
-stage 1. The numbered procedure sections below describe the work within and
-across stages.
+Stage 1 is complete. The next stage is to evaluate the compatibility layer
+while maintaining both compilers and addressing remaining stability issues.
 
-1. **Bootstrap on .NET.** Port `Raven.CodeAnalysis` directly to Raven and
-   stabilize the C# implementation alongside it. Run the existing C# tests
-   against both, repair shared defects in both and qualify a reproducible
-   Raven self-rebuild before changing the compiler’s library model.
+1. **Bootstrap on .NET (complete).** We ported `Raven.CodeAnalysis` to Raven,
+   ran the shared C# tests on both implementations and verified a repeatable
+   Raven self-rebuild with the same source paths.
 2. **Build the neoCLR compatibility package for .NET, then lock C#.**
    Keep both implementations active while evaluating the migration strategy.
    Implement any required rewrites in both compilers. Verify the Raven
@@ -36,92 +51,41 @@ across stages.
    revisions, hardware, flags, warmup and repeated measurements. Compare the
    .NET build with the locked C# seed where workloads are equivalent.
 
-The active component map, shared C# test harness and defect ledger are tracked in
-[Raven compiler source port](raven-port-progress.md).
+The [porting record](raven-port-progress.md) preserves the component
+history, shared test results and defect reports. The following practices
+continue to apply when changing either implementation.
 
-Author scope clarification, 2026-12-02: the source port primarily covers the
-`Raven.CodeAnalysis` library: the compiler itself. Translating the language server,
-editor, command-line tooling and other surrounding projects is deferred and is
-not a prerequisite for completing this port. Keep the existing C# tooling and
-generator output modes working. This boundary does not prevent fixes in those
-projects when compiler integration, parity testing or stabilization requires them.
-NeoCLR target and extended-metadata consistency remain part of the integrated
-compiler effort; .NET remains the primary/default compilation target.
+### Scope and target ownership
 
-Author direction, 2026-12-02: compiler porting and metadata/runtime integration
-are one bootstrapping effort, with porting still the main goal. Integrate changes
-on the shared compiler line, retain .NET as the default, and carry applicable
-corrections into both C# and Raven implementations. Track compiler discrepancies,
-target validation and deferred gaps together. Metadata fixtures do not replace
-full class-library and interpreter/JIT consumer gates, just as component parity
-does not establish a complete self-hosted compiler. Preserve existing porting work
-when reconciling branches; inspect ancestry and validate the combined result.
-Finish the current neoCLR metadata integration and its validation gates first,
-then resume the ordinary dependency-ordered porting procedure.
-Author clarification, 2026-12-02: where semantics are shared, .NET and neoCLR
-metadata persistence and emitted IL should follow the same foundational contracts.
-Use standard metadata relationships and instruction behavior; document deliberate
-neoCLR encodings and runtime representation differences rather than treating
-import/emission gaps as target semantics. The unified effort
-does not replace compiler porting with an indefinite metadata workstream.
+The bootstrap covers `Raven.CodeAnalysis`. The language server, editor and
+command-line tools can use the compiler without being rewritten in Raven.
+Keep the C# tooling and both generator output modes working.
 
-Author clarification, 2026-12-02: reconcile Raven main into the existing compiler
-port worktree before further porting, semantic fixes or general stabilization.
-Preserve both histories, resolve architecture/API conflicts deliberately, carry
-applicable main changes into the Raven sources, and validate the reconciled result.
-This reconciliation gate takes priority over further metadata-gap work; finish
-recording work already under validation, then address the branch split first.
+Raven’s `main` branch contains both output targets. Compiler implementation language,
+host runtime and output target are independent choices. The compiler runs
+on .NET and defaults to .NET output. Native neoCLR output is opt-in. A future
+neoCLR host will still need to support .NET output.
 
-Author clarification, 2026-12-02: the final integration is a merge of
-`codex/raven-compiler-port` back into `main` after compiler porting, parity work
-and stabilization are complete and validated. Reconciling main into the port
-branch is an intermediate synchronization step, not completion of the port or
-a substitute for that final merge. Keep the C# bootstrap source alongside the
-Raven implementation, and retain .NET as the default target at integration.
+Keep shared language semantics aligned across both implementations. When
+changing metadata readers, writers or emission, check both targets. Preserve
+common metadata relationships and instruction behavior where applicable.
+Document intentional differences and track missing support as an implementation
+gap. Report .NET parity, neoCLR metadata round trips and native execution
+separately. Record the neoCLR repository revision for external runtime checks.
 
-Author clarification, 2026-12-02: after reconciliation, continue the extended
-metadata-image work as part of compiler porting and stabilization. Fix neoCLR
-extended-metadata gaps as they are encountered; the primary focus remains the
-Raven source port and semantic parity with the C# compiler. Keep neoCLR target
-behavior consistent with shared foundational semantics, carrying applicable fixes
-across target implementations and both source languages. Retain focused metadata
-regressions and target-specific execution evidence. Deliberate runtime encoding
-differences must be explicit; unimplemented behavior is a gap, not an implicit
-language divergence. This supersedes treating completion of all metadata work as
-a separate prerequisite for every subsequent porting slice.
+The `codex/raven-bootstrap` development branch used for runtime work
+belongs to the separate neoCLR repository. When integrating runtime changes,
+verify compatibility with the compiler on Raven’s `main` branch.
 
-Author clarification, 2026-12-10: the immediate bootstrap goal is the Raven
-compiler targeting .NET. During each slice, check whether shared semantics or
-metadata contracts also affect neoCLR, especially the reader/writer APIs revised
-for metadata-image alignment. Carry applicable corrections across both source
-implementations and targets, without turning every .NET-only utility change into
-a native runtime workstream. Report .NET parity, neoCLR metadata round trips and
-native execution as separate evidence.
+This procedure follows [ADR-0004](decisions/0004-port-first-bootstrap.md).
+The C# compiler stays active while we evaluate the compatibility layer.
 
-Both repositories maintain stable-main and bootstrap development tracks; these
-are not target-specific compiler forks. Keep neoCLR bootstrap changes in its
-`codex/raven-bootstrap` branch and dedicated worktree, based on current neoCLR main.
-Sync stable-main improvements deliberately, and require compatibility with the
-stable Raven-main compiler before integrating neoCLR bootstrap changes into main.
-The existing dirty default-argument worktrees are not the current dependency.
+## 1. Maintain two implementations on main
 
-This procedure implements [ADR-0004](decisions/0004-port-first-bootstrap.md).
-It supersedes the earlier mandatory sequence of a frozen C# foundation,
-Raven.Core API adoption inside C#, and only then a Raven source port. API adoption
-inside C# may be useful, but is not a prerequisite for starting the port.
-
-.NET remains Raven's primary/default output target. Compiler implementation
-language, compiler host runtime, and compilation output target are independent
-choices. The initial Raven implementation runs on .NET and retains the explicit
-.NET and neoCLR targets. Moving its host to neoCLR later does not retarget ordinary
-samples, templates or getting-started workflows, nor remove .NET output support.
-
-## 1. Maintain two implementations during the port
-
-Keep the original C# codebase and a Raven codebase side by side. They implement
-one language and corresponding compiler contracts; this is not a permanent fork
-of language semantics. Repository layout and project names are implementation
-choices to settle when establishing the port, not prescribed by this document.
+Keep `src/Raven.CodeAnalysis` and `src/Raven.CodeAnalysis.Raven` side by
+side. They implement one language and corresponding compiler contracts.
+For new components or changes that still need translation, use the same
+approach as the original port.
 
 Port coherent, dependency-ordered components behind testable boundaries. Begin
 with direct, reviewable translations that preserve recognizable correspondence,
@@ -596,15 +560,12 @@ Do not redesign widely used constructor APIs merely to adopt records; `Token`
 retains its existing constructors and struct shape. These decisions belong in
 each porting slice, rather than in a deferred idiomatic rewrite.
 
-## 3. Keep C# tests during the compiler port
+## 3. Keep the shared C# tests
 
-Run the existing tests against the Raven compiler wherever the API and harness
-permit. Keep the tests in C# throughout the compiler port, sharing input fixtures
-and expected results across implementations. Porting the test suite to Raven is
-a follow-up phase after the compiler port is complete (author direction,
-2026-11-01). A small text-test port may be explored in a separate Raven project,
-while retaining the C# parity suite; keep this bounded and secondary to compiler
-porting. Avoid combining compiler sources and tests into a monolithic project.
+Run the existing C# tests against both implementations with the same
+fixtures and expected results. Translate tests separately when needed,
+preserving their coverage. Keep the test projects independent of the
+compiler library.
 
 Rebuild the parity test project whenever a linked test or a compiler
 interface implemented by its test doubles changes. The main test project
@@ -687,12 +648,12 @@ freezing C# development, require:
 
 ### Validate both implementations on the integrated main branch
 
-After the library port, stabilization and pre-merge parity checks, merge the
-port into main with both source trees intact. Repeat qualification on the
-actual merged revision before starting the compatibility layer or idiomatic
-rewrite. Both compilers run on .NET for this gate. Keep .NET the default.
-Use the same source, references, options and target library revision within
-each row. Exercise the C# test corpus against each implementation.
+The [integrated run](raven-port-progress.md#integrated-qualification-on-main-2026-12-30)
+established this baseline at `033f4ed77`. Repeat it when qualifying a new
+compiler pair. Both compilers run on .NET for this gate. Keep .NET the
+default. Use the same sources, references, options and target library
+revision within each row. Exercise the C# test corpus against each
+implementation.
 
 | Output target | C# implementation | Raven implementation |
 | --- | --- | --- |
@@ -720,14 +681,12 @@ contracts. Keep the native build bound to neoCLR libraries. Resolve the
 compatibility surface by symbol identity so unrelated types with the same
 name and ordinary .NET programs retain their existing semantics.
 
-### Plan the .NET shim during the port
+### Evaluate the .NET shim
 
-During stage 1, record BCL dependencies as compiler components are ported.
-Keep the direct translations and parity tests running on .NET. Defer implementation
-experiments to stage 2. First demonstrate a reproducible .NET self-rebuild,
-resolve serious correctness bugs and missing language features that affect
-compiler workloads, and review remaining known gaps against the parity suite.
-A successful self-rebuild alone does not establish language stability.
+Use the [.NET API inventory](neoclr-host-api-inventory.md) to prioritize
+experiments. Keep it current as the compiler changes. Continue running
+parity tests on .NET and address serious correctness gaps before migrating
+compiler workloads to the shim.
 
 Use the shim only in the portable compiler core. Write that code as a
 neoCLR application so the same source can use the native BCL on neoCLR
@@ -745,7 +704,7 @@ Track missing native APIs explicitly so a temporary .NET convenience
 does not silently define a new platform contract.
 
 The first candidates below use neoCLR `System.Runtime` at `b17767c94`.
-These are design notes. No shim implementation is required during stage 1.
+These are candidates for experiments. The mapping strategy remains open.
 
 | Compiler use | Native contract | Proposed .NET mapping and test |
 | --- | --- | --- |

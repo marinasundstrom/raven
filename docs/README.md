@@ -50,6 +50,11 @@ authors, but it is kept separate from the language-feature documentation.
 
 ## Development documentation
 
+The [bootstrap retrospective](compiler/architecture/bootstrap-retrospective.md)
+describes the port of the compiler library to Raven. See the
+[bootstrap procedure](compiler/architecture/bootstrap-procedure.md) to
+rebuild it on .NET 11 and compare the results with the C# compiler.
+
 Compiler architecture, implementation designs, investigations, test guidance,
 and language proposals are retained for contributors but are not part of the
 published user manual or the compiler API section. If compiler-development

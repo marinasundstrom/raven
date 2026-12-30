@@ -17,17 +17,12 @@ For the current live-editing architecture direction, see
 guide for binder-owned semantic state, incremental snapshots, analyzer
 diagnostic lanes, and language-server scheduling.
 
-Before porting compiler components to Raven, use
-[Syntactic and semantic stabilization](syntactic-and-semantic-stabilization.md)
-as the evidence-based stabilization plan and behavioral exit gate.
-
-Use the [staged bootstrap procedure](bootstrap-procedure.md) for foundation
-qualification, Raven.Core and Raven.Macros gates, Raven-native compiler API
-adoption, incremental source porting, dogfooding, and defect backports.
-
-Use the [target boundaries and bootstrap plan](target-boundaries-and-bootstrap-plan.md)
-for metadata and emission separation, .NET-first validation, neoCLR branch
-integration, and the sequence from C# contract adoption to a Raven compiler.
+The [bootstrap retrospective](bootstrap-retrospective.md) explains how
+the Raven compiler library came to rebuild itself on .NET 11. Follow the
+[bootstrap procedure](bootstrap-procedure.md) to verify changes against
+both implementations. See [syntactic and semantic stabilization](syntactic-and-semantic-stabilization.md)
+for ongoing correctness work and the [target boundary plan](target-boundaries-and-bootstrap-plan.md)
+for the history of metadata and emission separation.
 
 Use the [runtime/platform contract design](runtime-platform-contract-design.md)
 for target selection, symbol-source and code-generator compatibility, feature
@@ -57,7 +52,9 @@ paths.
 
 The dependency layers should remain explicit:
 
-1. `Raven.CodeAnalysis` is the current C# compiler and public compiler API.
+1. `Raven.CodeAnalysis` is the maintained C# bootstrap compiler.
+   `Raven.CodeAnalysis.Raven` implements the compiler API in Raven and
+   rebuilds itself on .NET 11.
 2. `Raven.Compiler` and the bootstrap host load the compiler and establish the
    CLR/MSBuild boundary.
 3. `Raven.Core` contains foundational Raven-authored runtime APIs without a
@@ -71,9 +68,7 @@ The dependency layers should remain explicit:
 C# remains intentional where it breaks bootstrap cycles, implements the
 compiler core, or demonstrates a C# host integrating Raven. It should not be
 the automatic choice for new infrastructure. Missing Raven capabilities found
-while dogfooding should be treated as design and stabilization input. This
-layered approach permits gradual self-hosting without requiring an all-at-once
-compiler rewrite.
+while dogfooding should be treated as design and stabilization input.
 
 ## Abstract Syntax Tree (AST)
 

@@ -60,12 +60,23 @@ or browse the Markdown sources under [`docs/`](docs/).
 - [Compiler Docs](docs/compiler/index.md) - architecture, APIs, diagnostics,
   language server, and development notes.
 
+## Compiler bootstrap
+
+Raven can compile its own compiler library on .NET 11. Both implementations
+are on `main`. The [C# compiler](src/Raven.CodeAnalysis/) builds the
+[Raven compiler](src/Raven.CodeAnalysis.Raven/), which then rebuilds itself.
+We maintain both implementations and run the same C# tests against them.
+
+[How Raven learned to compile itself](docs/compiler/architecture/bootstrap-retrospective.md)
+recounts the port, the bugs it exposed, and how we verified the result.
+The work spanned about 11 days and 17 hours of combined session time.
+To try it locally, follow the [self-build procedure](docs/compiler/architecture/bootstrap-procedure.md#rebuild-the-compiler-library-with-itself-net-only).
+
 ## Experiments
 
 These prototypes explore features before they become part of a release. Each entry points to an example or the branch where development takes place.
 
 - **Integer range refinements (neoCLR).** Raven checks that an integer fits a declared range and preserves its type name across assemblies. [Percentage example](docs/status.md#integer-range-refinements). [Experiment branch](https://github.com/marinasundstrom/raven/tree/experiment/int32-range-refinements) · [Semantic-model sample](https://github.com/marinasundstrom/raven/blob/experiment/int32-range-refinements/docs/experiments/range-refinements/probe/Program.cs).
-- **Compiler bootstrapping.** The compiler is being ported from C# to Raven in stages. [Browse the bootstrap branch](https://github.com/marinasundstrom/raven/tree/codex/raven-compiler-port).
 
 <!-- Keep active entries short. Include the target, branch and an example or source link. When an experiment lands, move readers to its feature guide. Remove retired entries and preserve their outcome in the development record. -->
 

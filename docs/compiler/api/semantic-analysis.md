@@ -1218,8 +1218,7 @@ base methods and fields for hiding candidates. Inaccessible members are skipped
 while lookup continues through the base hierarchy. This uses shared symbol
 accessibility, so both target frontends retain the same foundational rule. It
 does not alter emitted members, runtime dispatch or explicit override validation.
-The binder is not yet ported; generated Raven syntax-node caches benefit through
-the C# bootstrap without renaming their private fields.
+Generated Raven syntax-node caches can keep their existing private field names.
 
 ### Abstract properties have no backing storage
 
@@ -1658,9 +1657,8 @@ Same-scope constructor arity alternatives remain available.
 
 The owning block, namespace and import binders provide these lookup facts; callers
 do not rewrite constructor names or bypass semantic queries. This is shared binding
-for .NET and neoCLR. The Raven binder implementation is not yet ported and must
-retain this behavior when translated. Semantic checks using CLI metadata do not
-establish native neoCLR execution.
+for .NET and neoCLR. Semantic checks using CLI metadata do not establish native
+neoCLR execution.
 
 ### Auto-property storage mutability
 
@@ -1716,10 +1714,8 @@ This separation also prevents an early declaration-time constraint check from
 permanently poisoning a property signature while another source file's inheritance
 is still being bound. Tests cover all source-file permutations, valid and invalid
 constraints, stable public symbol queries, and observable update behavior.
-The binder is shared by .NET and neoCLR and is not yet ported to Raven. Runtime
-validation executes on modern .NET; neoCLR validation covers shared binding with
-host references only. The Raven port consumes this correction through its C#
-bootstrap compiler, without changing generated syntax-tree source.
+The binder is shared by .NET and neoCLR. Runtime validation here covers
+modern .NET. The neoCLR checks cover binding with host references only.
 
 ### Nullable extension receivers
 

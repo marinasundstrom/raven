@@ -18,6 +18,13 @@ Start with:
 - [Analyzer configuration](analyzers/configuration.md)
 - [JSON serialization](json-serialization.md)
 
+## Compiler bootstrap
+
+The [Raven compiler library](https://github.com/marinasundstrom/raven/tree/main/src/Raven.CodeAnalysis.Raven)
+can compile its own sources on .NET 11. The [C# compiler](https://github.com/marinasundstrom/raven/tree/main/src/Raven.CodeAnalysis)
+provides the initial build. Both live on `main` and share a C# test suite.
+Read [how the bootstrap works](https://github.com/marinasundstrom/raven/blob/main/docs/compiler/architecture/bootstrap-retrospective.md).
+
 ## Compiler services
 
 `Raven.CodeAnalysis` exposes syntax trees, symbols, semantic models, and

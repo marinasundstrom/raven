@@ -11,8 +11,7 @@ remain familiar to users of Roslyn where those concepts fit, but it should not
 copy nullable C# signatures when Raven has a more precise carrier for the
 meaning of an outcome.
 
-The same principle applies to the eventual Raven-authored compiler
-implementation. Self-hosting is an opportunity to exercise the language as it
+The same principle applies to the Raven compiler implementation on `main`. Self-hosting is an opportunity to exercise the language as it
 is intended to be used: compiler data structures, inputs, intermediate state,
 and public APIs should use Raven constructs whenever those constructs express
 the model accurately. Bootstrap constraints may require temporary .NET or C#

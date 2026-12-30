@@ -44,8 +44,8 @@ separately as `1b40af6c2`.
 
 .NET remains the default target. Shared semantic fixes apply before target
 lowering; .NET runtime execution is not evidence of native neoCLR execution.
-The semantic layer, code generator and compiler driver remain future port slices.
-Do not generate RavenDoc or website output during porting.
+The [completed bootstrap](bootstrap-retrospective.md) also includes semantic
+analysis and code generation. The command-line driver remains in C#.
 
 See [the port progress log](raven-port-progress.md) for historical component
 checkpoints, discovered gaps, exact validation results and known baseline failures.

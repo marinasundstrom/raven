@@ -11,6 +11,16 @@ Raven is a working language and toolchain in preview. Releases include an SDK,
 project templates, a VS Code extension, and compiler libraries. Syntax and
 compiler APIs can still change between releases.
 
+## Compiler bootstrap
+
+The Raven compiler library can rebuild itself on .NET 11. The repository
+includes both the C# bootstrap compiler and the Raven implementation on
+`main`. We continue to test and maintain both. The compiler runs on .NET
+even when it produces native neoCLR assemblies.
+
+Read the [bootstrap retrospective](https://github.com/marinasundstrom/raven/blob/main/docs/compiler/architecture/bootstrap-retrospective.md)
+for the timeline, test results and lessons from the port.
+
 ## Install a release
 
 [Release 0.1.16](https://github.com/marinasundstrom/raven/releases/tag/v0.1.16)

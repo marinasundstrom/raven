@@ -145,7 +145,17 @@ stabilization: it exercises the public compiler API, project system,
 incremental behavior, diagnostics, and runtime packaging through the same
 boundaries users encounter.
 
-C# remains appropriate for the current compiler implementation, bootstrap
+### Maintaining the compiler
+
+Both the [C# bootstrap compiler](src/Raven.CodeAnalysis/) and the
+[Raven compiler](src/Raven.CodeAnalysis.Raven/) are on `main`. Apply shared
+fixes to both implementations and add a regression to the shared C# suite.
+Run `scripts/test-compiler-parity.sh` to test both. For a full self-build
+on .NET 11, `scripts/test-compiler-self-build.sh` includes the parity run.
+See the [bootstrap procedure](docs/compiler/architecture/bootstrap-procedure.md)
+and [retrospective](docs/compiler/architecture/bootstrap-retrospective.md).
+
+C# remains appropriate for the bootstrap compiler, compiler driver, bootstrap
 host, CLR interop layers, and infrastructure that Raven cannot yet implement
 without creating a dependency cycle. Keep those boundaries explicit instead
 of introducing a C# dependency merely for convenience. When a missing Raven

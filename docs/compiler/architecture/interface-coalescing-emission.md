@@ -10,14 +10,13 @@ Evaluate the left operand once. Evaluate the right only when the left is null.
 A terminal fallback does not store a nonexistent result. This preserves existing
 Raven semantics and introduces no heap allocation or new language rule. Ordinary
 non-interface reference results and nullable value-type paths retain their existing
-emission. The expression emitter remains an unported C# owner; carry this behavior
-into its eventual Raven translation.
+emission. Preserve this behavior in both expression emitters.
 
 The regression checks source interfaces with two common ancestors, a value-returning
 fallback, a throwing fallback, observable evaluation counts and IL verification.
 The translated Reflection.Emit adapter is the imported-interface integration case.
-Its C# contracts and full component IL verification must both pass before the port
-slice is committed. Evidence: `artifacts/compiler-port/interface-coalesce-20261210`.
+Check both the C# contracts and component IL verification when changing it.
+The original fixture used `artifacts/compiler-port/interface-coalesce-20261210`.
 
 ## Interface-valued conditional expressions (2026-12-15)
 

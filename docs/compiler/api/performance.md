@@ -23,8 +23,8 @@ retain their existing order. Method/type lookup identity keys remain distinct.
 This is a local shared-binder optimization, not a new cache or a general method-only
 lookup implementation. It does not change target policy or metadata reader/writer
 contracts. Repeated-call allocation probes are evidence for this path only; they
-do not establish an end-to-end compiler speedup. The optimization must accompany
-the binder's eventual Raven translation.
+do not establish an end-to-end compiler speedup. Preserve this optimization in both
+binders.
 
 ## General rules
 

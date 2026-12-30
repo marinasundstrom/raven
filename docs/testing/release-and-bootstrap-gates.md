@@ -5,11 +5,10 @@ foundation must
 be tested as both a compiler product and a compiler for real Raven workloads.
 Self-compilation alone is not sufficient evidence.
 
-The [staged bootstrap
-procedure](../compiler/architecture/bootstrap-procedure.md) defines the parallel
-C#/Raven port, parity and self-hosting acceptance, later C# freeze, and eventual neoCLR host migration. Source porting may proceed while
-stabilization continues; these full gates qualify stage transitions rather than
-blocking every porting change.
+The [compiler library has rebuilt itself on .NET 11](../compiler/architecture/bootstrap-retrospective.md).
+Both implementations are on `main`. The [bootstrap procedure](../compiler/architecture/bootstrap-procedure.md)
+describes how to repeat the checks. Freezing the C# seed and publishing a
+bootstrap release still require the gates below.
 
 ## Required gates
 

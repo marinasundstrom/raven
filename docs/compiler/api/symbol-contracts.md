@@ -259,7 +259,7 @@ Projection into supplied union arguments matches parameter identity first, then
 name, checks bounds, and preserves the input parameter on failure. Consumers
 that previously used only direct mapping retain their narrower fallback rules;
 this extraction does not unify distinct projection algorithms or change target
-representations. The rest of `UnionFacts` is not yet ported.
+representations.
 
 ## Inference normalization port
 
@@ -380,7 +380,7 @@ concrete source-method subclass. It exposes the existing executable-code flag
 and optional async implementation; it adds no entry-point semantics.
 
 The entry-point name constant is shared through an EntryPointSignature.Name
-partial in each language; the remaining signature logic is not yet ported.
+partial in each language.
 Synthesized union helper names are also retained in Raven. Generated named-type
 visitor partials remain owned by BoundNodeGenerator, selected in the port project.
 
@@ -413,7 +413,7 @@ declare the contract and implement synthesized async and iterator types alongsid
 source methods and lambdas.
 
 Separate C# compatibility partials retain the original Compilation constructors
-and Compilation property for unported lowering/codegen consumers. That property
+and Compilation property for C# lowering and code generation. That property
 is valid only for Compilation-backed instances. Core synthesis uses Services and
 is tested with an independent provider; new shared synthesis code must not use
 the compatibility property. These are internal APIs, not new analyzer APIs.
@@ -449,7 +449,7 @@ ConstructedMembers, BuilderMembers and TypeParameterMapping are readonly record
 structs in both sources. Their existing constructor signatures, stored properties
 and validation remain intact; typed equality and operators make their value
 semantics explicit. C# Compilation compatibility partials remain outside the Raven
-state-machine implementations for unported lowering/codegen callers.
+state-machine implementations.
 
 
 ### Source union declarations in both compiler sources
