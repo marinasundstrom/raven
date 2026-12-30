@@ -57,6 +57,11 @@ containing type.
 
 ### Constructor accessibility
 
+If a non-static class declares no instance constructor, the compiler
+provides a parameterless one. It is protected on an abstract class and
+public on a concrete class. A static constructor does not suppress it.
+An explicit constructor keeps its declared accessibility.
+
 For an ordinary constructor call, overload resolution ranks constructors
 accessible at the call site. A private exact match cannot hide an accessible
 overload that accepts the argument through an implicit conversion. If only

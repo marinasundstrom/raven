@@ -14,7 +14,8 @@ internal class SynthesizedDefaultConstructorSymbol(type: NamedTypeSymbol, unitTy
             []
         },
         isStatic: isStatic, methodKind: if isStatic then MethodKind.StaticConstructor else MethodKind.Constructor,
-        declaredAccessibility: if isStatic then Accessibility.Private else Accessibility.Public) {
+        declaredAccessibility: if isStatic then Accessibility.Private
+            else if type.IsAbstract then Accessibility.ProtectedAndProtected else Accessibility.Public) {
     override val IsImplicitlyDeclared: bool => true
 
     // The syntax reference provides a source location, but its comment belongs to the type.

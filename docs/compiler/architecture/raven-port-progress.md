@@ -22,6 +22,25 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Protect implicit constructors on abstract classes (2026-12-30)
+
+Comparing the public APIs in both directions found 15 abstract compiler
+types whose implicit constructors were public only in the Raven assembly.
+Both compilers now give an abstract class a protected implicit instance
+constructor. Explicit access stays intact, concrete classes still get a
+public default and static initialization stays private. The shared symbol
+drives .NET emission and the portable plan. The native neoCLR capabilities
+already admit protected constructors and its writer maps them to family
+access.
+
+The 99-case baseline matched the C# and Raven hosts. Both older libraries
+reproduced the two symbol failures and one .NET metadata failure. After
+the fix, the original and parity C# projects matched all 105 cases. The
+six new tests include derived construction and portable plan admission
+with the capability disabled and enabled. Four checks passed against the
+recompiled Raven symbol on .NET 11. The whole-library run is separate.
+No native guest execution was performed.
+
 ## Require both SemanticModel constructor arguments (2026-12-30)
 
 The reverse API comparison found a public parameterless constructor only

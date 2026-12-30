@@ -9,7 +9,8 @@ internal sealed class SynthesizedDefaultConstructorSymbol(NamedTypeSymbol type, 
         [declaration?.GetLocation() ?? type.Locations.FirstOrDefault() ?? Location.None],
         (declaration?.GetReference() ?? type.DeclaringSyntaxReferences.FirstOrDefault()) is { } reference ? [reference] : [],
         isStatic: isStatic, methodKind: isStatic ? MethodKind.StaticConstructor : MethodKind.Constructor,
-        declaredAccessibility: isStatic ? Accessibility.Private : Accessibility.Public)
+        declaredAccessibility: isStatic ? Accessibility.Private :
+            type.IsAbstract ? Accessibility.ProtectedAndProtected : Accessibility.Public)
 {
     public override bool IsImplicitlyDeclared => true;
 

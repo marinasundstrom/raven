@@ -377,6 +377,10 @@ let years = person.GetAge()
 
 ## Secondary constructors
 
+Without a primary or explicit instance constructor, a non-static class
+receives an implicit parameterless constructor. Its [accessibility](classes-and-members.md#constructor-accessibility)
+is protected for abstract classes and public for concrete classes.
+
 `init(...)` member declarations are constructor-shape declarations.
 
 * When used alongside the primary model above, they are **secondary constructors**.
