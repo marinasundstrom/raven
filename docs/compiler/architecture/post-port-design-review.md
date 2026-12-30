@@ -151,6 +151,27 @@ Classify the impact by how a consumer calls the API.
   `foo?[...]`. Settle keyword names and escaped identifiers before adding
   invocation forms. Test with and without a same-named local in scope.
 
+## Review warnings from the integrated compiler build
+
+The Raven compiler library emitted 4,261 warnings at `033f4ed77`. Triage
+by consequence before applying stylistic fixes. Keep the analyzer suite
+enabled and compare the same source sets when measuring changes.
+
+- Review 320 RAV9006 and 289 RAV9032 initialization warnings alongside
+  3,211 RAV0403 non-null assertions. Check constructor paths and intentional
+  nulls in both implementations. Reduce false positives to tests before
+  changing flow analysis. A blanket suppression would hide real defects.
+- Check 98 RAV9015 comparisons for overloaded equality and 85 RAV2103
+  catch-alls for genuinely unreachable cases. Preserve intentional fallback
+  behavior across targets.
+- Classify 114 RAV9034 unused results, 58 RAV9027 unused values, 18 RAV0168
+  unused declarations, 12 RAV0919 accessor warnings and one RAV0908
+  redundant modifier before mechanical cleanup.
+- The three RAV2108 sites append to builders in documentation extraction,
+  symbol display and lexing. The RAV2107 match consumes a comparison
+  token. These use side effects. Test explicit discards and legitimate
+  missing returns separately before changing the diagnostics.
+
 ## How to close a review item
 
 Record the owner, active consumers, decision (keep, change, isolate or

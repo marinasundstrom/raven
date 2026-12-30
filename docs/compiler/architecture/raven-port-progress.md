@@ -14,13 +14,67 @@ server and surrounding-project translation are deferred; those projects remain
 eligible for fixes needed by compiler integration and stabilization. Preserve the
 existing C# driver/tooling and generators while validating the library port.
 
-Work proceeds on `codex/raven-compiler-port` in the separate
-`Raven-compiler-port` worktree. Commit each validated slice; keep the C# compiler
-alongside the Raven sources as the maintained reference and future bootstrap seed.
+The source port is integrated on main. Keep both versions maintained and
+commit further changes in separately validated slices. .NET remains the
+default target. The C# compiler remains the reference and future bootstrap
+seed pending the [freeze criteria](bootstrap-procedure.md).
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
+
+## Integrated qualification on main (2026-12-30)
+
+Merge `033f4ed77` brought both compiler implementations into main. The
+ordinary `scripts/test-compiler-self-build.sh` run on macOS arm64, SDK
+11.0.100 and .NET 11.0.0 used the repository driver, MSBuild projects,
+generators and C# tests. The initial checkout needed one retry after stale
+files were removed. The [build fix](#refresh-generated-c-sources-after-a-rename-2026-12-30)
+was integrated separately at `b7b8c78fd`. Its six focused tests passed on
+main. The rebuilt C# library differed only in revision, timestamp, module ID
+and debug identity. All 38,704 method comparisons matched.
+
+| Compiler library on .NET 11 | Passed | Failed or skipped | SHA-256 |
+| --- | ---: | ---: | --- |
+| C# seed | 21,317 | 0 | `d18a61468d075853b49d67221158fadd79ab4532156e777665b1a18b939f4b3f` |
+| Raven built by the C# driver | 21,387 | 0 | `b48d24a4bd23417c299e423149c4e05c2ca7f98d6b1a2f0dd2e51e4ad938e4fa` |
+| Raven rebuilt by Raven | 21,387 | 0 | `f17f85714fd4058eed64c190fdf02d5fb6f8a39fa444569437c1ff103a64987b` |
+
+CompareResults matched every shared case and multiplicity, plus the 70
+differential cases on both Raven generations. The [test input audit](bootstrap-procedure.md#audit-the-test-sources-before-comparing-reports)
+confirmed the 20 reviewed exclusions, 17 shared additions and 12 extra
+Raven files. No shared source was missing or duplicated. The self-build
+manifest matched the pre-merge constants, ordered contents of all 3,038
+sources and 194 references, and the resource. The C# library was absent
+from the self-build host. Both Raven generations passed the duplicate type
+scan. The public contract comparison covered 833 types, 8,719 methods and
+10,044 parameters with the same [known differences](post-port-design-review.md#preserve-net-source-compatibility-when-changing-compiler-implementations).
+
+The ordinary project build and portable self-build have different async
+settings and debug output. A further portable self-build from the same
+paths matched the previous portable output after clearing just the PE
+timestamp and module ID. Both images were 7,815,168 bytes with normalized
+SHA-256 `7ce0fefb2546fd3ad24b6ab2e341a1a910cc7fbc81a805c5fcff388cc783c175`.
+Moving the sources changed embedded paths in 26 method bodies. After
+normalizing the source root, their instruction text matched the earlier
+portable build. Reproducibility across arbitrary checkout paths is open.
+
+The [pre-merge fixtures](#qualify-the-whole-library-before-integration-2026-12-30)
+ran again with the three integrated libraries behind the C# driver. All
+nine .NET 11 combinations agreed on output and RAV1503, and the .NET 10
+Hello World source ran with all three. All 27 native neoCLR combinations
+passed on both engines. The three individual compiler runs also agreed on
+RAV0320 text and positions. The separate enum probe passed on both engines
+with JIT roots and DAM2004 as before. Its neoCLR executable had SHA-256
+`d6f727418466aff8bad744a5c62d240374cd66dcd47a05c4baab8e5a9f277547`.
+
+The first Raven project compilation took 50 minutes including analyzers.
+The two portable compilations took about 19 and 25 minutes under different
+loads. These are elapsed observations. A performance claim needs controlled
+benchmarks. Review the [compiler warnings](post-port-design-review.md#review-warnings-from-the-integrated-compiler-build)
+before the freeze. This qualification covers the compiler library. It
+does not qualify packaging, RavenDoc, the entire sample corpus, legacy
+runtimes or native hosting of the compiler.
 
 ## Refresh generated C# sources after a rename (2026-12-30)
 
