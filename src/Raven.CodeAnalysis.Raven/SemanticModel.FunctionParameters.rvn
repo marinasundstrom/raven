@@ -87,9 +87,27 @@ public open partial class SemanticModel {
         try {
             let metrics = Compilation.PerformanceInstrumentation.FunctionExpressionParameters
             if TryGetCachedBoundNode(functionExpression) is BoundFunctionExpression cachedLambda &&
-                TryGetFunctionParameterBySyntax(functionExpression, parameterSyntax, cachedLambda.Parameters, out let cachedParameter) {
+                TryGetFunctionParameterBySyntax(functionExpression, parameterSyntax, cachedLambda.Parameters, out let cachedParameter) &&
+                IsUsableFunctionExpressionParameterSymbol(cachedParameter) {
                 metrics.RecordDirectBoundHit()
                 return cachedParameter
+            }
+
+            // A cold query can precede binding of the event accessor call. Resolve
+            // the subscription target before trying to bind the lambda in isolation.
+            let target: ExpressionOrPatternSyntax? = functionExpression.Parent match {
+                AssignmentStatementSyntax statement when IsSameSyntaxNode(statement.Right, functionExpression) &&
+                    statement.OperatorToken.Kind is SyntaxKind.PlusEqualsToken or SyntaxKind.MinusEqualsToken => statement.Left
+                AssignmentExpressionSyntax expression when IsSameSyntaxNode(expression.Right, functionExpression) &&
+                    expression.OperatorToken.Kind is SyntaxKind.PlusEqualsToken or SyntaxKind.MinusEqualsToken => expression.Left
+                _ => null
+            }
+            if target is ExpressionSyntax left && GetSymbolInfo(left).Symbol is EventSymbol subscription &&
+                TryUnwrapCallableDelegateType(subscription.Type, out let handler) {
+                CacheFunctionExpressionDelegateType(functionExpression, handler)
+                if TryResolveFunctionExpressionParameterSymbolFast(parameterSyntax, out let inferred) {
+                    return inferred
+                }
             }
 
             if TryGetContextualBoundFunctionExpression(functionExpression, out let contextual) &&

@@ -100,10 +100,29 @@ public partial class SemanticModel
         {
             var metrics = Compilation.PerformanceInstrumentation.FunctionExpressionParameters;
             if (TryGetCachedBoundNode(functionExpression) is BoundFunctionExpression cachedLambda &&
-                TryGetFunctionParameterBySyntax(functionExpression, parameterSyntax, cachedLambda.Parameters, out var cachedParameter))
+                TryGetFunctionParameterBySyntax(functionExpression, parameterSyntax, cachedLambda.Parameters, out var cachedParameter) &&
+                IsUsableFunctionExpressionParameterSymbol(cachedParameter))
             {
                 metrics.RecordDirectBoundHit();
                 return cachedParameter;
+            }
+
+            // A cold query can precede binding of the event accessor call. Resolve
+            // the subscription target before trying to bind the lambda in isolation.
+            var target = functionExpression.Parent switch
+            {
+                AssignmentStatementSyntax statement when IsSameSyntaxNode(statement.Right, functionExpression) &&
+                    statement.OperatorToken.Kind is SyntaxKind.PlusEqualsToken or SyntaxKind.MinusEqualsToken => statement.Left,
+                AssignmentExpressionSyntax expression when IsSameSyntaxNode(expression.Right, functionExpression) &&
+                    expression.OperatorToken.Kind is SyntaxKind.PlusEqualsToken or SyntaxKind.MinusEqualsToken => expression.Left,
+                _ => null
+            };
+            if (target is ExpressionSyntax left && GetSymbolInfo(left).Symbol is EventSymbol subscription &&
+                TryUnwrapCallableDelegateType(subscription.Type, out var handler))
+            {
+                CacheFunctionExpressionDelegateType(functionExpression, handler);
+                if (TryResolveFunctionExpressionParameterSymbolFast(parameterSyntax, out var inferred))
+                    return inferred;
             }
 
             if (TryGetContextualBoundFunctionExpression(functionExpression, out var contextualLambda) &&

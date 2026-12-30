@@ -55,10 +55,23 @@ public sealed partial class MsBuildProjectSystemServiceTests
                 r => Path.GetFileName(r.FilePath) == "System.Runtime.dll");
             Assert.Equal(framework, new DirectoryInfo(Path.GetDirectoryName(runtime.FilePath)!).Name);
 
+            CheckParameters();
             CheckDiagnostics();
             Assert.True(workspace.TryApplyChanges(workspace.CurrentSolution.WithDocumentText(
                 document.Id, SourceText.From(source.Replace("StoreText() { }", "StoreText() { Content = \"edited\" }")))));
             CheckDiagnostics();
+            CheckParameters();
+
+            void CheckParameters()
+            {
+                var current = workspace.CurrentSolution.GetProject(id)!.Documents.Single(d => d.Id == document.Id);
+                var tree = current.GetSyntaxTreeAsync().GetAwaiter().GetResult()!;
+                var model = workspace.GetCompilation(id).GetSemanticModel(tree);
+                var lambda = tree.GetRoot().DescendantNodes().OfType<ParenthesizedFunctionExpressionSyntax>().Single();
+                var parameters = lambda.ParameterList.Parameters;
+                Assert.Equal("EventArgs", model.GetFunctionExpressionParameterSymbol(parameters[1])?.Type.Name);
+                Assert.Equal("object?", model.GetFunctionExpressionParameterSymbol(parameters[0])?.Type.Name);
+            }
 
             void CheckDiagnostics() => Assert.DoesNotContain(workspace.GetDocumentDiagnostics(id, document.Id),
                 d => d.Severity == DiagnosticSeverity.Error);

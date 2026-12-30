@@ -467,6 +467,14 @@ For a local function declared inside a lambda, `GetDeclaredSymbol` on a
 local function parameter returns the parameter owned by the local function.
 Querying the outer lambda first leaves this ownership unchanged.
 
+For a lambda directly assigned to an event with `+=` or `-=`,
+`GetFunctionExpressionParameterSymbol` can resolve the parameter before
+the enclosing body has been bound. It uses the event's delegate signature,
+including nullable handlers. For example, hovering `args` in
+`editor.TextChanged += (sender, args) => StoreText()` can show `EventArgs`
+even when the body never reads the parameter. An earlier error parameter
+does not prevent contextual lookup.
+
 `GetFunctionExpressionParameterSymbol` evaluates a lambda parameter’s
 constant default even before the lambda body is bound. For example, the
 second parameter of `(name: string, age: int = 20 + 1) => age` reports

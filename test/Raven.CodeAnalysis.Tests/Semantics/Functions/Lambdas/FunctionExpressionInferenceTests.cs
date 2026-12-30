@@ -13,6 +13,42 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 public class FunctionExpressionInferenceTests : CompilationTestBase
 {
     [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("+=", 0)]
+    [InlineData("+=", 1)]
+    [InlineData("-=", 1)]
+    public void EventLambdaParameterQueryBeforeDiagnosticsUsesImportedHandler(string op, int first)
+    {
+        var references = TargetFrameworkResolver.GetReferenceAssemblies(TargetFrameworkResolver.ResolveVersion("net10.0"))
+            .Select(static path => MetadataReference.CreateFromFile(path)).ToArray();
+        var (compilation, tree) = CreateCompilation($$"""
+            import System.*
+            import System.ComponentModel.*
+
+            class View {
+                private val editor: Component = Component()
+
+                init() {
+                    editor.Disposed {{op}} (sender, args) => StoreText()
+                }
+
+                private func StoreText() { }
+            }
+            """, references: references);
+
+        var model = compilation.GetSemanticModel(tree);
+        var parameters = tree.GetRoot().DescendantNodes().OfType<ParenthesizedFunctionExpressionSyntax>()
+            .Single().ParameterList.Parameters;
+        var expected = new[] { "object?", "EventArgs" };
+        foreach (var index in new[] { first, 1 - first })
+        {
+            var parameter = model.GetFunctionExpressionParameterSymbol(parameters[index]);
+            Assert.Equal(expected[index], parameter?.Type.Name);
+        }
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+    }
+
+    [Theory]
     [Trait("Target", "Shared")]
     [InlineData(false, false)]
     [InlineData(true, false)]

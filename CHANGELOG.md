@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed hover on inferred lambda parameters in event subscriptions and
+  removals before diagnostics have bound the enclosing method.
+
 - Fixed false editor diagnostics for `string`, `object` and event handlers in
   SDK projects that disable host framework references but still reference
   `Microsoft.NETCore.App`.
