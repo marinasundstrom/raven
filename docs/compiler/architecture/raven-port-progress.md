@@ -22,6 +22,12 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Verify the bound literal printer in the whole Raven library (2026-12-30)
+
+The C# seed at `b67645bad` built 3,038 pinned Raven sources through `b7d9263d9` on .NET 11 with portable async. Emission took 58 minutes 48 seconds. The 7,807,488-byte library has SHA-256 `13412165bf091c893ff840b08f5941c7761e4478bee1a4e395ee23ded08b0075`. The updated standalone test host used that exact library without the C# compiler DLL.
+
+All 136 cases matched both C# hosts by name and multiplicity, including BoundTreePrinterTests.BinderChainAndColorsAreOptionalWithoutChangingSyntaxDetails. The unfiltered run passed all 186 cases. The additional 50 MemberInitializationContractTests matched the C# snapshot. This verifies the printer fix in the compiled library. The source set predates the friend-access allocation fix in `c0a34da76`.
+
 ## Share the remaining compiler semantics tests (2026-12-30)
 
 Linked 493 tracked semantic files exactly once in each parity project. Only AttributedCustomUnionTests stays with the RavenDoc end-to-end profile. Linked AttachedMacroCodeGenTests because its macro types are fixtures for the semantic queries.
