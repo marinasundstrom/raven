@@ -22,6 +22,12 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Preserve named output arguments on compiler records (2026-12-30)
+
+A C# caller compiled against the seed and failed with CS1739 against the pinned Raven library. Keep the primary constructors of `TypedConstant` and `MacroParameterBinding` and implement their public deconstruction methods with the seven existing camel-case output names. Each shared test exercises ordinary positional deconstruction and reordered named output arguments.
+
+All 12 shared value and container tests matched on .NET 11 between C# and the Raven component compiled from the original record and attribute sources. The component used the standalone Raven library for symbol and syntax types. Both hosts passed the earlier 38-case baseline. Check the names again on the next complete build.
+
 ## Bind declared deconstruction before positional synthesis (2026-12-30)
 
 Porting the named outputs of two compiler records exposed RAV0111 on a matching explicit method. Both semantic models now register the declared signatures before deciding whether to supply the positional method. They check arity, instance status, return type, parameter direction and each output type. Union cases retain their independent synthesis.

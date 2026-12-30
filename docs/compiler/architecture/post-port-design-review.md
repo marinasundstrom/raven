@@ -82,10 +82,11 @@ library at `b7d9263d9` found 19 parameter-name differences in public or protecte
 members. Repeat this comparison on matching revisions before freezing the seed.
 Classify the impact by how a consumer calls the API.
 
-- **Named arguments.** Seven outputs of `TypedConstant.Deconstruct` and
-  `MacroParameterBinding.Deconstruct` use camel case in C# and property casing in
-  Raven. Preserve existing named calls. Compile a C# consumer with named `out`
-  arguments against both libraries alongside ordinary tuple deconstruction.
+- **Named arguments.** The seven outputs of `TypedConstant.Deconstruct` and
+  `MacroParameterBinding.Deconstruct` originally used property casing in Raven.
+  This broke named C# calls with CS1739. Explicit methods now preserve the C#
+  names. The shared tests cover reordered named `out` arguments and positional
+  deconstruction. Verify the complete libraries again before freezing the seed.
 - **Extensions.** Nine extension receiver parameters use `self` in Raven. Test
   static calls that name the receiver as well as receiver-style calls. Also
   check whether existing consumers reference the C# `SymbolExtensions` container

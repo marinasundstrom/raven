@@ -19,5 +19,13 @@ public enum MacroParameterSource {
 /// </summary>
 public record class MacroParameterBinding internal (Parameter: ParameterSymbol, Source: MacroParameterSource,
     DeclarationOrdinal: int, InvocationArgumentOrdinal: int?) {
+    func Deconstruct(out parameter: ParameterSymbol, out source: MacroParameterSource,
+        out declarationOrdinal: int, out invocationArgumentOrdinal: int?) {
+        parameter = Parameter
+        source = Source
+        declarationOrdinal = DeclarationOrdinal
+        invocationArgumentOrdinal = InvocationArgumentOrdinal
+    }
+
     override func ToString() -> string => "Raven.CodeAnalysis.Macros.MacroParameterBinding"
 }

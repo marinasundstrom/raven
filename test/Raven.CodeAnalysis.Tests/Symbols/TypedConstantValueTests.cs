@@ -107,6 +107,10 @@ public sealed class TypedConstantValueTests
         var original = TypedConstant.CreatePrimitive(null, 42);
         var copy = original with { Value = 43 };
         var (type, value, kind) = copy;
+        copy.Deconstruct(kind: out var namedKind, type: out var namedType, value: out var namedValue);
+        Assert.Same(type, namedType);
+        Assert.Same(value, namedValue);
+        Assert.Equal(kind, namedKind);
         Assert.Null(type);
         Assert.Equal(43, value);
         Assert.Equal(TypedConstantKind.Primitive, kind);

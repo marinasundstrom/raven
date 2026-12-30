@@ -57,6 +57,12 @@ public sealed class SymbolDataContainerTests
         Assert.NotEqual(first, changed);
         Assert.Equal(declaration, first.DeclarationOrdinal);
         var (parameter, valueSource, declarationPosition, invocationPosition) = first;
+        first.Deconstruct(invocationArgumentOrdinal: out var namedInvocation, declarationOrdinal: out var namedDeclaration,
+            source: out var namedSource, parameter: out var namedParameter);
+        Assert.Same(parameter, namedParameter);
+        Assert.Equal(valueSource, namedSource);
+        Assert.Equal(declarationPosition, namedDeclaration);
+        Assert.Equal(invocationPosition, namedInvocation);
         Assert.Null(parameter);
         Assert.Equal(source, valueSource);
         Assert.Equal(declaration, declarationPosition);
