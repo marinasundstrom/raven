@@ -1,5 +1,6 @@
 using System.Reflection;
 
+using Raven.CodeAnalysis.Macros;
 using Raven.CodeAnalysis.Targets;
 
 using CSAnalysis = Microsoft.CodeAnalysis;
@@ -10,6 +11,36 @@ namespace Raven.CodeAnalysis.Tests;
 [Trait("Target", "DotNet")]
 public sealed class SharedFrameworkIsolationTests
 {
+    [Theory]
+    [InlineData(100, 101)]
+    [InlineData(101, 100)]
+    public void DotNet_ImageMacroCanUseTheRequestedFrameworkAfterAnotherVersionLoads(int first, int second)
+    {
+        var root = Directory.CreateTempSubdirectory("raven-macro-framework-");
+        try
+        {
+            var name = "Microsoft.AspNetCore.Example" + Guid.NewGuid().ToString("N");
+            var earlier = Load(root.FullName, name, first);
+            var later = Load(root.FullName, name, second);
+            var image = Path.Combine(root.FullName, "Provider.dll");
+            Emit(image, 1, "public class Helper : Api { }",
+                CSAnalysis.MetadataReference.CreateFromImage(File.ReadAllBytes(earlier.Assembly.Location)),
+                CSAnalysis.MetadataReference.CreateFromImage(File.ReadAllBytes(earlier.BaseType!.Assembly.Location)));
+
+            // Discovery must load the helper's base type even though the image exports no macros.
+            var reference = MacroReference.CreateFromImage(File.ReadAllBytes(image));
+            Assert.Empty(reference.Macros);
+            Assert.Same(earlier.Assembly, DotNetHostRuntime.FindLoadedFrameworkAssembly(earlier.Assembly.GetName()));
+            Assert.Same(later.Assembly, DotNetHostRuntime.FindLoadedFrameworkAssembly(later.Assembly.GetName()));
+            Assert.Null(DotNetHostRuntime.FindLoadedFrameworkAssembly(new AssemblyName(name)));
+            Assert.Null(DotNetHostRuntime.FindLoadedFrameworkAssembly(new AssemblyName(name) { Version = new Version(102, 0, 0, 0) }));
+        }
+        finally
+        {
+            DeleteFramework(root);
+        }
+    }
+
     [Theory]
     [InlineData(100, 101)]
     [InlineData(101, 100)]
@@ -30,14 +61,19 @@ public sealed class SharedFrameworkIsolationTests
         }
         finally
         {
-            try
-            {
-                root.Delete(recursive: true);
-            }
-            catch (IOException) when (OperatingSystem.IsWindows())
-            {
-                // Loaded framework images can remain mapped until the test host exits.
-            }
+            DeleteFramework(root);
+        }
+    }
+
+    private static void DeleteFramework(DirectoryInfo root)
+    {
+        try
+        {
+            root.Delete(recursive: true);
+        }
+        catch (IOException) when (OperatingSystem.IsWindows())
+        {
+            // Loaded framework images can remain mapped until the test host exits.
         }
     }
 

@@ -357,6 +357,29 @@ internal sealed class DotNetHostRuntime : DotNetMetadataHost
 
     private static readonly ConcurrentDictionary<string, Lazy<FrameworkLoadContext>> s_frameworks = new();
 
+    // In-memory macros have no dependency directory. Share only an exact
+    // identity already loaded in one of our isolated framework contexts.
+    internal static Assembly? FindLoadedFrameworkAssembly(AssemblyName identity)
+    {
+        if (identity.Version is null)
+            return null;
+
+        var fullName = identity.FullName;
+        foreach (var (_, framework) in s_frameworks)
+        {
+            if (!framework.IsValueCreated)
+                continue;
+
+            foreach (var assembly in framework.Value.Assemblies)
+            {
+                if (string.Equals(assembly.FullName, fullName, StringComparison.OrdinalIgnoreCase))
+                    return assembly;
+            }
+        }
+
+        return null;
+    }
+
     private static Assembly? TryLoadSharedFramework(AssemblyName identity, string reference)
     {
         if (!reference.Contains("Microsoft.AspNetCore.App.Ref", StringComparison.OrdinalIgnoreCase) ||

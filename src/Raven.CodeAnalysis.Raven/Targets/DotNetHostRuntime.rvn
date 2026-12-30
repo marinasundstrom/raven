@@ -309,6 +309,29 @@ internal class DotNetHostRuntime : DotNetMetadataHost {
     private static readonly field s_frameworks: ConcurrentDictionary<string, Lazy<FrameworkLoadContext>> =
         ConcurrentDictionary<string, Lazy<FrameworkLoadContext>>()
 
+    // In-memory macros have no dependency directory. Share only an exact
+    // identity already loaded in one of our isolated framework contexts.
+    internal static func FindLoadedFrameworkAssembly(identity: System.Reflection.AssemblyName) -> Assembly? {
+        if identity.Version is null {
+            return null
+        }
+
+        let fullName = identity.FullName
+        for (_, let framework) in s_frameworks {
+            if !framework.IsValueCreated {
+                continue
+            }
+
+            for assembly in framework.Value.Assemblies {
+                if string.Equals(assembly.FullName, fullName, StringComparison.OrdinalIgnoreCase) {
+                    return assembly
+                }
+            }
+        }
+
+        return null
+    }
+
     private static func TryLoadSharedFramework(identity: System.Reflection.AssemblyName, reference: string) -> Assembly? {
         if !reference.Contains("Microsoft.AspNetCore.App.Ref", StringComparison.OrdinalIgnoreCase) ||
             (identity.Version?.Major == Environment.Version.Major && s_platformNames.Value.Contains("Microsoft.AspNetCore")) {

@@ -486,6 +486,15 @@ initial lookup of just `Microsoft.AspNetCore.dll` can resolve the interfaces
 on `WebApplication`. Unrelated application assemblies still follow normal
 host resolution. Simple-name scans skip these isolated contexts.
 
+A .NET macro loaded from an image has no provider directory to probe.
+When the default host and the macro's own dependency resolution cannot
+supply a framework reference, the macro loader can reuse an assembly
+already loaded by these isolated contexts. It requires a version and
+compares the full assembly display name, including culture and public
+key token. It never picks a different version by simple name or searches
+new directories. Provider-local dependencies keep precedence over this
+fallback. The Raven plugin contract keeps its own identity checks.
+
 The semantic reference set stays unchanged. This isolation covers .NET
 host reflection and emission. It does not provide general package isolation,
 unloading, or a native neoCLR loader. Recheck mixed-version lookup in both

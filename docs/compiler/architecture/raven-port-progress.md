@@ -22,6 +22,29 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Restore in-memory macro dependency lookup after framework isolation (2026-12-30)
+
+The ordered NuGet, EF Core and minimal API sequence passed against both
+whole libraries at `ae268ba55` with identical load traces. All 175 focused
+Raven tests passed. The full C# run passed 21,314 tests, but running just
+the Blazor tooling class reproduced 14 failures on both implementations.
+The whole Raven suite exposed the same missing Components assembly. Test
+order can conceal a dependency on an earlier default-context load.
+
+After the normal framework and provider probes, both macro loaders now
+look for a versioned full identity in the host's isolated framework
+contexts. They do not load additional files in this fallback. The two
+new synthetic macro cases failed on both earlier implementations. Both
+orders passed alongside the two original isolation tests on the updated
+C# compiler and separately compiled Raven host and macro components.
+The updated C# library passed 91 adjacent cases including the 14 Blazor
+tests, then passed the original ordered minimal API sequence.
+
+The complete Raven library at `a84f1b64a` passed 176 focused cases.
+C# consumers compiled all ten extension getters in receiver, static and
+imported static form against both libraries. Neither whole build includes
+the macro fix. Repeat the full comparison and self-build with it.
+
 ## Preserve static symbol extension property calls (2026-12-30)
 
 The whole library at `37f21e840` passed 173 focused .NET 11 cases.

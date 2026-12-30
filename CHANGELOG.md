@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed loading of in-memory Blazor macros when the .NET compiler has
+  isolated ASP.NET Core dependencies for projects targeting different
+  framework versions. Macro discovery can reuse the matching loaded
+  framework assembly without adding target references.
+
 - Restored the ten callable `SymbolExtensions` getters in the Raven
   compiler library. C# consumers can use the same named arguments for
   static calls as they do with the C# compiler library.

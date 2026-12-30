@@ -225,7 +225,15 @@ public class MacroReference {
                     AssemblyName.ReferenceMatchesDefinition(assemblyName, assembly.GetName())) {
                     return loadedAssembly
                 }
-                return LoadDependency(assemblyName)
+                if let dependency: Assembly = LoadDependency(assemblyName) {
+                    return dependency
+                }
+
+                return if IsFrameworkAssembly(assemblyName) {
+                    Raven.CodeAnalysis.Targets.DotNetHostRuntime.FindLoadedFrameworkAssembly(assemblyName)
+                } else {
+                    null
+                }
             }
         }
 

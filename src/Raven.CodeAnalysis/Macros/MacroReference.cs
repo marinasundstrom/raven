@@ -317,7 +317,12 @@ public sealed class MacroReference
                 if (loadedAssembly is not null)
                     return loadedAssembly;
 
-                return LoadDependency(assemblyName);
+                if (LoadDependency(assemblyName) is { } dependency)
+                    return dependency;
+
+                return IsFrameworkAssembly(assemblyName)
+                    ? Targets.DotNetHostRuntime.FindLoadedFrameworkAssembly(assemblyName)
+                    : null;
             }
         }
 
