@@ -74,7 +74,7 @@ public class Project {
         Solution.WithEmbeddedResources(Id, resources).GetProject(Id)!
 
     /// <summary>All documents in the project.</summary>
-    val Documents: IEnumerable<Document> => _documentInfos.Values.Select(info => GetDocument(info.Id)!)
+    val Documents: IEnumerable<Document> => _info.Documents.Select(info => GetDocument(info.Id)!)
 
     /// <summary>Project-to-project references.</summary>
     val ProjectReferences: IReadOnlyList<ProjectReference> => _info.ProjectReferences

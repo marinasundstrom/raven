@@ -2476,6 +2476,12 @@ argument counts produce a source-located planning failure before lowering the
 receiver or arguments. Delegation to the implicit value constructor still
 zeroes instance storage without calling a runtime method.
 
+When compiling a source core, a record can be visited before the declarations
+of `System.Object.Equals` and `GetHashCode`. Copy construction depends on the
+record and the unit return type. The binder registers its copy constructor
+independently of equality synthesis, so a positional record struct keeps its
+assembly-visible copy constructor in either declaration order.
+
 ## Entry-point services (2026-11-14)
 
 Synthesized Program/Main symbols and EntryPointSignature consume internal

@@ -16,6 +16,11 @@ the entity to exist in both snapshots.
 These guarantees concern concurrent readers of an immutable snapshot.
 Hosts should coordinate edits when publishing a new current solution.
 
+A project enumerates documents in the order stored in `ProjectInfo.Documents`.
+The workspace uses that order when constructing compilation syntax trees.
+Fresh document IDs therefore preserve the order of native metadata definitions
+and the numbering of generated state machines and closures across project loads.
+
 ## Converting and persisting workspaces
 
 `ToRavenWorkspace` takes the current snapshot of an `AdhocWorkspace`.

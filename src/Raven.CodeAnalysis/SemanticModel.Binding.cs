@@ -3703,7 +3703,40 @@ public partial class SemanticModel
         var location = classDecl.GetLocation();
         var references = Array.Empty<SyntaxReference>();
 
-        if (objectType is null || boolType is null || intType is null || unitType is null || stringType is null || systemType is null)
+        if (unitType is null)
+            return;
+
+        // Copy construction does not depend on Object equality members. A source core
+        // can declare the record before those members have been registered.
+        if (!HasCopyConstructor(recordSymbol))
+        {
+            var copyConstructor = new SourceMethodSymbol(
+                ".ctor",
+                unitType,
+                ImmutableArray<SourceParameterSymbol>.Empty,
+                recordSymbol,
+                recordSymbol,
+                namespaceSymbol,
+                [location],
+                references,
+                isStatic: false,
+                methodKind: MethodKind.Constructor,
+                declaredAccessibility: recordSymbol.IsValueType ? Accessibility.Internal :
+                    recordSymbol.IsClosed ? Accessibility.Private : Accessibility.ProtectedAndProtected);
+
+            var copyParameter = new SourceParameterSymbol(
+                recordSymbol.IsValueType ? "other" : "original",
+                recordSymbol,
+                copyConstructor,
+                recordSymbol,
+                namespaceSymbol,
+                [location],
+                references);
+            copyConstructor.SetParameters(ImmutableArray.Create(copyParameter));
+            copyConstructor.MarkRecordCopyConstructor();
+        }
+
+        if (objectType is null || boolType is null || intType is null || stringType is null || systemType is null)
             return;
 
         var equalsObject = objectType.GetMembers(nameof(object.Equals))
@@ -3875,34 +3908,6 @@ public partial class SemanticModel
 
         SynthesizeRecordOperator("op_Equality", recordSymbol, recordComparisonParameterType, boolType, namespaceSymbol, location);
         SynthesizeRecordOperator("op_Inequality", recordSymbol, recordComparisonParameterType, boolType, namespaceSymbol, location);
-
-        if (!HasCopyConstructor(recordSymbol))
-        {
-            var copyConstructor = new SourceMethodSymbol(
-                ".ctor",
-                unitType,
-                ImmutableArray<SourceParameterSymbol>.Empty,
-                recordSymbol,
-                recordSymbol,
-                namespaceSymbol,
-                [location],
-                references,
-                isStatic: false,
-                methodKind: MethodKind.Constructor,
-                declaredAccessibility: recordSymbol.IsValueType ? Accessibility.Internal :
-                    recordSymbol.IsClosed ? Accessibility.Private : Accessibility.ProtectedAndProtected);
-
-            var copyParameter = new SourceParameterSymbol(
-                recordSymbol.IsValueType ? "other" : "original",
-                recordSymbol,
-                copyConstructor,
-                recordSymbol,
-                namespaceSymbol,
-                [location],
-                references);
-            copyConstructor.SetParameters(ImmutableArray.Create(copyParameter));
-            copyConstructor.MarkRecordCopyConstructor();
-        }
 
         if (recordSymbol.IsValueType)
             return;

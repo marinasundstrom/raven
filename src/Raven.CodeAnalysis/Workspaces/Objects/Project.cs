@@ -71,7 +71,7 @@ public sealed class Project
         Solution.WithEmbeddedResources(Id, resources).GetProject(Id)!;
 
     /// <summary>All documents in the project.</summary>
-    public IEnumerable<Document> Documents => _documentInfos.Values.Select(info => GetDocument(info.Id)!);
+    public IEnumerable<Document> Documents => _info.Documents.Select(info => GetDocument(info.Id)!);
 
     /// <summary>Project-to-project references.</summary>
     public IReadOnlyList<ProjectReference> ProjectReferences => _info.ProjectReferences;
