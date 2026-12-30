@@ -16,6 +16,13 @@ Want to try it first? [Open the Playground](https://marinasundstrom.github.io/ra
 Use a project-local `global.json` when a repository needs to pin the exact .NET
 SDK feature band used by `dotnet` and MSBuild.
 
+**Windows web projects in 0.1.17.** On Windows x64 and Arm64, building
+the `raven-web` template can fail with `BadImageFormatException` and
+`PE image does not have metadata`. The compiler tries to read the native
+ASP.NET Core component `aspnetcorev2_inprocess.dll` as a managed assembly.
+Leave that file in place. For this release, build the web project on Linux
+or macOS, where the installation checks passed.
+
 ## 1. Install Raven
 
 <div class="raven-install-tabs" data-raven-tabs>
