@@ -120,7 +120,44 @@ for (const code of document.querySelectorAll(
     if (!outline)
         return;
 
+    const entries = [];
+    let currentLink;
+    const trackSection = () => {
+        if (!entries.length || !outline.clientHeight) return;
+        const threshold = parseFloat(getComputedStyle(entries[0].heading).scrollMarginTop) + 1;
+        let first = 0;
+        let end = entries.length;
+        while (first < end) {
+            const middle = Math.floor((first + end) / 2);
+            if (entries[middle].heading.getBoundingClientRect().top <= threshold) first = middle + 1;
+            else end = middle;
+        }
+        const atBottom = window.scrollY > 0 &&
+            window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 1;
+        const link = entries[atBottom ? entries.length - 1 : Math.max(0, first - 1)].link;
+        if (link === currentLink) return;
+        currentLink?.removeAttribute("aria-current");
+        currentLink = link;
+        link.setAttribute("aria-current", "location");
+        const bounds = outline.getBoundingClientRect();
+        const active = link.getBoundingClientRect();
+        if (active.top < bounds.top) outline.scrollTop += active.top - bounds.top;
+        else if (active.bottom > bounds.bottom) outline.scrollTop += active.bottom - bounds.bottom;
+    };
+    let frame;
+    const scheduleTracking = () => {
+        if (frame) return;
+        frame = requestAnimationFrame(() => {
+            frame = 0;
+            trackSection();
+        });
+    };
+    window.addEventListener("scroll", scheduleTracking, { passive: true });
+    window.addEventListener("resize", scheduleTracking);
+    new ResizeObserver(scheduleTracking).observe(document.querySelector(".api-content"));
     const updateOutline = () => {
+        entries.length = 0;
+        currentLink = null;
         outline.replaceChildren();
         for (const heading of document.querySelectorAll(".api-content h2, .api-content h3")) {
             if (!heading.id || heading.closest("[hidden]")) continue;
@@ -129,7 +166,9 @@ for (const code of document.querySelectorAll(
             link.textContent = heading.textContent?.trim() ?? "";
             link.dataset.level = heading.tagName === "H3" ? "3" : "2";
             outline.append(link);
+            entries.push({ heading, link });
         }
+        scheduleTracking();
     };
     document.addEventListener("ravendoc:members-grouped", updateOutline);
     updateOutline();
@@ -252,11 +291,16 @@ for (const code of document.querySelectorAll(
 (() => {
     const header = document.querySelector(".site-header");
     const sidebar = document.querySelector(".api-sidebar");
+    const outlineCard = document.querySelector(".page-outline-card");
     if (!header) return;
     let pending = false;
     const measure = () => {
         pending = false;
         document.documentElement.style.setProperty("--site-header-height", `${header.getBoundingClientRect().height}px`);
+        if (outlineCard?.getClientRects().length) {
+            const available = window.innerHeight - outlineCard.getBoundingClientRect().top - 16;
+            outlineCard.style.setProperty("--outline-available-height", `${Math.max(0, available)}px`);
+        }
         if (!sidebar || window.matchMedia("(max-width: 760px)").matches) return;
         const available = Math.max(0, window.innerHeight - sidebar.getBoundingClientRect().top - 16);
         sidebar.style.setProperty("--sidebar-available-height", `${available}px`);

@@ -309,6 +309,9 @@ pre code { padding: 0; font-size: inherit; line-height: inherit; overflow-wrap: 
 }
 
 .page-outline-card {
+    display: flex;
+    flex-direction: column;
+    max-height: var(--outline-available-height, calc(100vh - var(--site-header-height, 4.5rem) - 2.5rem));
     position: sticky;
     top: calc(var(--site-header-height, 4.5rem) + 1.5rem);
     padding-left: 1rem;
@@ -327,6 +330,8 @@ pre code { padding: 0; font-size: inherit; line-height: inherit; overflow-wrap: 
 }
 
 #page-outline-links {
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 0.15rem;
@@ -335,11 +340,17 @@ pre code { padding: 0; font-size: inherit; line-height: inherit; overflow-wrap: 
 #page-outline-links a {
     min-width: 0;
     overflow-wrap: anywhere;
-    padding: 0.24rem 0;
+    padding: 0.24rem 0.5rem;
     color: var(--muted);
 }
 
-#page-outline-links a[data-level="3"] { padding-left: 0.8rem; }
+#page-outline-links a[data-level="3"] { padding-inline-start: 1.3rem; }
+#page-outline-links a[aria-current="location"] {
+    color: var(--link);
+    box-shadow: inset 2px 0 currentColor;
+    font-weight: 600;
+}
+#page-outline-links a:focus-visible { outline-offset: -2px; }
 #page-outline-links a:hover { color: var(--link); text-decoration: none; }
 
 table {

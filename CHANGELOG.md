@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-09-27**.
 
 ## Unreleased
 
+- RavenDoc highlights the current section in “On this page” as you read. Long
+  outlines scroll independently and keep the active link in view.
+
 - Update Raven code highlighting for whole backtick and `@`-escaped identifiers, including function/type declarations, attribute arguments, and references; verify grammar-only rendering and use the highlight.js function scopes for consistent theme colors.
 
 - **2026-10-26:** Infer named function and method parameter types from nominal
