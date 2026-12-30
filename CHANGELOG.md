@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-09-27**.
 
 ## Unreleased
 
+- RavenDoc highlights labeled examples in other languages, including XML, Bash, JavaScript and neoIL.
+
 - RavenDoc highlights the current section in “On this page” as you read. Long
   outlines scroll independently and keep the active link in view.
 
