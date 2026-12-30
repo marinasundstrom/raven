@@ -22,6 +22,22 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Restore TypeSymbol.ResolveMembers extension calls (2026-12-30)
+
+The method signature matched, but the Raven port lacked the extension
+attribute. A C# call on a `TypeSymbol` failed with CS1061 against the
+previous whole library. Calls on pointer, address and reference wrappers
+had passed because those types expose their own methods. Mark the existing
+static helper as an extension, preserving its parameters and lazy lookup.
+
+Twenty adjacent baseline cases matched. The new shared C# consumer compiled
+and passed against the seed and recompiled Raven extension component on
+.NET 11. The original C# suite and C# parity host matched 126 selected
+cases, including the constructor changes. The preceding whole-library
+build emitted all 3,038 Raven sources without duplicate type names and
+resolved all seven deconstruction parameter names. Its test build reproduced
+CS1061. Run the new suite against the rebuilt library and its self-build.
+
 ## Protect implicit constructors on abstract classes (2026-12-30)
 
 Comparing the public APIs in both directions found 15 abstract compiler

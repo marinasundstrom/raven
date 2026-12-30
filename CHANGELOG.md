@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Restored C# extension-call syntax for `TypeSymbol.ResolveMembers(name)`
+  when referencing the Raven-written compiler library.
+
 - Implicit parameterless constructors on abstract classes are now protected
   in both compilers. Explicit constructor accessibility is unchanged.
 
