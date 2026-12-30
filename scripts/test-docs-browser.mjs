@@ -293,8 +293,10 @@ try {
   assert.equal(await page.locator('h1').textContent(), 'Compiler APIs');
   await page.goto(`${base}/libraries/raven-codeanalysis/Raven/CodeAnalysis/Compilation/index.html`);
   assert.equal(await page.locator('h1').textContent(), 'Compilation');
-  assert.ok(await page.locator('article a[href*="/blob/main/src/Raven.CodeAnalysis/Compilation"]').count(),
-    'Compiler API pages link to their C# source files');
+  const sourceLinks = await page.locator('article a[href]').evaluateAll(links => links.map(link => link.href));
+  assert.ok(sourceLinks.some(href =>
+    /^https:\/\/github\.com\/marinasundstrom\/raven\/blob\/(?:main|[0-9a-f]{40})\/src\/Raven\.CodeAnalysis\/Compilation\.cs(?:#L[1-9]\d*)?$/.test(href)),
+    'Compilation links to its C# declaration on main or at a pinned source revision');
   await page.locator('[data-navigation-loaded="true"]').waitFor();
   assert.equal(await page.locator('#api-browser a[href*="BinderReentryInstrumentation/Snapshot/"]').count(), 0,
     'Nested types are reached through the containing type, not sidebar branches');
