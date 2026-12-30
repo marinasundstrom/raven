@@ -22,6 +22,14 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Share compiler documentation tests without generating a site (2026-12-30)
+
+All 26 cases for documentation IDs, declaration maps, namespace comments
+and sidecars matched the original baseline after isolating two RavenDoc
+theories in a partial class. The original C# project, C# parity host and
+standalone library from `b7d9263d9` ran on .NET 11. This covers the .NET
+and neoCLR naming policies and excludes documentation site generation.
+
 ## Share target framework and metadata contracts (2026-12-30)
 
 All 52 Utilities/Framework files resolve once per parity project. Across
