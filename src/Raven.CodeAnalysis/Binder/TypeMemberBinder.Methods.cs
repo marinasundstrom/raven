@@ -485,7 +485,7 @@ internal partial class TypeMemberBinder
                 syntaxParameters,
                 _diagnostics);
         methodSymbol.MarkSignatureBindingComplete();
-        RemoveStaleMethodSignatureSkeletons(metadataName, methodDecl, methodSymbol);
+        RemoveSupersededMethodSignatures(metadataName, methodDecl, methodSymbol, signatureArray);
 
         if (isPartial)
         {

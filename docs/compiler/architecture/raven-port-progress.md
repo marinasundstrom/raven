@@ -22,6 +22,12 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Resolve positional deconstruction across partial declarations (2026-12-30)
+
+Another part may have already introduced the positional method when a declared signature completes. In both binders, use the existing method signature comparison and remove only the matching generated member from the owner's snapshot. Keep mismatched overloads and diagnose a second user declaration.
+
+The 51-case baseline matched the C# and Raven hosts. Nine of ten new cases failed with the earlier C# seed. All 143 selected cases then matched the original C# project and C# parity host on .NET 11. This includes both file orders for partial classes, structs, record classes and record structs. The Raven binder change awaits the next whole-library run.
+
 ## Isolate .NET host runtime type lookup across compilations (2026-12-30)
 
 All 115 generic-method cases passed independently, yet the expanded C# suite lost 16 metadata imports. The failing `NullableInferenceLibrary` images referenced `OrdinaryLibrary` for `TopLevelAttribute`. That assembly came from an earlier neoCLR flow fixture. The .NET host had copied every previously loaded assembly into each new compilation's type lookup.

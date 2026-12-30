@@ -367,7 +367,7 @@ internal open partial class TypeMemberBinder {
         }
 
         methodSymbol.MarkSignatureBindingComplete()
-        RemoveStaleMethodSignatureSkeletons(metadataName, methodDecl, methodSymbol)
+        RemoveSupersededMethodSignatures(metadataName, methodDecl, methodSymbol, signatureArray)
         if isPartial {
             if hadPriorPartialSignature {
                 RefSafetyContractAnalyzer.ReportMismatchedPartialParameters(priorPartialScopedKinds, methodSymbol, syntaxParameters, _diagnostics)

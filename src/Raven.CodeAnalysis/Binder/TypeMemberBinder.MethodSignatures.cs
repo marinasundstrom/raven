@@ -14,11 +14,16 @@ internal partial class TypeMemberBinder
         return null;
     }
 
-    private void RemoveStaleMethodSignatureSkeletons(string metadataName, MethodDeclarationSyntax declaration,
-        SourceMethodSymbol completedMethod)
+    private void RemoveSupersededMethodSignatures(string metadataName, MethodDeclarationSyntax declaration,
+        SourceMethodSymbol completedMethod, (TypeSymbol type, RefKind refKind)[] signature)
     {
         if (_containingType is not SourceNamedTypeSymbol sourceType)
             return;
+
+        // A primary constructor in another part may already have supplied the positional method.
+        var replacesPositional = metadataName == "Deconstruct" && sourceType.HasPartialModifier &&
+            !sourceType.DeconstructProperties.IsDefaultOrEmpty && !completedMethod.IsStatic &&
+            !completedMethod.IsGenericMethod && completedMethod.ReturnType.SpecialType == SpecialType.System_Unit;
 
         // GetMembers returns an immutable snapshot. Other parts may still need their own preliminary symbols.
         foreach (var member in sourceType.GetMembers(metadataName))
@@ -26,6 +31,9 @@ internal partial class TypeMemberBinder
             if (member is SourceMethodSymbol { IsSignatureSkeleton: true, IsPartialMember: false } method &&
                 !ReferenceEquals(method, completedMethod) && OwnsMethodDeclaration(method, declaration))
                 sourceType.RemoveMember(method);
+            else if (replacesPositional && member is SourceMethodSymbol generated &&
+                     generated.DeclaringSyntaxReferences.IsDefaultOrEmpty && SignaturesMatch(generated, signature))
+                sourceType.RemoveMember(generated);
         }
     }
 

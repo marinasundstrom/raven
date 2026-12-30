@@ -504,7 +504,9 @@ applies to classes and structs with promoted primary-constructor properties.
 An ordinary, non-generic instance method returning `unit` replaces the generated
 method when it has one `out` parameter per positional property in declaration
 order, with matching types. Parameter names may differ. An overload with a
-different output type leaves the positional method available.
+different output type leaves the positional method available. For a partial
+type, the method and primary constructor can appear in separate files in
+either order. Two matching user declarations still conflict.
 
 A nonpositional or empty positional record does not acquire a zero-parameter
 `Deconstruct` method.
