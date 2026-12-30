@@ -104,7 +104,7 @@ let _ = arr.DoesNotExist()
             [
                 new DiagnosticResult("RAV0117")
                     .WithAnySpan()
-                    .WithArguments("ImmutableList", "DoesNotExist")
+                    .WithArguments("List", "DoesNotExist")
             ]);
 
         verifier.Verify();
