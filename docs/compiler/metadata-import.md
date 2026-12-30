@@ -1884,6 +1884,22 @@ slot. Missing names remain retryable. The same size and timestamp
 limitation applies to these identity checks. Native neoCLR metadata
 loading continues to use its own loader.
 
+### Reusing module references on .NET
+
+Both loaders publish a new assembly symbol before walking its manifest.
+This lets a cycle refer back to the same symbol. The first walk resolves
+references depth first in manifest order. When all identities resolve,
+the metadata session retains the ordered array of reflected assemblies.
+A missing dependency leaves the other entries usable and the incomplete
+list uncached. Subsequent walks can retry through the same metadata context.
+
+A compatible edit can reuse the complete array. Each loader still creates
+its own symbols, handles symbol import failures independently and registers
+each transitive assembly with its host on first use. A later explicit
+reference still registers its path and updates the existing symbol.
+Module type and namespace tables are initialized together on first lookup
+and stay local to the module. Native neoCLR metadata loading is unchanged.
+
 ### Reusing compiler plugin marker checks
 
 During compilation setup, both compiler implementations ask the target's

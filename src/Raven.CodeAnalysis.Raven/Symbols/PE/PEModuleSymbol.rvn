@@ -16,13 +16,19 @@ import Raven.CodeAnalysis.Syntax.*
 import System.Threading.*
 
 internal partial open class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionNamespaceModule {
-    private readonly field _typeSymbolTypeInfoMapping: ConcurrentDictionary<Type, TypeSymbol> = ConcurrentDictionary<Type, TypeSymbol>()
+    private class LookupTables {
+        readonly field TypeSymbolTypeInfoMapping: ConcurrentDictionary<Type, TypeSymbol> = ConcurrentDictionary<Type, TypeSymbol>()
 
-    private readonly field _metadataIdentityTypeMapping: ConcurrentDictionary<(AssemblyName: string, MetadataName: string), NamedTypeSymbol> = ConcurrentDictionary<(AssemblyName: string, MetadataName: string), NamedTypeSymbol>()
+        readonly field MetadataIdentityTypeMapping: ConcurrentDictionary<(AssemblyName: string, MetadataName: string), NamedTypeSymbol> = ConcurrentDictionary<(AssemblyName: string, MetadataName: string), NamedTypeSymbol>()
 
-    private readonly field _resolvedMetadataTypes: ConcurrentDictionary<string, NamedTypeSymbol> = ConcurrentDictionary<string, NamedTypeSymbol>(StringComparer.Ordinal)
+        readonly field ResolvedMetadataTypes: ConcurrentDictionary<string, NamedTypeSymbol> = ConcurrentDictionary<string, NamedTypeSymbol>(StringComparer.Ordinal)
 
-    private readonly field _namespaceSymbolByMetadataName: ConcurrentDictionary<string, NamespaceSymbol> = ConcurrentDictionary<string, NamespaceSymbol>(StringComparer.Ordinal)
+        readonly field NamespaceSymbolByMetadataName: ConcurrentDictionary<string, NamespaceSymbol> = ConcurrentDictionary<string, NamespaceSymbol>(StringComparer.Ordinal)
+    }
+
+    private field _tables: LookupTables? = null
+
+    private val Tables: LookupTables => LazyInitializer.EnsureInitialized(ref _tables)
 
     private readonly field _typeCreationGate: object = object()
 
@@ -41,12 +47,12 @@ internal partial open class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionN
         assembly: PEAssemblySymbol,
         module: Module,
         locations: Location[],
-        referencedAssemblySymbols: IEnumerable<AssemblySymbol>
+        referencedAssemblySymbols: ImmutableArray<AssemblySymbol>
     ) : base(assembly, null, null, locations) {
         _reflectionTypeLoader = reflectionTypeLoader
         _assembly = assembly
         _module = module
-        ReferencedAssemblySymbols = referencedAssemblySymbols.ToImmutableArray()
+        ReferencedAssemblySymbols = referencedAssemblySymbols
     }
 
     override val Kind: SymbolKind => SymbolKind.Module
@@ -67,7 +73,6 @@ internal partial open class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionN
             }
             lock _globalNamespaceGate {
                 _globalNamespace ??= PENamespaceSymbol(_reflectionTypeLoader, self, string.Empty, self, null)
-                _namespaceSymbolByMetadataName.TryAdd(string.Empty, _globalNamespace!)
                 return _globalNamespace!
             }
         }
@@ -85,11 +90,11 @@ internal partial open class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionN
         if type.IsPointer || type.IsByRef || type.IsConstructedGenericType {
             return _reflectionTypeLoader.ResolveType(type)
         }
-        if _typeSymbolTypeInfoMapping.TryGetValue(type, out let typeSymbol) {
+        if Tables.TypeSymbolTypeInfoMapping.TryGetValue(type, out let typeSymbol) {
             return typeSymbol
         }
         let metadataIdentity = BuildMetadataIdentity(type)
-        if _metadataIdentityTypeMapping.TryGetValue(metadataIdentity, out let metadataType) {
+        if Tables.MetadataIdentityTypeMapping.TryGetValue(metadataIdentity, out let metadataType) {
             return metadataType
         }
         // If the runtime type belongs to this module's assembly, we can intern it directly.
@@ -117,7 +122,7 @@ internal partial open class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionN
             if assemblySymbol.GetTypeByMetadataName(type.FullName ?? type.Name) is { } namedType {
                 return namedType
             }
-            if assemblySymbol.PrimaryModule._metadataIdentityTypeMapping.TryGetValue(metadataIdentity, out let cached) {
+            if assemblySymbol.PrimaryModule.Tables.MetadataIdentityTypeMapping.TryGetValue(metadataIdentity, out let cached) {
                 return cached
             }
             return assemblySymbol.GetType(type)
@@ -166,14 +171,14 @@ internal partial open class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionN
             nsName + "." + name
         }
         )
-        if _resolvedMetadataTypes.TryGetValue(fullName, out let cached) {
+        if Tables.ResolvedMetadataTypes.TryGetValue(fullName, out let cached) {
             return cached
         }
         let assembly = PEContainingAssembly.GetAssemblyInfo()
         let value = ResolveTypeFromAssembly(fullName, assembly)
         if value is not null {
             if let named: NamedTypeSymbol = value {
-                _resolvedMetadataTypes.TryAdd(fullName, named)
+                Tables.ResolvedMetadataTypes.TryAdd(fullName, named)
             }
             return value
         }
@@ -194,7 +199,7 @@ internal partial open class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionN
             return null
         }
         let metadataIdentity = BuildMetadataIdentity(assembly, fullName)
-        if _metadataIdentityTypeMapping.TryGetValue(metadataIdentity, out let cached) {
+        if Tables.MetadataIdentityTypeMapping.TryGetValue(metadataIdentity, out let cached) {
             return cached
         }
         let type = assembly.GetType(fullName, throwOnError: false, ignoreCase: false)
@@ -221,7 +226,7 @@ internal partial open class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionN
     ) -> ImmutableArray<Type> => PEMetadataAssemblyState.GetExtensionMethodContainers(_assembly.GetAssemblyInfo(), namespaceMetadataName, methodName)
 
     private func GetOrCreateTypeSymbol(type: Type) -> TypeSymbol {
-        if _typeSymbolTypeInfoMapping.TryGetValue(type, out let existing) {
+        if Tables.TypeSymbolTypeInfoMapping.TryGetValue(type, out let existing) {
             return existing
         }
         // Nested types must be created under their declaring type, not under the namespace.
@@ -251,11 +256,11 @@ internal partial open class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionN
         containingSymbol: Symbol
     ) -> PENamedTypeSymbol {
         let runtimeType = typeInfo.AsType()
-        if _typeSymbolTypeInfoMapping.TryGetValue(runtimeType, out let existingSymbol) {
+        if Tables.TypeSymbolTypeInfoMapping.TryGetValue(runtimeType, out let existingSymbol) {
             return (PENamedTypeSymbol)existingSymbol
         }
         lock _typeCreationGate {
-            if _typeSymbolTypeInfoMapping.TryGetValue(runtimeType, out let cachedSymbol) {
+            if Tables.TypeSymbolTypeInfoMapping.TryGetValue(runtimeType, out let cachedSymbol) {
                 return (PENamedTypeSymbol)cachedSymbol
             }
             let typeSymbol: PENamedTypeSymbol = if typeInfo.IsArray {
@@ -265,8 +270,8 @@ internal partial open class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionN
                 PENamedTypeSymbol.Create(_reflectionTypeLoader, typeInfo, containingSymbol, containingType, containingNamespace,
                 [MetadataLocation(containingNamespace.ContainingModule!)])
             }
-            _typeSymbolTypeInfoMapping[runtimeType] = typeSymbol
-            _metadataIdentityTypeMapping[BuildMetadataIdentity(runtimeType)] = typeSymbol
+            Tables.TypeSymbolTypeInfoMapping[runtimeType] = typeSymbol
+            Tables.MetadataIdentityTypeMapping[BuildMetadataIdentity(runtimeType)] = typeSymbol
             return typeSymbol
         }
     }
@@ -287,6 +292,7 @@ internal partial open class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionN
         lock _globalNamespaceGate {
             let parts = ns!.Split('.')
             var current = (NamespaceSymbol)GlobalNamespace
+            let namespaces = Tables.NamespaceSymbolByMetadataName
             var prefix = string.Empty
             for part in parts {
                 prefix = (if string.IsNullOrEmpty(prefix) {
@@ -294,12 +300,12 @@ internal partial open class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionN
                 } else {                    "${prefix}.${part}"
                 }
                 )
-                if _namespaceSymbolByMetadataName.TryGetValue(prefix, out let cached) {
+                if namespaces.TryGetValue(prefix, out let cached) {
                     current = cached
                     continue
                 }
                 let next = PENamespaceSymbol(_reflectionTypeLoader, self, part, current, current)
-                _namespaceSymbolByMetadataName.TryAdd(prefix, next)
+                namespaces.TryAdd(prefix, next)
                 current = next
             }
             return current

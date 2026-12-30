@@ -24,6 +24,8 @@ internal class DotNetMetadataSession {
     // Only explicit inputs validated by CanReuse get slots. A null slot is still retryable.
     private readonly field _imagesByPath = ConcurrentDictionary<string, LoadedImage?>(StringComparer.Ordinal)
 
+    private readonly field _resolvedReferences = ConcurrentDictionary<Assembly, ImmutableArray<Assembly>>()
+
     private readonly field _unmarkedImages = ConcurrentDictionary<string, byte>(StringComparer.Ordinal)
 
     private init(context: MetadataLoadContext, coreAssemblyName: string?, inputs: DotNetMetadataInputSnapshot?,
@@ -82,6 +84,14 @@ internal class DotNetMetadataSession {
         => _coreAssemblyName == coreAssemblyName && _inputs?.Matches(inputs) == true
 
     internal val CoreAssembly: Assembly => _context.CoreAssembly!
+
+    // Only complete, ordered manifest resolutions belong here. Symbols stay in the loader.
+    internal func TryGetResolvedReferences(assembly: Assembly, out references: ImmutableArray<Assembly>) -> bool
+        => _resolvedReferences.TryGetValue(assembly, out references)
+
+    internal func RememberResolvedReferences(assembly: Assembly, references: ImmutableArray<Assembly>) -> unit {
+        _resolvedReferences.TryAdd(assembly, references)
+    }
 
     internal func LoadFromAssemblyName(identity: AssemblyName) -> Assembly => _context.LoadFromAssemblyName(identity)
 

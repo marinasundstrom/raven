@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.IO;
-using System.Linq;
+using System.Collections.Immutable;
 using System.Reflection;
 
 using Raven.CodeAnalysis.Symbols;
@@ -77,8 +77,6 @@ internal sealed partial class DotNetSemanticDataLoader(DotNetMetadataSession ses
 
     private AssemblySymbol GetAssembly(Assembly assembly, string? assemblyPathOverride = null)
     {
-        hostRuntime.RegisterRuntimeAssembly(assembly);
-
         if (_assemblySymbols.TryGetValue(assembly, out var cachedAssembly))
         {
             if (cachedAssembly is PEAssemblySymbol peAssembly)
@@ -88,34 +86,60 @@ internal sealed partial class DotNetSemanticDataLoader(DotNetMetadataSession ses
         }
 
         string? assemblyPath = assemblyPathOverride;
-        var identity = assembly.GetName();
-        if (assemblyPath is null && identity.Name is not null)
-            assemblyPath = hostRuntime.GetRegisteredMetadataAssemblyPath(identity.Name);
-        PEAssemblySymbol assemblySymbol = new PEAssemblySymbol(assembly, [], assemblyPath);
+        if (assemblyPath is null)
+        {
+            hostRuntime.RegisterRuntimeAssembly(assembly);
+            if (assembly.GetName().Name is string name)
+                assemblyPath = hostRuntime.GetRegisteredMetadataAssemblyPath(name);
+        }
+
+        var assemblySymbol = new PEAssemblySymbol(assembly, [], assemblyPath);
+        // Publish before following references so cycles can resolve to this symbol.
         _assemblySymbols[assembly] = assemblySymbol;
-
-        var refs = assembly.GetReferencedAssemblies();
-
-        assemblySymbol.AddModules(
-            new PEModuleSymbol(
-                typeLoader,
-                assemblySymbol,
-                assembly.ManifestModule,
-                [],
-                refs.Select(x =>
-                {
-                    try
-                    {
-                        var loadedAssembly = _session.LoadFromAssemblyName(x);
-                        hostRuntime.RegisterRuntimeAssembly(loadedAssembly);
-                        return GetAssembly(loadedAssembly);
-                    }
-                    catch
-                    {
-                        return null;
-                    }
-                }).OfType<AssemblySymbol>()));
-
+        assemblySymbol.AddModules(new PEModuleSymbol(typeLoader, assemblySymbol, assembly.ManifestModule, [],
+            BindReferences(assembly)));
         return assemblySymbol;
+    }
+
+    private ImmutableArray<AssemblySymbol> BindReferences(Assembly assembly)
+    {
+        if (_session.TryGetResolvedReferences(assembly, out var resolved))
+        {
+            var symbols = ImmutableArray.CreateBuilder<AssemblySymbol>(resolved.Length);
+            foreach (var reference in resolved)
+            {
+                try
+                {
+                    symbols.Add(GetAssembly(reference));
+                }
+                catch
+                {
+                    // A symbol import can still fail in this compilation.
+                }
+            }
+            return symbols.DrainToImmutable();
+        }
+
+        // Preserve depth-first load order and leave incomplete resolutions retryable.
+        var names = assembly.GetReferencedAssemblies();
+        var images = ImmutableArray.CreateBuilder<Assembly>(names.Length);
+        var result = ImmutableArray.CreateBuilder<AssemblySymbol>(names.Length);
+        foreach (var name in names)
+        {
+            try
+            {
+                var image = _session.LoadFromAssemblyName(name);
+                images.Add(image);
+                result.Add(GetAssembly(image));
+            }
+            catch
+            {
+                // Keep the remaining usable references.
+            }
+        }
+        if (images.Count == names.Length)
+            _session.RememberResolvedReferences(assembly, images.MoveToImmutable());
+
+        return result.DrainToImmutable();
     }
 }

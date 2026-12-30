@@ -33,11 +33,8 @@ internal partial class PEAssemblySymbol : PESymbol, ImportedAssemblySymbol, Refl
 
     public void AddModules(params PEModuleSymbol?[] modules)
     {
-        // Filter out invalid or null modules
-        _modules = modules
-            .OfType<PEModuleSymbol>()
-            .Where(m => m.GlobalNamespace != null)
-            .ToArray();
+        // A module always has a global namespace. Accessing it here would force its creation.
+        _modules = modules.OfType<PEModuleSymbol>().ToArray();
         _globalNamespace = null;
     }
 

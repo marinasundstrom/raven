@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Reflection;
+using System.Threading;
 
 using Raven.CodeAnalysis.Metadata;
 
@@ -8,10 +9,18 @@ namespace Raven.CodeAnalysis.Symbols;
 
 internal partial class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionNamespaceModule
 {
-    readonly ConcurrentDictionary<Type, TypeSymbol> _typeSymbolTypeInfoMapping = new();
-    readonly ConcurrentDictionary<(string AssemblyName, string MetadataName), NamedTypeSymbol> _metadataIdentityTypeMapping = new();
-    readonly ConcurrentDictionary<string, NamedTypeSymbol> _resolvedMetadataTypes = new(StringComparer.Ordinal);
-    readonly ConcurrentDictionary<string, NamespaceSymbol> _namespaceSymbolByMetadataName = new(StringComparer.Ordinal);
+    private sealed class LookupTables
+    {
+        internal readonly ConcurrentDictionary<Type, TypeSymbol> TypeSymbolTypeInfoMapping = new();
+        internal readonly ConcurrentDictionary<(string AssemblyName, string MetadataName), NamedTypeSymbol> MetadataIdentityTypeMapping = new();
+        internal readonly ConcurrentDictionary<string, NamedTypeSymbol> ResolvedMetadataTypes = new(StringComparer.Ordinal);
+        internal readonly ConcurrentDictionary<string, NamespaceSymbol> NamespaceSymbolByMetadataName = new(StringComparer.Ordinal);
+    }
+
+    private LookupTables? _tables;
+
+    private LookupTables Tables => LazyInitializer.EnsureInitialized(ref _tables);
+
     private readonly object _typeCreationGate = new();
     private readonly ReflectionModuleTypeProvider _reflectionTypeLoader;
     private readonly PEAssemblySymbol _assembly;
@@ -24,13 +33,13 @@ internal partial class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionNamesp
         PEAssemblySymbol assembly,
         Module module,
         Location[] locations,
-        IEnumerable<AssemblySymbol> referencedAssemblySymbols)
+        ImmutableArray<AssemblySymbol> referencedAssemblySymbols)
         : base(assembly, null, null, locations)
     {
         _reflectionTypeLoader = reflectionTypeLoader;
         _assembly = assembly;
         _module = module;
-        ReferencedAssemblySymbols = referencedAssemblySymbols.ToImmutableArray();
+        ReferencedAssemblySymbols = referencedAssemblySymbols;
     }
 
     public override SymbolKind Kind => SymbolKind.Module;
@@ -49,7 +58,6 @@ internal partial class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionNamesp
             lock (_globalNamespaceGate)
             {
                 _globalNamespace ??= new PENamespaceSymbol(_reflectionTypeLoader, this, string.Empty, this, null);
-                _namespaceSymbolByMetadataName.TryAdd(string.Empty, _globalNamespace);
                 return _globalNamespace;
             }
         }
@@ -67,11 +75,11 @@ internal partial class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionNamesp
         if (type.IsPointer || type.IsByRef || type.IsConstructedGenericType)
             return _reflectionTypeLoader.ResolveType(type);
 
-        if (_typeSymbolTypeInfoMapping.TryGetValue(type, out var typeSymbol))
+        if (Tables.TypeSymbolTypeInfoMapping.TryGetValue(type, out var typeSymbol))
             return typeSymbol;
 
         var metadataIdentity = BuildMetadataIdentity(type);
-        if (_metadataIdentityTypeMapping.TryGetValue(metadataIdentity, out var metadataType))
+        if (Tables.MetadataIdentityTypeMapping.TryGetValue(metadataIdentity, out var metadataType))
             return metadataType;
 
         // If the runtime type belongs to this module's assembly, we can intern it directly.
@@ -106,7 +114,7 @@ internal partial class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionNamesp
             if (assemblySymbol.GetTypeByMetadataName(type.FullName ?? type.Name) is { } namedType)
                 return namedType;
 
-            if (assemblySymbol.PrimaryModule._metadataIdentityTypeMapping.TryGetValue(metadataIdentity, out var cached))
+            if (assemblySymbol.PrimaryModule.Tables.MetadataIdentityTypeMapping.TryGetValue(metadataIdentity, out var cached))
                 return cached;
 
             return assemblySymbol.GetType(type);
@@ -157,7 +165,7 @@ internal partial class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionNamesp
         var nsName = namespaceSymbol.ToMetadataName();
         var fullName = string.IsNullOrEmpty(nsName) ? name : nsName + "." + name;
 
-        if (_resolvedMetadataTypes.TryGetValue(fullName, out var cached))
+        if (Tables.ResolvedMetadataTypes.TryGetValue(fullName, out var cached))
             return cached;
 
         var assembly = PEContainingAssembly.GetAssemblyInfo();
@@ -166,7 +174,7 @@ internal partial class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionNamesp
         if (value is not null)
         {
             if (value is NamedTypeSymbol named)
-                _resolvedMetadataTypes.TryAdd(fullName, named);
+                Tables.ResolvedMetadataTypes.TryAdd(fullName, named);
 
             return value;
         }
@@ -191,7 +199,7 @@ internal partial class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionNamesp
             return null;
 
         var metadataIdentity = BuildMetadataIdentity(assembly, fullName);
-        if (_metadataIdentityTypeMapping.TryGetValue(metadataIdentity, out var cached))
+        if (Tables.MetadataIdentityTypeMapping.TryGetValue(metadataIdentity, out var cached))
             return cached;
 
         var type = assembly.GetType(fullName, throwOnError: false, ignoreCase: false);
@@ -220,7 +228,7 @@ internal partial class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionNamesp
 
     private TypeSymbol GetOrCreateTypeSymbol(Type type)
     {
-        if (_typeSymbolTypeInfoMapping.TryGetValue(type, out var existing))
+        if (Tables.TypeSymbolTypeInfoMapping.TryGetValue(type, out var existing))
             return existing;
 
         // Nested types must be created under their declaring type, not under the namespace.
@@ -257,12 +265,12 @@ internal partial class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionNamesp
         Symbol containingSymbol)
     {
         var runtimeType = typeInfo.AsType();
-        if (_typeSymbolTypeInfoMapping.TryGetValue(runtimeType, out var existingSymbol))
+        if (Tables.TypeSymbolTypeInfoMapping.TryGetValue(runtimeType, out var existingSymbol))
             return (PENamedTypeSymbol)existingSymbol;
 
         lock (_typeCreationGate)
         {
-            if (_typeSymbolTypeInfoMapping.TryGetValue(runtimeType, out var cachedSymbol))
+            if (Tables.TypeSymbolTypeInfoMapping.TryGetValue(runtimeType, out var cachedSymbol))
                 return (PENamedTypeSymbol)cachedSymbol;
 
             PENamedTypeSymbol typeSymbol = typeInfo.IsArray
@@ -271,8 +279,8 @@ internal partial class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionNamesp
                 : PENamedTypeSymbol.Create(_reflectionTypeLoader, typeInfo, containingSymbol, containingType, containingNamespace,
                     [new MetadataLocation(containingNamespace.ContainingModule!)]);
 
-            _typeSymbolTypeInfoMapping[runtimeType] = typeSymbol;
-            _metadataIdentityTypeMapping[BuildMetadataIdentity(runtimeType)] = typeSymbol;
+            Tables.TypeSymbolTypeInfoMapping[runtimeType] = typeSymbol;
+            Tables.MetadataIdentityTypeMapping[BuildMetadataIdentity(runtimeType)] = typeSymbol;
 
             return typeSymbol;
         }
@@ -296,12 +304,13 @@ internal partial class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionNamesp
         {
             var parts = ns.Split('.');
             var current = (NamespaceSymbol)GlobalNamespace;
+            var namespaces = Tables.NamespaceSymbolByMetadataName;
             var prefix = string.Empty;
 
             foreach (var part in parts)
             {
                 prefix = string.IsNullOrEmpty(prefix) ? part : $"{prefix}.{part}";
-                if (_namespaceSymbolByMetadataName.TryGetValue(prefix, out var cached))
+                if (namespaces.TryGetValue(prefix, out var cached))
                 {
                     current = cached;
                     continue;
@@ -309,7 +318,7 @@ internal partial class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionNamesp
 
                 var next = new PENamespaceSymbol(_reflectionTypeLoader, this, part, current, current);
 
-                _namespaceSymbolByMetadataName.TryAdd(prefix, next);
+                namespaces.TryAdd(prefix, next);
                 current = next;
             }
 

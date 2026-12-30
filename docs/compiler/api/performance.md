@@ -530,9 +530,51 @@ edits, sampled 326 MB [before](incremental-diagnostics/reference-identities/befo
 and 216 MB [after](incremental-diagnostics/reference-identities/after.txt).
 Core discovery and reference name reads accounted for 18.2% and 16.7%
 of the earlier samples. Both dropped out of the largest allocation paths.
-The next area to inspect is construction of module symbols and resolution
-of their assembly references. Keep symbols local to each compilation when
-considering which underlying metadata can be shared.
+
+### Reusing module references on .NET
+
+Both compilers [reuse complete manifest resolutions](../metadata-import.md#reusing-module-references-on-net)
+within a validated metadata session. Each compilation still binds its own
+symbols. Attaching a module no longer forces its global namespace or its
+four lookup tables into existence.
+
+The [probe](../../../tools/IncrementalDiagnosticsProbe/README.md) replayed
+trivia and method body edits at two and 32 files with 176 references on
+.NET 11. The [first manifest](incremental-diagnostics/module-references/normal/inputs.json)
+and [reverse manifest](incremental-diagnostics/module-references/reverse/inputs.json)
+use the same binaries. Baseline hashes for `596b2cf32` match the updated
+binaries from the preceding identity run. Values are per edit, using the
+median of five round averages of six edits after warmup. MB is decimal.
+
+| 32 files, first run | Compiler | Allocated MB before → after | Wall ms before → after | CPU ms before → after |
+| --- | --- | ---: | ---: | ---: |
+| Trivia | C# | 3.13 → 1.89 | 4.95 → 3.96 | 4.99 → 3.99 |
+| Trivia | Raven | 3.17 → 1.90 | 4.94 → 3.56 | 4.97 → 3.59 |
+| Body | C# | 4.81 → 3.88 | 7.26 → 6.47 | 7.30 → 6.51 |
+| Body | Raven | 4.87 → 3.91 | 6.81 → 5.29 | 6.83 → 5.33 |
+
+Across the [first rounds](incremental-diagnostics/module-references/normal/rounds.csv)
+and [reverse rounds](incremental-diagnostics/module-references/reverse/rounds.csv),
+both sizes saved about 1.24–1.27 MB per trivia edit and 0.93–0.96 MB per
+body edit. In reverse order, 32-file trivia took 5.25 → 4.10 ms for C#
+and 4.69 → 3.60 ms for Raven. The benchmark measures warm workspace
+diagnostics. It excludes editor rendering and cold startup. The session
+retains an ordered array of assembly references for each complete resolution.
+
+All [first-run checks](incremental-diagnostics/module-references/normal/checks.jsonl)
+and [reverse checks](incremental-diagnostics/module-references/reverse/checks.jsonl)
+agreed on diagnostics and computed values. Across 160 rounds, trivia
+required no binding passes and body changes required one incremental
+pass per edit. No full passes occurred in the measured edits.
+
+The C# allocation trace for 32-file trivia, including warmup and 50
+measured edits, sampled 216 MB [before](incremental-diagnostics/module-references/before.txt)
+and 143 MB [after](incremental-diagnostics/module-references/after.txt).
+Module construction accounted for 36.7% of the earlier samples and
+dropped out of the largest allocation paths. Runtime registration still
+accounted for 21.2% of the later samples. Investigate repeated host
+assembly enumeration there while preserving explicit paths and version
+isolation between projects.
 
 ## Instrumentation during compiler porting
 

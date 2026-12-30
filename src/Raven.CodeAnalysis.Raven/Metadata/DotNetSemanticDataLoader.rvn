@@ -3,7 +3,7 @@ namespace Raven.CodeAnalysis.Metadata
 import System.*
 import System.Collections.Concurrent.*
 import System.IO.*
-import System.Linq.*
+import System.Collections.Immutable.*
 import System.Reflection.*
 import Raven.CodeAnalysis.Symbols.*
 
@@ -59,7 +59,6 @@ internal partial class DotNetSemanticDataLoader(session: DotNetMetadataSession, 
     }
 
     private func GetAssembly(assembly: Assembly, assemblyPathOverride: string? = null) -> AssemblySymbol {
-        hostRuntime.RegisterRuntimeAssembly(assembly)
         if _assemblySymbols.TryGetValue(assembly, out let cachedAssembly) {
             if let peAssembly: PEAssemblySymbol = cachedAssembly {
                 peAssembly.SetAssemblyPath(assemblyPathOverride)
@@ -67,24 +66,49 @@ internal partial class DotNetSemanticDataLoader(session: DotNetMetadataSession, 
             return cachedAssembly
         }
         var assemblyPath = assemblyPathOverride
-        let identity = assembly.GetName()
-        if assemblyPath is null && identity.Name is string name {
-            assemblyPath = hostRuntime.GetRegisteredMetadataAssemblyPath(name)
+        if assemblyPath is null {
+            hostRuntime.RegisterRuntimeAssembly(assembly)
+            if let name: string = assembly.GetName().Name {
+                assemblyPath = hostRuntime.GetRegisteredMetadataAssemblyPath(name)
+            }
         }
         let assemblySymbol = PEAssemblySymbol(assembly, [], assemblyPath)
         // Publish before following references so cycles can resolve to this symbol.
         _assemblySymbols[assembly] = assemblySymbol
-        let refs = assembly.GetReferencedAssemblies()
         assemblySymbol.AddModules(PEModuleSymbol(typeLoader, assemblySymbol, assembly.ManifestModule, [],
-            refs.Select(func(identity: System.Reflection.AssemblyName) -> AssemblySymbol? {
-                try {
-                    let loadedAssembly = _session.LoadFromAssemblyName(identity)
-                    hostRuntime.RegisterRuntimeAssembly(loadedAssembly)
-                    return GetAssembly(loadedAssembly)
-                } catch {
-                    return null
-                }
-            }).OfType<AssemblySymbol>()))
+            BindReferences(assembly)))
         return assemblySymbol
+    }
+
+    private func BindReferences(assembly: Assembly) -> ImmutableArray<AssemblySymbol> {
+        if _session.TryGetResolvedReferences(assembly, out let resolved) {
+            let symbols = ImmutableArray.CreateBuilder<AssemblySymbol>(resolved.Length)
+            for reference in resolved {
+                try {
+                    symbols.Add(GetAssembly(reference))
+                } catch {
+                    // A symbol import can still fail in this compilation.
+                }
+            }
+            return symbols.DrainToImmutable()
+        }
+
+        // Preserve depth-first load order and leave incomplete resolutions retryable.
+        let names = assembly.GetReferencedAssemblies()
+        let images = ImmutableArray.CreateBuilder<Assembly>(names.Length)
+        let result = ImmutableArray.CreateBuilder<AssemblySymbol>(names.Length)
+        for name in names {
+            try {
+                let image = _session.LoadFromAssemblyName(name)
+                images.Add(image)
+                result.Add(GetAssembly(image))
+            } catch {
+                // Keep the remaining usable references.
+            }
+        }
+        if images.Count == names.Length {
+            _session.RememberResolvedReferences(assembly, images.MoveToImmutable())
+        }
+        return result.DrainToImmutable()
     }
 }

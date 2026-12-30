@@ -171,6 +171,63 @@ public sealed class DotNetSemanticLoaderContractTests
         Assert.NotSame(first.GlobalNamespace, second.GlobalNamespace);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SharedSessionPreservesManifestOrderCyclesAndLoaderOwnership(bool missingDependency)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var root = WriteImage("Root", missingDependency ? ["Left", "Missing", "Right"] : ["Left", "Right"]);
+            var left = WriteImage("Left", "Root");
+            var right = WriteImage("Right", "Left");
+            var session = DotNetSemanticDataLoader.OpenSession(
+                [MetadataReference.CreateFromFile(CorePath), root, left, right], new MetadataImportOptions(), new Host(), null);
+
+            var first = LoadGraph();
+            Assert.Equal(!missingDependency, session.TryGetResolvedReferences(first.GetAssemblyInfo(), out _));
+            var second = LoadGraph();
+            Assert.Same(first.GetAssemblyInfo(), second.GetAssemblyInfo());
+            Assert.NotSame(first.PrimaryModule, second.PrimaryModule);
+            Assert.NotSame(first.PrimaryModule.ReferencedAssemblySymbols[0], second.PrimaryModule.ReferencedAssemblySymbols[0]);
+
+            PEAssemblySymbol LoadGraph()
+            {
+                var host = new Host();
+                var loader = Create(session, host);
+                var symbol = Assert.IsType<PEAssemblySymbol>(loader.LoadReference(root));
+                var references = symbol.PrimaryModule.ReferencedAssemblySymbols;
+                Assert.Equal(["Left", "Right"], references.Select(reference => reference.Name));
+                var firstChild = Assert.IsType<PEAssemblySymbol>(references[0]);
+                var secondChild = Assert.IsType<PEAssemblySymbol>(references[1]);
+                Assert.Same(symbol, Assert.Single(firstChild.PrimaryModule.ReferencedAssemblySymbols));
+                Assert.Same(firstChild, Assert.Single(secondChild.PrimaryModule.ReferencedAssemblySymbols));
+                Assert.Equal([root.FilePath, null, null], host.RuntimePaths);
+                Assert.Same(firstChild, loader.LoadReference(left));
+                Assert.Equal(left.FilePath, firstChild.AssemblyPath);
+                Assert.Equal(left.FilePath, host.RuntimePaths.Last());
+                return symbol;
+            }
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+
+        PortableExecutableReference WriteImage(string name, params string[] references)
+        {
+            var version = new Version(1, 0, 0, 0);
+            using var image = Mono.Cecil.AssemblyDefinition.CreateAssembly(
+                new Mono.Cecil.AssemblyNameDefinition(name, version), name, Mono.Cecil.ModuleKind.Dll);
+            foreach (var reference in references)
+                image.MainModule.AssemblyReferences.Add(new Mono.Cecil.AssemblyNameReference(reference, version));
+            var path = Path.Combine(directory.FullName, name + ".dll");
+            image.Write(path);
+            return MetadataReference.CreateFromFile(path);
+        }
+    }
+
     [Fact]
     public void InvalidManagedInputIsOmittedWithoutRuntimeRegistration()
     {
