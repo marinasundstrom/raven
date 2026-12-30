@@ -8,6 +8,14 @@ Behavior-focused timeline covering **2025-09-12** to **2026-12-30**.
 
 - None recorded.
 
+## 0.1.18 - 2026-12-30
+
+[Release notes](docs/release-notes/0.1.18.md)
+
+### Breaking changes
+
+- None.
+
 ### Fixes
 
 - Skip native framework DLLs during .NET emission so Windows web projects

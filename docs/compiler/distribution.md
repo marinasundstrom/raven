@@ -59,12 +59,12 @@ both `VERSION` and `sdk/build/Raven.Language.targets`.
 Release builds can be installed directly with the platform installer:
 
 ```bash
-curl -fsSL https://github.com/marinasundstrom/raven/releases/download/v0.1.17/install-raven.sh \
-  | sh -s -- 0.1.17
+curl -fsSL https://github.com/marinasundstrom/raven/releases/download/v0.1.18/install-raven.sh \
+  | sh -s -- 0.1.18
 ```
 
 ```powershell
-$version = "0.1.17"
+$version = "0.1.18"
 Invoke-WebRequest "https://github.com/marinasundstrom/raven/releases/download/v$version/install-raven.ps1" -OutFile install-raven.ps1
 ./install-raven.ps1 -Version $version
 ```
@@ -79,9 +79,9 @@ Add `~/.raven/bin` to PATH after installation, then run `rvn doctor`.
 Run the package script with a .NET runtime identifier and version:
 
 ```bash
-scripts/package-sdk.sh osx-arm64 0.1.17
-scripts/package-sdk.sh linux-x64 0.1.17
-scripts/package-sdk.sh win-x64 0.1.17
+scripts/package-sdk.sh osx-arm64 0.1.18
+scripts/package-sdk.sh linux-x64 0.1.18
+scripts/package-sdk.sh win-x64 0.1.18
 ```
 
 Artifacts are written to `artifacts/distribution` by default. The distributable
@@ -94,8 +94,8 @@ safe to run from a clean checkout without relying on ignored build outputs.
 Validate a staged SDK before publishing it:
 
 ```bash
-scripts/test-distribution.sh artifacts/distribution/raven-sdk-0.1.17-osx-arm64
-scripts/test-distribution.sh --structure-only artifacts/distribution/raven-sdk-0.1.17-win-arm64
+scripts/test-distribution.sh artifacts/distribution/raven-sdk-0.1.18-osx-arm64
+scripts/test-distribution.sh --structure-only artifacts/distribution/raven-sdk-0.1.18-win-arm64
 ```
 
 Use `--structure-only` when inspecting an archive that cannot execute on the
@@ -124,7 +124,7 @@ workflow artifacts and does not publish anything externally.
 An unreleased build belongs to the **next** development line, even before that
 preview is prepared or tagged. After a stable release, increment the patch
 version and start a new preview counter before appending local provenance. For
-example, a local build for the next patch after 0.1.17 might use the
+example, a local build for the next patch after 0.1.18 might use the
 following version.
 
 ```text
@@ -483,13 +483,13 @@ The extension contains a framework-dependent copy of the Raven language
 server so editor features work without a platform-specific VSIX. Build it with:
 
 ```bash
-scripts/package-vscode.sh 0.1.17
+scripts/package-vscode.sh 0.1.18
 ```
 
 Install the published release directly from GitHub Releases:
 
 ```bash
-curl -fLO https://github.com/marinasundstrom/raven/releases/download/v0.1.17/raven-vscode.vsix
+curl -fLO https://github.com/marinasundstrom/raven/releases/download/v0.1.18/raven-vscode.vsix
 code --install-extension raven-vscode.vsix --force
 ```
 

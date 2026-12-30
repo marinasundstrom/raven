@@ -16,12 +16,9 @@ Want to try it first? [Open the Playground](https://marinasundstrom.github.io/ra
 Use a project-local `global.json` when a repository needs to pin the exact .NET
 SDK feature band used by `dotnet` and MSBuild.
 
-**Windows web projects in 0.1.17.** On Windows x64 and Arm64, building
-the `raven-web` template can fail with `BadImageFormatException` and
-`PE image does not have metadata`. The compiler tries to read the native
-ASP.NET Core component `aspnetcorev2_inprocess.dll` as a managed assembly.
-Leave that file in place. For this release, build the web project on Linux
-or macOS, where the installation checks passed.
+If a Windows web project reports `PE image does not have metadata` with
+Raven 0.1.17, update `Raven.Sdk.Web` to 0.1.18 and rebuild. Leave
+`aspnetcorev2_inprocess.dll` in the ASP.NET Core installation.
 
 ## 1. Install Raven
 
@@ -33,8 +30,8 @@ or macOS, where the installation checks passed.
 <section id="install-unix" role="tabpanel" aria-labelledby="install-unix-tab" tabindex="0">
 
 ```bash
-curl -fsSL https://github.com/marinasundstrom/raven/releases/download/v0.1.17/install-raven.sh \
-  | sh -s -- 0.1.17
+curl -fsSL https://github.com/marinasundstrom/raven/releases/download/v0.1.18/install-raven.sh \
+  | sh -s -- 0.1.18
 export PATH="$HOME/.raven/bin:$PATH"
 ```
 
@@ -45,7 +42,7 @@ terminals.
 <section id="install-windows" role="tabpanel" aria-labelledby="install-windows-tab" tabindex="0" hidden>
 
 ```powershell
-$version = "0.1.17"
+$version = "0.1.18"
 Invoke-WebRequest "https://github.com/marinasundstrom/raven/releases/download/v$version/install-raven.ps1" -OutFile install-raven.ps1
 ./install-raven.ps1 -Version $version
 $env:PATH = "$HOME\.raven\bin;$env:PATH"
@@ -120,7 +117,7 @@ configuration, or run `rvn init --list` for the available scaffolds.
 
 ## 4. Open in VS Code
 
-Download the [VS Code extension for 0.1.17](https://github.com/marinasundstrom/raven/releases/download/v0.1.17/raven-vscode.vsix).
+Download the [VS Code extension for 0.1.18](https://github.com/marinasundstrom/raven/releases/download/v0.1.18/raven-vscode.vsix).
 From the directory containing the downloaded file, run:
 
 ```text

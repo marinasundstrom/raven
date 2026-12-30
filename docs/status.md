@@ -24,8 +24,8 @@ for the timeline, test results and lessons from the port.
 
 ## Install a release
 
-Read the [0.1.17 release notes and migration guide](release-notes/0.1.17.md)
-and download the [release assets](https://github.com/marinasundstrom/raven/releases/tag/v0.1.17).
+Read the [0.1.18 release notes](release-notes/0.1.18.md)
+and download the [release assets](https://github.com/marinasundstrom/raven/releases/tag/v0.1.18).
 Follow [Install and run Raven](getting-started.md) for the first-run path.
 
 | Component | Current release |
@@ -47,7 +47,7 @@ examples to the compiler version you are using. The
 published versions; the [changelog on main](https://github.com/marinasundstrom/raven/blob/main/CHANGELOG.md)
 also includes unreleased work.
 
-These pages target Raven **0.1.17**, including the SDK and browser playground.
+These pages target Raven **0.1.18**, including the SDK and browser playground.
 The build footer marks this version as unreleased until its release tag exists.
 Use the matching SDK when running the tour examples locally. Since 0.1.13,
 `await operation?` and `try operation?` propagate after the complete `await` or
