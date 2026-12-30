@@ -1,26 +1,15 @@
 - name: Tool overview
   href: index.md
 - name: Compiler and command line
-  href: raven-compiler.md
+  href: ../tools/raven-compiler.md
 - name: Target platforms
-  href: target-platforms.md
-- name: Runtime contracts
-  href: runtime-contracts.md
-  items:
-    - name: Metadata import
-      href: metadata-import.md
-    - name: Iteration contracts
-      href: runtime-iteration-contracts.md
-    - name: Propagation contracts
-      href: runtime-propagation-contracts.md
+  href: ../tools/target-platforms.md
 - name: .NET nanoFramework
   href: nanoframework.md
-- name: WebAssembly targets
-  href: webassembly.md
 - name: Browser WebAssembly
   href: browser-wasm.md
-- name: Project system
-  href: project-system.md
+- name: Create and build a project
+  href: ../tools/project-system.md
 - name: Extend a project
   href: extending-projects.md
 - name: Source generators
@@ -34,6 +23,4 @@
 - name: Configure analyzers
   href: analyzers/configuration.md
 - name: VS Code extension
-  href: raven-vscode-extension.md
-- name: Distribution
-  href: distribution.md
+  href: ../tools/raven-vscode-extension.md

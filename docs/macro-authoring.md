@@ -521,12 +521,6 @@ macro invocation. This keeps invalid input on the diagnostic path and allows
 the macro to recover or end without destabilizing the compiler or language
 server.
 
-The nullable return is a bootstrap-era compiler API shape. Raven's eventual
-authoring facade should project simple absence to `Optional<TSyntax>`, binary
-failure to `Result`, and genuinely multi-case outcomes to purpose-built unions.
-Those union types remain consumable from C# while giving Raven authors normal
-exhaustive matching.
-
 ## 5. Report precise diagnostics
 
 Diagnostics accumulate on the context independently of the expansion. This

@@ -39,7 +39,7 @@ states, drive GPIO output, and package Raven code as a nanoFramework image.
 ## Choosing a project
 
 A single file works well for a command you run locally. Move to a
-[project](../compiler/project-system.md) when you need multiple source
+[project](../tools/project-system.md) when you need multiple source
 files or package references. For a device, check whether you can run a
 .NET executable or need a nanoFramework image before choosing a sample.
 

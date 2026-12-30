@@ -240,5 +240,5 @@ docs/                         # Language, compiler, and contributor docs
 
 * Open a [GitHub Issue](https://github.com/marinasundstrom/raven/issues) for bugs or feature requests.
 * Use Pull Requests for code contributions.
-* For architecture details, start with the [compiler documentation](docs/compiler/index.md).
+* For architecture details, start with the [compiler documentation](docs/README.md#development-documentation).
 * Repository-specific build, testing, and engineering rules are in [AGENTS.md](AGENTS.md).

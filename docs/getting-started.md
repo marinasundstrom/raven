@@ -111,7 +111,7 @@ Console projects default to `net11.0`. To target .NET 10, set
 `<TargetFramework>net10.0</TargetFramework>` in the project and install the .NET
 10 targeting packs. The Raven toolchain itself still requires .NET 11.
 
-See [Project system](compiler/project-system.md) for dependencies and build
+See [Project system](tools/project-system.md) for dependencies and build
 configuration, or run `rvn init --list` for the available scaffolds.
 
 ## 4. Open in VS Code
@@ -135,7 +135,7 @@ code .
 ```
 
 The extension provides syntax highlighting, diagnostics, completion, hover,
-navigation, and refactorings. See the [VS Code guide](compiler/raven-vscode-extension.md)
+navigation, and refactorings. See the [VS Code guide](tools/raven-vscode-extension.md)
 for configuration and troubleshooting.
 
 ## Next steps
@@ -144,7 +144,4 @@ for configuration and troubleshooting.
 - [Language tour](introduction.md): learn functions, models, patterns, and errors.
 - [Raven for C# developers](raven-for-csharp-developers.md): compare familiar idioms.
 - [Build an ASP.NET Core API](workloads/web-api.md): use a complete application.
-- [Compiler tools](compiler/raven-compiler.md): inspect syntax, symbols, and binding.
-
-To work on Raven itself, follow the [contributor guide](https://github.com/marinasundstrom/raven/blob/main/CONTRIBUTING.md).
-It covers source builds and isolated development environments.
+- [Compiler tools](tools/raven-compiler.md) for running files, building projects, and checking your installation.

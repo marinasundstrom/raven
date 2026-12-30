@@ -131,9 +131,6 @@ an expression; a declaration macro can be used at a compatible declaration
 boundary. Raven validates the returned syntax before integrating it, so a macro
 cannot use expansion to bypass the grammar of its containing scope.
 
-The [macro language reference](../spec/macros.md) defines the exact return
-annotations, supported positions, input binding, and expansion validation.
-
 ## A spectrum of macro complexity
 
 Not every macro is a language within the language. Prefer the smallest input
@@ -210,8 +207,6 @@ rather than replace or augment one explicit source site.
 - [Authoring Raven macros](../../macro-authoring.md) progresses from a small
   local macro through DSL parsing, diagnostics, editor integration, attached
   macros, and packaging.
-- The [macro language specification](../spec/macros.md) defines current syntax,
-  placement, binding, resolution, expansion, and composition rules.
 - [Extend a Raven project](../../compiler/extending-projects.md) compares
   macros with analyzers and source generators.
 - The [macro sample projects](https://github.com/marinasundstrom/raven/tree/main/samples/projects)

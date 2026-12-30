@@ -1,7 +1,6 @@
 # Compiler diagnostics
 
-This page is the source-of-truth catalog for Raven compiler diagnostics and
-links to runnable samples where relevant.
+Find a diagnostic by its `RAV` code to check its severity and meaning.
 
 For configurable guidance reported by the analyzers bundled with Raven, see
 [Built-in analyzers](analyzers/built-in.md). Compiler diagnostics define
@@ -29,24 +28,15 @@ that a typed initializer or explicit return type supplies the same destination,
 looking through parentheses only. It skips user-defined conversions. The
 diagnostic is advisory and does not change binding or emission.
 
-## How to inspect diagnostics from a sample
+## Check a file without running it
 
-From `samples/`:
-
-```bash
-dotnet run --project ../src/Raven.Compiler --property WarningLevel=0 -- <sample.rav> --no-emit
+```sh
+rvnc hello.rvn --no-emit
 ```
 
-Useful sample entry points:
-- `samples/control-flow/throw-expression-basic.rav` for `try`/`catch`/`throw` diagnostics.
-- `samples/functions/return-expression-basic.rav` for expression-context control-flow diagnostics.
-- `samples/unmanaged/pointers.rav` for unsafe/pointer diagnostics.
-- `samples/async/async-await.rav` and `samples/async/async-task-return.rav` for async/await diagnostics.
-- `samples/patterns/match-expression.rav` and `samples/patterns/*` for match/pattern diagnostics.
-
-Return/throw context note:
-- `RAV1900` and `RAV1907` apply to inline expression contexts.
-- Explicit `return <value>` and `throw` statements are valid in statement contexts (including statement-form `match` arms and supported block-expression early-exit regions).
+For a project, use `rvn build` so the compiler sees your dependencies and
+project settings. Start with the first error and rerun the command after
+fixing it. Later diagnostics may have the same cause.
 
 ## In-source suppression
 

@@ -12,7 +12,7 @@ VS Code invokes the build through `preLaunchTask`, and the resulting artifacts
 flow into the official nanoFramework deployment and debugging tools.
 
 Support remains experimental. Check the [target support
-matrix](target-platforms.md) before choosing Raven or nanoFramework features for
+guide](../tools/target-platforms.md) before choosing Raven or nanoFramework features for
 a production device.
 
 ## Prerequisites
@@ -89,24 +89,6 @@ Build as an ordinary Raven project:
 ```bash
 dotnet build Blinky.rvnproj --configuration Debug
 ```
-
-Inside a Raven source checkout, an SDK-style build normally uses the
-`Raven.Sdk` selected by `global.json`. A sample can override only the compiler
-host with a freshly built checkout-local compiler:
-
-```bash
-dotnet build src/Raven.Compiler/Raven.Compiler.csproj \
-  --framework net10.0 \
-  --property WarningLevel=0
-
-dotnet build path/to/App.rvnproj \
-  --property:RavenCompilerHost="$PWD/src/Raven.Compiler/bin/Debug/net10.0/rvnc.dll"
-```
-
-The nanoFramework Wi-Fi HTTP sample packages this workflow as
-`./build.sh --repo-compiler` and `./deploy.sh --repo-compiler ...`. These flags
-rebuild the compiler first and print the exact `Raven compiler host` path, which
-avoids accidentally testing a stale compiler from an installed SDK.
 
 For an executable project, the `netnano1.0` target produces this directory:
 
@@ -344,14 +326,7 @@ recipe](https://github.com/marinasundstrom/raven/blob/main/samples/projects/nano
 tested GP15 build, explicit macOS USB-port deployment, baud rate, expected
 output, and current VS Code adapter limitation.
 
-## Future integrated commands
-
-Raven's VS Code extension can later recognize `netnano1.0` and generate this
-configuration automatically. It should still expose distinct build, deploy,
-launch-and-debug, attach-only, and serial-monitor commands rather than hiding
-all device operations behind F5.
-
-Official tooling references:
+## Tooling references
 
 - [`nanoff` firmware and deployment tool](https://github.com/nanoframework/nanoFirmwareFlasher)
 - [nanoFramework managed-debugging guide](https://github.com/nanoframework/nf-VSCodeExtension/blob/main/docs/debugging.md)

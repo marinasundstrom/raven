@@ -64,5 +64,5 @@ provides success extraction, residual extraction, and static reconstruction of
 an enclosing carrier from a residual. `Result` and `Optional` use this same
 contract rather than compiler-only representation rules.
 
-See [Raven.Core](../../compiler/raven-core-library.md) for the available
+See [Raven.Core](../../tools/raven-core-library.md) for the available
 `Optional` and `Result` operations.

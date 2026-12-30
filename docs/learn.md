@@ -22,7 +22,7 @@ to see how the program explains the rejected quote.
 ## When you have a specific question
 
 Use the [feature guides](lang/features/index.md) for examples or the
-[language reference](lang/spec/index.md) for precise rules.
+[language reference](lang/reference/index.md) to look up syntax.
 If you're choosing between a record, a union, and a class, follow the
 [domain modeling guide](lang/domain-modeling.md). To build a complete
 application, choose a [project guide](workloads/index.md).

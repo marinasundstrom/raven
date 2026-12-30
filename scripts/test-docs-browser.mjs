@@ -2,16 +2,45 @@
 import assert from 'node:assert/strict';
 import { createReadStream, existsSync, readFileSync, statSync, readdirSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { extname, resolve, sep } from 'node:path';
+import { dirname, extname, resolve, sep } from 'node:path';
 import { chromium } from '../src/Raven.Playground/node_modules/playwright/index.mjs';
 
 const root = resolve(process.argv[2] ?? '_site');
 assert.ok(existsSync(resolve(root, 'introduction.html')), 'Build the documentation first.');
+const htmlFiles = [];
 const siteBytes = directory => readdirSync(directory, { withFileTypes: true }).reduce((total, entry) => {
   const path = resolve(directory, entry.name);
+  if (entry.isFile() && entry.name.endsWith('.html')) htmlFiles.push(path.slice(root.length + 1).split(sep).join('/'));
   return total + (entry.isDirectory() ? siteBytes(path) : statSync(path).size);
 }, 0);
 assert.ok(siteBytes(root) < 1_000_000_000, 'The published Raven site must fit GitHub Pages’ 1 GB limit.');
+
+// A toc can silently add pages. Compare the rendered reading list with the
+// explicit publication list, keeping generated library APIs in their own scope.
+const siteConfig = JSON.parse(readFileSync(new URL('../docs/ravendoc.json', import.meta.url), 'utf8'));
+const searchIndex = JSON.parse(readFileSync(resolve(root, 'search-index.json'), 'utf8'));
+const isArticle = url => !siteConfig.apis.some(api => url.startsWith(api.path + '/')) &&
+  !url.startsWith('playground/') && !url.startsWith('experiments/');
+const published = siteConfig.pages.map(page => page.output ?? page.source.replace(/\.md$/, '.html'));
+const expected = [...published].sort();
+assert.deepEqual(htmlFiles.filter(isArticle).sort(), expected, 'Every article must be an explicit public page');
+assert.deepEqual(searchIndex.map(entry => entry.url).filter(isArticle).sort(), expected, 'Search covers the same articles');
+assert.ok(!existsSync(resolve(root, 'lang/spec/grammar.ebnf')));
+const missingDocuments = [];
+for (const [index, { source }] of siteConfig.pages.entries()) {
+  assert.doesNotMatch(source, /^(lang\/spec\/|compiler\/(architecture\/|runtime-|metadata-import\.md)|roadmap\.md)/,
+    'Keep specification and compiler development sources in the repository');
+  const pagePath = resolve(root, published[index]);
+  const html = readFileSync(pagePath, 'utf8');
+  for (const [, href] of html.matchAll(/<a\s[^>]*?href="([^":?#]+\.(?:md|html))(?:[?#][^"]*)?"/gi)) {
+    const target = resolve(dirname(pagePath), decodeURIComponent(href));
+    if (!target.startsWith(root + sep) || !existsSync(target)) {
+      missingDocuments.push(`${source} links to ${href}`);
+    }
+  }
+}
+assert.deepEqual(missingDocuments, [], 'Link to a published page or the full repository URL');
+
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml' };
 const server = createServer((req, res) => {
   const pathname = new URL(req.url, 'http://localhost').pathname.replace(/^\/preview\//, '/');
@@ -90,7 +119,7 @@ try {
   await page.locator('#api-browser').waitFor({ state: 'visible' });
   await page.keyboard.press('Escape');
   assert.equal(await browse.getAttribute('aria-expanded'), 'false');
-  const reference = readFileSync(new URL('../docs/lang/spec/index.md', import.meta.url), 'utf8');
+  const reference = readFileSync(new URL('../docs/lang/reference/index.md', import.meta.url), 'utf8');
   const topicCount = reference.match(/\bdata-reference-topic\b/g)?.length ?? 0;
   assert.ok(topicCount > 0, 'The language reference declares topics');
   const visibleTopics = page.locator('[data-reference-topic]:visible');
@@ -236,7 +265,7 @@ try {
     assert.equal(await menu.getAttribute('aria-expanded'), 'false');
     assert.equal(await menu.evaluate(e => e === document.activeElement), true);
     await menu.click();
-    await page.locator('footer').click();
+    await page.locator('footer').click({ position: { x: 4, y: 4 } });
     assert.equal(await menu.getAttribute('aria-expanded'), 'false');
   }
   await page.setViewportSize({ width: 1280, height: 900 });

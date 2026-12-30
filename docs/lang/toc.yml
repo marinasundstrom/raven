@@ -18,14 +18,10 @@
     - name: Macros
       href: features/macros.md
 - name: Language reference
-  href: spec/index.md
-- name: Meaning of Raven features
-  href: feature-meaning.md
+  href: reference/index.md
 - name: Domain modeling
   href: domain-modeling.md
 - name: Nullability and absence
   href: nullability.md
 - name: Style guide
   href: style-guide.md
-- name: Language philosophy
-  href: philosophy.md

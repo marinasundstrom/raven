@@ -9,7 +9,7 @@ a tool that reads or analyzes Raven source.
 `Raven.Core` provides `Optional`, `Result`, error helpers, parsing projections,
 sequence extensions, unions, and JSON integration.
 
-- [Learn how Raven.Core fits into the language](../compiler/raven-core-library.md)
+- [Learn how Raven.Core fits into the language](../tools/raven-core-library.md)
 - [Browse the Core extensions API reference](raven-core/)
 
 ## Macros
@@ -18,7 +18,7 @@ sequence extensions, unions, and JSON integration.
 `compile!`, `query!`, and the `Error` macros. Import `Raven.Macros.*` to bring
 their short aliases into scope.
 
-- [Learn how Raven.Macros is referenced and authored](../compiler/raven-macros-library.md)
+- [Choose a standard macro](../tools/raven-macros-library.md)
 - [Browse the Macros API reference](raven-macros/)
 
 ## Compiler APIs
@@ -26,5 +26,5 @@ their short aliases into scope.
 `Raven.CodeAnalysis` provides syntax trees, compilations, semantic models,
 symbols, diagnostics and workspace APIs for tools built around Raven.
 
-- [Read the compiler documentation](../compiler/index.md)
+- [Explore Raven tools](../compiler/index.md)
 - [Browse the Compiler APIs reference](raven-codeanalysis/)

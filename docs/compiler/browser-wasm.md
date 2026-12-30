@@ -2,9 +2,7 @@
 
 Raven can build framework-free browser applications on the .NET WebAssembly
 runtime. This application type uses `Microsoft.NET.Sdk.WebAssembly`; it does
-not reference Blazor or ASP.NET Core. This article is the canonical guide for
-browser applications; the broader browser/WASI roadmap remains in
-[WebAssembly targets](webassembly.md).
+not reference Blazor or ASP.NET Core.
 
 Create an application with either scaffold channel:
 
@@ -108,24 +106,6 @@ imports are static partial methods returning `unit`, with `string` and
 `string` and accepting `string` parameters. Unsupported imports report
 `RVNJS001`, and unsupported exports report `RVNJS002`.
 `JSHost` and `JSObject` remain available for direct property-oriented interop.
-
-A later interop macro layer can replace or build on this generator. Typed Raven
-imports and exports could then expand into the low-level .NET WebAssembly
-marshalling contract with declaration-local source mapping, giving applications
-a Kotlin-like external-declaration experience without changing the hosting
-project. The source generator establishes the usable Raven API and runtime
-contract first; it does not make Blazor part of the application model.
-
-That macro layer can also support Raven-native HTML or component DSLs that
-lower directly to browser interop instead of routing through Blazor. Blazor can
-remain one backend without becoming the required application model.
-
-Host-neutral WebAssembly is a separate future target. A `wasi-wasm` or native
-Wasm application should model its host capabilities explicitly and must not
-inherit this browser template's DOM and JavaScript assumptions. The
-[WebAssembly targets](webassembly.md) design note tracks that distinction,
-including a future experiment that hosts a server-shaped WASI application
-inside a browser.
 
 See the runnable [`browser-wasm` sample](https://github.com/marinasundstrom/raven/tree/main/samples/projects/browser-wasm)
 and Microsoft's

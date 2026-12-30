@@ -42,7 +42,7 @@ fallback when named cases of nominal unions should force future code changes.
 
 ## Match selected positions
 
-The [sequence pattern](../spec/sequence-and-property-patterns.md)
+The sequence pattern
 `[0, ..., 4]` checks whether a sequence starts with zero and ends with
 four. It checks the length first, so an empty or single-item sequence
 fails without an indexer call. The bare `...` skips the middle items.

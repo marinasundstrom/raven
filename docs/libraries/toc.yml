@@ -3,12 +3,12 @@
 - name: Core extensions
   items:
     - name: Guide
-      href: ../compiler/raven-core-library.md
+      href: ../tools/raven-core-library.md
     - name: API reference
       href: raven-core/
 - name: Macros
   items:
     - name: Guide
-      href: ../compiler/raven-macros-library.md
+      href: ../tools/raven-macros-library.md
     - name: API reference
       href: raven-macros/

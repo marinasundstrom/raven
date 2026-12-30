@@ -10,8 +10,9 @@ This file applies to the `docs/` directory and its subdirectories.
 ## Website content
 
 Follow the [editorial guidelines and review checklist](website.md#editorial-guidelines)
-for public pages, examples, and API explanations. Keep the specific contracts
-required by the language and API references.
+for public pages, examples, and API explanations. Check the [publication boundary](website.md#what-belongs-on-the-website)
+before adding pages or changing a table of contents. Keep specifications and
+implementation notes separate from published guides.
 
 ## Introductory website content
 

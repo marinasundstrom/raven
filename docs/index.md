@@ -55,7 +55,7 @@ title: Raven for .NET
   <div class="raven-section-heading"><p class="raven-eyebrow">Tools</p><h2>Build and edit Raven projects</h2><p>Use the same compiler services in your editor and in tools that analyze Raven code.</p></div>
   <div class="raven-tool-grid">
     <div><h3>SDK and templates</h3><p>Create console apps, libraries, and web projects. Build and run them with <code>rvn</code>.</p><a href="getting-started.md">Install the SDK</a></div>
-    <div><h3>VS Code</h3><p>Completion, diagnostics, hover, navigation, and refactorings while you edit.</p><a href="compiler/raven-vscode-extension.md">Set up the extension</a></div>
+    <div><h3>VS Code</h3><p>Completion, diagnostics, hover, navigation, and refactorings while you edit.</p><a href="tools/raven-vscode-extension.md">Set up the extension</a></div>
     <div><h3>Compiler services</h3><p>Work with syntax trees, symbols, and semantic models. Extend analysis with analyzers and source generators.</p><a href="compiler/index.md">Explore the tools and APIs</a></div>
   </div>
   <figure class="raven-editor-figure">
@@ -69,6 +69,6 @@ title: Raven for .NET
   <div class="raven-workload-points"><div><strong>More places to explore</strong><span><a href="workloads/embedded-iot.md">Embedded IoT</a> and <a href="workloads/iot-monitor.md">Native AOT</a></span></div><div><strong>Experimental</strong><span><a href="showcases/html-components.md">Blazor component macros</a> · evolving syntax and tooling</span></div></div>
 </section>
 
-<section class="raven-reference-callout"><p><strong>Experimental target.</strong> Raven targets .NET by default. To use the native <a href="https://marinasundstrom.github.io/neoCLR/">neoCLR runtime</a>, check <a href="compiler/target-platforms.md">target and library availability</a>.</p></section>
+<section class="raven-reference-callout"><p><strong>Experimental target.</strong> Raven targets .NET by default. To use the native <a href="https://marinasundstrom.github.io/neoCLR/">neoCLR runtime</a>, check <a href="tools/target-platforms.md">target and library availability</a>.</p></section>
 
 <section class="raven-reference-callout"><p><strong>Raven is in preview.</strong> Use the <a href="status.md">release and compatibility guide</a> to distinguish available releases from upcoming language changes.</p></section>

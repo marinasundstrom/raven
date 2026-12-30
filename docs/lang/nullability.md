@@ -4,27 +4,8 @@ Raven treats nullability as part of an expression's static type. A value of
 type `T?` must be explicitly unwrapped, pattern-bound, converted, or suppressed
 before it can be used as `T`.
 
-Raven encourages programs to model intentional domain absence with `Optional<T>`
-and expected failure with `Result<T, E>`. Nullable types remain important for
-.NET interoperability, reference state, and gradual adoption.
-
-In Raven's modeling vocabulary, `null` describes runtime null state rather
-than a domain-level “possibly absent” case. Use `Optional<T>` when absence is a
-meaningful state of the application instead of carrying that meaning in a null
-reference.
-
-> Use `Optional<T>` when absence is part of the domain. Use `T?` when null is part
-> of an interoperability or storage contract. Handle either form explicitly.
-
-This distinction does not remove the practical tools needed at a nullable
-boundary. A nullable value has a null case and a `T` case, so code can match
-and extract its value similarly to handling an option or union case. The
-similarity is in how the cases are eliminated, not in their representation or
-meaning. Raven also supports conditional access, explicit suppression, and
-opt-in `is not null` narrowing. `T?` describes a CLR null state, while
-`Optional<T>` makes domain absence an explicit case in the program's model.
-Raven can enforce that distinction strictly because it does not need to
-preserve a legacy nullable-unaware source model.
+Use `Optional<T>` when absence has meaning in your application.
+Use `T?` when reading a nullable .NET value or storing a possible null.
 
 ## One unified nullable type model
 
@@ -36,15 +17,8 @@ let name: string? = ReadName()
 let count: int? = ReadCount()
 ```
 
-Both declarations have a nullable wrapper in Raven's symbol model. Their CLR
-representations differ: a nullable reference uses .NET nullable metadata,
-while a nullable value uses the conventional `System.Nullable<T>` ABI shape.
-That platform distinction does not create two source-language type systems.
-
-Raven's type system is its own semantic model, designed to interoperate with
-the .NET type system. `TypeInfo.Type` is the authoritative type of an
-expression. Raven does not publish a second flow-sensitive type or nullability
-result for the same expression.
+Both declarations use `?`. Handle the possibility of `null` before
+accessing a member of the underlying value.
 
 ## Nullable values must be handled explicitly
 
@@ -130,8 +104,7 @@ if value is not null {
 // value is string? again here
 ```
 
-The declared symbol remains `string?`; `TypeInfo.Type` for references inside
-the guarded branch is `string`, which also gives hover the contextual type.
+Inside the guarded branch you can use `value` as a `string`.
 This option does not enable a general nullable flow engine: it does not infer
 through assignments, loops, early exits, equality operators, or arbitrary
 boolean expressions. `if let` and type patterns remain the canonical Raven
@@ -225,7 +198,7 @@ access. Conditional invocation `callback?(args)` and conditional indexing
 For references, `!` inserts no runtime null check. For nullable value types,
 it extracts the underlying value and throws `InvalidOperationException` if
 the value is absent. This value-type extraction goes beyond C#'s
-null-forgiving operator; see [Nullable suppression](spec/type-system.md#nullable-suppression).
+null-forgiving operator.
 
 Suppression is appropriate only when the programmer has knowledge the type
 does not express. Prefer a pattern when the program can prove the state.
@@ -267,27 +240,6 @@ projection is retained. Concrete `int?` continues to project to
 `System.Nullable<int>`, and concrete `string?` continues to project to CLR
 `string` with nullable metadata.
 
-Compiler API consumers can inspect this distinction without depending on an
-internal symbol implementation:
-
-```csharp
-if (type.TryGetNullableUnderlyingType(out var underlyingType))
-{
-    var projection = type.GetNullableAbiProjection();
-    // AnnotatedUnderlyingType or NullableValueType
-}
-```
-
-`GetNullableAbiProjection()` is total: it returns `None` for a non-nullable
-type, `AnnotatedUnderlyingType` for nullable reference types and nullable
-unconstrained type parameters, and `NullableValueType` for types represented as
-`System.Nullable<T>`. ABI projection is not part of semantic symbol
-identity. `SymbolEqualityComparer.Default` compares Raven nullability but treats
-two nullable types with the same underlying semantic type as equal even when
-their CLR projections differ. `SymbolEqualityComparer.IgnoringNullability`
-additionally ignores the nullable decoration. Emitters and other CLR-boundary
-consumers must query the projection explicitly.
-
 ## Prefer `Optional` for domain absence
 
 If a missing value is an expected application state, represent it in the API:
@@ -317,7 +269,7 @@ better expressed with `Optional`. Analyzer severity is configurable through
 `.editorconfig`; the meaning of `T?` is not configurable.
 
 Continue with [Pattern matching](features/patterns.md),
-[Raven.Core and `Optional`](../compiler/raven-core-library.md), and
+[Raven.Core and `Optional`](../tools/raven-core-library.md), and
 [Analyzer configuration](../compiler/analyzers/configuration.md).
 
 ## Nullable runtime members (.NET only)

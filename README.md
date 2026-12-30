@@ -57,10 +57,10 @@ or browse the Markdown sources under [`docs/`](docs/).
   behavior, dependencies, and object-oriented models.
 - [Nullability and Absence](docs/lang/nullability.md) - unified nullable types,
   explicit pattern binding, and `Optional<T>` guidance.
-- [Language reference](docs/lang/spec/index.md) - current language specification and feature reference
-  normative language docs and grammar links.
-- [Compiler Docs](docs/compiler/index.md) - architecture, APIs, diagnostics,
-  language server, and development notes.
+- [Language reference](docs/lang/reference/index.md) - look up a feature and try it.
+- [Raven tools](docs/compiler/index.md) - build projects and interpret diagnostics.
+- [Development documentation](docs/README.md#development-documentation) - compiler architecture,
+  [language specification](docs/lang/spec/index.md), grammar and implementation notes.
 
 ## Compiler bootstrap
 

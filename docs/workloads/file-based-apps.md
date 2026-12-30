@@ -61,8 +61,7 @@ chmod +x hello.rvn
 ./hello.rvn Raven
 ```
 
-The `rvn` launcher must be available on `PATH`. In a Raven source checkout,
-sourcing `scripts/raven-env.sh` provides the repository-local launcher.
+The `rvn` launcher must be available on `PATH`.
 
 ## Move to a project when needed
 

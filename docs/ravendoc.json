@@ -62,9 +62,6 @@
       "source": "overview.md"
     },
     {
-      "source": "roadmap.md"
-    },
-    {
       "source": "learn.md"
     },
     {
@@ -149,12 +146,6 @@
       "source": "lang/features/macros.md"
     },
     {
-      "source": "lang/philosophy.md"
-    },
-    {
-      "source": "lang/feature-meaning.md"
-    },
-    {
       "source": "lang/domain-modeling.md"
     },
     {
@@ -164,184 +155,45 @@
       "source": "lang/style-guide.md"
     },
     {
-      "source": "lang/spec/index.md"
+      "source": "lang/reference/index.md",
+      "output": "lang/spec/index.html"
     },
     {
-      "source": "lang/spec/assignment-and-expression-statements.md"
+      "source": "lang/reference/functions.md",
+      "output": "lang/spec/functions.html"
     },
     {
-      "source": "lang/spec/async-and-error-propagation.md"
+      "source": "lang/reference/neoclr-features.md",
+      "output": "lang/spec/neoclr-features.html"
     },
     {
-      "source": "lang/spec/async-functions.md"
+      "source": "lang/reference/lexical-structure.md",
+      "output": "lang/spec/lexical-structure.html"
     },
     {
-      "source": "lang/spec/classes-and-members.md"
-    },
-    {
-      "source": "lang/spec/collection-expressions.md"
-    },
-    {
-      "source": "lang/spec/control-flow-expressions.md"
-    },
-    {
-      "source": "lang/spec/control-flow.md"
-    },
-    {
-      "source": "lang/spec/deconstruction-and-union-patterns.md"
-    },
-    {
-      "source": "lang/spec/delegate-declarations.md"
-    },
-    {
-      "source": "lang/spec/design-notes.md"
-    },
-    {
-      "source": "lang/spec/dictionary-patterns.md"
-    },
-    {
-      "source": "lang/spec/dotnet-implementation.md"
-    },
-    {
-      "source": "lang/spec/enum-declarations.md"
-    },
-    {
-      "source": "lang/spec/error-handling.md"
-    },
-    {
-      "source": "lang/spec/expressions-and-inference.md"
-    },
-    {
-      "source": "lang/spec/extensions.md"
-    },
-    {
-      "source": "lang/spec/functions.md"
-    },
-    {
-      "source": "lang/spec/fundamental-expressions.md"
-    },
-    {
-      "source": "lang/spec/fundamental-patterns.md"
-    },
-    {
-      "source": "lang/spec/grammar.md"
-    },
-    {
-      "source": "lang/spec/inheritance-and-partial-types.md"
-    },
-    {
-      "source": "lang/spec/interfaces.md"
-    },
-    {
-      "source": "lang/spec/neoclr-features.md"
-    },
-    {
-      "source": "lang/spec/invocations.md"
-    },
-    {
-      "source": "lang/spec/jumps-and-labels.md"
-    },
-    {
-      "source": "lang/spec/lexical-structure.md"
-    },
-    {
-      "source": "lang/spec/local-declarations.md"
-    },
-    {
-      "source": "lang/spec/macros.md"
-    },
-    {
-      "source": "lang/spec/match-exhaustiveness.md"
-    },
-    {
-      "source": "lang/spec/match-forms.md"
-    },
-    {
-      "source": "lang/spec/namespaces-and-imports.md"
-    },
-    {
-      "source": "lang/spec/object-creation.md"
-    },
-    {
-      "source": "lang/spec/operators.md"
-    },
-    {
-      "source": "lang/spec/parameters-overloading-and-operators.md"
-    },
-    {
-      "source": "lang/spec/pattern-matching.md"
-    },
-    {
-      "source": "lang/spec/pipe-expressions.md"
-    },
-    {
-      "source": "lang/spec/properties-and-events.md"
-    },
-    {
-      "source": "lang/spec/ref-structs-and-ref-safety.md"
-    },
-    {
-      "source": "lang/spec/returns-and-yield.md"
-    },
-    {
-      "source": "lang/spec/sequence-and-property-patterns.md"
-    },
-    {
-      "source": "lang/spec/spans-and-memory.md"
-    },
-    {
-      "source": "lang/spec/systems-programming.md"
-    },
-    {
-      "source": "lang/spec/top-level-code-and-entry-points.md"
-    },
-    {
-      "source": "lang/spec/type-declarations-and-initialization.md"
-    },
-    {
-      "source": "lang/spec/type-system.md"
-    },
-    {
-      "source": "lang/spec/unions.md"
-    },
-    {
-      "source": "lang/spec/unsafe-code-and-interop.md"
-    },
-    {
-      "source": "lang/spec/values-and-statements.md"
+      "source": "lang/reference/type-system.md",
+      "output": "lang/spec/type-system.html"
     },
     {
       "source": "compiler/index.md"
     },
     {
-      "source": "compiler/raven-compiler.md"
+      "source": "tools/raven-compiler.md",
+      "output": "compiler/raven-compiler.html"
     },
     {
-      "source": "compiler/target-platforms.md"
-    },
-    {
-      "source": "compiler/runtime-contracts.md"
-    },
-    {
-      "source": "compiler/metadata-import.md"
-    },
-    {
-      "source": "compiler/runtime-iteration-contracts.md"
-    },
-    {
-      "source": "compiler/runtime-propagation-contracts.md"
+      "source": "tools/target-platforms.md",
+      "output": "compiler/target-platforms.html"
     },
     {
       "source": "compiler/nanoframework.md"
     },
     {
-      "source": "compiler/webassembly.md"
-    },
-    {
       "source": "compiler/browser-wasm.md"
     },
     {
-      "source": "compiler/project-system.md"
+      "source": "tools/project-system.md",
+      "output": "compiler/project-system.html"
     },
     {
       "source": "compiler/extending-projects.md"
@@ -350,13 +202,12 @@
       "source": "compiler/source-generators.md"
     },
     {
-      "source": "compiler/distribution.md"
+      "source": "tools/raven-core-library.md",
+      "output": "compiler/raven-core-library.html"
     },
     {
-      "source": "compiler/raven-core-library.md"
-    },
-    {
-      "source": "compiler/raven-macros-library.md"
+      "source": "tools/raven-macros-library.md",
+      "output": "compiler/raven-macros-library.html"
     },
     {
       "source": "compiler/json-serialization.md"
@@ -371,7 +222,8 @@
       "source": "compiler/analyzers/configuration.md"
     },
     {
-      "source": "compiler/raven-vscode-extension.md"
+      "source": "tools/raven-vscode-extension.md",
+      "output": "compiler/raven-vscode-extension.html"
     },
     {
       "source": "status.md"
@@ -379,8 +231,7 @@
   ],
   "resources": [
     "images",
-    "assets",
-    "lang/spec/grammar.ebnf"
+    "assets"
   ],
   "apis": [
     {
@@ -404,7 +255,9 @@
         "url": "https://github.com/marinasundstrom/raven",
         "revision": "main",
         "root": "..",
-        "paths": ["src/Raven.CodeAnalysis"]
+        "paths": [
+          "src/Raven.CodeAnalysis"
+        ]
       }
     }
   ],
@@ -414,7 +267,7 @@
   "navigationTitle": "Getting started",
   "navigationSections": [
     {
-      "path": "lang/spec",
+      "path": "lang/reference",
       "title": "Language reference"
     }
   ],

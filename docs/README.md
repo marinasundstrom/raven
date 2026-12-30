@@ -1,9 +1,8 @@
 # Documentation
 
-Raven keeps user documentation and development records in the same repository,
-but only an explicit user-facing subset is published by RavenDoc. The publication
-list is defined in [`ravendoc.json`](ravendoc.json); adding a Markdown file under
-`docs/` does not publish it automatically.
+RavenDoc publishes the guides selected in [ravendoc.json](ravendoc.json)
+and its linked tables of contents. See [what belongs on the website](website.md#what-belongs-on-the-website)
+when deciding where to add a page.
 
 ## User-facing documentation
 
@@ -18,48 +17,41 @@ what a feature does, when to use it, and show representative Raven examples.
 * [Introduction](introduction.md)
 * [Raven for absolute beginners](raven-for-absolute-beginners.md)
 * [Raven for C# developers](raven-for-csharp-developers.md)
-* [Metaprogramming in Raven](metaprogramming.md)
 * [Authoring Raven macros](macro-authoring.md)
 * [Language docs](lang/README.md)
 * [Domain modeling](lang/domain-modeling.md)
 
 ### Language reference
 
-* [Language reference](lang/spec/index.md)
-* [Type system](lang/spec/type-system.md)
-* [Grammar](lang/spec/grammar.ebnf)
+* [Find a feature](lang/reference/index.md)
+* [Types and collections](lang/reference/type-system.md)
+* [Functions and arguments](lang/reference/functions.md)
 
-### Tools
+### Tools and libraries
 
-* [Compiler and command line](compiler/raven-compiler.md)
-* [Target platforms](compiler/target-platforms.md)
-* [Project system](compiler/project-system.md)
+* [Compiler and command line](tools/raven-compiler.md)
+* [Target platforms](tools/target-platforms.md)
+* [Projects](tools/project-system.md)
 * [Extend a Raven project](compiler/extending-projects.md)
-* [Metaprogramming in Raven](metaprogramming.md)
-* [VS Code extension](compiler/raven-vscode-extension.md)
-
-### Compiler API
-
-The compiler API is published for analyzer, generator, refactoring, and tooling
-authors, but it is kept separate from the language-feature documentation.
-
-* [Compiler API overview](compiler/api/README.md)
-* [Syntax tree API](compiler/api/syntax-tree.md)
-* [Semantic analysis API](compiler/api/semantic-analysis.md)
-* [Generated .NET API reference](api/)
+* [VS Code extension](tools/raven-vscode-extension.md)
+* [Libraries and generated API references](libraries/index.md)
 
 ## Development documentation
+
+* [Language specification](lang/spec/index.md) and [grammar](lang/spec/grammar.ebnf)
+* [Compiler architecture](compiler/architecture/) and [compiler API notes](compiler/api/README.md)
+* [Runtime contracts](compiler/runtime-contracts.md), [metadata import](compiler/metadata-import.md)
+  and [nullable type projection](compiler/nullable-projection.md)
+* [Target implementation notes](compiler/target-platforms.md) and
+  [testing nanoFramework with a local compiler](compiler/nanoframework-local-build.md)
+* [Distribution](compiler/distribution.md) and [roadmap](roadmap.md)
 
 The [bootstrap retrospective](compiler/architecture/bootstrap-retrospective.md)
 describes the port of the compiler library to Raven. See the
 [bootstrap procedure](compiler/architecture/bootstrap-procedure.md) to
 rebuild it on .NET 11 and compare the results with the C# compiler.
 
-Compiler architecture, implementation designs, investigations, test guidance,
-and language proposals are retained for contributors but are not part of the
-published user manual or the compiler API section. If compiler-development
-documentation is published later, it should have its own top-level section.
-These documents live primarily under:
+Other contributor material lives in these directories.
 
 * `docs/compiler/architecture/`
 * `docs/compiler/design/`

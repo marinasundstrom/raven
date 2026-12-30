@@ -6,7 +6,7 @@ default, `let` prevents reassignment, and some .NET calls expose failure
 through a return value.
 
 For a runnable first look, start with the [language tour](introduction.md).
-Use the [language reference](lang/spec/index.md) for the complete rules.
+Use the [language reference](lang/reference/index.md) for quick examples.
 These examples target Raven 0.1.18; see [release compatibility](status.md).
 
 <a id="gradually-adopt-idiomatic-raven"></a>
@@ -33,12 +33,10 @@ An `if` expression can infer an interface from one branch when the
 other branch returns a struct that implements it. On .NET, for example,
 choosing between an `IEnumerable<int>` and an `ImmutableArray<int>`
 preserves the interface and boxes the array only when selected.
-See [type inference](lang/spec/expressions-and-inference.md#type-inference).
 
 Generic method inference respects declared variance. Passing a non-null string
 alongside `IComparer<string?>` does not by itself make the inferred value type
-nullable; swapping the parameter order preserves the result. See
-[variance and inference](lang/spec/type-system.md#variance).
+nullable; swapping the parameter order preserves the result.
 
 ## Entry points do not require a `Program` class
 
@@ -76,7 +74,7 @@ The final expression supplies the result. An explicit `return` is also valid.
 As in C#, a call to a guard such as `ArgumentNullException.ThrowIfNull(value)`
 can supply the text `value` for its omitted caller-expression argument.
 As in C#, a final `params` parameter may follow optional parameters.
-See [functions](lang/spec/functions.md#caller-information) for caller attributes and optional parameters.
+See [functions](lang/reference/functions.md) for optional parameters.
 
 ## Inject one operation as one function
 
@@ -213,19 +211,15 @@ interface when external implementations should extend the model.
 
 Enum constant access also supports a value named after its enum type: a property
 `Format: Format` does not prevent `Format.Markdown` from naming the enum constant.
-The access does not evaluate the property getter. See
-[enum declarations](lang/spec/enum-declarations.md#enum-names-shared-with-values). The same type interpretation
+The access does not evaluate the property getter. The same type interpretation
 also applies to static fields and properties when the simple value name has the
-same type; the value's getter is not evaluated. See
-[static data access](lang/spec/classes-and-members.md#type-names-shared-with-values-in-static-data-access).
+same type; the value's getter is not evaluated.
 
 Raven targets .NET 11's union and closed-hierarchy contracts and also supports
 .NET 10 through Raven.Core compatibility metadata. One difference is intentional:
 Raven supports closed interfaces, while C# 15 / .NET 11 RC 1 does not. A C# caller
 can consume such an interface as an ordinary interface, but cannot rely on C#
-recognizing the same closed family for exhaustive analysis. See
-[closed hierarchies and interoperability](lang/spec/inheritance-and-partial-types.md)
-and [unions](lang/spec/unions.md) for the supported shapes and limitations.
+recognizing the same closed family for exhaustive analysis.
 
 ## Immutability is the visible default
 
@@ -256,7 +250,7 @@ WriteLine(describePort(9000, 8080))
 
 `== preferred` uses ordinary equality semantics. `let other` declares a new
 binding. Constants can appear directly; an existing variable needs an explicit
-comparison. See [patterns](lang/spec/fundamental-patterns.md).
+comparison. See [patterns](lang/features/patterns.md).
 
 ## Classes are still the Raven way when the domain has objects
 
@@ -268,7 +262,7 @@ subclassing altogether.
 
 On modern .NET, an override of a getter-only property or indexer can return
 a more specific reference type, just like a method override. Both declarations
-must be getter-only. See [covariant overrides](lang/spec/inheritance-and-partial-types.md#generic-and-covariant-method-overrides).
+must be getter-only.
 
 ## A practical decision sequence
 
@@ -280,10 +274,4 @@ C# assemblies.
 
 Continue with [the language tour](introduction.md),
 [domain modeling](lang/domain-modeling.md), or the
-[language reference](lang/spec/index.md).
-
-
-Qualified property patterns can be used directly in control-flow headers, for
-example `if value is not Models.Item { Value: not null } { return false }`.
-The first clause tests members and the second block is the statement body. See
-[property patterns](lang/spec/sequence-and-property-patterns.md#property-patterns).
+[language reference](lang/reference/index.md).

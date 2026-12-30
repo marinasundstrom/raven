@@ -2,41 +2,21 @@
 
 Use `rvn run hello.rvn` to run a file and `rvn build` to build a project.
 The SDK includes `rvnc`, the compiler driver, and references the
-[Raven Core Library](raven-core-library.md) by default. If you need the
+[Raven Core Library](../tools/raven-core-library.md) by default. If you need the
 SDK, start with [Install and run Raven](../getting-started.md).
 
-- [Compiler and command-line tools](raven-compiler.md)
-- [Target platforms](target-platforms.md)
-- [Project system](project-system.md)
+- [Compiler and command-line tools](../tools/raven-compiler.md)
+- [Target platforms](../tools/target-platforms.md)
+- [Project system](../tools/project-system.md)
 - [Extend a project](extending-projects.md)
-- [VS Code extension](raven-vscode-extension.md)
+- [VS Code extension](../tools/raven-vscode-extension.md)
 - [Diagnostics](diagnostics.md)
 - [Built-in analyzers](analyzers/built-in.md)
 - [Analyzer configuration](analyzers/configuration.md)
 - [JSON serialization](json-serialization.md)
 
-## Compiler bootstrap
+## Extend Raven
 
-The [Raven compiler library](https://github.com/marinasundstrom/raven/tree/main/src/Raven.CodeAnalysis.Raven)
-can compile its own sources on .NET 11. The [C# compiler](https://github.com/marinasundstrom/raven/tree/main/src/Raven.CodeAnalysis)
-provides the initial build. Both live on `main` and share a C# test suite.
-Read [how the bootstrap works](https://github.com/marinasundstrom/raven/blob/main/docs/compiler/architecture/bootstrap-retrospective.md).
-
-## Compiler services
-
-`Raven.CodeAnalysis` exposes syntax trees, symbols, semantic models, and
-compilation APIs. These services power diagnostics and editor features, and
-can also be used by tools that inspect Raven programs.
-
-- [Built-in analyzers](analyzers/built-in.md) and [analyzer configuration](analyzers/configuration.md)
-  explain the analysis available in ordinary projects.
-- [Source generators](source-generators.md) and [project extensions](extending-projects.md)
-  cover extending compilation.
-- [Compiler architecture](https://github.com/marinasundstrom/raven/blob/main/docs/compiler/architecture/live-semantic-model.md)
-  describes syntax and semantic services for tool authors.
-- [Compiler source and APIs](https://github.com/marinasundstrom/raven/tree/main/src/Raven.CodeAnalysis)
-  provide the implementation and public API definitions.
-
-Compiler APIs are in preview and may change between releases. For source
-builds and contributions, use the
-[contributor guide](https://github.com/marinasundstrom/raven/blob/main/CONTRIBUTING.md).
+Use [source generators](source-generators.md) to add code during a build.
+See [project extensions](extending-projects.md) to choose between generators,
+macros, and analyzers.

@@ -55,7 +55,6 @@ A leading `.` uses the target type: the return annotation identifies `.Ready`,
 and the matched value identifies its cases. `let total` introduces a capture.
 Raven keeps binding explicit so it cannot be confused with a value comparison.
 
-[Unions and their rules](lang/spec/unions.md) ·
 [Choosing records, classes, and unions](lang/features/data-modeling.md)
 
 <a id="bindings-and-mutability"></a>
@@ -92,8 +91,8 @@ Loops, mutation, and early exits remain useful when the operation calls for them
 referenced object deeply immutable. This distinction matters when working with
 ordinary mutable .NET collections and objects.
 
-[Expressions and inference](lang/spec/expressions-and-inference.md) ·
-[Bindings and mutability](lang/spec/local-declarations.md)
+[Expressions and inference](lang/reference/type-system.md) ·
+[Bindings and mutability](lang/features/values-and-functions.md)
 
 <a id="result-and-option"></a>
 <a id="propagation-expressions-"></a>
@@ -137,7 +136,7 @@ has not changed; Raven supplies the source-level view and handling. Likewise,
 This is a defined set of projections, not a blanket conversion of every
 throwing method. Use `try expression` to capture another throwing call.
 
-[Optional, Result, and propagation](lang/spec/async-and-error-propagation.md) ·
+[Optional, Result, and propagation](lang/features/option-and-result.md) ·
 [Framework interoperability](lang/features/dotnet-interop.md)
 
 ## Unwrap a value or fail with `!`
@@ -177,9 +176,7 @@ The operand type determines what `!` means:
 | Nullable value type `T?` | Extract the value; throw if absent |
 
 Native neoCLR uses terminal failure for a failed carrier unwrap. Prefer `?` or
-pattern matching when callers should handle the residual. See the
-[unwrap-or-fail reference](lang/spec/async-and-error-propagation.md#unwrap-or-fail)
-for custom carrier contracts and exact rules.
+pattern matching when callers should [handle a failure](lang/features/option-and-result.md).
 
 ## Compare a value or capture it explicitly
 
@@ -211,7 +208,7 @@ For nullable values, a pattern can establish a separate non-null binding.
 Direct `is not null` narrowing is also available as an opt-in compatibility
 mode; Raven does not otherwise adopt a general nullable flow engine.
 
-[Patterns and bindings](lang/spec/fundamental-patterns.md) ·
+[Patterns and bindings](lang/features/patterns.md) ·
 [Nullability](lang/nullability.md)
 
 <a id="async-and-await"></a>
@@ -245,8 +242,7 @@ Ordinary .NET exception handling remains available. Choose capture when the
 operation should expose exceptions as values, and `try`/`catch` when you want
 to handle them in that form.
 
-[Async functions](lang/spec/async-functions.md) ·
-[Exceptions and capture](lang/spec/error-handling.md)
+[Async functions](lang/features/async.md)
 
 <a id="functions"></a>
 <a id="extensions"></a>
@@ -272,5 +268,5 @@ these differences where they affect the code you write.
 - [Install and run Raven](getting-started.md).
 - [Build an ASP.NET Core API](workloads/web-api.md).
 - [Compare Raven and C# idioms](raven-for-csharp-developers.md).
-- [Find a language feature](lang/spec/index.md).
+- [Find a language feature](lang/reference/index.md).
 - [Check release compatibility](status.md) when using examples with a published SDK.

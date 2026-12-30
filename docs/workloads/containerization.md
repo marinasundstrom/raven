@@ -141,7 +141,7 @@ the same application and runtime dependencies produced by an ordinary Raven
 project publish.
 
 For Raven's build and publish output model, see the [project-system
-documentation](../compiler/project-system.md#build-vs-publish-outputs). For the
+documentation](../tools/project-system.md#build-vs-publish-outputs). For the
 complete container property reference, base-image selection rules, registry
 authentication, and multi-platform publishing, see Microsoft's [.NET SDK
 container documentation](https://learn.microsoft.com/dotnet/core/containers/).

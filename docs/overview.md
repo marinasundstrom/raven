@@ -17,7 +17,7 @@ add NuGet packages to a project, and call .NET libraries directly.
 | What do you want to do? | Where to start |
 | --- | --- |
 | See how a feature works | [Language feature guides](lang/features/index.md) |
-| Check a keyword, operator, or syntax rule | [Language reference](lang/spec/index.md) |
+| Check a keyword, operator, or syntax rule | [Language reference](lang/reference/index.md) |
 | Build a web API or deploy an application | [Application guides](workloads/index.md) |
 | Set up VS Code or investigate a diagnostic | [Raven tools](compiler/index.md) |
 | Look up a type or method | [Library and compiler APIs](libraries/index.md) |
@@ -27,11 +27,10 @@ add NuGet packages to a project, and call .NET libraries directly.
 
 Raven is in preview. Check [release status and compatibility](status.md)
 for SDK requirements and changes that may affect existing projects.
-The [roadmap](roadmap.md) describes planned work.
 
 ## Related project: neoCLR
 
 .NET is the default target for the SDK and these guides. The experimental
-[neoCLR target](compiler/target-platforms.md) has its own runtime and
+[neoCLR target](tools/target-platforms.md) has its own runtime and
 libraries. Check the [neoCLR documentation](https://marinasundstrom.github.io/neoCLR/)
 for the APIs available on that platform.

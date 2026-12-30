@@ -24,7 +24,7 @@ not deploy. `scripts/build-playground-site.sh` and
 
 The Getting started area keeps one guide/tool/library hierarchy (`navigationScope:
 site`). Language reference is an explicit `navigationSections` boundary at
-`lang/spec`, using that folder's `toc.yml`. Navigation stays stable within each
+`lang/reference`, using that folder's `toc.yml`. Navigation stays stable within each
 navbar destination. Library API pages intentionally use the API browser, and the
 playground remains a separate interactive application.
 
@@ -37,6 +37,30 @@ keeps `Optional<T>` and compiler API member lists connected to their extensions
 without importing unrelated framework extensions. Extensions of external .NET
 types remain browsable on their extension pages; the site does not publish a copy
 of the entire .NET API reference.
+
+## What belongs on the website
+
+Publish primary documentation directly when it helps someone write, run,
+debug, or extend a Raven program. A guide can live alongside the code it
+describes. Maintain one source for that guide.
+
+Keep formal specifications, grammar, compiler design, test evidence,
+release procedures, and proposals in the repository. When a topic serves
+both audiences, give readers a short guide to the task. For example,
+[choosing a target](tools/target-platforms.md) covers application requirements.
+The [compiler target notes](compiler/target-platforms.md) record implementation
+decisions and validation. Keep contributor links in the repository README
+and development indexes.
+
+The language finder uses `lang/reference/`. The full specification stays
+under `lang/spec/`. RavenDoc's `output` preserves familiar URLs for replacement
+guides, including `lang/spec/functions.html`. Link Markdown to the public
+source, even when the published URL uses a different folder.
+
+Review `pages`, `resources` and every linked `toc.yml` together. Removing a
+sidebar entry alone leaves the article searchable. Adding a topic to a
+table of contents can publish a file. Run `node scripts/test-docs-browser.mjs _site`
+after building the site to check the published list, search and links.
 
 ## Editorial guidelines
 
@@ -56,9 +80,9 @@ instructions distinct from neoCLR’s platform and runtime guides.
 | Feature guide | When would I choose this construct? | One decision, the usual spelling, and a link to the rule |
 | Tutorial | What will I have working at the end? | Prerequisites, commands in order, and a result after each step |
 | Application guide | What kind of project do I need? | A runnable sample, inputs, visible results, and how to build or deploy it |
-| Language reference | What is legal and what does it mean? | Syntax, semantics, exceptions, and target differences |
+| Language reference | How do I use this syntax? | A short example, its result, and relevant target differences |
 | API reference | What can I pass and what do I get back? | Signature, inputs, return values, failure behavior, and relevant examples |
-| Status and roadmap | Can I use this in the released SDK? | The release or development status, requirements, and limits that affect the decision |
+| Release status | Can I use this in the released SDK? | The release or development status, requirements, and limits that affect the decision |
 
 ### Show the behavior
 
@@ -86,7 +110,7 @@ changes meaning or where .NET conventions carry over. Keep precise language
 rules and API contracts available to readers arriving directly from search.
 
 Give setup instructions on the site. Link to source for a complete project,
-to an API at its first useful mention, and to the reference for detailed rules.
+to an API at its first useful mention, and to the language finder for related examples.
 Keep links outside copyable code. Put a limitation beside the operation it
 affects. Describe shared preview status once. Keep implementation history,
 test logs, measurements, and proposals in their respective repository documents.
@@ -118,8 +142,8 @@ page-wide label when the page mixes shared and exclusive behavior. Use the same
 wording in the language reference, tour, feature descriptions and grammar comments.
 Explain library dependencies separately, and label temporary implementation gaps
 as current limitations rather than permanent exclusivity. The
-[target availability guide](compiler/target-platforms.md#reading-target-availability)
-and [language reference](lang/spec/index.md) explain this convention to readers.
+[target availability guide](tools/target-platforms.md#reading-target-availability)
+and [language reference](lang/reference/index.md) explain this convention to readers.
 
 One Raven highlighting grammar recognizes source for both targets. Colorization
 is not a compatibility check; the compiler and language server report invalid
@@ -136,7 +160,7 @@ for ordinary conjunctive bounds. Do not mark that shared syntax as exclusive.
 
 Keep .NET as the default learning path. Group neoCLR-exclusive language features
 in the language reference navigation and feature finder, under **neoCLR only**.
-The [grouped reference](lang/spec/neoclr-features.md) includes native Self contracts,
+The [grouped reference](lang/reference/neoclr-features.md) includes native Self contracts,
 associated types, nominal callable declarations,
 intersection types and structural function category constraints. Link from shared
 feature pages to that group; keep shared unions and lowercase `self` outside it.

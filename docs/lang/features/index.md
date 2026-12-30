@@ -23,6 +23,6 @@ input to output, start with the [shipping quote](../../raven-in-60-seconds.md).
 - [Transform code with macros](macros.md) introduces explicit compile-time
   transformations and when to choose them.
 
-For exact syntax and edge cases, use the [language reference](../spec/index.md).
+To look up a feature, use the [language reference](../reference/index.md).
 Complete applications are available in the [workload
 guides](../../workloads/index.md).

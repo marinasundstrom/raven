@@ -29,7 +29,7 @@ try {
     const colors = await functions.evaluateAll(elements => elements.map(element => getComputedStyle(element).color));
     assert.deepEqual(colors, Array(2).fill(theme === 'dark' ? 'rgb(220, 220, 170)' : 'rgb(121, 94, 38)'));
   }
-  assert.equal(await page.locator('pre code .hljs-title.function_').filter({ hasText: '@match' }).count(), 1);
+  assert.equal(await page.locator('pre code .hljs-title.function_').filter({ hasText: '@match' }).count(), 2);
   assert.equal(await page.locator('pre code .hljs-type').filter({ hasText: '@int' }).count(), 1);
   assert.equal(await page.locator('pre code .hljs-keyword').filter({ hasText: /^@(match|int|return|and)$/ }).count(), 0);
   assert.deepEqual(errors, []);

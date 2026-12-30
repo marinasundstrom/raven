@@ -20,8 +20,6 @@ Console.WriteLine(names.Count)
 The program prints `1`. To bring only the generic list type into scope, replace the second import
 with `import System.Collections.Generic.List<>`. The empty brackets select
 the generic definition. The call to `List<string>()` supplies the element type.
-See [imports](../spec/namespaces-and-imports.md#imports) for types with more
-than one parameter.
 
 ## Use NuGet packages and framework references
 
@@ -48,7 +46,7 @@ This keeps interop straightforward without allowing framework storage shapes
 to dictate the whole domain model.
 
 Continue with [asynchronous code](async.md) or the
-[project-system guide](../../compiler/project-system.md).
+[project-system guide](../../tools/project-system.md).
 
 ## Declare output locals at the call site
 
@@ -62,5 +60,4 @@ let quotient = System.Math.DivRem(85, 43, out let remainder)
 The selected overload supplies the output local's type. Use `out var` if later
 code needs to assign the local again. If the call supplies the value matched
 by an `if let` or `while let` statement, the output local stays in scope after
-the statement, even when the match fails. See
-[Parameters, overloading, and operators](../spec/parameters-overloading-and-operators.md).
+the statement, even when the match fails.

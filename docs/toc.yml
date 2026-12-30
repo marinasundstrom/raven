@@ -29,7 +29,7 @@
     - name: Authoring Raven macros
       href: macro-authoring.md
 - name: Language reference
-  href: lang/spec/index.md
+  href: lang/reference/index.md
 - name: About Raven
   href: overview.md
   items:
@@ -37,5 +37,3 @@
       href: overview.md
     - name: Release status and compatibility
       href: status.md
-    - name: MVP roadmap
-      href: roadmap.md
