@@ -8,6 +8,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-12-30**.
 
 - None recorded.
 
+### Website
+
+- Fixed a false `RAV1016` on `catch (Exception error)` in the browser
+  playground by using only targeting-pack assemblies for .NET framework types.
+
 ## 0.1.18 - 2026-12-30
 
 [Release notes](docs/release-notes/0.1.18.md)

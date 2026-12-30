@@ -52,8 +52,11 @@ and the .NET targeting-pack reference closure selected by MSBuild at build time
 rather than guessing an installed targeting-pack patch directory in the
 browser. It also uses the same generated standard prelude as `rvnc`, so ordinary
 imports and Raven.Core cases have the same compiler-visible surface in both
-hosts. The browser runtime's `System.Private.CoreLib` remains available for
-execution. Reducing the reference closure is a future payload optimization;
+hosts. The browser runtime supplies `System.Private.CoreLib` for execution.
+Keep it out of the compiler reference bundle. Including it alongside the
+targeting pack gives types such as `System.Exception` two identities and
+causes a false `RAV1016` on `catch (Exception error)` in the HTTP JSON example.
+Reducing the reference closure is a future payload optimization;
 correctness currently takes precedence over a hand-maintained reference
 shortlist.
 
