@@ -4,6 +4,12 @@
 public type Percentage = int is 0..=100
 ```
 
+This experiment runs in the C# bootstrap compiler targeting neoCLR. The
+Raven-written compiler does not implement it. On .NET the bootstrap compiler
+reports `RAVX101` for the declaration. The `RangeRefinementTests` suite also
+checks that adding a syntax tree keeps exactly one generated declaration for
+each refinement and nominal callable.
+
 The declaration uses Raven’s range-pattern parser. A literal inside the bounds
 can convert implicitly. A matching or narrower inclusive range on the same
 local or by-value parameter also supplies evidence within the true branch.
