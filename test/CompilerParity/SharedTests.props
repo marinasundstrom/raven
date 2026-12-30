@@ -63,12 +63,16 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/ConversionCastActionTests.cs" Link="Diagnostics/ConversionCastActionTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/MemberModifierActionTests.cs" Link="Diagnostics/MemberModifierActionTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/StringConcatenationContractTests.cs" Link="Diagnostics/StringConcatenationContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/DocumentTests.cs" Link="Workspaces/DocumentTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/WorkspaceTests.cs" Link="Workspaces/WorkspaceTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/AnalyzerInfrastructureTests.cs" Link="Workspaces/AnalyzerInfrastructureTests.cs" />
+    <!-- Driver, SDK and CLI process tests stay in the original project. -->
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/*.cs"
+             Exclude="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/CompilerDependencyResolutionTests.cs;
+                      $(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/MsBuildSampleProjectCompilationTests.cs;
+                      $(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/ProjectDocumentationEmissionTests.cs;
+                      $(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/RavenCliFileRunTests.cs;
+                      $(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/RavenProjectOutputDeterminismTests.cs"
+             Link="Workspaces/%(Filename)%(Extension)" />
     <Compile Include="$(MSBuildThisFileDirectory)../../src/Raven.CodeAnalysis.Testing/CodeFixTestBase.cs" Link="Testing/CodeFixTestBase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../../src/Raven.CodeAnalysis.Testing/CodeFixVerifier.cs" Link="Testing/CodeFixVerifier.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/AnalyzerDiagnosticIdValidatorTests.cs" Link="Workspaces/AnalyzerDiagnosticIdValidatorTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/AnalyzerDiagnosticIdUniquenessTests.cs" Link="Diagnostics/AnalyzerDiagnosticIdUniquenessTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/UnnecessaryTrailingSeparatorAnalyzerTests.cs" Link="Diagnostics/UnnecessaryTrailingSeparatorAnalyzerTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/ConstructorParameterNamingAnalyzerTests.cs" Link="Diagnostics/ConstructorParameterNamingAnalyzerTests.cs" />
@@ -129,9 +133,6 @@
     <Compile Include="$(MSBuildThisFileDirectory)../../src/Raven.CodeAnalysis.Testing/AnalyzerTestBase.cs" Link="Testing/AnalyzerTestBase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../../src/Raven.CodeAnalysis.Testing/AnalyzerVerifier.cs" Link="Testing/AnalyzerVerifier.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/PreferLetInsteadOfValAnalyzerTests.cs" Link="Diagnostics/PreferLetInsteadOfValAnalyzerTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/AnalyzerInfrastructureTests.BuiltIns.cs" Link="Workspaces/AnalyzerInfrastructureTests.BuiltIns.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/BuiltInProviderTests.cs" Link="Workspaces/BuiltInProviderTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/StringConcatenationActionsTests.cs" Link="Workspaces/StringConcatenationActionsTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/VarCanBeLetContractTests.cs" Link="Diagnostics/VarCanBeLetContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/AnalyzerExecutionOptionsTests.cs" Link="AnalyzerExecutionOptionsTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/RuntimeCompilationTests.cs" Link="CodeGen/RuntimeCompilationTests.cs" />
@@ -403,10 +404,6 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/CompilerDiagnosticCatalogTests.cs" Link="CompilerDiagnosticCatalogTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)MacroRuntimeIdentityTests.cs" Link="MacroRuntimeIdentityTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)SyntaxRuntimeIdentityTests.cs" Link="SyntaxRuntimeIdentityTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/IncrementalInitializationContractTests.cs" Link="IncrementalInitializationContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/WorkspaceIdentityContractTests.cs" Link="WorkspaceIdentityContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/DocumentInfoContractTests.cs" Link="DocumentInfoContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/EditorTests.cs" Link="EditorTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Completion/CompletionTextTests.cs" Link="Completion/CompletionTextTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Completion/CompletionSiteTests.cs" Link="Completion/CompletionSiteTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Completion/CompletionMemberTests.cs" Link="Completion/CompletionMemberTests.cs" />
@@ -440,59 +437,13 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Completion/ImportCompletionTests.cs" Link="Completion/ImportCompletionTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Completion/MacroFragmentCompletionTests.cs" Link="Completion/MacroFragmentCompletionTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Completion/MacroInvocationCompletionTests.cs" Link="Completion/MacroInvocationCompletionTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/ProjectSourceContractTests.cs" Link="ProjectSourceContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/ProjectSystemContractTests.cs" Link="ProjectSystemContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/WorkspaceAnalyzerContractTests.cs" Link="WorkspaceAnalyzerContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/DocumentAnalyzerContractTests.cs" Link="DocumentAnalyzerContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/WorkspaceSnapshotTests.cs" Link="WorkspaceSnapshotTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/CodeActionContractTests.cs" Link="CodeActionContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/ExpressionBodyActionsTests.cs" Link="ExpressionBodyActionsTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/SelectionRefactoringTests.cs" Link="SelectionRefactoringTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/SyntaxCodeFixContractTests.cs" Link="SyntaxCodeFixContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/NullComparisonFixTests.cs" Link="NullComparisonFixTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/WorkspaceCompilationContractTests.cs" Link="WorkspaceCompilationContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/DocumentSemanticContractTests.cs" Link="DocumentSemanticContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/WorkspaceDocumentDiagnosticsTests.cs" Link="WorkspaceDocumentDiagnosticsTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/DocumentAnalyzerQueryTests.cs" Link="DocumentAnalyzerQueryTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/ProjectAnalyzerQueryTests.cs" Link="ProjectAnalyzerQueryTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/WorkspaceCodeFixQueryTests.cs" Link="WorkspaceCodeFixQueryTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/WorkspaceProjectInputTests.cs" Link="WorkspaceProjectInputTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../../src/Raven.CodeAnalysis.Testing/DiagnosticMatching.cs" Link="Testing/DiagnosticMatching.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../../src/Raven.CodeAnalysis.Testing/DiagnosticTestBase.cs" Link="Testing/DiagnosticTestBase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../../src/Raven.CodeAnalysis.Testing/DiagnosticVerifier.cs" Link="Testing/DiagnosticVerifier.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../../src/Raven.CodeAnalysis.Testing/DiagnosticVerifierTest.cs" Link="Testing/DiagnosticVerifierTest.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../../src/Raven.CodeAnalysis.Testing/TestTargetFramework.cs" Link="TestTargetFramework.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/ProjectFileNuGetReferenceTests.cs" Link="Workspaces/ProjectFileNuGetReferenceTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/ProjectFileNuGetReferenceTests.Assets.cs" Link="ProjectFileNuGetReferenceTests.Assets.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/ProjectFileNuGetReferenceTests.Cache.cs" Link="ProjectFileNuGetReferenceTests.Cache.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/NuGetFrameworkPackResolverTests.cs" Link="NuGetFrameworkPackResolverTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/MsBuildProjectWriterTests.cs" Link="MsBuildProjectWriterTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/MsBuildCompilerPluginBuilderTests.cs" Link="MsBuildCompilerPluginBuilderTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/MsBuildProjectLoaderTests.cs" Link="MsBuildProjectLoaderTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/MsBuildMetadataProjectGraphTests.cs" Link="MsBuildMetadataProjectGraphTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/TestAssemblyLoader.cs" Link="TestAssemblyLoader.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/MsBuildProjectSystemServiceTests.cs" Link="MsBuildProjectSystemServiceTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/RavenWorkspaceTests.cs" Link="RavenWorkspaceTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/SolutionProjectPersistenceTests.cs" Link="SolutionProjectPersistenceTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/PersistenceFileWatcherTests.cs" Link="PersistenceFileWatcherTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/MsBuildProjectSystemServiceTests.Cache.cs" Link="MsBuildProjectSystemServiceTests.Cache.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/MsBuildProjectSystemServiceTests.Evaluation.cs" Link="MsBuildProjectSystemServiceTests.Evaluation.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/AnalyzerConfigurationRecoveryTests.cs" Link="AnalyzerConfigurationRecoveryTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/GeneratedSourceAnalyzerTests.cs" Link="GeneratedSourceAnalyzerTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/AdhocWorkspaceFileLoadingTests.cs" Link="AdhocWorkspaceFileLoadingTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/BootstrapOwnershipContractTests.cs" Link="BootstrapOwnershipContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/ErasedValueOwnershipTests.cs" Link="ErasedValueOwnershipTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/ProjectInfoContractTests.cs" Link="ProjectInfoContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/ExtensionReferenceContractTests.cs" Link="ExtensionReferenceContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/VersionStampTests.cs" Link="VersionStampTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/IncrementalStateTransferContractTests.cs" Link="IncrementalStateTransferContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/IncrementalStateContractTests.cs" Link="IncrementalStateContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/IncrementalPlanContractTests.cs" Link="IncrementalPlanContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/DescriptorTransferTests.cs" Link="DescriptorTransferTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/IncrementalCompilationReuseTests.cs" Link="Workspaces/IncrementalCompilationReuseTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/IncrementalBinderLifecycleTests.cs" Link="Workspaces/IncrementalBinderLifecycleTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/NodeInterestSymbolDescriptorTests.cs" Link="NodeInterestSymbolDescriptorTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/IncrementalExecutableOwnerAnalyzerTests.cs" Link="IncrementalExecutableOwnerAnalyzerTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/BoundConstructionTests.cs" Link="BoundConstructionTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/BoundCollectionTraversalTests.cs" Link="BoundCollectionTraversalTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/BoundControlTraversalTests.cs" Link="BoundControlTraversalTests.cs" />
@@ -554,8 +505,6 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/StructReceiverCaptureTests.cs" Link="CodeGen/StructReceiverCaptureTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/UntypedCatchFilterTests.cs" Link="CodeGen/UntypedCatchFilterTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Utilities/IlVerifyTestHelper.cs" Link="Utilities/IlVerifyTestHelper.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/IlVerifyRunnerTests.cs" Link="Workspaces/IlVerifyRunnerTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/RepositoryDependencyCandidatesTests.cs" Link="Workspaces/RepositoryDependencyCandidatesTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/CompileMacroCodeGenTests.cs" Link="CodeGen/CompileMacroCodeGenTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/EmbedFileContentMacroTests.cs" Link="CodeGen/EmbedFileContentMacroTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/ErrorMacroCodeGenTests.cs" Link="CodeGen/ErrorMacroCodeGenTests.cs" />

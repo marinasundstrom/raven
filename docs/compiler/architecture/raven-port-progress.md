@@ -22,6 +22,16 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Share workspace diagnostics, project loading and macro tests (2026-12-30)
+
+Both parity projects include 73 workspace files once. Five external
+driver, SDK and CLI suites stay in the original project. The 14 newly
+shared files passed 46, 54 and 16 cases in isolated .NET 11 batches.
+All 116 matched by name and count across the original suite, C# parity
+host and standalone Raven library from `b7d9263d9`. Coverage includes
+recovery after analyzer failures, diagnostic options, fix-all, generated
+files, resource evaluation, project configuration and local macro reuse.
+
 ## Bind extension property descriptors to the grouping type (2026-12-30)
 
 Three indexer tests and two generic property tests failed during PE
