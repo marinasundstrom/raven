@@ -22,6 +22,12 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Share isolated pattern execution coverage (2026-12-30)
+
+Both parity projects resolve the complete CodeGen/Patterns directory once. The statement and expression match suites now share a collectible program loader with the standard references. Removed the statement suite's host assembly enumeration and the duplicated entry point and console capture setup, preserving the release case.
+
+On .NET 11, three isolated batches of 37, 53 and 90 cases matched by name and multiplicity across the original suite, C# parity host and standalone Raven library at `6e8be086a`. The two match classes occur in the middle batch. The original and Raven hosts repeated that batch after the helper change and matched the updated C# parity run.
+
 ## Share type, union, pattern, object and extension semantics (2026-12-30)
 
 MSBuild resolves all 65 files from the five directories exactly once per project, replacing twelve individual links. The original C# suite and C# parity host passed the same 1,303 cases on .NET 11.

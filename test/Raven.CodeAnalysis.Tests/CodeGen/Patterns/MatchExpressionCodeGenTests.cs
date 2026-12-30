@@ -1,12 +1,10 @@
 using System;
-using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Reflection;
 
 using Xunit;
 
-using RavenSyntaxTree = Raven.CodeAnalysis.Syntax.SyntaxTree;
+using static Raven.CodeAnalysis.Tests.MatchTestProgram;
 
 namespace Raven.CodeAnalysis.Tests;
 
@@ -74,7 +72,7 @@ class Program {
 }
 """;
 
-        var output = EmitAndRunRelease(code, "match_release_catch_all");
+        var output = EmitAndRun(code, "match_release_catch_all", OptimizationLevel.Release);
         Assert.Equal("zero,other", output);
     }
 
@@ -123,16 +121,7 @@ union State {
 }
 """;
 
-        var syntaxTree = RavenSyntaxTree.ParseText(code);
-        var compilation = Compilation.Create("match_union_default_fallback", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
-            .AddSyntaxTrees(syntaxTree)
-            .AddReferences(TestMetadataReferences.Default);
-
-        using var peStream = new MemoryStream();
-        var result = compilation.Emit(peStream);
-        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
-
-        using var loaded = TestAssemblyLoader.LoadFromStream(peStream, TestMetadataReferences.Default);
+        using var loaded = EmitLibrary(code, "match_union_default_fallback");
         var assembly = loaded.Assembly;
         var programType = assembly.GetType("Program", throwOnError: true)!;
         var stateType = assembly.GetType("State", throwOnError: true)!;
@@ -332,16 +321,7 @@ class Formatter {
 }
 """;
 
-        var syntaxTree = RavenSyntaxTree.ParseText(code);
-        var compilation = Compilation.Create("match_union", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
-            .AddSyntaxTrees(syntaxTree)
-            .AddReferences(TestMetadataReferences.Default);
-
-        using var peStream = new MemoryStream();
-        var result = compilation.Emit(peStream);
-        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
-
-        using var loaded = TestAssemblyLoader.LoadFromStream(peStream, TestMetadataReferences.Default);
+        using var loaded = EmitLibrary(code, "match_union");
         var assembly = loaded.Assembly;
         var formatterType = assembly.GetType("Formatter", throwOnError: true)!;
         var formatter = Activator.CreateInstance(formatterType);
@@ -436,7 +416,7 @@ union Result<T, TError> {
 
         var output = EmitAndRun(code, "match_generic_union");
 
-        Assert.Equal("ok 99\nerror 'boom'", output.Replace("\r\n", "\n", StringComparison.Ordinal));
+        Assert.Equal("ok 99\nerror 'boom'", output);
     }
 
     [Fact]
@@ -467,72 +447,5 @@ class Program {
         var output = EmitAndRun(code, "match_union_parameterless_instantiation");
 
         Assert.Equal("foo,none", output);
-    }
-
-    private static string EmitAndRun(string code, string assemblyName, params string[] additionalSources)
-        => EmitAndRunCore(
-            code,
-            assemblyName,
-            new CompilationOptions(OutputKind.ConsoleApplication),
-            additionalSources);
-
-    private static string EmitAndRunRelease(string code, string assemblyName)
-        => EmitAndRunCore(
-            code,
-            assemblyName,
-            new CompilationOptions(OutputKind.ConsoleApplication)
-                .WithOptimizationLevel(OptimizationLevel.Release),
-            []);
-
-    private static string EmitAndRunCore(
-        string code,
-        string assemblyName,
-        CompilationOptions options,
-        params string[] additionalSources)
-    {
-        var syntaxTrees = new List<RavenSyntaxTree> { RavenSyntaxTree.ParseText(code) };
-
-        foreach (var source in additionalSources)
-            syntaxTrees.Add(RavenSyntaxTree.ParseText(source));
-
-        var references = TestMetadataReferences.Default;
-
-        var compilation = Compilation.Create(assemblyName, options)
-            .AddSyntaxTrees(syntaxTrees.ToArray())
-            .AddReferences(references);
-
-        using var peStream = new MemoryStream();
-        var result = compilation.Emit(peStream);
-        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
-
-        using var loaded = TestAssemblyLoader.LoadFromStream(peStream, references);
-        var assembly = loaded.Assembly;
-        var entryPoint = assembly.EntryPoint;
-        Assert.NotNull(entryPoint);
-
-        var originalOut = Console.Out;
-        using var writer = new StringWriter();
-        Console.SetOut(writer);
-
-        try
-        {
-            var parameters = entryPoint!.GetParameters();
-
-            object?[]? arguments = parameters.Length switch
-            {
-                0 => null,
-                1 => new object?[] { Array.Empty<string>() },
-                _ => throw new InvalidOperationException("Unexpected entry point signature."),
-            };
-
-            entryPoint.Invoke(null, arguments);
-        }
-        finally
-        {
-            Console.SetOut(originalOut);
-        }
-
-        var output = writer.ToString();
-        return output.ReplaceLineEndings("\n").TrimEnd('\n');
     }
 }

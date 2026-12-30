@@ -1,17 +1,9 @@
 using System;
-using System.IO;
-using System.Linq;
 using System.Reflection;
-
-using Microsoft.CodeAnalysis;
-
-using Raven.CodeAnalysis;
-using Raven.CodeAnalysis.Syntax;
-using Raven.CodeAnalysis.Testing;
 
 using Xunit;
 
-using RavenSyntaxTree = Raven.CodeAnalysis.Syntax.SyntaxTree;
+using static Raven.CodeAnalysis.Tests.MatchTestProgram;
 
 namespace Raven.CodeAnalysis.Tests.CodeGen;
 
@@ -156,19 +148,8 @@ union State {
 }
 """;
 
-        var syntaxTree = RavenSyntaxTree.ParseText(code);
-
-        var compilation = Compilation.Create("match_statement_union_default_fallback", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
-            .AddSyntaxTrees(syntaxTree)
-            .AddReferences(RuntimeMetadataReferences);
-
-        compilation.EnsureSetup();
-
-        using var peStream = new MemoryStream();
-        var result = compilation.Emit(peStream);
-        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
-
-        var assembly = Assembly.Load(peStream.ToArray());
+        using var loaded = EmitLibrary(code, "match_statement_union_default_fallback");
+        var assembly = loaded.Assembly;
         var programType = assembly.GetType("Program", throwOnError: true)!;
         var stateType = assembly.GetType("State", throwOnError: true)!;
         var touch = programType.GetMethod("Touch", BindingFlags.Public | BindingFlags.Static)!;
@@ -176,63 +157,5 @@ union State {
 
         var exception = Assert.Throws<TargetInvocationException>(() => touch.Invoke(null, [defaultState]));
         Assert.IsType<InvalidOperationException>(exception.InnerException);
-    }
-
-    private static string EmitAndRun(string code, string assemblyName)
-    {
-        var syntaxTree = RavenSyntaxTree.ParseText(code);
-
-        var compilation = Compilation.Create(assemblyName, new CompilationOptions(OutputKind.ConsoleApplication))
-            .AddSyntaxTrees(syntaxTree)
-            .AddReferences(RuntimeMetadataReferences);
-
-        compilation.EnsureSetup();
-
-        using var peStream = new MemoryStream();
-        var result = compilation.Emit(peStream);
-        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
-
-        var assembly = Assembly.Load(peStream.ToArray());
-        var entryPoint = assembly.EntryPoint;
-        Assert.NotNull(entryPoint);
-
-        var originalOut = Console.Out;
-        using var writer = new StringWriter();
-        Console.SetOut(writer);
-
-        try
-        {
-            var parameters = entryPoint!.GetParameters();
-            object?[]? arguments = parameters.Length switch
-            {
-                0 => null,
-                1 => [Array.Empty<string>()],
-                _ => throw new InvalidOperationException("Unexpected entry point signature."),
-            };
-
-            entryPoint.Invoke(null, arguments);
-        }
-        finally
-        {
-            Console.SetOut(originalOut);
-        }
-
-        return writer.ToString().ReplaceLineEndings("\n").TrimEnd('\n');
-    }
-
-    private static readonly MetadataReference[] RuntimeMetadataReferences = GetRuntimeMetadataReferences();
-
-    private static MetadataReference[] GetRuntimeMetadataReferences()
-    {
-        var tpa = AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string;
-        if (string.IsNullOrEmpty(tpa))
-            return TestMetadataReferences.Default;
-
-        return tpa
-            .Split(Path.PathSeparator)
-            .Where(path => !string.IsNullOrEmpty(path))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Select(MetadataReference.CreateFromFile)
-            .ToArray();
     }
 }
