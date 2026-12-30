@@ -23,9 +23,15 @@ internal class CompilationReferenceAssemblyResolver : DefaultAssemblyResolver {
         let referenceDirectories = HashSet<string>(StringComparer.Ordinal)
         for reference in references {
             let path = reference.FilePath
-            let identity = DotNetMetadataContextFactory.ReadAssemblyName(path)
-            _paths.TryAdd(identity.FullName, path)
-            AddTarget(identity)
+            // Framework inputs can include native DLLs that semantic import also skips.
+            try {
+                let identity = DotNetMetadataContextFactory.ReadAssemblyName(path)
+                _paths.TryAdd(identity.FullName, path)
+                AddTarget(identity)
+            } catch (BadImageFormatException) {
+                continue
+            }
+
             if let directory: string = Path.GetDirectoryName(path) {
                 if directory.Length > 0 {
                     referenceDirectories.Add(directory)

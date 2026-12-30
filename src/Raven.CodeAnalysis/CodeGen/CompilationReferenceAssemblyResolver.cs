@@ -24,9 +24,18 @@ internal sealed class CompilationReferenceAssemblyResolver : DefaultAssemblyReso
         foreach (var reference in references)
         {
             var path = reference.FilePath;
-            var identity = DotNetMetadataContextFactory.ReadAssemblyName(path);
-            _paths.TryAdd(identity.FullName, path);
-            AddTarget(identity);
+            // Framework inputs can include native DLLs that semantic import also skips.
+            try
+            {
+                var identity = DotNetMetadataContextFactory.ReadAssemblyName(path);
+                _paths.TryAdd(identity.FullName, path);
+                AddTarget(identity);
+            }
+            catch (BadImageFormatException)
+            {
+                continue;
+            }
+
             if (Path.GetDirectoryName(path) is { Length: > 0 } directory)
                 directories.Add(directory);
         }

@@ -1,5 +1,13 @@
 # Explicit-only metadata import
 
+## Mixed framework inputs on .NET
+
+When a framework reference list includes native binaries such as
+`aspnetcorev2_inprocess.dll`, the emitter skips entries without a managed
+assembly identity, just as semantic import does. Managed assemblies retain
+their original order and identity. Missing files still surface as errors
+when resolving explicit references.
+
 ## .NET host lookup across compilations
 
 A host can reuse a registered path to resolve a dependency. Loading a library

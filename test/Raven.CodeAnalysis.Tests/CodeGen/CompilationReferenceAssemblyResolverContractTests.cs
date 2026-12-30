@@ -7,6 +7,22 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 [Trait("Target", "DotNet")]
 public sealed class CompilationReferenceAssemblyResolverContractTests
 {
+    [Fact]
+    public void MixedFrameworkInputsSkipNativeLibrariesAndResolveManagedReferences()
+    {
+        WithDirectory(directory =>
+        {
+            var native = WriteReference("unmanaged"u8.ToArray(), Path.Combine(directory, "aspnetcorev2_inprocess.dll"));
+            var version = new Version(1, 0, 0, 0);
+            var managed = WriteReference(AssemblyImage("Web", version, "Api"), Path.Combine(directory, "Web.dll"));
+
+            using var resolver = new CompilationReferenceAssemblyResolver([native, managed]);
+
+            Assert.Equal("Web", Assert.Single(resolver.TargetReferences).Key);
+            Assert.Equal("Web", resolver.Resolve(new AssemblyNameReference("Web", version)).Name.Name);
+        });
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

@@ -8,6 +8,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-12-30**.
 
 - None recorded.
 
+### Fixes
+
+- Skip native framework DLLs during .NET emission so Windows web projects
+  can resolve the managed ASP.NET Core assemblies.
+
 ## 0.1.17 - 2026-12-30
 
 [Release notes and upgrade guide](docs/release-notes/0.1.17.md)
