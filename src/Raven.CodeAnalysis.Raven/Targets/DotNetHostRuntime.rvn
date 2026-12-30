@@ -66,7 +66,8 @@ internal class DotNetHostRuntime : DotNetMetadataHost {
     internal static func FindLoadedAssembly(assemblies: Assembly[], name: string) -> Assembly? {
         for assembly in assemblies {
             try {
-                if string.Equals(assembly.GetName().Name, name, StringComparison.OrdinalIgnoreCase) {
+                if string.Equals(assembly.GetName().Name, name, StringComparison.OrdinalIgnoreCase) &&
+                    AssemblyLoadContext.GetLoadContext(assembly) is not FrameworkLoadContext {
                     return assembly
                 }
             } catch (BadImageFormatException) {
@@ -140,11 +141,21 @@ internal class DotNetHostRuntime : DotNetMetadataHost {
                 return submission
             }
         }
-        if identityName is string presentIdentityName && !_runtimeAssemblyCache.ContainsKey(presentIdentityName) && s_globalRuntimeAssemblyCache.TryGetValue(presentIdentityName, out let sharedRuntimeAssembly) {
-            _runtimeAssemblyCache.TryAdd(presentIdentityName, sharedRuntimeAssembly)
-        }
         if _metadataToRuntimeAssemblyMap.TryGetValue(sourceAssembly, out let cached) {
             return cached
+        }
+
+        // A shared framework can be referenced by different projects in either order.
+        // Never reuse another version's implementation from a simple-name cache.
+        if identityName is string frameworkName && explicitPath is string reference &&
+            TryLoadSharedFramework(identity, reference) is Assembly frameworkAssembly {
+            _metadataToRuntimeAssemblyMap[sourceAssembly] = frameworkAssembly
+            _runtimeAssemblyCache[frameworkName] = frameworkAssembly
+            return frameworkAssembly
+        }
+
+        if identityName is string presentIdentityName && !_runtimeAssemblyCache.ContainsKey(presentIdentityName) && s_globalRuntimeAssemblyCache.TryGetValue(presentIdentityName, out let sharedRuntimeAssembly) {
+            _runtimeAssemblyCache.TryAdd(presentIdentityName, sharedRuntimeAssembly)
         }
         var runtimeAssembly: Assembly? = null
         var resolvedPath: string? = null
@@ -295,12 +306,53 @@ internal class DotNetHostRuntime : DotNetMetadataHost {
         return null
     }
 
-    private static func LoadRuntimeAssemblyFromPath(identity: System.Reflection.AssemblyName, path: string?) -> Assembly? {
+    private static readonly field s_frameworks: ConcurrentDictionary<string, Lazy<FrameworkLoadContext>> =
+        ConcurrentDictionary<string, Lazy<FrameworkLoadContext>>()
+
+    private static func TryLoadSharedFramework(identity: System.Reflection.AssemblyName, reference: string) -> Assembly? {
+        if !reference.Contains("Microsoft.AspNetCore.App.Ref", StringComparison.OrdinalIgnoreCase) ||
+            (identity.Version?.Major == Environment.Version.Major && s_platformNames.Value.Contains("Microsoft.AspNetCore")) {
+            return null
+        }
+        let path: string = DotNetRuntimeAssemblyPathResolver.FindImplementation(reference) else {
+            return null
+        }
+        let directory: string = Path.GetDirectoryName(path) else {
+            return null
+        }
+        if Path.GetFileName(Path.GetDirectoryName(directory)) != "Microsoft.AspNetCore.App" {
+            return null
+        }
+
+        let context = s_frameworks.GetOrAdd(directory, root =>
+            Lazy<FrameworkLoadContext>(() => FrameworkLoadContext(root))).Value
+        return LoadRuntimeAssemblyFromPath(identity, path, context)
+    }
+
+    private class FrameworkLoadContext(directory: string) : AssemblyLoadContext(directory, false) {
+        protected override func Load(identity: System.Reflection.AssemblyName) -> Assembly? {
+            let name: string = identity.Name else {
+                return null
+            }
+            if name.Length == 0 || Path.GetFileName(name) != name {
+                return null
+            }
+
+            let path = Path.Combine(directory, name + ".dll")
+            return if File.Exists(path) {
+                LoadFromAssemblyPath(path)
+            } else {
+                null
+            }
+        }
+    }
+
+    private static func LoadRuntimeAssemblyFromPath(identity: System.Reflection.AssemblyName, path: string?, context: AssemblyLoadContext? = null) -> Assembly? {
         if string.IsNullOrEmpty(path) {
             return null
         }
         try {
-            return AssemblyLoadContext.Default.LoadFromAssemblyPath(path!)
+            return (context ?? AssemblyLoadContext.Default).LoadFromAssemblyPath(path!)
         } catch (FileLoadException) {
             return LoadRuntimeAssemblyByName(identity)
         } catch (BadImageFormatException) {

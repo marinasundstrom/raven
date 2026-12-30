@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET emission of minimal APIs after opening projects that use
+  different ASP.NET Core versions in the same compiler process. A prior
+  metadata lookup could leave `WebApplication` without its matching
+  runtime dependencies.
+
 - **Breaking change** for named calls to synthesized record-class copy
   constructors. The parameter is now `original`, matching C#. When recompiling
   against a rebuilt library, change `other:` to `original:` or pass the

@@ -22,6 +22,29 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Isolate ASP.NET Core runtime dependencies by framework directory (2026-12-30)
+
+The earlier C# run passed 21,303 tests. Its Raven counterpart failed to
+emit a minimal API project. The decisive difference was test order. In
+fresh .NET 11 processes, both libraries failed after the same sequence.
+
+1. Resolve WebApplication from a single NuGet reference for version 10.
+2. Open the EF Core sample and run the trivia edit and hover query.
+3. Emit the version 10 minimal API with a parameterized synchronous lambda.
+
+The first lookup loaded the implementation without its HTTP abstractions.
+The second loaded version 11 dependencies into the same default context.
+Both host services now keep mapped ASP.NET Core implementations and
+their sibling dependencies together. See [host assembly ownership](../metadata-import.md#host-assembly-service-ownership).
+This is a .NET host fix with no change to neoCLR metadata policy.
+
+Two synthetic pack orders failed on both older libraries. Both passed
+against the rebuilt C# library and the separately compiled Raven host
+component. The updated C# library passed the ordered reproduction and
+101 adjacent cases. The C# parity project passed 23 focused cases,
+including the two new ones. The full updated Raven library, self-build
+and three-way report comparison remain separate checks.
+
 ## Share named argument regressions across both compiler builds (2026-12-30)
 
 Linked all four extension receiver cases and five record copy cases in

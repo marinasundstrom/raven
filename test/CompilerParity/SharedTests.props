@@ -22,6 +22,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CompilationInputsContractTests.cs" Link="CompilationInputsContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/ExtensionReceiverNameTests.cs" Link="ExtensionReceiverNameTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/RecordCopyParameterTests.cs" Link="RecordCopyParameterTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/SharedFrameworkIsolationTests.cs" Link="SharedFrameworkIsolationTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/EditorConfigContractTests.cs" Link="EditorConfigContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/RavenFileExtensionsTests.cs" Link="RavenFileExtensionsTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/AnalyzerRegistrationTests.cs" Link="Diagnostics/AnalyzerRegistrationTests.cs" />

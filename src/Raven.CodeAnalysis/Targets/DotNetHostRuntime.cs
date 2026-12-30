@@ -63,7 +63,8 @@ internal sealed class DotNetHostRuntime : DotNetMetadataHost
         {
             try
             {
-                if (string.Equals(assembly.GetName().Name, name, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(assembly.GetName().Name, name, StringComparison.OrdinalIgnoreCase) &&
+                    AssemblyLoadContext.GetLoadContext(assembly) is not FrameworkLoadContext)
                     return assembly;
             }
             catch (BadImageFormatException)
@@ -153,15 +154,25 @@ internal sealed class DotNetHostRuntime : DotNetMetadataHost
             return submission;
         }
 
+        if (_metadataToRuntimeAssemblyMap.TryGetValue(metadataAssembly, out var cached))
+            return cached;
+
+        // A shared framework can be referenced by different projects in either order.
+        // Never reuse another version's implementation from a simple-name cache.
+        if (identityName is not null && explicitPath is not null &&
+            TryLoadSharedFramework(identity, explicitPath) is { } frameworkAssembly)
+        {
+            _metadataToRuntimeAssemblyMap[metadataAssembly] = frameworkAssembly;
+            _runtimeAssemblyCache[identityName] = frameworkAssembly;
+            return frameworkAssembly;
+        }
+
         if (identityName is not null &&
             !_runtimeAssemblyCache.ContainsKey(identityName) &&
             s_globalRuntimeAssemblyCache.TryGetValue(identityName, out var sharedRuntimeAssembly))
         {
             _runtimeAssemblyCache.TryAdd(identityName, sharedRuntimeAssembly);
         }
-
-        if (_metadataToRuntimeAssemblyMap.TryGetValue(metadataAssembly, out var cached))
-            return cached;
 
         Assembly? runtimeAssembly = null;
         string? resolvedPath = null;
@@ -344,14 +355,42 @@ internal sealed class DotNetHostRuntime : DotNetMetadataHost
         return null;
     }
 
-    private static Assembly? LoadRuntimeAssemblyFromPath(AssemblyName identity, string? path)
+    private static readonly ConcurrentDictionary<string, Lazy<FrameworkLoadContext>> s_frameworks = new();
+
+    private static Assembly? TryLoadSharedFramework(AssemblyName identity, string reference)
+    {
+        if (!reference.Contains("Microsoft.AspNetCore.App.Ref", StringComparison.OrdinalIgnoreCase) ||
+            (identity.Version?.Major == Environment.Version.Major && s_platformNames.Value.Contains("Microsoft.AspNetCore")) ||
+            DotNetRuntimeAssemblyPathResolver.FindImplementation(reference) is not { } path ||
+            Path.GetDirectoryName(path) is not { } directory ||
+            Path.GetFileName(Path.GetDirectoryName(directory)) != "Microsoft.AspNetCore.App")
+            return null;
+
+        var context = s_frameworks.GetOrAdd(directory, static root =>
+            new Lazy<FrameworkLoadContext>(() => new FrameworkLoadContext(root))).Value;
+        return LoadRuntimeAssemblyFromPath(identity, path, context);
+    }
+
+    private sealed class FrameworkLoadContext(string directory) : AssemblyLoadContext(directory)
+    {
+        protected override Assembly? Load(AssemblyName identity)
+        {
+            if (identity.Name is not { Length: > 0 } name || Path.GetFileName(name) != name)
+                return null;
+
+            var path = Path.Combine(directory, name + ".dll");
+            return File.Exists(path) ? LoadFromAssemblyPath(path) : null;
+        }
+    }
+
+    private static Assembly? LoadRuntimeAssemblyFromPath(AssemblyName identity, string? path, AssemblyLoadContext? context = null)
     {
         if (string.IsNullOrEmpty(path))
             return null;
 
         try
         {
-            return AssemblyLoadContext.Default.LoadFromAssemblyPath(path);
+            return (context ?? AssemblyLoadContext.Default).LoadFromAssemblyPath(path);
         }
         catch (FileLoadException)
         {

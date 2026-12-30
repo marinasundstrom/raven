@@ -473,10 +473,23 @@ Compilation.
 
 Each `DotNetCompilationServices` instance owns one `DotNetHostRuntime`. The service holds
 per-compilation metadata-to-runtime assembly associations, local path registrations,
-and local runtime assembly caches. Existing process-wide path/runtime caches and
-trusted-platform discovery move with it, retaining their current lifetime,
-initialization and lookup order. This extraction does not introduce deterministic
-unloading or change default AssemblyLoadContext behavior.
+and local runtime assembly caches. Trusted-platform discovery and the shared
+path and assembly caches have process lifetime.
+
+For an explicit `Microsoft.AspNetCore.App.Ref` reference, the .NET host
+resolves the implementation before consulting caches keyed by simple name.
+When the host already supplies ASP.NET Core for its own major version, that
+version keeps the host's type identity. Otherwise each mapped
+`shared/Microsoft.AspNetCore.App/<version>` directory gets its own
+process-lifetime load context. It probes sibling assemblies first, so an
+initial lookup of just `Microsoft.AspNetCore.dll` can resolve the interfaces
+on `WebApplication`. Unrelated application assemblies still follow normal
+host resolution. Simple-name scans skip these isolated contexts.
+
+The semantic reference set stays unchanged. This isolation covers .NET
+host reflection and emission. It does not provide general package isolation,
+unloading, or a native neoCLR loader. Recheck mixed-version lookup in both
+orders when changing the reference-pack resolver or runtime caches.
 
 The service performs runtime assembly registration/loading, host type lookup and
 host emit-core discovery. The target injects this service directly into its loader;
