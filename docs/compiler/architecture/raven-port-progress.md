@@ -22,6 +22,20 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Share remaining stable code generation tests (2026-12-30)
+
+Both parity projects now include all 471 stable CodeGen files exactly once.
+The top-level glob adds 288 files and leaves Development scaffolding out.
+Driver-only coverage stays with the driver. The C# parity host discovers
+21,271 cases across all areas.
+
+Across 30 focused batches, 2,650 passing cases matched by name and multiplicity
+in the original C# suite and both parity hosts. These batches used separate
+pinned revisions as fixes landed. The standalone Raven library rebuilt from
+`89bcbc712` passed the final 155 extension cases and 790 additional diagnostics
+cases after the friend access and extension metadata fixes. Full-suite and
+self-build validation of the newer compiler fixes remains separate.
+
 ## Resolve positional deconstruction across partial declarations (2026-12-30)
 
 Another part may have already introduced the positional method when a declared signature completes. In both binders, use the existing method signature comparison and remove only the matching generated member from the owner's snapshot. Keep mismatched overloads and diagnose a second user declaration.
