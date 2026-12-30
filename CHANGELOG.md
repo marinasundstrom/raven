@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- RavenDoc highlights the current section in “On this page” as you read. Long
+  outlines scroll independently and keep the active link in view.
+
 - Fixed first-build errors after compiler generators rename or delete
   source files in an existing checkout.
 
