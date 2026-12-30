@@ -22,6 +22,12 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Rebuild the pinned Raven library with itself (2026-12-30)
+
+At `b7d9263d9`, the Raven host rebuilt all 3,038 verified sources on .NET 11 without the C# compiler library in its host directory. Both generations emitted 7,807,488 bytes. Clearing only the COFF timestamp and module version ID gave the same SHA-256 digest, `0C7EC0640CB8175DC0C119B69DDD3D14570DCF6268BDAE49C21C5A2D1547F258`. Reproducibility does not establish that the emitted metadata is correct.
+
+The initial parallel self-build suite passed 10,335 of 10,336 cases. `MemberAccess_OnNullableReceiver_UsesFixtureExtensions` reported RAV0402 and RAV0117 for `IsPresent()` on `int?`. The case passed three isolated runs each on C# and both Raven generations. With the repository's serial xUnit configuration, all 10,336 self-build cases passed and matched the first generation by name and multiplicity. The cause of the parallel failure remains open. This check predates the expanded suite and later emitter fixes.
+
 ## Separate custom union import checks from site generation (2026-12-30)
 
 All 494 Semantics files are included once per parity project. Three cases
