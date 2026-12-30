@@ -66,7 +66,7 @@ function contrast(a, b) {
 }
 try {
   const samples = {
-    xml: '<Project Sdk="Raven.Sdk" />', bash: 'echo "$HOME"', sh: 'echo "$PATH"',
+    xml: '<Project Sdk="Raven.Sdk" />', bash: 'echo "$HOME"', sh: 'python3 tools/verify.py', shell: 'dotnet run',
     javascript: 'const x = 1 < 2;', js: 'let x = true;', json: '{"name": "Raven"}',
     csharp: 'public class Box {}', c: 'int main(void) {}', rust: 'fn main() {}',
     sql: 'SELECT 1', http: 'GET / HTTP/1.1', ini: '[settings]', toml: 'name = "app"',

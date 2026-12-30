@@ -26,6 +26,11 @@ for (const code of document.querySelectorAll('pre code[class]')) {
 if (samples.length) {
     import('./sample-languages.js').then(languages => {
         for (const [name, grammar] of Object.entries(languages)) hljs.registerLanguage(name, grammar);
+        // Plain command lines often contain no Bash keywords or shell operators.
+        hljs.getLanguage('bash').contains.unshift({
+            scope: 'title.function',
+            match: /^[ \t]*(?:rvn|rvnc|dotnet|neoclr|python3|curl|docker|code|nanoff|cc)(?=\s|$)/
+        });
         hljs.registerAliases('shell', { languageName: 'bash' });
         for (const { code, language } of samples) {
             if (hljs.getLanguage(language)) hljs.highlightElement(code);
