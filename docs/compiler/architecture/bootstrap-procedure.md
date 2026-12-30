@@ -1157,6 +1157,70 @@ declaring type and metadata name, including arity. For a top-level type, compare
 its namespace and metadata name. Both generations can reproduce the same defect,
 as happened with capturing lambdas in overloaded methods.
 
+### Audit the test sources before comparing reports
+
+All three reports can agree while missing the same regression. From the
+repository root, use Bash and Python 3 to compare the evaluated MSBuild
+inputs. Keep the JSON files with the run. Review each difference by path,
+even when the counts match. A compile item can be a helper or a whole
+theory with many cases.
+
+```bash
+set -e
+out=$(mktemp -d)
+echo "$out"
+for project in test/Raven.CodeAnalysis.Tests/Raven.CodeAnalysis.Tests.csproj \
+    test/CompilerParity/{CSharp,Raven}/Raven.CompilerParity.*.Tests.csproj
+do
+    dotnet msbuild "$project" -getItem:Compile -p:WarningLevel=0 \
+        > "$out/$(basename "$project").json"
+done
+python3 - "$out" <<'PY'
+from collections import Counter
+import json
+from pathlib import Path
+import sys
+
+def inputs(project):
+    manifest = Path(sys.argv[1]) / (project + ".Tests.csproj.json")
+    items = json.loads(manifest.read_text())["Items"]["Compile"]
+    return Counter(Path(item["FullPath"]).resolve() for item in items)
+
+original = inputs("Raven.CodeAnalysis")
+cs = inputs("Raven.CompilerParity.CSharp")
+rv = inputs("Raven.CompilerParity.Raven")
+for label, files in [("Outside parity", original - cs),
+                     ("Shared additions", cs - original),
+                     ("Raven additions", rv - cs)]:
+    print(label, sum(files.values()))
+    for path in sorted(files):
+        print(path.relative_to(Path.cwd()))
+if cs - rv or any(count != 1 for group in (original, cs, rv) for count in group.values()):
+    raise SystemExit("Missing shared source or duplicate compile item")
+PY
+```
+
+The reviewed exceptions for the compiler library are below. Include new
+compiler regressions in both projects through
+[SharedTests.props](../../../test/CompilerParity/SharedTests.props).
+If a file mixes library and integration tests, split it so the library
+cases run against both implementations.
+
+| Original project sources outside parity | Files | Where to verify |
+| --- | ---: | --- |
+| `CodeGen/Development` | 5 | Local emitter investigation only. Use observable behavior and metadata tests for release evidence. |
+| `Documentation` — the two `*.RavenDoc.cs` files, `RavenDocGenerationTests` and `DocumentationSiteBuilderTests` | 4 | Documentation end-to-end runs. Keep generation out of ordinary bootstrap builds. |
+| `Documentation/CompilerXmlDocumentationTests` | 1 | C# project build with XML output enabled. The shared reader tests supply their own sidecars. |
+| `Samples/SampleProgramsTests` | 1 | The legacy class is commented out. It contributes no cases. Verify current samples separately before release. |
+| `Text/ConsoleSyntaxHighlighterTests` | 1 | Console library tests with the matching compiler reference. |
+| `Utilities/Driver` — PDB sequence points, target Core selection and target platform | 3 | Run against the actual `rvnc` driver for each compiler being qualified. |
+| `Workspaces` — compiler dependency resolution, MSBuild samples, project documentation, CLI file runs and output determinism | 5 | CLI and project integration runs with matching build outputs. |
+
+The shared projects also compile ten testing helpers, two driver helpers
+and five parity fixtures directly. The Raven project adds twelve source
+files for differential tests. Check their executed cases with the report
+comparison below. Neither source inclusion nor discovery proves execution.
+
 ### Compare completed parity runs
 
 From the repository root, set `run` to the self-build directory printed by
