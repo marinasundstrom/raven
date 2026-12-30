@@ -22,6 +22,22 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Bind extension property descriptors to the grouping type (2026-12-30)
+
+Three indexer tests and two generic property tests failed during PE
+normalization. A synthesized property gets its type and index parameters
+from a generic accessor. Both emitters now register that accessor's
+parameters as aliases of the grouping type while defining the descriptor,
+then release them before emitting methods. A new reflection test checks
+the generic owner in the index, result and getter signatures.
+
+All 20 extension indexer and member binding cases matched on .NET 11 in
+the original project and C# parity host and with the rebuilt Raven
+component. For that last run a temporary copy of the standalone library
+from `b7d9263d9` redirected the two extension emitter calls to the new
+Raven component. No C# compiler DLL was present. A full rebuild remains
+a separate check.
+
 ## Share compiler documentation tests without generating a site (2026-12-30)
 
 All 26 cases for documentation IDs, declaration maps, namespace comments

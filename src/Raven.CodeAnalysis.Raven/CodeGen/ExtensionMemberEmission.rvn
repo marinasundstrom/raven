@@ -32,8 +32,7 @@ internal class ExtensionMemberEmission(host: TypeGenerator, group: TypeBuilder,
                         DefineOnce(method, emitted)
                     }
                     PropertySymbol { IsExtensionProperty: true } property => {
-                        let descriptor = group.DefineProperty(property.MetadataName, PropertyAttributes.None,
-                            host.ResolveClrType(property.Type), PropertyMetadataEmission.IndexParameterTypes(host, property))
+                        let descriptor = DefineProperty(property)
                         descriptor.SetCustomAttribute(marker)
                         if let getter: MethodBuilder = DefineOnce(property.GetMethod, emitted) {
                             descriptor.SetGetMethod(getter)
@@ -45,6 +44,26 @@ internal class ExtensionMemberEmission(host: TypeGenerator, group: TypeBuilder,
                     _ => {}
                 }
             }
+        } finally {
+            if register {
+                host.CodeGen.UnregisterGenericParameters(parameters)
+            }
+        }
+    }
+
+    private func DefineProperty(property: PropertySymbol) -> PropertyBuilder {
+        // A synthesized property takes its signature from an accessor. Rebind the
+        // accessor's lifted parameters to the grouping type for the descriptor.
+        let accessor = property.GetMethod ?? property.SetMethod
+        let parameters = accessor?.TypeParameters ?? ImmutableArray<TypeParameterSymbol>.Empty
+        let register = !parameters.IsEmpty && groupBuilders is not null
+        if register {
+            host.CodeGen.RegisterGenericParameterAliases(parameters, groupBuilders!)
+        }
+
+        try {
+            return group.DefineProperty(property.MetadataName, PropertyAttributes.None,
+                host.ResolveClrType(property.Type), PropertyMetadataEmission.IndexParameterTypes(host, property))
         } finally {
             if register {
                 host.CodeGen.UnregisterGenericParameters(parameters)

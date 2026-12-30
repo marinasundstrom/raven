@@ -70,6 +70,34 @@ class Harness {
         Assert.Equal(42, loaded.Assembly.GetType("Harness")!.GetMethod("Run", BindingFlags.Public | BindingFlags.Static)!.Invoke(null, null));
     }
 
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_GenericExtensionIndexer_DescriptorUsesGroupParameterForKeyAndValue()
+    {
+        const string source = """
+            import System.Collections.Generic.*
+
+            public extension Access<T> for List<T> {
+                val self[key: T]: T => key
+            }
+            """;
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("GenericIndexer", [SyntaxTree.ParseText(source)], references,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var stream = new MemoryStream();
+        var result = compilation.Emit(stream);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        using var loaded = TestAssemblyLoader.LoadFromStream(stream, references);
+        var property = Assert.Single(loaded.Assembly.GetTypes()
+            .SelectMany(type => type.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly))
+            .Where(candidate => candidate.Name == "Item"));
+        var parameter = Assert.Single(property.DeclaringType!.GetGenericArguments());
+        Assert.Equal(parameter, property.PropertyType);
+        Assert.Equal(parameter, Assert.Single(property.GetIndexParameters()).ParameterType);
+        Assert.Equal(parameter, property.GetMethod!.ReturnType);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

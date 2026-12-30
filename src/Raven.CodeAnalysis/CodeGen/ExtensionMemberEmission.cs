@@ -35,8 +35,7 @@ internal sealed class ExtensionMemberEmission(TypeGenerator host, TypeBuilder gr
                         DefineOnce(method, emitted);
                         break;
                     case PropertySymbol { IsExtensionProperty: true } property:
-                        var descriptor = group.DefineProperty(property.MetadataName, PropertyAttributes.None,
-                            host.ResolveClrType(property.Type), PropertyMetadataEmission.IndexParameterTypes(host, property));
+                        var descriptor = DefineProperty(property);
                         descriptor.SetCustomAttribute(marker);
                         if (DefineOnce(property.GetMethod, emitted) is { } getter)
                             descriptor.SetGetMethod(getter);
@@ -45,6 +44,28 @@ internal sealed class ExtensionMemberEmission(TypeGenerator host, TypeBuilder gr
                         break;
                 }
             }
+        }
+        finally
+        {
+            if (register)
+                host.CodeGen.UnregisterGenericParameters(parameters);
+        }
+    }
+
+    private PropertyBuilder DefineProperty(PropertySymbol property)
+    {
+        // A synthesized property takes its signature from an accessor. Rebind the
+        // accessor's lifted parameters to the grouping type for the descriptor.
+        var accessor = property.GetMethod ?? property.SetMethod;
+        var parameters = accessor?.TypeParameters ?? ImmutableArray<TypeParameterSymbol>.Empty;
+        var register = !parameters.IsEmpty && groupBuilders is not null;
+        if (register)
+            host.CodeGen.RegisterGenericParameterAliases(parameters, groupBuilders!);
+
+        try
+        {
+            return group.DefineProperty(property.MetadataName, PropertyAttributes.None,
+                host.ResolveClrType(property.Type), PropertyMetadataEmission.IndexParameterTypes(host, property));
         }
         finally
         {

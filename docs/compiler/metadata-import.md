@@ -271,6 +271,16 @@ property name omits the interface prefix without merging distinct prefixes.
 The C# and Raven implementations share reflection fixtures and retain record value
 equality for the grouped result. This describes the CLR representation only.
 
+When emitting CLR metadata for a generic extension, both compilers derive
+the property signature from its getter or, for a write-only property, its
+setter. The accessor declares method type parameters for the extension.
+The property descriptor belongs to the generic grouping type. During
+descriptor creation the emitter maps the accessor parameters to that
+type's parameters, including in index keys and nested generic results.
+It restores the previous mapping before emitting accessor methods.
+A method-owned parameter in a property signature can make the assembly
+unwritable or unreadable. This rule concerns the CLR encoding only.
+
 ## Parameter-conversion shortcuts
 
 PEParameterConversions owns the primitive and rank-one array name mapping and
