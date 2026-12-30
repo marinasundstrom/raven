@@ -1157,6 +1157,30 @@ declaring type and metadata name, including arity. For a top-level type, compare
 its namespace and metadata name. Both generations can reproduce the same defect,
 as happened with capturing lambdas in overloaded methods.
 
+### Compare completed parity runs
+
+From the repository root, set `run` to the self-build directory printed by
+the script. Omit the last argument to compare just the two parity projects.
+
+```bash
+results="${RAVEN_PARITY_RESULTS_DIR:-artifacts/compiler-parity}"
+dotnet run --project test/CompilerParity/CompareResults -- \
+  "$results/CSharp/results.trx" "$results/Raven/results.trx" "$run/results.trx"
+```
+
+Compare executed cases by full display name and occurrence count. Some
+theories expand into several rows at runtime, so discovery counts alone can
+mislead. The command rejects incomplete or non-passing reports, wrong test
+assemblies and reuse of the same Raven run. Only the differential test
+classes linked directly in the Raven parity project may add cases relative
+to C#. Each such class must run, and both Raven generations must match
+including those cases.
+
+Use unfiltered runs from the same checkout. Matching reports cannot detect
+a shared omission in all three suites or establish which compiler binary
+was loaded. Keep the project input manifests and assembly hashes alongside
+the results.
+
 ### Retain and qualify a seed
 
 An immutable build seed and a frozen development line are different things.
