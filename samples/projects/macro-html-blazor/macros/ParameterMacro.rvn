@@ -27,15 +27,14 @@ class ParameterMacro : IMacroDefinition {
                 context.CreateDiagnostic("#[Parameter] could not construct its Blazor attribute.", code: "HTMLP003"))
         }
 
-        let parameterAttribute = generatedProperty.AttributeLists[0]
-        let replacement = property.WithAttributeLists(
-            List<AttributeListSyntax>([
-                parameterAttribute,
-                for attributeList in property.AttributeLists
-                if attributeList.Attributes.Count > 0 && !attributeList.Attributes[0].IsMacroAttribute()
-                    => attributeList
-            ]))
+        var attributes = generatedProperty.AttributeLists
+        for attributeList in property.AttributeLists {
+            if attributeList.Attributes.Count > 0 && !attributeList.Attributes[0].IsMacroAttribute() {
+                attributes = attributes.Add(attributeList)
+            }
+        }
 
+        let replacement = property.WithAttributeLists(attributes)
         MacroExpansionResult.FromReplacement(replacement)
     }
 }
