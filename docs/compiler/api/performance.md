@@ -402,10 +402,23 @@ snapshots with the same assembly name.
 | C# before and after | 0 B | 0 B |
 | Raven at `6e8be086a` | 8,000,000 B | 8,000,000 B |
 | Updated Raven component | 0 B | 0 B |
+| Raven whole library at `24711ed7b` | 0 B | 0 B |
 
-The isolated Raven component reproduced the original allocations when
-compiled against the standalone library, then passed the same assertions
-after the change. The measurement covers warm lookups only. It establishes
-no end-to-end speedup or native neoCLR result. Repeat the two
-`RepeatedFriendDecisionsDoNotAllocateOrChangeAcrossThreads` cases on the
-next full compiler build.
+Both full libraries at `24711ed7b` passed the two allocation assertions in
+three fresh test processes per implementation on .NET 11. Each process
+ran 1,000 warmup calls before measuring 100,000 lookups for each decision.
+The Raven run loaded the standalone compiler library and reused the compiled
+C# tests from an earlier parity build with unchanged test source. The earlier
+component measurement used the same assertions.
+
+To repeat after building both parity projects, run the following three
+times for each test assembly.
+
+```bash
+dotnet vstest "$assembly" \
+  --TestCaseFilter:FullyQualifiedName~RepeatedFriendDecisionsDoNotAllocateOrChangeAcrossThreads
+```
+
+These are current-thread allocations for warm cache hits. The measurements
+exclude cache creation and misses. They establish neither an end-to-end
+speedup nor a native neoCLR result.
