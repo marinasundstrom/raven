@@ -22,6 +22,10 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Share metadata emission and round trips (2026-12-30)
+
+Both parity projects resolve all 15 CodeGen/Metadata files once. Three isolated .NET 11 batches passed 74, 57 and 24 cases. All 155 matched by name and multiplicity across the original suite, C# parity host and standalone Raven library built from `b7d9263d9`. Coverage includes tuple metadata, nullable and custom attributes, nested types, constraints and property accessor identity. These are compiler tests on .NET and do not establish native neoCLR execution.
+
 ## Share async and iterator emission tests (2026-12-30)
 
 All 26 CodeGen/Async files are included exactly once per project. Five isolated .NET 11 batches passed 35, 81, 54, 67 and 88 cases respectively. All 325 names and counts matched the original C# project, the C# parity host and the standalone library built from `b7d9263d9`. Each host reported nine successful IL verification checks. The standalone host had no C# compiler DLL. These results cover runtime and portable async behavior, cancellation, state machines, disposal and iterator execution on .NET.
