@@ -8076,6 +8076,15 @@ LSP invalidation/navigation and VS Code build/run are not connected by this slic
 must additionally select `RavenMetadataFormat=NeoCLR` to request native import.
 Omitted format or `CLI` retains the existing project loader, including ordinary .NET.
 
+The repository's `Raven.Language.targets` discovers the .NET `Raven.Core.dll`
+only for those CLI projects. A native project inside a Raven checkout used to
+inherit the local .NET build as an extra reference, which failed native image
+validation before binding. Native projects use their selected core and explicit
+references. Selecting the legacy bridge still permits .NET core discovery.
+The MSBuild reference tests cover both formats. The in-repository enum field
+reflection probe passed on the interpreter and JIT with explicit reflection
+roots for the JIT using all three compiler builds.
+
 ```xml
 <PropertyGroup>
   <TargetFramework>net10.0</TargetFramework>

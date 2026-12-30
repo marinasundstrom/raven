@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed automatic .NET `Raven.Core.dll` discovery in the repository MSBuild
+  targets so native neoCLR projects no longer import a CLI assembly from
+  the checkout. Default .NET and CLI bridge projects keep core discovery.
+
 - Fixed loading of in-memory Blazor macros when the .NET compiler has
   isolated ASP.NET Core dependencies for projects targeting different
   framework versions. Macro discovery can reuse the matching loaded

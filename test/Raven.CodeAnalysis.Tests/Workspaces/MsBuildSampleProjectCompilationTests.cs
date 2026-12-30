@@ -151,6 +151,54 @@ public sealed class MsBuildSampleProjectCompilationTests(ITestOutputHelper outpu
     }
 
     [Fact]
+    [Trait("Target", "NeoCLR")]
+    public void RavenLanguageTargets_NeoClrMetadataDoesNotImportCliCore()
+        => AssertCoreReference("NeoCLR", expected: false);
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("")]
+    [InlineData("CLI")]
+    public void RavenLanguageTargets_DotNetDiscoversCliCore(string format)
+        => AssertCoreReference(format, expected: true);
+
+    private static void AssertCoreReference(string format, bool expected)
+    {
+        var root = CreateTempDirectory();
+        try
+        {
+            var targets = Path.Combine(GetRepositoryRoot(), "build", "Raven.Language.targets");
+            Directory.CreateDirectory(Path.Combine(root, "sdk"));
+            File.WriteAllBytes(Path.Combine(root, "sdk", "Raven.Core.dll"), []);
+            File.WriteAllText(Path.Combine(root, "App.rvnproj"), $$"""
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <LanguageTargets>{{targets}}</LanguageTargets>
+                    <TargetFramework>net11.0</TargetFramework>
+                    <RavenSdkRoot>$(MSBuildProjectDirectory)</RavenSdkRoot>
+                    <RavenMetadataFormat>{{format}}</RavenMetadataFormat>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <Reference Include="ExplicitReference" />
+                  </ItemGroup>
+                </Project>
+                """);
+
+            var result = RunProcess("dotnet", "msbuild App.rvnproj -getItem:Reference -p:WarningLevel=0", root, timeoutMilliseconds: 60_000);
+            Assert.True(result.ExitCode == 0, result.StdOut + result.StdErr);
+            using var evaluation = System.Text.Json.JsonDocument.Parse(result.StdOut);
+            var references = evaluation.RootElement.GetProperty("Items").GetProperty("Reference")
+                .EnumerateArray().Select(item => item.GetProperty("Identity").GetString()).ToArray();
+            Assert.Contains("ExplicitReference", references);
+            Assert.Equal(expected, references.Contains("Raven.Core"));
+        }
+        finally
+        {
+            DeleteDirectoryIfExists(root);
+        }
+    }
+
+    [Fact]
     public void RavenLanguageTargets_DisableReferenceAssemblyProduction()
     {
         var repoRoot = GetRepositoryRoot();
