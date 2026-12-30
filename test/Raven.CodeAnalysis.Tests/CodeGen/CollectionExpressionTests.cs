@@ -11,6 +11,25 @@ namespace Raven.CodeAnalysis.Tests;
 
 public class CollectionExpressionTests
 {
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNetArrayWithLeadingLocalAndFilteredEnumerablePreservesOrder()
+    {
+        const string code = """
+            import System.Collections.Generic.*
+
+            class Foo {
+                static func Read() -> int {
+                    let first = 4
+                    let items: IEnumerable<int> = [2, 1, 3]
+                    let values: int[] = [first, for item in items if item > 1 => item]
+                    return values[0] * 100 + values[1] * 10 + values[2]
+                }
+            }
+            """;
+        Assert.Equal(423, RunCollection<int>(code));
+    }
+
     [Theory]
     [Trait("Target", "DotNet")]
     [InlineData("[42]", "value: int", "value")]
