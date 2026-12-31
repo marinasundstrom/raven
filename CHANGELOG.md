@@ -6,6 +6,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-12-30**.
 
 ### Documentation
 
+- RavenDoc now links getter, setter and event accessor IDs to their property, indexer or event pages. The website checks every cross-reference path, including entries that no article links to.
+
 - RavenDoc keeps **Browse** and **On this page** within reach as readers scroll on small screens. Browse opens the documentation or API tree. On this page jumps between headings and highlights the current section.
 
 - RavenDoc highlights labeled XML, Bash, JavaScript, JSON, C#, C, Rust, SQL, HTTP, TOML, INI, Markdown, PowerShell and neoIL examples. Shell examples also highlight common commands such as `rvn` and `dotnet`. Unlabeled samples stay plain.

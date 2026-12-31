@@ -500,12 +500,17 @@ At render time, RavenDoc resolves the `xref:` target and replaces it with a rela
 | `T:`   | Type      | `xref:T:System.Result\`2`             |
 | `M:`   | Method    | `xref:M:System.Result\`2.UnwrapError` |
 | `P:`   | Property  | `xref:P:System.Result\`2.Value`       |
+| `E:`   | Event     | `xref:E:Example.Model.Changed`       |
 | `F:`   | Field     | `xref:F:System.Result\`2.Error`       |
 
 Notes:
 
 * Generic arity is written using backticks (`` ` ``), e.g. ``Result`2``
 * Overloads automatically resolve to the **member group page**
+* Accessor method IDs share the page of the property, indexer or event that
+  declares them. For example, `M:Example.Model.get_Name` and `P:Example.Model.Name`
+  resolve to the same property page. An ordinary Raven source method named `get_Name` has
+  its own method page when it has no associated property.
 * If a link cannot be resolved, it is rendered without a target and marked as unresolved
 
 ---

@@ -290,6 +290,9 @@ public sealed class RavenDocGenerationTests : CompilationTestBase
                     protected Handler() { }
                     protected internal Handler(int value) { }
                     protected abstract void Send();
+                    public string Title { get; set; }
+                    public int this[int index] => index;
+                    public event System.Action Changed;
                     protected internal void Forward() { }
                     private protected void AssemblyOnly() { }
                     internal void InternalOnly() { }
@@ -313,7 +316,21 @@ public sealed class RavenDocGenerationTests : CompilationTestBase
             var assembly = (AssemblySymbol)compilation.GetAssemblyOrModuleSymbol(reference)!;
             var output = Path.Combine(root, "site");
             DocumentationGenerator.ProcessAssembly(compilation, assembly, output);
-            var xrefs = string.Join("\n", DocumentationGenerator.ExportXrefs(output).Keys);
+            var targets = DocumentationGenerator.ExportXrefs(output);
+            foreach (var (method, owner) in new[]
+            {
+                ("get_Title", "P:Contracts.Handler.Title"),
+                ("set_Title", "P:Contracts.Handler.Title"),
+                ("get_Item", "P:Contracts.Handler.Item"),
+                ("add_Changed", "E:Contracts.Handler.Changed"),
+                ("remove_Changed", "E:Contracts.Handler.Changed")
+            })
+            {
+                var target = targets["M:Contracts.Handler." + method];
+                target.ShouldBe(targets[owner]);
+                File.Exists(Path.Combine(output, target)).ShouldBeTrue();
+            }
+            var xrefs = string.Join("\n", targets.Keys);
             xrefs.ShouldContain("M:Contracts.Handler..ctor");
             xrefs.ShouldContain("M:Contracts.Handler.Send");
             xrefs.ShouldContain("M:Contracts.Handler.Forward");
@@ -1187,6 +1204,7 @@ public sealed class RavenDocGenerationTests : CompilationTestBase
             public class Widget {
                 /// Returns the current title.
                 public func GetTitle() -> string => "Raven"
+                public func get_Ordinary() -> int => 1
 
                 /// Returns the supplied reference.
                 /// @typeparam T The reference type to preserve.
@@ -1225,6 +1243,9 @@ public sealed class RavenDocGenerationTests : CompilationTestBase
             var memberPagePath = Path.Combine(outputPath, "Samples", "Docs", "Widget", "method_GetTitle.html");
             var genericMemberPagePath = Path.Combine(outputPath, "Samples", "Docs", "Widget", "method_Echo.html");
 
+            var targets = DocumentationGenerator.ExportXrefs(outputPath);
+            targets["M:Samples.Docs.Widget.get_Ordinary"].ShouldBe("Samples/Docs/Widget/method_get_Ordinary.html");
+            targets["M:Samples.Docs.Widget.get_PrivateSet"].ShouldBe(targets["P:Samples.Docs.Widget.PrivateSet"]);
             File.Exists(typePagePath).ShouldBeTrue();
             File.Exists(memberPagePath).ShouldBeTrue();
             File.Exists(genericMemberPagePath).ShouldBeTrue();
@@ -1273,7 +1294,7 @@ public sealed class RavenDocGenerationTests : CompilationTestBase
             var sharedTheme = File.ReadAllText(Path.Combine(outputPath, "raven-theme.css"));
             sharedTheme.ShouldContain("--raven-accent");
             sharedTheme.ShouldContain("--raven-syntax-keyword: #569cd6");
-            sharedTheme.ShouldContain("--raven-code-bg: #1e1e1e");
+            sharedTheme.ShouldContain("--raven-code-bg: var(--raven-surface-raised)");
             File.ReadAllText(Path.Combine(outputPath, "style.css"))
                 .ShouldContain("color: var(--raven-syntax-keyword)");
         }

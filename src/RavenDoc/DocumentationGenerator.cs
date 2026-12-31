@@ -1510,8 +1510,15 @@ public static partial class DocumentationGenerator
         if (string.IsNullOrWhiteSpace(id))
             return;
 
+        // Accessors retain their method IDs, but only their owning member gets a page.
+        var pageOwner = symbol is MethodSymbol { AssociatedSymbol: PropertySymbol or EventSymbol } accessor
+            ? accessor.AssociatedSymbol
+            : symbol;
+        if (pageOwner != symbol && !GetMembersFilterPredicate(pageOwner))
+            return;
+
         var normalized = NormalizeXrefIdForIndex(id);
-        XrefToTargetPath[normalized] = GetTargetPathForLink(symbol);
+        XrefToTargetPath[normalized] = GetTargetPathForLink(pageOwner);
         if ((symbol is NamespaceSymbol || symbol is TypeSymbol || IsAdditionalNamespaceMember(symbol)) &&
             IsDocumentableSymbol(symbol) && CanRenderSymbol(symbol) &&
             (symbol is not NamespaceSymbol nsWithMembers || CurrentSiteOptions.ShowEmptyNamespaces ||

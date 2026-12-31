@@ -15,6 +15,13 @@ const siteBytes = directory => readdirSync(directory, { withFileTypes: true }).r
 }, 0);
 assert.ok(siteBytes(root) < 1_000_000_000, 'The published Raven site must fit GitHub Pages’ 1 GB limit.');
 
+// A symbol can be in the cross-reference map without any incoming HTML links.
+const publishedHtml = new Set(htmlFiles);
+const xrefs = JSON.parse(readFileSync(resolve(root, 'xref-map.json'), 'utf8'));
+for (const [id, target] of Object.entries(xrefs)) {
+  assert.ok(publishedHtml.has(target.split('#')[0]), `Missing cross-reference target: ${id} -> ${target}`);
+}
+
 // A toc can silently add pages. Compare the rendered reading list with the
 // explicit publication list, keeping generated library APIs in their own scope.
 const siteConfig = JSON.parse(readFileSync(new URL('../docs/ravendoc.json', import.meta.url), 'utf8'));
