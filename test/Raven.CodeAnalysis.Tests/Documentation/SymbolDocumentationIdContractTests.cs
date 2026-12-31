@@ -131,6 +131,7 @@ public sealed class SymbolDocumentationIdContractTests
         Set(ctor, "get_IsStatic", true);
         Assert.Equal("M:Example.Widget.#cctor", DocumentationCommentIdBuilder.GetMethodMemberId(ctor));
         var conversion = f.Method(owner, "op_Explicit");
+        Set(conversion, "get_MethodKind", MethodKind.Conversion);
         Assert.Equal("M:Example.Widget.op_Explicit~System.Int32", DocumentationCommentIdBuilder.GetMethodMemberId(conversion));
     }
 

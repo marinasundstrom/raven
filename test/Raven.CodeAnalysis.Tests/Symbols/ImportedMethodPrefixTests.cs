@@ -1,3 +1,4 @@
+using Raven.CodeAnalysis.Documentation;
 using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Tests.Symbols;
@@ -47,6 +48,16 @@ public sealed class ImportedMethodPrefixTests
         Assert.Equal(MethodKind.PropertySet, property.SetMethod!.MethodKind);
         Assert.Same(property, property.GetMethod.AssociatedSymbol);
         Assert.Single(members.OfType<EventSymbol>(), e => e.Name == "Changed");
+    }
+
+    [Fact]
+    public void OrdinaryMethodHasNoConversionSuffixInDocumentation()
+    {
+        const string expected = "M:Raven.CodeAnalysis.Tests.Symbols.MethodPrefixFixture.op_Implicit";
+        var type = Create(SyntaxTree.ParseText("")).GetTypeByMetadataName(typeof(MethodPrefixFixture).FullName!)!;
+        var symbol = Assert.Single(type.GetMembers("op_Implicit").OfType<MethodSymbol>());
+        Assert.Equal(expected, DocumentationCommentIdBuilder.GetMethodMemberId(symbol));
+        Assert.Equal(expected, DocumentationCommentIdBuilder.GetMethodMemberId(typeof(MethodPrefixFixture).GetMethod("op_Implicit")!));
     }
 
     [Fact]

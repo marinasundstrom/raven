@@ -186,7 +186,8 @@ member enumeration. In CLI metadata, `get_`, `set_`, `add_`, `remove_` and
 For example, an ordinary `get_Value(int)` can coexist with the getter for
 `Value`. Raven binds the former as a method and the latter through the property.
 Completion uses the method kind to show ordinary methods and hide accessors
-and operators.
+and operators. XML documentation IDs for ordinary methods named `op_Implicit`
+or `op_Explicit` omit the return type suffix used for conversions.
 
 Property and event import owns the associated methods. Init-only setters
 also require the return modifier `System.Runtime.CompilerServices.IsExternalInit`.

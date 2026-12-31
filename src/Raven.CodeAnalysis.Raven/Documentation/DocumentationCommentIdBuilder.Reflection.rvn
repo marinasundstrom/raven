@@ -19,7 +19,7 @@ internal static partial class DocumentationCommentIdBuilder {
         builder.Append('.')
         builder.Append(GetMethodName(method))
         AppendParameterList(builder, method.GetParameters().Select(func(p) => (Type: p.ParameterType, IsByRef: p.ParameterType.IsByRef)))
-        if method.Name is "op_Implicit" or "op_Explicit" {
+        if (method.Name is "op_Implicit" or "op_Explicit") && method.IsSpecialName {
             if let methodInfo: MethodInfo = method {
                 builder.Append('~')
                 builder.Append(GetParameterTypeName(methodInfo.ReturnType))

@@ -20,7 +20,7 @@ internal static partial class DocumentationCommentIdBuilder
         builder.Append(GetMethodName(method));
         AppendParameterList(builder, method.GetParameters().Select(static p => (Type: p.ParameterType, IsByRef: p.ParameterType.IsByRef)));
 
-        if (method.Name is "op_Implicit" or "op_Explicit" && method is MethodInfo methodInfo)
+        if ((method.Name is "op_Implicit" or "op_Explicit") && method.IsSpecialName && method is MethodInfo methodInfo)
         {
             builder.Append('~');
             builder.Append(GetParameterTypeName(methodInfo.ReturnType));
