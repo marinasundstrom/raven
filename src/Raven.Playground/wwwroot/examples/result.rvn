@@ -15,7 +15,15 @@ func PriceBooking(requested: int, available: int, pricePerSeat: int) -> Result<i
     return Ok(seats * pricePerSeat)
 }
 
-match PriceBooking(requested: 3, available: 5, pricePerSeat: 40) {
-    Ok(let total) => Console.WriteLine("Booking total: $total credits")
-    Failure(let message) => Console.WriteLine("Problem: $message")
+Console.Write("Seats to book (5 available): ")
+if let text: string = Console.ReadLine() {
+    match int.Parse(text) {
+        Ok(let requested) => {
+            match PriceBooking(requested, available: 5, pricePerSeat: 40) {
+                Ok(let total) => Console.WriteLine("Booking total: $total credits")
+                Failure(let message) => Console.WriteLine("Problem: $message")
+            }
+        }
+        Failure(_) => Console.WriteLine("Enter a whole number of seats")
+    }
 }

@@ -13,6 +13,9 @@ public static partial class PlaygroundWorkerMethods
         new PlaygroundLanguageService(new PlaygroundFrameworkReferences()));
     private static readonly Lazy<PlaygroundProgramRunner> s_runner = new(() => new PlaygroundProgramRunner());
 
+    [JSImport("globalThis.readConsoleInput")]
+    internal static partial string? ReadInput(string output);
+
     [JSExport]
     public static string GetCompletions(string source, int position)
     {

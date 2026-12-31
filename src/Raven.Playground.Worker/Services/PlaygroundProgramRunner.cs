@@ -21,6 +21,8 @@ public sealed class PlaygroundProgramRunner
             var originalOut = Console.Out;
             var originalError = Console.Error;
             using var output = new StringWriter();
+            using var input = new ConsoleInput(output);
+            Console.SetIn(input);
             Console.SetOut(output);
             Console.SetError(output);
 
@@ -50,6 +52,8 @@ public sealed class PlaygroundProgramRunner
             }
             finally
             {
+                // Browsers have no default Console.In to capture and restore.
+                Console.SetIn(TextReader.Null);
                 Console.SetOut(originalOut);
                 Console.SetError(originalError);
             }
@@ -57,6 +61,34 @@ public sealed class PlaygroundProgramRunner
         finally
         {
             s_consoleGate.Release();
+        }
+    }
+
+    // Console.Read and ReadLine share the same line-buffered stream.
+    private sealed class ConsoleInput(StringWriter output) : TextReader
+    {
+        private string? _line = string.Empty;
+        private int _position;
+
+        public override int Peek()
+        {
+            if (_line is not null && _position == _line.Length)
+            {
+                var response = Worker.PlaygroundWorkerMethods.ReadInput(output.ToString());
+                _line = response is null ? null : response + "\n";
+                _position = 0;
+                output.Write(_line);
+            }
+
+            return _line is null ? -1 : _line[_position];
+        }
+
+        public override int Read()
+        {
+            var next = Peek();
+            if (next >= 0)
+                _position++;
+            return next;
         }
     }
 

@@ -151,7 +151,7 @@
   },
   {
     "id": "result",
-    "title": "Result propagation",
+    "title": "Book seats with Result propagation",
     "file": "result.rvn",
     "category": "Options and results"
   },
@@ -175,7 +175,7 @@
   },
   {
     "id": "projected-parsing",
-    "title": ".NET parsing as typed flow",
+    "title": "Choose a server port with pattern matching",
     "file": "projected-parsing.rvn",
     "category": "Options and results"
   },

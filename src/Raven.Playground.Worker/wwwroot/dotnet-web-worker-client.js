@@ -13,7 +13,20 @@ class DotnetWebWorkerClient {
         this.#worker = worker;
     }
 
-    static create(initTimeoutMs, options = {}) {
+    static async create(initTimeoutMs, options = {}) {
+        // Acquire control before starting the dedicated worker, including on first visit.
+        if (navigator.serviceWorker && globalThis.BroadcastChannel) {
+            try {
+                await navigator.serviceWorker.register('./console-worker.js');
+                if (!navigator.serviceWorker.controller) {
+                    const controlled = new Promise(resolve =>
+                        navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true }));
+                    await withTimeout(controlled, 5000, 'Console not ready');
+                }
+            } catch (error) {
+                console.warn('Console input unavailable', error);
+            }
+        }
         const worker = new Worker('_content/Raven.Playground.Worker/dotnet-web-worker.js', { type: 'module' });
         const initWorker = new Promise((resolve, reject) => {
             worker.addEventListener('error', event =>
@@ -43,16 +56,38 @@ class DotnetWebWorkerClient {
         return import.meta.resolve?.(dotnetJsUrl) ?? dotnetJsUrl;
     }
 
-    invoke(method, args, timeoutMs) {
-        const id = ++this.#requestId;
-        const invoke = new Promise((resolve, reject) => {
-            this.#pendingRequests[id] = { resolve, reject };
-            this.#worker.postMessage({ method, args, requestId: id });
+    invoke(method, args, timeoutMs, inputHandler) {
+        const requestId = ++this.#requestId;
+        return new Promise((resolve, reject) => {
+            const request = {
+                resolve, reject, inputHandler,
+                resume: () => {
+                    request.timer = setTimeout(() => {
+                        delete this.#pendingRequests[requestId];
+                        reject(new Error(`Worker method '${method}' timed out`));
+                    }, timeoutMs);
+                },
+            };
+            this.#pendingRequests[requestId] = request;
+            request.resume();
+            const canRead = !!inputHandler && !!navigator.serviceWorker?.controller && !!globalThis.BroadcastChannel;
+            this.#worker.postMessage({ method, args, requestId, canRead });
         });
+    }
 
-        return withTimeout(invoke, timeoutMs, `Worker method '${method}' timed out`).catch(error => {
-            delete this.#pendingRequests[id];
-            throw error;
+    #readInput(request, { token, output }) {
+        clearTimeout(request.timer);
+        const channel = new BroadcastChannel(token);
+        let reply;
+        // A long wait may span several short-lived service worker requests.
+        channel.onmessage = () => {
+            if (reply !== undefined) channel.postMessage(reply);
+        };
+        request.channel = channel;
+        request.inputHandler.invokeMethodAsync('ReadInput', output).catch(() => null).then(value => {
+            if (request.channel !== channel) return;
+            reply = value;
+            channel.postMessage(reply);
         });
     }
 
@@ -64,10 +99,18 @@ class DotnetWebWorkerClient {
 
     #setupMessageHandler() {
         this.#worker.addEventListener('message', event => {
-            if (event.data.type !== 'result') return;
             const request = this.#pendingRequests[event.data.requestId];
             if (!request) return;
 
+            if (event.data.type === 'input') return this.#readInput(request, event.data);
+            if (event.data.type === 'input-end') {
+                request.channel?.close();
+                request.channel = null;
+                request.resume();
+                return;
+            }
+            if (event.data.type !== 'result') return;
+            clearTimeout(request.timer);
             delete this.#pendingRequests[event.data.requestId];
             event.data.error
                 ? request.reject(new Error(event.data.error))
@@ -79,6 +122,8 @@ class DotnetWebWorkerClient {
 
     #rejectAllPending(errorMessage) {
         for (const id in this.#pendingRequests) {
+            clearTimeout(this.#pendingRequests[id].timer);
+            this.#pendingRequests[id].channel?.close();
             this.#pendingRequests[id].reject(new Error(errorMessage));
             delete this.#pendingRequests[id];
         }

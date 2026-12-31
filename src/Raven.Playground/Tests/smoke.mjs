@@ -531,6 +531,22 @@ try {
       { timeout: 30_000 },
     );
     await page.getByRole("button", { name: /^Run/ }).click();
+    if (example.id === "result" || example.id === "projected-parsing") {
+      const field = page.getByRole("textbox", { name: "Console input" });
+      await field.waitFor();
+      const seats = example.id === "result";
+      const prompt = await page.locator(".program-output").textContent();
+      if (!prompt.includes(seats ? "Seats to book" : "Server port")) {
+        throw new Error(`Missing console prompt: ${prompt}`);
+      }
+      await field.fill(seats ? "3" : "");
+      await field.press("Enter");
+      await waitForSuccessfulRun(page, example.title);
+      const transcript = await page.locator(".program-output").textContent();
+      if (!transcript.includes(seats ? "3\nBooking total: 120 credits" : "Selected port 8080")) {
+        throw new Error(`Unexpected console transcript: ${transcript}`);
+      }
+    }
     await page.waitForFunction(
       () => ["Complete", "Compile error", "Runtime error"].includes(
         document.querySelector(".status-pill")?.textContent?.trim(),
@@ -547,6 +563,29 @@ try {
     }
     console.log(`Passed example '${example.id}'.`);
   }
+
+  // Console.Read consumes one character. ReadLine consumes the rest of that
+  // line, including an empty remainder, before the next prompt appears.
+  await editor.click({ force: true });
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+A" : "Control+A");
+  await page.keyboard.insertText([
+    "import System.Console.*",
+    'Write("Code: ")',
+    "WriteLine(Read())",
+    "WriteLine(ReadLine())",
+    'Write("Next: ")',
+    "WriteLine(Read())",
+    "WriteLine(Read())",
+  ].join("\n"));
+  await page.getByRole("button", { name: /^Run/ }).click();
+  const field = page.getByRole("textbox", { name: "Console input" });
+  await field.fill("Aβ");
+  await field.press("Enter");
+  await page.waitForFunction(() => document.querySelector(".program-output").textContent.includes("Next:"));
+  await page.getByRole("button", { name: "End input" }).click();
+  await waitForSuccessfulRun(page, "mixed console reads");
+  const mixed = await page.locator(".program-output").textContent();
+  if (!mixed.includes("Code: Aβ\n65\nβ\nNext: -1\n-1")) throw new Error(`Unexpected mixed reads: ${mixed}`);
 
   await page.keyboard.press("Escape");
   await editor.click({ force: true });

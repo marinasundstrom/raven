@@ -59,12 +59,14 @@ public sealed class PlaygroundWorkerClient(IJSRuntime jsRuntime) : IAsyncDisposa
     public async Task<PlaygroundWorkerResult> CompileAsync(
         string source,
         bool run,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        object? inputHandler = null)
     {
         var worker = await GetWorkerAsync(cancellationToken);
         var json = await worker.InvokeAsync<string>(
             $"{WorkerMethods}.Compile",
             [source, run],
+            inputHandler: inputHandler,
             cancellationToken: cancellationToken);
 
         return JsonSerializer.Deserialize<PlaygroundWorkerResult>(json)

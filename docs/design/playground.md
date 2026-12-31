@@ -44,6 +44,29 @@ request returns, so a result for an obsolete editor position is discarded
 rather than shown. The compiler request continues in the worker, where it
 cannot freeze typing, scrolling, or rendering.
 
+## Interactive console
+
+Run **Book seats with Result propagation** or **Choose a server port with
+pattern matching**. A program that needs input displays its prompt in Output.
+Type there and press Enter to submit a line. **End input** signals EOF for
+the rest of the run. The next run gets a fresh reader. Share links include
+only the program source.
+
+The worker installs a line-buffered `TextReader` for the duration of a run.
+`Console.Read()` consumes one UTF-16 code unit at a time, including the line
+feed. `Console.ReadLine()` consumes the rest of the line. An empty line is
+valid input. At EOF the methods return `-1` and `null` respectively.
+Output is refreshed at each read and on completion.
+
+Use HTTPS or localhost with service workers enabled. The dedicated .NET
+worker waits synchronously for a local response while the page accepts input.
+The Playground service worker handles only the virtual `console-input/` route.
+A one-use random identifier connects the response to the page over a
+`BroadcastChannel`. The prompt and answer stay in the browser. The service
+worker renews pending requests every 15 seconds. The client pauses the run
+timeout during input. Compiler queries queued on the same worker wait until
+the program resumes.
+
 ## Compiler services
 
 `PlaygroundLanguageService` owns a Raven `AdhocWorkspace` with one user

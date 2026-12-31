@@ -126,7 +126,7 @@
                     <span class="share-status" aria-live="polite">@_shareStatus</span>
                 </div>
             </div>
-            @if (_isBusy)
+            @if (_isBusy && _pendingInput is null)
             {
                 <div class="operation-progress" role="status" aria-label="@_status">
                     <span aria-hidden="true"></span>
@@ -143,7 +143,18 @@
                 </div>
                 <span class="status-pill @StatusClass" aria-live="polite">@_status</span>
             </div>
-            <pre class="program-output">@_output</pre>
+            <div class="program-output">@_output@if (_pendingInput is not null)
+                {
+                    <input @ref="_consoleField" class="console-field" form="console-entry" aria-label="Console input"
+                           autocomplete="off" spellcheck="false" @bind="_answer" @bind:event="oninput" />
+                }</div>
+            @if (_pendingInput is not null)
+            {
+                <form id="console-entry" class="actions" @onsubmit="SubmitInput" @onsubmit:preventDefault>
+                    <button class="compile-button" type="button" @onclick="EndInput">End input</button>
+                    <button class="run-button" type="submit">Enter ↵</button>
+                </form>
+            }
             @if (_diagnostics.Count > 0)
             {
                 <div class="diagnostics" aria-live="polite">
@@ -187,6 +198,10 @@
     private IJSObjectReference? _module;
     private IJSObjectReference? _editor;
     private DotNetObjectReference<Home>? _commandTarget;
+    private ElementReference _consoleField;
+    private TaskCompletionSource<string?>? _pendingInput;
+    private string _answer = string.Empty;
+    private bool _focusConsole;
     private string _output = "Press Compile to check the program, or Run to execute it.";
     private string _status = "Loading editor";
     private string _selectedExampleId = string.Empty;
@@ -236,6 +251,12 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (_focusConsole)
+        {
+            _focusConsole = false;
+            await _consoleField.FocusAsync();
+        }
+
         if (!firstRender)
             return;
 
@@ -482,6 +503,35 @@
 
     private sealed record PlaygroundSnippetEntry(string Id, string Title, string File);
 
+    [JSInvokable]
+    public Task<string?> ReadInput(string output)
+    {
+        _output = output;
+        _answer = string.Empty;
+        _status = "Waiting for input";
+        _focusConsole = true;
+        var pending = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _pendingInput = pending;
+        StateHasChanged();
+        return pending.Task;
+    }
+
+    private void SubmitInput() => CompleteInput(_answer);
+
+    private void EndInput() => CompleteInput(null);
+
+    private void CompleteInput(string? line)
+    {
+        if (_pendingInput is null)
+            return;
+
+        if (line is not null)
+            _output += line + "\n";
+        _status = "Running";
+        _pendingInput.TrySetResult(line);
+        _pendingInput = null;
+    }
+
     private async Task CompileCoreAsync(bool run)
     {
         if (_isBusy || _editor is null)
@@ -497,7 +547,7 @@
         try
         {
             var source = await _editor.InvokeAsync<string>("getValue");
-            var compilation = await Worker.CompileAsync(source, run);
+            var compilation = await Worker.CompileAsync(source, run, inputHandler: run ? _commandTarget : null);
             _diagnostics = compilation.Diagnostics;
 
             if (!compilation.Success)
@@ -526,6 +576,8 @@
         }
         finally
         {
+            _pendingInput?.TrySetResult(null);
+            _pendingInput = null;
             _isBusy = false;
         }
     }
@@ -536,6 +588,7 @@
             await _editor.InvokeVoidAsync("dispose");
         if (_module is not null)
             await _module.DisposeAsync();
+        _pendingInput?.TrySetResult(null);
         _commandTarget?.Dispose();
     }
 }

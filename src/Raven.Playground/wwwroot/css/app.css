@@ -611,3 +611,32 @@ kbd {
     .example-picker-trigger { width: 100%; }
     .example-picker-popover { right: auto; left: 0; }
 }
+
+.console-field {
+    width: auto;
+    max-width: 100%;
+    field-sizing: content;
+    min-width: 8ch;
+    padding: 0;
+    border: 0;
+    border-bottom: 1px solid var(--accent);
+    background: transparent;
+    color: var(--accent);
+    font: inherit;
+    caret-color: currentColor;
+}
+
+.console-field:focus {
+    outline: none;
+    box-shadow: 0 1px var(--accent);
+    background: var(--raven-accent-soft);
+}
+
+#console-entry {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    padding: 12px 18px;
+    border-top: 1px solid var(--line);
+    background: var(--surface-raised);
+}

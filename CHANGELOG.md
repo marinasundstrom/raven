@@ -27,6 +27,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-12-30**.
 
 ### Website
 
+- The Playground accepts input in Output when programs call `Console.ReadLine()`
+  or `Console.Read()`. Try booking seats or choosing a server port. Input
+  requires HTTPS or localhost and service workers.
+
 - Fixed a false `RAV1016` on `catch (Exception error)` in the browser
   playground by using only targeting-pack assemblies for .NET framework types.
 

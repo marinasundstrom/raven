@@ -1,9 +1,13 @@
 func DescribePort(text: string) -> string {
     return int.Parse(text) match {
-        Ok(let port) when port > 0 => "Listening on port $port"
-        Ok(_) => "A port must be positive"
+        Ok(let port) when port > 0 && port <= 65535 => "Selected port $port"
+        Ok(_) => "Choose a port from 1 to 65535"
         Failure(_) => "'$text' is not a valid port"
     }
 }
 
-Console.WriteLine(DescribePort("8080"))
+Console.Write("Server port [8080]: ")
+if let text: string = Console.ReadLine() {
+    let port = if text == "" { "8080" } else { text }
+    Console.WriteLine(DescribePort(port))
+}

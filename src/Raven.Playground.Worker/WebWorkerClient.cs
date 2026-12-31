@@ -40,14 +40,15 @@ public sealed class WebWorkerClient(IJSObjectReference worker) : IAsyncDisposabl
         string method,
         object[] arguments,
         int timeoutMs = DefaultTimeoutMs,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        object? inputHandler = null)
     {
         try
         {
             return await worker.InvokeAsync<TResult>(
                 "invoke",
                 cancellationToken,
-                [method, arguments, timeoutMs]);
+                [method, arguments, timeoutMs, inputHandler]);
         }
         catch (JSException exception)
         {
