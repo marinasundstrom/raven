@@ -33,6 +33,7 @@ public static partial class DocumentationGenerator
     // ----------------------------
 
     private static readonly SymbolDisplayFormat MemberDisplayFormat;
+    private static readonly SymbolDisplayFormat TypeDeclarationFormat;
     private static readonly SymbolDisplayFormat BaseTypeDisplayFormat;
     private static readonly SymbolDisplayFormat ContainingNamespaceDisplayFormat;
     private static readonly SymbolDisplayFormat ContainingTypeDisplayFormat;
@@ -129,6 +130,9 @@ public static partial class DocumentationGenerator
                 .WithMemberOptions(
                     SymbolDisplayFormat.RavenSignatureFormat.MemberOptions |
                     SymbolDisplayMemberOptions.IncludeAccessibility);
+
+        TypeDeclarationFormat = MemberDisplayFormat.WithMiscellaneousOptions(
+            miscOpt & ~SymbolDisplayMiscellaneousOptions.UseSpecialTypes);
 
         BaseTypeDisplayFormat =
             SymbolDisplayFormat.FullyQualifiedFormat
@@ -498,6 +502,10 @@ public static partial class DocumentationGenerator
     {
         if (member is MethodSymbol ms)
         {
+            // Sanitizing operator tokens would give == and != the same file name.
+            if (ms.MethodKind is MethodKind.UserDefinedOperator or MethodKind.BuiltinOperator)
+                return $"operator:{ms.Name}";
+
             if (IsOperatorLike(ms))
                 return $"operator:{GetOperatorGroupName(ms)}";
 
@@ -624,29 +632,16 @@ public static partial class DocumentationGenerator
         _ => "Members"
     };
 
-    private static bool IsOperatorLike(MethodSymbol ms)
+    private static bool IsOperatorLike(MethodSymbol method)
+        => IsInvocationOperator(method) ||
+           method.MethodKind is MethodKind.UserDefinedOperator or MethodKind.Conversion or MethodKind.BuiltinOperator;
+
+    private static string GetMemberHeading(Symbol symbol) => symbol switch
     {
-        // Raven: invocation operator and indexer-like call are named "self"
-        if (IsInvocationOperator(ms))
-            return true;
-
-        if (ms.MethodKind is MethodKind.UserDefinedOperator or MethodKind.Conversion or MethodKind.BuiltinOperator)
-            return true;
-
-        // If you later model real operators explicitly in symbols, plug it in here.
-        // For now, we can also treat known CLR-ish patterns as operators if you emit them:
-        if (ms.Name is "op_Implicit" or "op_Explicit"
-            or "op_Addition" or "op_Subtraction" or "op_Multiply" or "op_Division"
-            or "op_Equality" or "op_Inequality" or "op_LessThan" or "op_GreaterThan"
-            or "op_LessThanOrEqual" or "op_GreaterThanOrEqual"
-            or "op_UnaryPlus" or "op_UnaryNegation" or "op_LogicalNot"
-            or "op_BitwiseAnd" or "op_BitwiseOr" or "op_ExclusiveOr"
-            or "op_LeftShift" or "op_RightShift"
-            or "op_Modulus")
-            return true;
-
-        return false;
-    }
+        MethodSymbol { IsConstructor: true } ctor => ctor.ContainingType.Name,
+        MethodSymbol method when IsOperatorLike(method) => GetOperatorGroupName(method),
+        _ => symbol.Name
+    };
 
     private static bool IsInvocationOperator(MethodSymbol ms)
     {
@@ -1105,6 +1100,7 @@ public static partial class DocumentationGenerator
         return symbol switch
         {
             NamespaceSymbol ns => GetNamespaceIndexPath(ns),
+            NamedTypeSymbol type when IsNamespaceMemberContainer(type) => GetNamespaceIndexPath(type.ContainingNamespace),
             TypeSymbol ts => GetTypeIndexPath(ts),
             MethodSymbol { ContainingType: UnionSymbol { IsUnion: true } union } method
                 when IsUnionCaseProjectionArtifact(union, method)
@@ -1219,8 +1215,7 @@ public static partial class DocumentationGenerator
 
     private static string GetNavigationMethod(MethodSymbol method, bool receiverBound = false)
     {
-        var name = method.IsConstructor ? method.ContainingType.Name
-            : IsOperatorLike(method) ? GetOperatorGroupName(method) : method.Name;
+        var name = GetMemberHeading(method);
         // Extension-container parameters are lifted onto imported methods. Match
         // names in the original receiver declaration, before lookup substitution.
         var receiverParameters = new HashSet<string>(StringComparer.Ordinal);
@@ -1518,7 +1513,11 @@ public static partial class DocumentationGenerator
             return;
 
         var normalized = NormalizeXrefIdForIndex(id);
-        XrefToTargetPath[normalized] = GetTargetPathForLink(pageOwner);
+        // An ordinary overload owns the method group even when an accessor shares its name.
+        if (pageOwner == symbol)
+            XrefToTargetPath[normalized] = GetTargetPathForLink(pageOwner);
+        else
+            XrefToTargetPath.TryAdd(normalized, GetTargetPathForLink(pageOwner));
         if ((symbol is NamespaceSymbol || symbol is TypeSymbol || IsAdditionalNamespaceMember(symbol)) &&
             IsDocumentableSymbol(symbol) && CanRenderSymbol(symbol) &&
             (symbol is not NamespaceSymbol nsWithMembers || CurrentSiteOptions.ShowEmptyNamespaces ||
@@ -1535,7 +1534,7 @@ public static partial class DocumentationGenerator
                 ? (navigationNamespace.IsGlobalNamespace ? "API reference" : GetNamespaceFullName(navigationNamespace))
                 : symbol is TypeSymbol navigationType ? GetTypeName(navigationType) : GetNavigationName(symbol);
             if (symbol is MethodSymbol && ApiNavigation.ContainsKey(target))
-                label = symbol.Name + " (overloads)";
+                label = GetMemberHeading(symbol) + " (overloads)";
             ApiNavigation[target] = new DocumentationNavigationItem(label,
                 Path.GetRelativePath(SiteRootDirectory, target).Replace('\\', '/'), Kind: GetSymbolKindLabel(symbol));
         }
@@ -2000,7 +1999,7 @@ public static partial class DocumentationGenerator
 
         foreach (var g in groups)
         {
-            GenerateMemberGroupPage(compilation, typeSymbol, g.Key, g.ToArray());
+            GenerateMemberGroupPage(compilation, typeSymbol, g.ToArray());
         }
 
         var contentMarkdown = ContentTemplate.RenderTypePage(
@@ -2019,7 +2018,6 @@ public static partial class DocumentationGenerator
     private static void GenerateMemberGroupPage(
         Compilation compilation,
         TypeSymbol? containingType,
-        string groupKey,
         IReadOnlyList<Symbol> members)
     {
         if (members.Count == 0)
@@ -2029,14 +2027,7 @@ public static partial class DocumentationGenerator
         EnsureDirForFile(filePath);
         var currentDir = Path.GetDirectoryName(filePath)!;
 
-        var groupName = groupKey;
-        var colon = groupName.IndexOf(':');
-        if (colon >= 0 && colon + 1 < groupName.Length)
-            groupName = groupName[(colon + 1)..];
-
-        string name = members.Count == 1
-            ? members[0].Name
-            : groupName;
+        var name = GetMemberHeading(members[0]);
         var signature = members.Count == 1
             ? FormatSignature(members[0])
             : null;
@@ -2091,7 +2082,7 @@ public static partial class DocumentationGenerator
             .Select(member =>
             {
                 return new RavenDocMemberVariantTemplateModel(
-                    EscapeName(member.Name),
+                    EscapeName(GetMemberHeading(member)),
                     SiteTemplate.RenderSignature(FormatSignature(member)),
                     GetSourceFileLine(member),
                     GetMemberDocumentation(member, currentDir));
@@ -2203,7 +2194,6 @@ public static partial class DocumentationGenerator
             GenerateMemberGroupPage(
                 compilation,
                 IsAdditionalNamespaceMember(first) ? null : first.ContainingType,
-                group.Key,
                 group.ToArray());
         }
 
@@ -2260,7 +2250,8 @@ public static partial class DocumentationGenerator
             ? FormatInstanceExtensionSignature(extensionMethod)
             : symbol is PropertySymbol property
             ? FormatPropertySignature(property)
-            : OmitRedundantPublicModifier(symbol.ToDisplayString(MemberDisplayFormat));
+            : OmitRedundantPublicModifier(symbol.ToDisplayString(
+                symbol is NamedTypeSymbol ? TypeDeclarationFormat : MemberDisplayFormat));
         if (symbol is TypeSymbol staticType && !IsExtensionContainer(staticType) && IsStaticType(staticType) && !signature.StartsWith("static ", StringComparison.Ordinal))
             signature = "static " + signature;
         var typeParameters = symbol switch

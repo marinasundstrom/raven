@@ -286,11 +286,21 @@ public sealed class RavenDocGenerationTests : CompilationTestBase
         {
             const string source = """
                 namespace Contracts;
+                public static class NamespaceMembers {
+                    public static void Run() { }
+                }
                 public abstract class Handler {
                     protected Handler() { }
                     protected internal Handler(int value) { }
                     protected abstract void Send();
                     public string Title { get; set; }
+                    public int get_Option() => 1;
+                    public int Count { get; }
+                    public int get_Count(string key) => 2;
+                    public static int op_Explicit() => 3;
+                    public static bool operator ==(Handler x, Handler y) => ReferenceEquals(x, y);
+                    public static bool operator !=(Handler x, Handler y) => !ReferenceEquals(x, y);
+                    public static implicit operator int(Handler x) => 0;
                     public int this[int index] => index;
                     public event System.Action Changed;
                     protected internal void Forward() { }
@@ -317,6 +327,8 @@ public sealed class RavenDocGenerationTests : CompilationTestBase
             var output = Path.Combine(root, "site");
             DocumentationGenerator.ProcessAssembly(compilation, assembly, output);
             var targets = DocumentationGenerator.ExportXrefs(output);
+            targets["T:Contracts.NamespaceMembers"].ShouldBe(targets["N:Contracts"]);
+            File.Exists(Path.Combine(output, targets["N:Contracts"])).ShouldBeTrue();
             foreach (var (method, owner) in new[]
             {
                 ("get_Title", "P:Contracts.Handler.Title"),
@@ -330,6 +342,12 @@ public sealed class RavenDocGenerationTests : CompilationTestBase
                 target.ShouldBe(targets[owner]);
                 File.Exists(Path.Combine(output, target)).ShouldBeTrue();
             }
+            foreach (var name in new[] { "get_Option", "get_Count", "op_Explicit" })
+            {
+                var path = targets["M:Contracts.Handler." + name];
+                path.ShouldBe($"Contracts/Handler/method_{name}.html");
+                File.Exists(Path.Combine(output, path)).ShouldBeTrue();
+            }
             var xrefs = string.Join("\n", targets.Keys);
             xrefs.ShouldContain("M:Contracts.Handler..ctor");
             xrefs.ShouldContain("M:Contracts.Handler.Send");
@@ -338,6 +356,20 @@ public sealed class RavenDocGenerationTests : CompilationTestBase
             xrefs.ShouldNotContain("M:Contracts.Handler.InternalOnly");
             xrefs.ShouldNotContain("M:Contracts.Handler.Hidden");
             var page = File.ReadAllText(Path.Combine(output, "Contracts", "Handler", "index.html"));
+            page.ShouldContain("method_get_Count.html");
+            page.ShouldContain("method_op_Explicit.html");
+            foreach (var (metadataName, heading) in new[]
+            {
+                (".ctor", "Handler"),
+                ("op_Equality", "operator =="),
+                ("op_Inequality", "operator !="),
+                ("op_Implicit", "implicit conversion")
+            })
+            {
+                var path = targets["M:Contracts.Handler." + metadataName];
+                page.ShouldContain($"href=\"{Path.GetFileName(path)}\"");
+                File.ReadAllText(Path.Combine(output, path)).ShouldContain($"<h1>{heading}</h1>");
+            }
             page.ShouldContain("method_Send.html");
             page.ShouldContain("method_Forward.html");
         }
@@ -1132,6 +1164,7 @@ public sealed class RavenDocGenerationTests : CompilationTestBase
             {
                 var page = File.ReadAllText(Path.Combine(output, "System", name, "index.html"));
                 page.ShouldContain($"<h1>{name}</h1>");
+                page.ShouldContain(name == "Char" ? "struct Char" : $"class {name}");
                 page.ShouldContain($"title=\"{name}\"");
             }
         }

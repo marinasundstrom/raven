@@ -416,6 +416,12 @@ that shapes RavenDoc's APIs.
 
 ## Rendering direction
 
+Member lists and page headings share a display name. Constructors use their
+declaring type, and operators use names such as `operator ==` and
+`implicit conversion`. Operator URLs use distinct metadata names so that
+`==` and `!=` each have a page. Type declarations use the declared name
+(`class Object`). Member signatures can use a language alias (`object`).
+
 The current HTML renderer provides a Raven-specific, responsive API-reference
 presentation with light and dark color schemes. Page titles use a compact
 reference-heading scale, while editor-like Raven signatures carry the primary
@@ -509,8 +515,11 @@ Notes:
 * Overloads automatically resolve to the **member group page**
 * Accessor method IDs share the page of the property, indexer or event that
   declares them. For example, `M:Example.Model.get_Name` and `P:Example.Model.Name`
-  resolve to the same property page. An ordinary Raven source method named `get_Name` has
-  its own method page when it has no associated property.
+  resolve to the same property page. If an ordinary method such as
+  `get_Name(int)` also exists, the shared method group ID opens the method
+  page. Use `P:Example.Model.Name` to link directly to the property.
+* A hidden `NamespaceMembers` container links to the namespace where its
+  members appear.
 * If a link cannot be resolved, it is rendered without a target and marked as unresolved
 
 ---

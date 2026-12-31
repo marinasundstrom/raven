@@ -6,6 +6,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-12-30**.
 
 ### Documentation
 
+- RavenDoc now uses the same constructor and operator names in lists and page headings. Type declarations show names such as `Object` and `Decimal`. Operators such as `==` and `!=` have separate pages. Links to hidden namespace containers open the namespace page.
+
 - RavenDoc now links getter, setter and event accessor IDs to their property, indexer or event pages. The website checks every cross-reference path, including entries that no article links to.
 
 - RavenDoc keeps **Browse** and **On this page** within reach as readers scroll on small screens. Browse opens the documentation or API tree. On this page jumps between headings and highlights the current section.
