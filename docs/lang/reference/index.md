@@ -2,6 +2,7 @@
 
 Find a feature by name or by the syntax you want to use.
 For a first program, follow the [language tour](../../introduction.md).
+To see which features you can use on each target, [compare .NET and neoCLR](target-support.md).
 
 <div class="raven-reference-finder" data-reference-finder hidden>
   <label for="reference-query">Find a language feature</label>

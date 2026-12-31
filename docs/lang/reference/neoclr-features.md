@@ -2,6 +2,7 @@
 
 **neoCLR only** · The native target is experimental. The SDK and
 introductory examples use .NET by default.
+[Compare language features on .NET and neoCLR](target-support.md).
 
 ## Modules
 

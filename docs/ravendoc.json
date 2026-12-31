@@ -191,6 +191,10 @@
       "output": "lang/spec/async-and-error-propagation.html"
     },
     {
+      "source": "lang/reference/target-support.md",
+      "output": "lang/spec/target-support.html"
+    },
+    {
       "source": "lang/reference/neoclr-features.md",
       "output": "lang/spec/neoclr-features.html"
     },

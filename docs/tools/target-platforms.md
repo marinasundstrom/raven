@@ -14,6 +14,9 @@ and set `TargetFramework` to `net10.0` in your [project](project-system.md).
 
 ## Reading target availability
 
+[Compare language features on .NET and neoCLR](../lang/reference/target-support.md)
+to see which parts of your code you can share.
+
 Unmarked examples use shared language features. **.NET only** and
 **neoCLR only** indicate where a particular feature or runtime behavior
 is available. A shared language feature can still depend on a library

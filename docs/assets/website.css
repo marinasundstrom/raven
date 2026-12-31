@@ -522,3 +522,14 @@ html[data-theme="dark"] .raven-button-primary:hover {
     .layout-landing .raven-hero h1 { font-size: clamp(2.8rem, 4vw, 3.8rem); }
     .layout-landing .raven-capabilities { margin-top: 1rem; }
 }
+
+/* Keep both target columns visible alongside the feature name. */
+#language-support ~ table :is(th, td) {
+    vertical-align: middle;
+    padding: .5rem;
+}
+
+#language-support ~ table :is(th, td):not(:first-child) {
+    width: 21%;
+    white-space: nowrap;
+}

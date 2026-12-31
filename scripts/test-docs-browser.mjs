@@ -447,7 +447,11 @@ try {
   await page.locator('.documentation-navigation a[aria-current][href$="#nominal-callable-declarations"]').waitFor();
   assert.equal(await selectedTopic.count(), 1);
   await page.setViewportSize({ width: 390, height: 900 });
-  await page.goto(`${base}/lang/spec/neoclr-features.html?mobile#native-self-contracts`);
+  await page.goto(`${base}/lang/spec/target-support.html`);
+  const comparison = page.locator('article table');
+  assert.deepEqual(await comparison.locator('th').allTextContents(), ['Feature', '.NET', 'neoCLR']);
+  assert.ok(await comparison.evaluate(table => table.scrollWidth <= table.clientWidth));
+  await comparison.locator('a[href$="#native-self-contracts"]').click();
   await page.waitForFunction(() => {
     const heading = document.getElementById('native-self-contracts');
     const active = document.querySelector('.documentation-navigation a[aria-current]');
@@ -482,7 +486,7 @@ try {
   assert.ok(await mobileOutline.isHidden());
   await browse.click();
   await page.locator('.documentation-navigation a[href$="#native-self-contracts"]').click();
-  assert.ok(await page.locator('#api-browser').isHidden());
+  await page.locator('#api-browser').waitFor({ state: 'hidden' });
   await page.setViewportSize({ width: 820, height: 900 });
   assert.ok(await browse.isHidden());
   await page.locator('#api-browser').waitFor({ state: 'visible' });
