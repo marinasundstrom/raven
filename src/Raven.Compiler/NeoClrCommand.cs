@@ -100,6 +100,7 @@ internal static class NeoClrCommand
                 .Append(projectPath).Append(output).ToArray();
             if (xmlOutput is not null && protectedPaths.Contains(xmlOutput, StringComparer.OrdinalIgnoreCase))
                 throw new InvalidDataException("Documentation output must differ from native project inputs and assembly output.");
+            var runtimeReferences = config.ReferencePaths;
             try
             {
                 if (xmlOutput is not null)
@@ -127,6 +128,9 @@ internal static class NeoClrCommand
                     if (Directory.Exists(markdownOutput)) Directory.Delete(markdownOutput, true);
                     Directory.Move(temporaryMarkdown, markdownOutput);
                 }
+                if (project.CompilationOptions?.OutputKind != OutputKind.DynamicallyLinkedLibrary &&
+                    config.Catalog.NativeCore is not null && config.OutputFormat == NeoClrOutputFormat.Native)
+                    runtimeReferences = NeoClrAppDependencies.Stage(output, config);
                 File.Move(temporary, output, true);
             }
             finally
@@ -142,7 +146,7 @@ internal static class NeoClrCommand
             if (compilation.Options.TargetPlatform == TargetPlatform.NeoCLR)
             { start.ArgumentList.Add("--execution"); start.ArgumentList.Add(execution); }
             if (config.RuntimeSeedPath is { } seed) { start.ArgumentList.Add("--system"); start.ArgumentList.Add(seed); }
-            foreach (var path in config.ReferencePaths) { start.ArgumentList.Add("--module"); start.ArgumentList.Add(path); }
+            foreach (var path in runtimeReferences) { start.ArgumentList.Add("--module"); start.ArgumentList.Add(path); }
             if (config.ObjectRootPath is { } objectRoot) { start.ArgumentList.Add("--object-root"); start.ArgumentList.Add(objectRoot); }
             using var process = System.Diagnostics.Process.Start(start)!;
             process.WaitForExit();

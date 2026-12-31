@@ -100,6 +100,9 @@ public sealed class NeoClrProjectMetadataProvider : IProjectMetadataProvider
                 "RavenNeoClrSourceObjectRoot", "RavenNeoClrObjectLibrary" })
                 if (!string.IsNullOrWhiteSpace(properties.GetValueOrDefault(property)))
                     throw new InvalidDataException("RavenNeoClrNativeCoreReference cannot combine with " + property + ".");
+        var framework = nativeCore is null ? null : NeoClrPrivateReferences.Framework(nativeCore);
+        if (framework is not null && outputFormat == NeoClrOutputFormat.Native)
+            referencePaths = NeoClrPrivateReferences.Expand(referencePaths, framework);
         var catalog = nativeCore is not null
             ? NeoClrReferenceCatalog.ReadNative(nativeCore, referencePaths.Where(path =>
                 !string.Equals(Path.GetFullPath(path), Path.GetFullPath(nativeCore), StringComparison.OrdinalIgnoreCase)))
@@ -137,7 +140,8 @@ public sealed class NeoClrProjectMetadataProvider : IProjectMetadataProvider
                 options = options.WithRuntimeDisposalContract(nativeDisposal with { AllowAsyncScopeExitCleanup = true });
             if (!string.IsNullOrWhiteSpace(nativeHelper) && options.RuntimeIterationContract is { Async: { } nativeIteration } iteration)
                 options = options.WithRuntimeIterationContract(iteration with { Async = nativeIteration with { AllowGeneratorBodies = true } });
-            configurations[Path.GetFullPath(projectFilePath)] = new(catalog, executionPaths, seed, contracts, false, nativeCore, nativeHelper, outputFormat);
+            configurations[Path.GetFullPath(projectFilePath)] = new(catalog, executionPaths, seed, contracts, false, nativeCore, nativeHelper, outputFormat)
+            { SharedFrameworkPaths = framework!.Values.ToArray() };
             return new(options, catalog.References);
         }
         if (runtimeContractsPath is not null)
@@ -211,6 +215,8 @@ public sealed class NeoClrProjectConfiguration
     public NeoClrOutputFormat OutputFormat { get; }
     /// <summary>Semantic and emission artifact identities from one read.</summary>
     public NeoClrReferenceCatalog Catalog { get; }
+    /// <summary>SDK-owned references excluded from private application staging.</summary>
+    public IReadOnlyList<string> SharedFrameworkPaths { get; internal init; } = [];
     /// <summary>Explicit native runtime dependency paths.</summary>
     public IReadOnlyList<string> ReferencePaths { get; }
     /// <summary>Exact registered native artifact selected as the runtime Object root, if configured.</summary>
