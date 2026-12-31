@@ -278,6 +278,31 @@ public sealed class RavenDocGenerationTests : CompilationTestBase
     }
 
     [Fact]
+    public void CSharpExtensionGroupsUseOwnerAndReceiverNames()
+    {
+        var reference = MetadataReference.CreateFromFile(typeof(HandlerExtensions).Assembly.Location);
+        var (compilation, _) = CreateCompilation("", references: [.. TestMetadataReferences.Default, reference]);
+        var assembly = (AssemblySymbol)compilation.GetAssemblyOrModuleSymbol(reference)!;
+        var output = Path.Combine(Path.GetTempPath(), "ravendoc-tests", Guid.NewGuid().ToString("N"));
+        var owner = typeof(HandlerExtensions).FullName!;
+        try
+        {
+            DocumentationGenerator.ProcessAssembly(compilation, assembly, output,
+                new DocumentationSiteOptions([], Types: [owner]));
+            var targets = DocumentationGenerator.ExportXrefs(output);
+            var extensionPage = File.ReadAllText(Path.Combine(output, targets["T:" + owner]));
+            extensionPage.ShouldContain("HandlerExtensions for HandlerFixture");
+            var group = targets.Single(pair => pair.Key.StartsWith($"T:{owner}+", StringComparison.Ordinal));
+            var groupPage = File.ReadAllText(Path.Combine(output, group.Value));
+            groupPage.ShouldContain("<h1>HandlerExtensions for HandlerFixture</h1>");
+            groupPage.ShouldContain("extension HandlerExtensions for HandlerFixture");
+            groupPage.ShouldContain("property_Size.html");
+            groupPage.ShouldNotContain("&lt;M&gt;$");
+        }
+        finally { if (Directory.Exists(output)) Directory.Delete(output, true); }
+    }
+
+    [Fact]
     public void ExternalSubclassContractsIncludeProtectedMembers()
     {
         var root = Path.Combine(Path.GetTempPath(), "ravendoc-tests", Guid.NewGuid().ToString("N"));
@@ -1669,5 +1694,15 @@ public sealed class RavenDocGenerationTests : CompilationTestBase
             if (Directory.Exists(outputPath))
                 Directory.Delete(outputPath, recursive: true);
         }
+    }
+}
+
+public sealed class HandlerFixture { }
+
+public static class HandlerExtensions
+{
+    extension(HandlerFixture handler)
+    {
+        public int Size => 1;
     }
 }

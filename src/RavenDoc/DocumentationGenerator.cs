@@ -1299,7 +1299,7 @@ public static partial class DocumentationGenerator
                 row.Summary,
                 specializedExtensions?.Contains(row.Symbol) == true ? GetNavigationName(row.Symbol, receiverBound: true) :
                 row.Symbol is TypeSymbol extensionType && IsExtensionContainer(extensionType)
-                    ? GetTypeName(extensionType) + " for " + string.Join(", ", GetExtensionReceivers(extensionType).Select(NavigationType))
+                    ? GetExtensionHeading(extensionType, GetExtensionReceivers(extensionType))
                     : GetNavigationName(BindNavigationReceiver(row.Symbol, context), IsContributedExtension(row.Symbol, context)),
                 row.Symbol switch
                 {
@@ -2212,10 +2212,24 @@ public static partial class DocumentationGenerator
         return s.Replace("<", "&lt;").Replace(">", "&gt;");
     }
 
+    // C# stores each extension receiver in a generated nested group. Its metadata
+    // name remains part of the link identity, but the outer class names the API.
+    private static bool IsCSharpExtensionGroup(TypeSymbol type)
+        => type.ContainingType is not null && type.Name.StartsWith("<G>$", StringComparison.Ordinal)
+            && type.GetExtensionReceiverType() is not null;
+
+    private static string GetExtensionHeading(TypeSymbol type, IReadOnlyList<TypeSymbol> receivers)
+    {
+        var owner = IsCSharpExtensionGroup(type) ? type.ContainingType! : type;
+        return GetTypeName(owner) + " for " + string.Join(", ", receivers.Select(NavigationType));
+    }
+
     private static string GetTypeName(TypeSymbol type)
     {
         if (type is not NamedTypeSymbol named)
             return type.ToDisplayString(BaseTypeDisplayFormat);
+        if (IsCSharpExtensionGroup(type))
+            return GetExtensionHeading(type, GetExtensionReceivers(type));
         if (type is UnionCaseTypeSymbol { IsUnionCase: true })
             return type.Name;
         if (!AssociatedTypeRequirement.GetNames(named).IsEmpty)
@@ -2243,7 +2257,7 @@ public static partial class DocumentationGenerator
 
         var extensionReceivers = symbol is TypeSymbol typeSymbol ? GetExtensionReceivers(typeSymbol) : [];
         var signature = extensionReceivers.Count == 1 && symbol is TypeSymbol extensionType
-            ? $"extension {GetTypeName(extensionType)} for {NavigationType(extensionReceivers[0])}"
+            ? "extension " + GetExtensionHeading(extensionType, extensionReceivers)
             : extensionReceivers.Count > 1
             ? "" // A container with several receivers has no single extension declaration.
             : symbol is MethodSymbol { IsExtensionMethod: true } extensionMethod
@@ -2503,7 +2517,9 @@ public static partial class DocumentationGenerator
         => symbol.Name == ExtensionMarkerMethodName ||
            symbol is TypeSymbol &&
            (symbol.Name.StartsWith(ExtensionGroupingTypePrefix, StringComparison.Ordinal) ||
-            symbol.Name.StartsWith(ExtensionMarkerTypePrefix, StringComparison.Ordinal));
+            symbol.Name.StartsWith(ExtensionMarkerTypePrefix, StringComparison.Ordinal) ||
+            symbol.Name.StartsWith("<M>$", StringComparison.Ordinal) &&
+            symbol.ContainingType is { } group && IsCSharpExtensionGroup(group));
 
     private static IEnumerable<Symbol> PreferDocumentableGenericDefinitions(
         IEnumerable<Symbol> members)

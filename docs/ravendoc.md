@@ -428,8 +428,9 @@ reference-heading scale, while editor-like Raven signatures carry the primary
 visual weight. Generic interface declarations preserve `out` and `in` qualifiers from source or imported metadata; constructed type arguments remain unannotated. Type-page declarations include visibility. Compact member signatures omit the leading `public` modifier. Private and internal accessor details
 remain implementation details; restricted accessors are shown only when they
 contribute to the inheritable surface through protected accessibility.
-Compiler-emitted extension grouping and marker types are also excluded from
-the Raven-facing reference. Case-declared unions receive a dedicated Cases
+C# extension groups use the declaring class and receiver as their label, such
+as `SymbolExtensions for RefKind`. The reference hides compiler-generated
+marker types and Raven's generated extension grouping types. Case-declared unions receive a dedicated Cases
 section using their logical Raven case names and parameter signatures.
 Parenthesized unions of member types remain a distinct shape and do not receive
 a Cases section. Namespace and member kinds use distinct symbols, generic
