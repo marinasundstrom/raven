@@ -95,6 +95,33 @@ public sealed class MatchLoweringContractTests
         Assert.True(host.Locals.Last().IsMutable);
     }
 
+    [Fact]
+    public void WrappedNeverCallKeepsTypedStoreAlongsideReturningAndTransferringArms()
+    {
+        var host = new Host();
+        var never = Named("System.Runtime", "System.Never");
+        Set(never, "get_Arity", 0);
+        Set(never, "get_IsValueType", false);
+        Set(never, "get_ContainingAssembly", Make<AssemblySymbol>(SymbolKind.Assembly, "System.Runtime"));
+        Set(never.ContainingNamespace!, "ToMetadataName", "System");
+        var stop = Make<MethodSymbol>(SymbolKind.Method, "Stop");
+        Set(stop, "get_ReturnType", never);
+        Set(stop, "GetReturnTypeAttributes", System.Collections.Immutable.ImmutableArray<AttributeData>.Empty);
+        var call = new BoundParenthesizedExpression(new BoundInvocationExpression(stop, []));
+        var converted = new BoundConversionExpression(call, host.BooleanType, default);
+        var ordinary = new BoundDefaultValueExpression(host.BooleanType);
+        var discard = new BoundDiscardPattern(host.BooleanType);
+        var match = new BoundMatchExpression(ordinary, [
+            new(discard, ordinary, ordinary),
+            new(discard, ordinary, new BoundReturnExpression(ordinary, host.BooleanType)),
+            new(discard, null, converted)], host.BooleanType);
+
+        var block = new MatchLowering(host, host).RewriteExpression(match);
+
+        var store = Assert.Single(block.Statements.OfType<BoundAssignmentStatement>());
+        Assert.Same(converted, Assert.IsType<BoundLocalAssignmentExpression>(store.Expression).Right);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
