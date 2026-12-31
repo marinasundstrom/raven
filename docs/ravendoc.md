@@ -542,6 +542,20 @@ RavenDoc keeps three independent navigation models:
 - The page outline uses headings from the current page and is independent of
   both navigation menus.
 
+On narrow screens the header menu still takes readers to other parts of the
+site. A sticky row below it gives readers access to the sidebars as they scroll.
+
+- **Browse** opens the section tree or API browser when the left sidebar
+  collapses (760 px and below).
+- **On this page** lists the visible second- and third-level headings when
+  the outline collapses (980 px and below). It highlights the current section
+  and updates when the reader regroups API members. Pages with no headings
+  or with the outline disabled omit this control.
+
+Selecting a link closes its panel. Escape closes the panel and returns focus
+to the button. RavenDoc measures the header and row so linked headings stay
+visible below them.
+
 Set `"namespaceNavigation": "flat"` in the site configuration to list full namespace
 names as alphabetically sorted peers (for example `System`, `System.Networking`,
 `System.Web`). Each namespace still expands to its types; nested types and union

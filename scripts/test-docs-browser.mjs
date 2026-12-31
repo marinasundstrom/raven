@@ -455,7 +455,43 @@ try {
       Math.abs(heading.getBoundingClientRect().top - parseFloat(getComputedStyle(heading).scrollMarginTop)) < 2;
   });
   assert.deepEqual(await selectedTopic.allTextContents(), ['Self']);
+  // The site menu, document browser and page outline have distinct scopes.
+  const readingBar = page.locator('.reading-bar');
+  const jump = readingBar.getByRole('button', { name: 'On this page' });
+  const mobileOutline = readingBar.locator('#page-outline-links');
+  const header = await page.locator('.site-header').boundingBox();
+  assert.ok(Math.abs((await readingBar.boundingBox()).y - header.height) < 1);
+  await jump.click();
+  assert.equal(await mobileOutline.locator('[aria-current]').getAttribute('href'), '#native-self-contracts');
+  await page.keyboard.press('Tab');
+  assert.ok(await mobileOutline.locator('a:focus').count());
+  await page.keyboard.press('Escape');
+  assert.ok(await jump.evaluate(button => button === document.activeElement));
+  assert.ok(await mobileOutline.isHidden());
+  await jump.click();
+  await page.locator('.site-menu-toggle').click();
+  assert.ok(await mobileOutline.isHidden());
+  await page.keyboard.press('Escape');
+  await jump.click();
+  await mobileOutline.locator('a[href="#associated-types"]').click();
+  await page.waitForFunction(() => {
+    const heading = document.getElementById('associated-types');
+    return location.hash === '#associated-types' &&
+      Math.abs(heading.getBoundingClientRect().top - parseFloat(getComputedStyle(heading).scrollMarginTop)) < 2;
+  });
+  assert.ok(await mobileOutline.isHidden());
+  await browse.click();
+  await page.locator('.documentation-navigation a[href$="#native-self-contracts"]').click();
+  assert.ok(await page.locator('#api-browser').isHidden());
+  await page.setViewportSize({ width: 820, height: 900 });
+  assert.ok(await browse.isHidden());
+  await page.locator('#api-browser').waitFor({ state: 'visible' });
+  await jump.click();
+  assert.ok(await mobileOutline.isVisible());
   await page.setViewportSize({ width: 1280, height: 900 });
+  await page.locator('.page-outline #page-outline-links').waitFor();
+  assert.ok(await readingBar.isHidden());
+  assert.equal(await page.locator('#page-outline-links').count(), 1);
   await followLink(page.locator('.site-navigation').getByRole('link', { name: 'Getting started', exact: true }));
   assert.deepEqual(await readingLinks(), hierarchy);
   assert.equal(await page.locator('#api-browser-heading').textContent(), 'Getting started');
