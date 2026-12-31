@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-09-27**.
 
 ## Unreleased
 
+- RavenDoc resolves accessor method IDs to the generated property, indexer or event page.
+
 - RavenDoc keeps Browse and On this page available while readers scroll on narrow screens.
 
 - RavenDoc highlights labeled examples in other languages, including XML, Bash, JavaScript and neoIL. Shell examples highlight common commands.
@@ -8489,6 +8491,8 @@ Impact:
   `DocumentationFile`, and `MarkdownDocumentationOutputPath` on open/save so
   documentation emission settings round-trip cleanly through project editing.
 ## Unreleased
+
+- RavenDoc resolves accessor method IDs to the generated property, indexer or event page.
 
 ### Added
 - Added a separate context-driven code refactoring provider pipeline so editor suggestions can appear without requiring a backing diagnostic. The workspace and language server now surface diagnostic-backed quick fixes and diagnostic-free refactorings as distinct code action sources.
