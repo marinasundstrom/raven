@@ -1017,19 +1017,7 @@ internal partial class PENamedTypeSymbol : PESymbol, NamedTypeSymbol, ICliRuntim
                 if (_memberNamesLoaded.Contains(GetSimpleMetadataMemberName(methodInfo.Name)))
                     continue;
 
-                if (methodInfo.IsSpecialName &&
-                    methodInfo.Name != "<Extension>$" &&
-                    !methodInfo.Name.StartsWith("op_", StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                var name = methodInfo.Name;
-
-                if (name.StartsWith("get_")
-                    || name.StartsWith("set_")
-                    || name.StartsWith("add_")
-                    || name.StartsWith("remove_"))
+                if (!PEMethodKind.ImportAsMethod(methodInfo))
                     continue;
 
                 new PEMethodSymbol(
@@ -1217,17 +1205,7 @@ internal partial class PENamedTypeSymbol : PESymbol, NamedTypeSymbol, ICliRuntim
                 if (!string.Equals(GetSimpleMetadataMemberName(methodInfo.Name), name, StringComparison.Ordinal))
                     continue;
 
-                if (methodInfo.IsSpecialName &&
-                    methodInfo.Name != "<Extension>$" &&
-                    !methodInfo.Name.StartsWith("op_", StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                if (name.StartsWith("get_")
-                    || name.StartsWith("set_")
-                    || name.StartsWith("add_")
-                    || name.StartsWith("remove_"))
+                if (!PEMethodKind.ImportAsMethod(methodInfo))
                     continue;
 
                 new PEMethodSymbol(

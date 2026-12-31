@@ -58,19 +58,27 @@ public sealed class CompletionMemberTests
     }
 
     [Theory]
-    [InlineData("get_Length", true)]
-    [InlineData("set_Name", true)]
-    [InlineData("remove_Changed", true)]
-    [InlineData("add_Changed", true)]
-    [InlineData("op_Implicit", true)]
-    [InlineData(".ctor", true)]
-    [InlineData(".cctor", true)]
-    [InlineData("Finalize", true)]
-    [InlineData("Get_Value", false)]
-    [InlineData("Map", false)]
-    public void MethodFilteringReadsTheNameOnce(string name, bool hidden)
+    [InlineData("get_Length", MethodKind.PropertyGet, true)]
+    [InlineData("set_Name", MethodKind.PropertySet, true)]
+    [InlineData("set_Name", MethodKind.InitOnly, true)]
+    [InlineData("remove_Changed", MethodKind.EventRemove, true)]
+    [InlineData("add_Changed", MethodKind.EventAdd, true)]
+    [InlineData("op_Implicit", MethodKind.Conversion, true)]
+    [InlineData("op_Addition", MethodKind.UserDefinedOperator, true)]
+    [InlineData(".ctor", MethodKind.Constructor, true)]
+    [InlineData(".cctor", MethodKind.StaticConstructor, true)]
+    [InlineData("Finalize", MethodKind.Ordinary, true)]
+    [InlineData("get_Length", MethodKind.Ordinary, false)]
+    [InlineData("set_Name", MethodKind.Ordinary, false)]
+    [InlineData("remove_Changed", MethodKind.Ordinary, false)]
+    [InlineData("add_Changed", MethodKind.Ordinary, false)]
+    [InlineData("op_Implicit", MethodKind.Ordinary, false)]
+    [InlineData("Get_Value", MethodKind.Ordinary, false)]
+    [InlineData("Map", MethodKind.Ordinary, false)]
+    public void MethodFilteringReadsTheNameOnce(string name, MethodKind kind, bool hidden)
     {
         var method = Make<MethodSymbol>(SymbolKind.Method, name);
+        Set(method, "get_MethodKind", kind);
         Set(method, "get_IsConstructor", false);
         ((IdentityProxy)(object)method).ReadOnce.UnionWith(["get_Name", "get_MethodKind"]);
         Assert.Equal(hidden, CompletionMembers.IsSuppressedCompletionMethod(method));

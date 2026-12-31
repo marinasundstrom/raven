@@ -66,7 +66,7 @@ public sealed class PEMethodKindContractTests
         var module = assembly.DefineDynamicModule("Fixture");
         var modifier = module.DefineType("Other.IsExternalInit", TypeAttributes.Public).CreateType()!;
         var type = module.DefineType("Owner", TypeAttributes.Public);
-        var setter = type.DefineMethod("set_Value", MethodAttributes.Public, CallingConventions.Standard,
+        var setter = type.DefineMethod("set_Value", MethodAttributes.Public | MethodAttributes.SpecialName, CallingConventions.Standard,
             typeof(void), [modifier], null, [typeof(int)], null, null);
         setter.GetILGenerator().Emit(OpCodes.Ret);
         var method = type.CreateType()!.GetMethod("set_Value")!;

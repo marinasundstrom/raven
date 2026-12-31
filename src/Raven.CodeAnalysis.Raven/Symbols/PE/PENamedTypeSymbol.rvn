@@ -867,11 +867,7 @@ internal partial open class PENamedTypeSymbol : PESymbol, NamedTypeSymbol, ICliR
                 if _memberNamesLoaded.Contains(GetSimpleMetadataMemberName(methodInfo.Name)) {
                     continue
                 }
-                if methodInfo.IsSpecialName && methodInfo.Name != "<Extension>$" && !methodInfo.Name.StartsWith("op_", StringComparison.Ordinal) {
-                    continue
-                }
-                let name = methodInfo.Name
-                if name.StartsWith("get_") || name.StartsWith("set_") || name.StartsWith("add_") || name.StartsWith("remove_") {
+                if !PEMethodKind.ImportAsMethod(methodInfo) {
                     continue
                 }
                 PEMethodSymbol(_reflectionTypeLoader, methodInfo, self, [MetadataLocation(ContainingModule!)])
@@ -962,10 +958,7 @@ internal partial open class PENamedTypeSymbol : PESymbol, NamedTypeSymbol, ICliR
                 if !string.Equals(GetSimpleMetadataMemberName(methodInfo.Name), name, StringComparison.Ordinal) {
                     continue
                 }
-                if methodInfo.IsSpecialName && methodInfo.Name != "<Extension>$" && !methodInfo.Name.StartsWith("op_", StringComparison.Ordinal) {
-                    continue
-                }
-                if name.StartsWith("get_") || name.StartsWith("set_") || name.StartsWith("add_") || name.StartsWith("remove_") {
+                if !PEMethodKind.ImportAsMethod(methodInfo) {
                     continue
                 }
                 PEMethodSymbol(_reflectionTypeLoader, methodInfo, self, [MetadataLocation(ContainingModule!)])

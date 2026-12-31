@@ -180,13 +180,18 @@ the existing Task/Task<T> rule; it does not resolve Raven type symbols.
 
 ## Imported method classification
 
-Both PEMethodSymbol constructor paths use PEMethodKind, maintained in C# and Raven.
-Classification uses ordinal metadata-name prefixes and the required return modifier
-System.Runtime.CompilerServices.IsExternalInit for init-only setters. An unrelated
-modifier with the same short name does not establish init semantics. Constructors,
-operators, conversion operators, ordinary accessors, events and qualified explicit
-interface implementations keep their existing classifications. This removes a
-constructor-path discrepancy before porting the rest of the PE method importer.
+Both compiler implementations use `PEMethodKind` for named lookup and full
+member enumeration. In CLI metadata, `get_`, `set_`, `add_`, `remove_` and
+`op_` have special meaning only when the method carries `SpecialName`.
+For example, an ordinary `get_Value(int)` can coexist with the getter for
+`Value`. Raven binds the former as a method and the latter through the property.
+Completion uses the method kind to show ordinary methods and hide accessors
+and operators.
+
+Property and event import owns the associated methods. Init-only setters
+also require the return modifier `System.Runtime.CompilerServices.IsExternalInit`.
+An unrelated modifier with the same short name does not establish init semantics.
+Qualified explicit interface implementations retain their own method kind.
 
 ## Imported parameters
 

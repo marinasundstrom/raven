@@ -11,17 +11,11 @@ internal static class CompletionMembers
 
     internal static bool IsSuppressedCompletionMethod(MethodSymbol method)
     {
-        if (method.MethodKind is MethodKind.Constructor or MethodKind.PropertyGet or MethodKind.PropertySet
-            or MethodKind.EventAdd or MethodKind.EventRemove or MethodKind.EventRaise || method.IsConstructor)
-            return true;
-
-        var name = method.Name;
-        return name is "Finalize" or ".ctor" or ".cctor" ||
-            name.StartsWith("get_", StringComparison.Ordinal) ||
-            name.StartsWith("set_", StringComparison.Ordinal) ||
-            name.StartsWith("add_", StringComparison.Ordinal) ||
-            name.StartsWith("remove_", StringComparison.Ordinal) ||
-            name.StartsWith("op_", StringComparison.Ordinal);
+        return method.MethodKind is MethodKind.Constructor or MethodKind.StaticConstructor or
+            MethodKind.PropertyGet or MethodKind.PropertySet or MethodKind.InitOnly or
+            MethodKind.EventAdd or MethodKind.EventRemove or MethodKind.EventRaise or
+            MethodKind.UserDefinedOperator or MethodKind.BuiltinOperator or MethodKind.Conversion ||
+            method.IsConstructor || method.Name is "Finalize" or ".ctor" or ".cctor";
     }
 
     internal static bool IsImportDirectiveTypeMemberCompletion(Symbol member)
