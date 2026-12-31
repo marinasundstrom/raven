@@ -22,6 +22,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-12-30**.
 
 - Fixed .NET metadata import and completion for ordinary methods named with `get_`, `set_`, `add_`, `remove_` or `op_` prefixes. For example, an imported `get_Value(int)` can now be called alongside the `Value` property.
 
+- Preserve the typed result of a match arm that calls a method returning `Never`. Native verification now accepts the result join for methods such as HumanizedInstant.ToString. Shared lowering tests cover a wrapped call, an explicit transfer and the legacy Unit-returning fault intrinsic.
+
 - Fixed native dispatch of static and instance interface property getters on constrained type parameters. Explicit generic calls can infer associated unit types from the receiver’s interface conformance, including calls with no value arguments.
 
 ### Breaking changes

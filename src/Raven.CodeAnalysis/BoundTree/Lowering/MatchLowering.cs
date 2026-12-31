@@ -84,12 +84,23 @@ internal readonly struct MatchLowering(BoundTreeRewriter visitor, MatchLoweringS
     private BoundStatement AssignResult(LocalSymbol result, BoundExpression value)
     {
         var converted = services.ConvertResult(value, result.Type);
-        if (BoundNodeFacts.IsAbruptExpression(converted))
+        // A Never-returning call still has a value signature in emitted IL.
+        // Preserve the typed store on its verifier-visible return edge.
+        if (BoundNodeFacts.IsAbruptExpression(converted) && !IsNeverCall(converted))
             return new BoundExpressionStatement(converted);
 
         return new BoundAssignmentStatement(new BoundLocalAssignmentExpression(
             result, new BoundLocalAccess(result), converted, services.UnitType));
     }
+
+    private static bool IsNeverCall(BoundExpression expression) => expression switch
+    {
+        BoundConversionExpression conversion => IsNeverCall(conversion.Expression),
+        BoundParenthesizedExpression grouped => IsNeverCall(grouped.Expression),
+        BoundRequiredResultExpression required => IsNeverCall(required.Operand),
+        BoundInvocationExpression call => call.Method.ReturnType.IsNever(),
+        _ => false
+    };
 
     private static BoundStatement AsStatement(BoundExpression expression) => expression switch
     {
