@@ -134,7 +134,18 @@ if (samples.length) {
 
     const apiBrowser = document.querySelector("#api-browser");
     const apiToggle = document.querySelector(".api-browser-toggle");
+    const outline = document.querySelector("#page-outline-links");
+    if (!apiToggle && !outline) return;
+
+    // Keep the site menu in the header. Each sidebar gets a compact control
+    // only at widths where that sidebar no longer fits beside the article.
+    const bar = document.createElement("div");
+    bar.className = "reading-bar";
+    document.querySelector(".documentation-shell").before(bar);
     if (apiBrowser && apiToggle) {
+        apiToggle.setAttribute("aria-label", apiToggle.textContent.trim());
+        apiToggle.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M10 4v16M6 9h1m-1 3h1"/></svg>Browse';
+        bar.append(apiToggle);
         const smallScreen = window.matchMedia("(max-width: 760px)");
         const closeBrowser = () => {
             apiBrowser.close();
@@ -160,6 +171,7 @@ if (samples.length) {
         });
         apiBrowser.addEventListener("close", () => apiToggle.setAttribute("aria-expanded", "false"));
         apiBrowser.addEventListener("click", event => {
+            if (smallScreen.matches && event.target.closest("a[href]")) closeBrowser();
             if (event.target !== apiBrowser || !smallScreen.matches) return;
             const bounds = apiBrowser.getBoundingClientRect();
             if (event.clientX < bounds.left || event.clientX > bounds.right ||
@@ -167,13 +179,21 @@ if (samples.length) {
         });
     }
 
-    const outline = document.querySelector("#page-outline-links");
-    if (!outline)
-        return;
+    if (!outline) return;
+
+    const card = outline.parentElement;
+    const compact = matchMedia("(max-width: 980px)");
+    const jump = document.createElement("button");
+    jump.type = "button";
+    jump.className = "outline-toggle";
+    jump.setAttribute("aria-controls", outline.id);
+    jump.innerHTML = 'On this page<svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>';
+    outline.setAttribute("aria-label", "On this page");
+    bar.append(jump);
 
     const entries = [];
     let currentLink;
-    const trackSection = () => {
+    const trackSection = (reveal = false) => {
         if (!entries.length || (!outline.clientHeight && !topics.size)) return;
         const threshold = parseFloat(getComputedStyle(entries[0].heading).scrollMarginTop) + 1;
         let first = 0;
@@ -187,14 +207,14 @@ if (samples.length) {
             window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 1;
         // Several headings can share the last scroll position. Honor an
         // explicit destination there, even if it is not the final heading.
-        const target = topics.size && atBottom && location.hash
+        const target = atBottom && location.hash
             ? entries.find(entry => entry.link.hash === location.hash &&
                 entry.heading.getBoundingClientRect().top >= threshold - 2)
             : null;
         const entry = target ?? entries[atBottom ? entries.length - 1 : Math.max(0, first - 1)];
         if (topics.size) selectTopic(first || atBottom ? entry.topicHash : "");
         const link = entry.link;
-        if (link === currentLink || !outline.clientHeight) return;
+        if ((!reveal && link === currentLink) || !outline.clientHeight) return;
         currentLink?.removeAttribute("aria-current");
         currentLink = link;
         link.setAttribute("aria-current", "location");
@@ -214,6 +234,34 @@ if (samples.length) {
     window.addEventListener("scroll", scheduleTracking, { passive: true });
     window.addEventListener("resize", scheduleTracking);
     new ResizeObserver(scheduleTracking).observe(document.querySelector(".api-content"));
+    // Move the existing links so grouping, deep links and the active section
+    // stay in sync without building another outline.
+    const setExpanded = open => {
+        jump.setAttribute("aria-expanded", String(open));
+        outline.hidden = compact.matches && !open;
+        if (open) trackSection(true);
+    };
+    const syncOutline = () => {
+        (compact.matches ? bar : card).append(outline);
+        setExpanded(false);
+        scheduleTracking();
+    };
+    compact.addEventListener("change", syncOutline);
+    syncOutline();
+    jump.addEventListener("click", () => setExpanded(outline.hidden));
+    document.addEventListener("click", event => {
+        if (compact.matches && !outline.hidden && !jump.contains(event.target) &&
+            (!outline.contains(event.target) || event.target.closest("a"))) setExpanded(false);
+    });
+    document.addEventListener("focusin", event => {
+        if (compact.matches && !outline.hidden && !bar.contains(event.target)) setExpanded(false);
+    });
+    document.addEventListener("keydown", event => {
+        if (event.key === "Escape" && compact.matches && !outline.hidden) {
+            setExpanded(false);
+            jump.focus();
+        }
+    });
     const updateOutline = () => {
         entries.length = 0;
         currentLink = null;
@@ -229,13 +277,12 @@ if (samples.length) {
             if (topics.has(link.hash)) topicHash = link.hash;
             entries.push({ heading, link, topicHash });
         }
+        card.parentElement.hidden = jump.hidden = !entries.length;
+        if (jump.hidden) setExpanded(false);
         scheduleTracking();
     };
     document.addEventListener("ravendoc:members-grouped", updateOutline);
     updateOutline();
-
-    if (outline.childElementCount === 0)
-        document.querySelector(".page-outline")?.remove();
 })();
 
 
@@ -352,12 +399,16 @@ if (samples.length) {
 (() => {
     const header = document.querySelector(".site-header");
     const sidebar = document.querySelector(".api-sidebar");
+    const bar = document.querySelector(".reading-bar");
     const outlineCard = document.querySelector(".page-outline-card");
     if (!header) return;
     let pending = false;
     const measure = () => {
         pending = false;
         document.documentElement.style.setProperty("--site-header-height", `${header.getBoundingClientRect().height}px`);
+        if (bar?.offsetHeight) {
+            bar.style.setProperty("--reading-menu-height", `${Math.max(0, window.innerHeight - bar.getBoundingClientRect().bottom - 12)}px`);
+        }
         if (outlineCard?.getClientRects().length) {
             const available = window.innerHeight - outlineCard.getBoundingClientRect().top - 16;
             outlineCard.style.setProperty("--outline-available-height", `${Math.max(0, available)}px`);
@@ -377,6 +428,14 @@ if (samples.length) {
     observer.observe(header);
     const notice = document.querySelector(".release-notice");
     if (notice) observer.observe(notice);
+    const measureBar = () => {
+        document.documentElement.style.setProperty("--reading-bar-height", `${bar.offsetHeight}px`);
+        schedule();
+    };
+    if (bar) {
+        measureBar();
+        new ResizeObserver(measureBar).observe(bar);
+    }
     // Measure after the mobile menu collapses, before positioning deep links.
     schedule();
 })();
