@@ -1,3 +1,5 @@
+using Raven.CodeAnalysis.Syntax;
+
 using Raven.CodeAnalysis.Symbols;
 
 using static Raven.CodeAnalysis.Tests.Symbols.MetadataSymbolFixture;
@@ -120,6 +122,28 @@ public sealed class MatchLoweringContractTests
 
         var store = Assert.Single(block.Statements.OfType<BoundAssignmentStatement>());
         Assert.Same(converted, Assert.IsType<BoundLocalAssignmentExpression>(store.Expression).Right);
+    }
+
+    [Fact]
+    public void LegacyUnitReturningPanicKeepsItsStatementOnlyArm()
+    {
+        var tree = SyntaxTree.ParseText("namespace System\npublic func Panic(message: string) { }");
+        var compilation = Compilation.Create("NeoCLR.CoreProbe", [tree],
+            TestMetadataReferences.DefaultWithRavenCore,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var syntax = tree.GetRoot().DescendantNodes().OfType<FunctionStatementSyntax>().Single();
+        var method = (MethodSymbol)compilation.GetSemanticModel(tree).GetDeclaredSymbol(syntax)!;
+        Assert.True(BoundNodeFacts.IsTerminalRuntimeFault(method));
+        var host = new Host();
+        var input = new BoundDefaultValueExpression(host.BooleanType);
+        var call = new BoundInvocationExpression(method, [new BoundDefaultValueExpression(method.Parameters[0].Type)]);
+        var match = new BoundMatchExpression(input, [new(new BoundDiscardPattern(host.BooleanType), null, call)],
+            host.BooleanType);
+
+        var block = new MatchLowering(host, host).RewriteExpression(match);
+
+        Assert.Contains(block.Statements.OfType<BoundExpressionStatement>(), statement => statement.Expression == call);
+        Assert.Empty(block.Statements.OfType<BoundAssignmentStatement>());
     }
 
     [Theory]
