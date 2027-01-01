@@ -1,0 +1,47 @@
+{
+  "medianSeconds": {
+    "CSharp": 1082.507114833,
+    "Raven": 779.764264333
+  },
+  "ravenOverCSharp": 0.7203317683997813,
+  "runs": [
+    {
+      "round": 1,
+      "host": "Raven.CodeAnalysis",
+      "sources": 3038,
+      "references": 194,
+      "elapsedSeconds": 1081.3296645,
+      "parseSeconds": 14.9039525,
+      "setupSeconds": 0.0237752,
+      "bindAndEmitSeconds": 1066.3746262,
+      "writeSeconds": 0.0030146,
+      "cpuSeconds": 1242.602694,
+      "peakWorkingSetBytes": 5680480256,
+      "allocatedBytes": 168386819816,
+      "fullBindingPasses": 3038,
+      "outputBytes": 7825920,
+      "processSeconds": 1082.507114833,
+      "userSeconds": 969.769995,
+      "systemSeconds": 273.966398
+    },
+    {
+      "round": 1,
+      "host": "Raven.CodeAnalysis.Raven",
+      "sources": 3038,
+      "references": 194,
+      "elapsedSeconds": 778.8856258,
+      "parseSeconds": 9.8578747,
+      "setupSeconds": 0.0275831,
+      "bindAndEmitSeconds": 768.9728262,
+      "writeSeconds": 0.0014456,
+      "cpuSeconds": 895.870073,
+      "peakWorkingSetBytes": 5527470080,
+      "allocatedBytes": 182304539848,
+      "fullBindingPasses": 3038,
+      "outputBytes": 7825920,
+      "processSeconds": 779.764264333,
+      "userSeconds": 681.154953,
+      "systemSeconds": 215.503278
+    }
+  ]
+}

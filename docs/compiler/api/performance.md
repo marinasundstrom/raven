@@ -14,6 +14,8 @@ or for generators and analyzers that visit many nodes.
 
 ## Comparing the compiler implementations
 
+See the [January 2027 measurements and parity results](compiler-rebuild.md).
+
 The performance goal is for the Raven-written compiler to rebuild itself
 about as fast as the C# implementation builds the same Raven sources. Compare
 elapsed time, CPU time and peak memory for identical work. A driver build
@@ -146,7 +148,7 @@ methods and no prior semantic diagnostics, allocations fell from 62.96 MB to
 the cold workload in both orders without a preceding metadata benchmark gave
 medians of 571 ms before and 577 ms after across six samples per version.
 The ranges overlapped substantially. These results establish no clear cold
-latency change. A full compiler rebuild remains unmeasured.
+latency change. See the [full rebuild measurements](compiler-rebuild.md).
 
 ## Known method-group lookup
 

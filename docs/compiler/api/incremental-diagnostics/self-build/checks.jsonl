@@ -1,0 +1,36 @@
+{"compiler": "roslyn", "files": 2, "case": "cached", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}]}
+{"compiler": "seed", "files": 2, "case": "cached", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}]}
+{"compiler": "port", "files": 2, "case": "cached", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}]}
+{"compiler": "roslyn", "files": 2, "case": "syntax", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": ["CS1525 Error 91+1 Invalid expression term ';'"], "value": null}, {"diagnostics": [], "value": 10}]}
+{"compiler": "seed", "files": 2, "case": "syntax", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": ["RAV1000 Error 88+0 Expression expected"], "value": null}, {"diagnostics": [], "value": 10}]}
+{"compiler": "port", "files": 2, "case": "syntax", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": ["RAV1000 Error 88+0 Expression expected"], "value": null}, {"diagnostics": [], "value": 10}]}
+{"compiler": "roslyn", "files": 2, "case": "trivia", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}]}
+{"compiler": "seed", "files": 2, "case": "trivia", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}]}
+{"compiler": "port", "files": 2, "case": "trivia", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}]}
+{"compiler": "roslyn", "files": 2, "case": "body", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 15}, {"diagnostics": [], "value": 10}]}
+{"compiler": "seed", "files": 2, "case": "body", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 15}, {"diagnostics": [], "value": 10}]}
+{"compiler": "port", "files": 2, "case": "body", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 15}, {"diagnostics": [], "value": 10}]}
+{"compiler": "roslyn", "files": 2, "case": "error", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": ["CS0103 Error 83+7 The name 'missing' does not exist in the current context"], "value": null}, {"diagnostics": [], "value": 10}]}
+{"compiler": "seed", "files": 2, "case": "error", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": ["RAV0103 Error 81+7 'missing' is not in scope."], "value": null}, {"diagnostics": [], "value": 10}]}
+{"compiler": "port", "files": 2, "case": "error", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": ["RAV0103 Error 81+7 'missing' is not in scope."], "value": null}, {"diagnostics": [], "value": 10}]}
+{"compiler": "roslyn", "files": 2, "case": "api", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": ["CS0117 Error 70+5 'Pricing' does not contain a definition for 'Total'"], "value": null}, {"diagnostics": [], "value": 10}]}
+{"compiler": "seed", "files": 2, "case": "api", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": ["RAV0117 Error 72+5 'Pricing' has no member 'Total'."], "value": null}, {"diagnostics": [], "value": 10}]}
+{"compiler": "port", "files": 2, "case": "api", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": ["RAV0117 Error 72+5 'Pricing' has no member 'Total'."], "value": null}, {"diagnostics": [], "value": 10}]}
+{"compiler": "roslyn", "files": 32, "case": "cached", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}]}
+{"compiler": "seed", "files": 32, "case": "cached", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}]}
+{"compiler": "port", "files": 32, "case": "cached", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}]}
+{"compiler": "roslyn", "files": 32, "case": "syntax", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": ["CS1525 Error 91+1 Invalid expression term ';'"], "value": null}, {"diagnostics": [], "value": 10}]}
+{"compiler": "seed", "files": 32, "case": "syntax", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": ["RAV1000 Error 88+0 Expression expected"], "value": null}, {"diagnostics": [], "value": 10}]}
+{"compiler": "port", "files": 32, "case": "syntax", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": ["RAV1000 Error 88+0 Expression expected"], "value": null}, {"diagnostics": [], "value": 10}]}
+{"compiler": "roslyn", "files": 32, "case": "trivia", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}]}
+{"compiler": "seed", "files": 32, "case": "trivia", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}]}
+{"compiler": "port", "files": 32, "case": "trivia", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}]}
+{"compiler": "roslyn", "files": 32, "case": "body", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 15}, {"diagnostics": [], "value": 10}]}
+{"compiler": "seed", "files": 32, "case": "body", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 15}, {"diagnostics": [], "value": 10}]}
+{"compiler": "port", "files": 32, "case": "body", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 15}, {"diagnostics": [], "value": 10}]}
+{"compiler": "roslyn", "files": 32, "case": "error", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": ["CS0103 Error 83+7 The name 'missing' does not exist in the current context"], "value": null}, {"diagnostics": [], "value": 10}]}
+{"compiler": "seed", "files": 32, "case": "error", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": ["RAV0103 Error 81+7 'missing' is not in scope."], "value": null}, {"diagnostics": [], "value": 10}]}
+{"compiler": "port", "files": 32, "case": "error", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": ["RAV0103 Error 81+7 'missing' is not in scope."], "value": null}, {"diagnostics": [], "value": 10}]}
+{"compiler": "roslyn", "files": 32, "case": "api", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": ["CS0117 Error 70+5 'Pricing' does not contain a definition for 'Total'"], "value": null}, {"diagnostics": [], "value": 10}]}
+{"compiler": "seed", "files": 32, "case": "api", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": ["RAV0117 Error 72+5 'Pricing' has no member 'Total'."], "value": null}, {"diagnostics": [], "value": 10}]}
+{"compiler": "port", "files": 32, "case": "api", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": ["RAV0117 Error 72+5 'Pricing' has no member 'Total'."], "value": null}, {"diagnostics": [], "value": 10}]}

@@ -1,0 +1,12 @@
+{
+  "revision": "d70f1aedd2b811ef98a11cef8d19186bb40b02c8",
+  "dirty": false,
+  "sdk": "11.0.100",
+  "platform": "macOS-27.0.1-arm64-arm-64bit",
+  "compilerSha256": {
+    "CSharp": "a2d08f1956ea81cd7d68fca5dc1bdb909e2045b4b0f0623c897e4cee71ac6313",
+    "Raven": "4978a4c955083f832d475bbae26d29c9a188586b8b26985bf32dabc7ec2b50be"
+  },
+  "inputsSha256": "00ebd07ea8dfab965dbfaa4077659213ee06a1fd478fca44017e8ec4dba0920d",
+  "parity": "not run"
+}
