@@ -19,7 +19,7 @@ internal partial open class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionN
     private class LookupTables {
         readonly field TypeSymbolTypeInfoMapping: ConcurrentDictionary<Type, TypeSymbol> = ConcurrentDictionary<Type, TypeSymbol>()
 
-        readonly field MetadataIdentityTypeMapping: ConcurrentDictionary<(AssemblyName: string, MetadataName: string), NamedTypeSymbol> = ConcurrentDictionary<(AssemblyName: string, MetadataName: string), NamedTypeSymbol>()
+        readonly field MetadataIdentityTypeMapping: ConcurrentDictionary<(AssemblyName: string, MetadataName: string), NamedTypeSymbol?> = ConcurrentDictionary<(AssemblyName: string, MetadataName: string), NamedTypeSymbol?>()
 
         readonly field ResolvedMetadataTypes: ConcurrentDictionary<string, NamedTypeSymbol> = ConcurrentDictionary<string, NamedTypeSymbol>(StringComparer.Ordinal)
 
@@ -94,7 +94,7 @@ internal partial open class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionN
             return typeSymbol
         }
         let metadataIdentity = BuildMetadataIdentity(type)
-        if Tables.MetadataIdentityTypeMapping.TryGetValue(metadataIdentity, out let metadataType) {
+        if Tables.MetadataIdentityTypeMapping.TryGetValue(metadataIdentity, out let metadataType) && metadataType is not null {
             return metadataType
         }
         // If the runtime type belongs to this module's assembly, we can intern it directly.
@@ -122,7 +122,7 @@ internal partial open class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionN
             if assemblySymbol.GetTypeByMetadataName(type.FullName ?? type.Name) is { } namedType {
                 return namedType
             }
-            if assemblySymbol.PrimaryModule.Tables.MetadataIdentityTypeMapping.TryGetValue(metadataIdentity, out let cached) {
+            if assemblySymbol.PrimaryModule.Tables.MetadataIdentityTypeMapping.TryGetValue(metadataIdentity, out let cached) && cached is not null {
                 return cached
             }
             return assemblySymbol.GetType(type)
@@ -203,8 +203,13 @@ internal partial open class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionN
             return cached
         }
         let type = assembly.GetType(fullName, throwOnError: false, ignoreCase: false)
-        if let type: Type = type {
-            return GetType(type)
+        if let resolved: Type = type {
+            return GetType(resolved)
+        }
+
+        // Cache only reflection misses. A later concrete type registration replaces null.
+        if !assembly.IsDynamic {
+            Tables.MetadataIdentityTypeMapping.TryAdd(metadataIdentity, null)
         }
         return null
     }

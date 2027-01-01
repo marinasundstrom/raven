@@ -12,6 +12,50 @@ namespace Raven.CodeAnalysis.Tests.Symbols;
 public sealed class PEModuleContractTests
 {
     [Fact]
+    public void RepeatedReflectionMissStillAllowsNamespaceAndConcreteTypeLookup()
+    {
+        var runtime = new CountingAssembly();
+        var (_, module) = Create(runtime);
+        var root = module.GlobalNamespace;
+
+        Assert.Null(module.ResolveMetadataMember(root, "System.String"));
+        Assert.Null(module.ResolveMetadataMember(root, "System.String"));
+        Assert.Equal(1, runtime.Probes);
+
+        var text = Assert.IsAssignableFrom<NamedTypeSymbol>(module.GetType(typeof(string)));
+        Assert.Same(text, module.ResolveMetadataMember(root, "System.String"));
+        var ns = Assert.IsAssignableFrom<NamespaceSymbol>(module.ResolveMetadataMember(root, "System"));
+        Assert.Same(ns, module.ResolveMetadataMember(root, "System"));
+        Assert.Equal(2, runtime.Probes);
+    }
+
+    [Fact]
+    public void DynamicAssemblyCanDefineTypeAfterMiss()
+    {
+        var runtime = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("LateType"), AssemblyBuilderAccess.Run);
+        var builder = runtime.DefineDynamicModule("main");
+        var (assembly, _) = Create(runtime);
+        Assert.Null(assembly.GetTypeByMetadataName("Fixture.Late"));
+        builder.DefineType("Fixture.Late", TypeAttributes.Public).CreateType();
+        Assert.Equal("Late", assembly.GetTypeByMetadataName("Fixture.Late")?.Name);
+    }
+
+    private sealed class CountingAssembly : Assembly
+    {
+        public int Probes { get; private set; }
+        public override Module ManifestModule => typeof(string).Module;
+        public override string FullName => typeof(string).Assembly.FullName!;
+        public override AssemblyName GetName(bool copiedName) => typeof(string).Assembly.GetName(copiedName);
+        public override Type[] GetTypes() => [typeof(string)];
+
+        public override Type? GetType(string name, bool throwOnError, bool ignoreCase)
+        {
+            Probes++;
+            return null;
+        }
+    }
+
+    [Fact]
     public void DotNet_ClosedExtensionReceiverDoesNotRegisterAnotherNestedDefinition()
     {
         var framework = TargetFrameworkResolver.ResolveVersion("net11.0");

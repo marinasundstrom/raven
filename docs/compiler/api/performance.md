@@ -57,6 +57,22 @@ Wall times varied substantially under concurrent builds. These results cover
 the synthetic workloads only. Measure repeated reflection misses and the
 operation traversal separately before estimating full bootstrap savings.
 
+## Reflection misses during binding
+
+A PE module remembers an unsuccessful `Assembly.GetType` probe in its existing
+assembly identity and metadata name table. A concrete type can replace the
+missing entry. Namespace checks and declaration selection still run. Dynamic
+assemblies can define types after a lookup, so misses there remain uncached.
+This covers reflection-backed references. Native metadata readers have their
+own lookup policy.
+
+In a Debug .NET 11 compilation, take the containing namespace of the special
+type `System_String` and call `LookupType` with `missing0` through `missing31`
+in rotation. After 500 warmup calls, the median of three 50,000-call rounds
+fell from 139.5 ms and 32.15 MB allocated to 23.8 ms and 2.80 MB. This
+measures repeated misses. Distinct misses retain a key per module for its
+lifetime, so measure retained memory separately on large compilations.
+
 ## Known method-group lookup
 
 Once binding identifies a method group, collecting its overloads skips the final

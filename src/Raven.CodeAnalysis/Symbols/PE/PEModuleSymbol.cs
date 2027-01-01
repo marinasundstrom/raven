@@ -12,7 +12,7 @@ internal partial class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionNamesp
     private sealed class LookupTables
     {
         internal readonly ConcurrentDictionary<Type, TypeSymbol> TypeSymbolTypeInfoMapping = new();
-        internal readonly ConcurrentDictionary<(string AssemblyName, string MetadataName), NamedTypeSymbol> MetadataIdentityTypeMapping = new();
+        internal readonly ConcurrentDictionary<(string AssemblyName, string MetadataName), NamedTypeSymbol?> MetadataIdentityTypeMapping = new();
         internal readonly ConcurrentDictionary<string, NamedTypeSymbol> ResolvedMetadataTypes = new(StringComparer.Ordinal);
         internal readonly ConcurrentDictionary<string, NamespaceSymbol> NamespaceSymbolByMetadataName = new(StringComparer.Ordinal);
     }
@@ -79,7 +79,7 @@ internal partial class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionNamesp
             return typeSymbol;
 
         var metadataIdentity = BuildMetadataIdentity(type);
-        if (Tables.MetadataIdentityTypeMapping.TryGetValue(metadataIdentity, out var metadataType))
+        if (Tables.MetadataIdentityTypeMapping.TryGetValue(metadataIdentity, out var metadataType) && metadataType is not null)
             return metadataType;
 
         // If the runtime type belongs to this module's assembly, we can intern it directly.
@@ -114,7 +114,7 @@ internal partial class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionNamesp
             if (assemblySymbol.GetTypeByMetadataName(type.FullName ?? type.Name) is { } namedType)
                 return namedType;
 
-            if (assemblySymbol.PrimaryModule.Tables.MetadataIdentityTypeMapping.TryGetValue(metadataIdentity, out var cached))
+            if (assemblySymbol.PrimaryModule.Tables.MetadataIdentityTypeMapping.TryGetValue(metadataIdentity, out var cached) && cached is not null)
                 return cached;
 
             return assemblySymbol.GetType(type);
@@ -204,9 +204,11 @@ internal partial class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionNamesp
 
         var type = assembly.GetType(fullName, throwOnError: false, ignoreCase: false);
         if (type is not null)
-        {
             return GetType(type);
-        }
+
+        // Cache only reflection misses. A later concrete type registration replaces null.
+        if (!assembly.IsDynamic)
+            Tables.MetadataIdentityTypeMapping.TryAdd(metadataIdentity, null);
 
         return null;
     }
