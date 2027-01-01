@@ -4,11 +4,15 @@
     <OutputType>Exe</OutputType>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <BootstrapAssembly Condition="'$(BenchmarkSeed)' == 'true'">Raven.CodeAnalysis</BootstrapAssembly>
+    <BootstrapAssembly Condition="'$(BenchmarkSeed)' != 'true'">Raven.CodeAnalysis.Raven</BootstrapAssembly>
+    <DefineConstants Condition="'$(BenchmarkSeed)' == 'true'">$(DefineConstants);BENCHMARK_SEED</DefineConstants>
+    <BootstrapCompilerDirectory Condition="'$(BootstrapCompilerDirectory)' == '' and '$(BenchmarkSeed)' == 'true'">$(MSBuildThisFileDirectory)../CSharp/bin/$(Configuration)/$(TargetFramework)</BootstrapCompilerDirectory>
     <BootstrapCompilerDirectory Condition="'$(BootstrapCompilerDirectory)' == ''">$(MSBuildThisFileDirectory)../Raven/bin/$(Configuration)/$(TargetFramework)</BootstrapCompilerDirectory>
   </PropertyGroup>
   <!-- Use the exact binaries exercised by the first parity run. -->
   <ItemGroup>
-    <Reference Include="Raven.CodeAnalysis.Raven" HintPath="$(BootstrapCompilerDirectory)/Raven.CodeAnalysis.Raven.dll" />
+    <Reference Include="$(BootstrapAssembly)" HintPath="$(BootstrapCompilerDirectory)/$(BootstrapAssembly).dll" />
     <Reference Include="Mono.Cecil" HintPath="$(BootstrapCompilerDirectory)/Mono.Cecil.dll" />
     <Reference Include="System.Reflection.MetadataLoadContext" HintPath="$(BootstrapCompilerDirectory)/System.Reflection.MetadataLoadContext.dll" />
   </ItemGroup>

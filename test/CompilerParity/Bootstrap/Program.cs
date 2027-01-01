@@ -18,11 +18,18 @@ var name = properties.GetProperty("AssemblyName").GetString()!;
 var compiler = typeof(Compilation).Assembly;
 var sources = Paths("Compile");
 var references = Paths("ReferencePath");
-if (compiler.GetName().Name != name || sources.Length == 0 ||
-    File.Exists(Path.Combine(AppContext.BaseDirectory, "Raven.CodeAnalysis.dll")) ||
+#if BENCHMARK_SEED
+const string expectedHost = "Raven.CodeAnalysis";
+const string excludedLibrary = "Raven.CodeAnalysis.Raven.dll";
+#else
+const string expectedHost = "Raven.CodeAnalysis.Raven";
+const string excludedLibrary = "Raven.CodeAnalysis.dll";
+#endif
+if (name != "Raven.CodeAnalysis.Raven" || compiler.GetName().Name != expectedHost || sources.Length == 0 ||
+    File.Exists(Path.Combine(AppContext.BaseDirectory, excludedLibrary)) ||
     references.Any(path => Path.GetFileNameWithoutExtension(path) is "Raven.CodeAnalysis" or "Raven.CodeAnalysis.Raven"))
 {
-    Console.Error.WriteLine("Expected Raven sources and an independent Raven compiler host with no compiler references.");
+    Console.Error.WriteLine($"Expected Raven sources and an isolated {expectedHost} host with no compiler references.");
     return 1;
 }
 

@@ -12,6 +12,38 @@ state, workspace analyzer scheduling, and language-server request lanes.
 This is especially important for code that runs repeatedly while the user types,
 or for generators and analyzers that visit many nodes.
 
+## Comparing the compiler implementations
+
+The performance goal is for the Raven-written compiler to rebuild itself
+about as fast as the C# implementation builds the same Raven sources. Compare
+elapsed time, CPU time and peak memory for identical work. A driver build
+with analyzers and a direct API self-build measure different workloads.
+
+Use the two Debug parity binaries and one unchanged `inputs.json` from the
+[bootstrap procedure](../architecture/bootstrap-procedure.md#rebuild-the-compiler-library-with-itself-net-only).
+Keep the checkout, generated files and targeting pack fixed. The manifest
+contains paths, so archiving it alone does not freeze its inputs.
+
+```bash
+set -eu
+project=test/CompilerParity/Bootstrap/Raven.CompilerBootstrap.csproj
+pair=$(mktemp -d)
+dotnet build "$project" -p:BenchmarkSeed=true -p:WarningLevel=0 -o "$pair/seed"
+dotnet build "$project" -p:WarningLevel=0 -o "$pair/port"
+for host in seed port; do
+    /usr/bin/time -l dotnet "$pair/$host/Raven.CompilerBootstrap.dll" \
+        "$run/inputs.json" "$pair/$host.dll"
+done
+```
+
+Set `run` to the self-build directory first. These commands use macOS
+`time`. Use `/usr/bin/time -v` on Linux. Each host runs in its own process
+and rejects the other compiler in its directory. Both use portable async,
+embed core types, include resources and emit to memory before writing a
+new file. For a release comparison repeat in reverse order on an idle
+machine and check the emitted libraries against the same tests. Record
+self-build time divided by seed time. A ratio of 1 means equal elapsed time.
+
 ## Named type lookups during analyzer runs
 
 The Raven-written compiler took 8,688 seconds to compile in a Debug .NET 11
