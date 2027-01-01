@@ -28,6 +28,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-12-30**.
 
 ### Compiler
 
+- Made the compiler-generated fallback for closed-hierarchy metadata internal. C# projects can reference Raven.Core and Raven.CodeAnalysis together and use the public `ClosedHierarchyAttribute` without ambiguity.
+
 - Native neoCLR application project builds now stage private project and DLL references and emit a portable dependency manifest. Shared SDK assemblies remain in the framework. See [native project outputs](docs/compiler/neoclr-cli-bridge.md#relocatable-native-application-output-development).
 
 - Fixed .NET metadata import and completion for ordinary methods named with `get_`, `set_`, `add_`, `remove_` or `op_` prefixes. For example, an imported `get_Value(int)` can now be called alongside the `Value` property.

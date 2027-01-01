@@ -72,7 +72,8 @@ internal static class EmbeddedAttributes {
 
     internal static func ClosedHierarchy(generator: CodeGenerator) -> EmbeddedAttribute =>
         Define(generator.ModuleBuilder, "System.Runtime.CompilerServices.ClosedHierarchyAttribute", AttributeBase(generator),
-            [RuntimeType(generator, SpecialType.System_Type).MakeArrayType()], ["PermittedTypes"])
+            [RuntimeType(generator, SpecialType.System_Type).MakeArrayType()], ["PermittedTypes"],
+            visibility: TypeAttributes.NotPublic)
 
     internal static func ExtensionMarker(owner: ModuleBuilder) -> EmbeddedAttribute =>
         Define(owner, "System.Runtime.CompilerServices.ExtensionMarkerAttribute", typeof(Attribute),
@@ -96,8 +97,9 @@ internal static class EmbeddedAttributes {
             ?? throw InvalidOperationException("Missing Attribute base constructor.")
 
     private static func Define(owner: ModuleBuilder, name: string, parent: Type, types: Type[], properties: string[],
-        targets: AttributeTargets = default, inherited: bool = true, multiple: bool = false) -> EmbeddedAttribute {
-        let builder = owner.DefineType(name, TypeAttributes.Public | TypeAttributes.Sealed, parent)
+        targets: AttributeTargets = default, inherited: bool = true, multiple: bool = false,
+        visibility: TypeAttributes = TypeAttributes.Public) -> EmbeddedAttribute {
+        let builder = owner.DefineType(name, visibility | TypeAttributes.Sealed, parent)
         if targets != 0 {
             SetUsage(builder, targets, inherited, multiple)
         }

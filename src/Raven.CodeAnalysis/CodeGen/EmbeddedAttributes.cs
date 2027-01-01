@@ -73,7 +73,8 @@ internal static class EmbeddedAttributes
 
     internal static EmbeddedAttribute ClosedHierarchy(CodeGenerator generator)
         => Define(generator.ModuleBuilder, "System.Runtime.CompilerServices.ClosedHierarchyAttribute", AttributeBase(generator),
-            [RuntimeType(generator, SpecialType.System_Type).MakeArrayType()], ["PermittedTypes"]);
+            [RuntimeType(generator, SpecialType.System_Type).MakeArrayType()], ["PermittedTypes"],
+            visibility: TypeAttributes.NotPublic);
 
     internal static EmbeddedAttribute ExtensionMarker(ModuleBuilder module)
         => Define(module, "System.Runtime.CompilerServices.ExtensionMarkerAttribute", typeof(Attribute),
@@ -97,9 +98,10 @@ internal static class EmbeddedAttributes
             ?? throw new InvalidOperationException("Missing Attribute base constructor.");
 
     private static EmbeddedAttribute Define(ModuleBuilder module, string name, Type parent, Type[] types, string[] properties,
-        AttributeTargets targets = 0, bool inherited = true, bool multiple = false)
+        AttributeTargets targets = 0, bool inherited = true, bool multiple = false,
+        TypeAttributes visibility = TypeAttributes.Public)
     {
-        var builder = module.DefineType(name, TypeAttributes.Public | TypeAttributes.Sealed, parent);
+        var builder = module.DefineType(name, visibility | TypeAttributes.Sealed, parent);
         if (targets != 0)
             SetUsage(builder, targets, inherited, multiple);
 

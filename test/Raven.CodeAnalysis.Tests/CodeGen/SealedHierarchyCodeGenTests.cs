@@ -43,6 +43,7 @@ public class SealedHierarchyCodeGenTests
         var marker = Assert.Single(root.GetCustomAttributesData(), attribute =>
             attribute.AttributeType.Name == "ClosedHierarchyAttribute");
         Assert.Same(loaded.Assembly, marker.AttributeType.Assembly);
+        Assert.True(marker.AttributeType.IsNotPublic);
     }
 
     [Fact, Trait("Target", "DotNet")]

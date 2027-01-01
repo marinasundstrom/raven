@@ -194,6 +194,8 @@ func Describe(statement: StatementSyntax) -> string {
 
 Until the platform supplies this well-known contract, each producing assembly
 may define its own `System.Runtime.CompilerServices.ClosedHierarchyAttribute`.
+Raven emits its fallback attribute as an internal type so referencing multiple
+producing assemblies does not introduce competing public types.
 Raven recognizes the metadata name and payload, so consumers do not require
 attribute type identity with `Raven.CodeAnalysis`.
 
