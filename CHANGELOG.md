@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-12-30**.
 
 ## Unreleased
 
+### Compiler driver
+
+- The neoCLR project runner forwards application arguments after `--` to the selected host, preserving empty and option-like arguments.
+
 ### Documentation
 
 - RavenDoc now uses the same constructor and operator names in lists and page headings. Type declarations show names such as `Object` and `Decimal`. Operators such as `==` and `!=` have separate pages. Links to hidden namespace containers open the namespace page. Imported C# extension groups show their declaring class and receiver.

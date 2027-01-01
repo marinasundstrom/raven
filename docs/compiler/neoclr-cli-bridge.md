@@ -1,3 +1,10 @@
+> **Project arguments, 2027-01-01.** The neoCLR project driver accepts
+> `rvnc neoclr --project Echo.rvnproj --run <host> --execution jit -- "two words" ""`.
+> Tokens after the first separator are guest arguments. The driver passes them
+> through the host's argument list and returns its exit code. This supports
+> the Neo SDK launcher. Project references, Runtime Contract configuration,
+> semantic binding and emitted metadata use the existing project path.
+
 > **Generic construction, 2026-12-29.** The shared binder accepts the
 > constructor guarantee from `new()` or `struct`. The bridge preserves
 > generic constraint flags but lacks an activation operation for `T()`.

@@ -26,6 +26,14 @@ internal static class NeoClrCommand
     {
         try
         {
+            var separator = Array.IndexOf(args, "--");
+            var applicationArguments = separator < 0 ? [] : args[(separator + 1)..];
+            if (separator >= 0)
+            {
+                args = args[..separator];
+                if (!args.Skip(2).Contains("--run"))
+                    throw new ArgumentException("Application arguments require --run.");
+            }
             var execution = "interpreter";
             var executionIndex = Array.IndexOf(args, "--execution", 2);
             if (executionIndex >= 0)
@@ -44,7 +52,7 @@ internal static class NeoClrCommand
                 args = args.Where((argument, index) => index < 2 || argument != "--no-build-references").ToArray();
             }
             if (args.Length is not (2 or 4) || (args.Length == 4 && args[2] != "--run"))
-                throw new ArgumentException("Usage: rvnc neoclr --project App.rvnproj [--no-build-references] [--run /path/to/neoclr [--execution jit|interpreter]]");
+                throw new ArgumentException("Usage: rvnc neoclr --project App.rvnproj [--no-build-references] [--run /path/to/neoclr [--execution jit|interpreter] [-- <app-argument>...]]");
             var projectPath = Path.GetFullPath(args[1]);
             var provider = new NeoClrProjectMetadataProvider();
             var service = new MsBuildProjectSystemService(
@@ -148,6 +156,12 @@ internal static class NeoClrCommand
             if (config.RuntimeSeedPath is { } seed) { start.ArgumentList.Add("--system"); start.ArgumentList.Add(seed); }
             foreach (var path in runtimeReferences) { start.ArgumentList.Add("--module"); start.ArgumentList.Add(path); }
             if (config.ObjectRootPath is { } objectRoot) { start.ArgumentList.Add("--object-root"); start.ArgumentList.Add(objectRoot); }
+            if (applicationArguments.Length > 0)
+            {
+                start.ArgumentList.Add("--");
+                foreach (var argument in applicationArguments)
+                    start.ArgumentList.Add(argument);
+            }
             using var process = System.Diagnostics.Process.Start(start)!;
             process.WaitForExit();
             return process.ExitCode;
@@ -178,7 +192,7 @@ internal static class NeoClrCommand
             Console.WriteLine("Legacy bridge: --system-symbols System.neox --system-method System.Math.Min/2 (repeat explicit selections).");
             Console.WriteLine("Static Int32 callable view only; not a complete core-library import. Run with the matching --system assembly.");
             Console.WriteLine("Native references require --core-reference; without references the legacy host primitive bootstrap remains available.");
-            Console.WriteLine("Native projects: rvnc neoclr --project App.rvnproj [--run /path/to/neoclr]. No publish, PDB or managed execution support.");
+            Console.WriteLine("Native projects: rvnc neoclr --project App.rvnproj [--run /path/to/neoclr [-- <app-argument>...]]. No publish, PDB or managed execution support.");
             return 0;
         }
         string? projectionPath = null;
