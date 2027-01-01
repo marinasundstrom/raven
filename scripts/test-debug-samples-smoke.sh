@@ -15,7 +15,7 @@ assert_file_exists() {
 read_project_target_framework() {
   local project_file="$1"
   local tfm
-  tfm="$(sed -nE 's/.*TargetFramework=\"([^\"]+)\".*/\1/p' "$project_file" | head -n1)"
+  tfm="$(sed -nE 's|.*<TargetFramework>[[:space:]]*([^<[:space:]]+)[[:space:]]*</TargetFramework>.*|\1|p' "$project_file" | head -n1)"
   if [[ -z "$tfm" ]]; then
     echo "Could not read TargetFramework from '$project_file'." >&2
     exit 1
@@ -24,38 +24,23 @@ read_project_target_framework() {
   echo "$tfm"
 }
 
-compile_project_for_debug() {
-  local project_file="$1"
-  local output_dir="$2"
-  local tfm="$3"
-
-  echo "Compiling $(basename "$project_file") for debug output at '$output_dir' (TFM: $tfm)"
-  dotnet run \
-    --framework "$tfm" \
-    --project "$RAVEN_COMPILER_PROJECT" \
-    --property WarningLevel=0 \
-    -- \
-    "$project_file" \
-    --publish \
-    -o "$output_dir" \
-    --framework "$tfm"
-}
+dotnet build "$RAVEN_COMPILER_PROJECT" -f net11.0 \
+  /property:UseRavenCoreReference=false /property:WarningLevel=0
+RAVEN_SAMPLE_TOOLCHAIN=repository bash "$ROOT_DIR/scripts/build-project-samples.sh" \
+  --configuration Debug --rvn-only aspnet-minimal-api efcore-expression-trees
 
 aspnet_project="$ROOT_DIR/samples/projects/aspnet-minimal-api/AspNetMinimalApi.rvnproj"
 aspnet_tfm="$(read_project_target_framework "$aspnet_project")"
-aspnet_output_dir="$ROOT_DIR/samples/projects/aspnet-minimal-api/bin/Debug"
-mkdir -p "$aspnet_output_dir"
-compile_project_for_debug "$aspnet_project" "$aspnet_output_dir" "$aspnet_tfm"
+aspnet_output_dir="$ROOT_DIR/samples/projects/aspnet-minimal-api/bin/Debug/$aspnet_tfm"
 assert_file_exists "$aspnet_output_dir/AspNetMinimalApi.dll"
 assert_file_exists "$aspnet_output_dir/AspNetMinimalApi.pdb"
 assert_file_exists "$aspnet_output_dir/AspNetMinimalApi.runtimeconfig.json"
-assert_file_exists "$aspnet_output_dir/Microsoft.AspNetCore.dll"
+# Web projects resolve ASP.NET Core through the shared framework.
+grep -Fq '"Microsoft.AspNetCore.App"' "$aspnet_output_dir/AspNetMinimalApi.runtimeconfig.json"
 
 efcore_project="$ROOT_DIR/samples/projects/efcore-expression-trees/EfCoreExpressionTrees.rvnproj"
 efcore_tfm="$(read_project_target_framework "$efcore_project")"
-efcore_output_dir="$ROOT_DIR/samples/projects/efcore-expression-trees/bin/Debug"
-mkdir -p "$efcore_output_dir"
-compile_project_for_debug "$efcore_project" "$efcore_output_dir" "$efcore_tfm"
+efcore_output_dir="$ROOT_DIR/samples/projects/efcore-expression-trees/bin/Debug/$efcore_tfm"
 assert_file_exists "$efcore_output_dir/EfCoreExpressionTrees.dll"
 assert_file_exists "$efcore_output_dir/EfCoreExpressionTrees.pdb"
 assert_file_exists "$efcore_output_dir/EfCoreExpressionTrees.runtimeconfig.json"
