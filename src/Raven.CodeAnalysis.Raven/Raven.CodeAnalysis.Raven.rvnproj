@@ -5,6 +5,8 @@
     <AssemblyName>Raven.CodeAnalysis.Raven</AssemblyName>
     <OutputType>Library</OutputType>
     <ImplicitImports>false</ImplicitImports>
+    <!-- Bind compiler types to this project's declarations, even with a populated SDK. -->
+    <RavenBuildArgs>$(RavenBuildArgs) --no-compiler-references</RavenBuildArgs>
     <RavenEmitCoreTypesOnly>true</RavenEmitCoreTypesOnly>
     <IsPackable>false</IsPackable>
     <RavenGenerateDocumentation>false</RavenGenerateDocumentation>

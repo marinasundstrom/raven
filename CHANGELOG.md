@@ -8,6 +8,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-12-30**.
 
 ### Compiler driver
 
+- The Raven compiler project uses `--no-compiler-references` to exclude implicit compiler and standard macro references. This keeps its emitted types independent of the C# compiler used to build it.
+
 - The neoCLR project runner forwards application arguments after `--` to the selected host, preserving empty and option-like arguments.
 
 ### Documentation

@@ -108,6 +108,7 @@ var conditionalSymbols = new HashSet<string>(StringComparer.Ordinal);
 string? targetFrameworkTfm = null;
 string? targetCoreLibraryPath = null;
 var includeFrameworkReferences = true;
+var includeCompilerReferences = true;
 string? requestedConfiguration = null;
 string? outputPath = null;
 string? dependencyFilePath = null;
@@ -388,6 +389,9 @@ for (int i = 0; i < args.Length; i++)
         case "--refs":
             if (i + 1 < args.Length)
                 additionalRefs.Add(args[++i]);
+            break;
+        case "--no-compiler-references":
+            includeCompilerReferences = false;
             break;
         case "--no-framework-references":
             includeFrameworkReferences = false;
@@ -1076,7 +1080,7 @@ var ravenCodeAnalysisCandidates = RepositoryDependencyCandidates.Create(
     "Raven.CodeAnalysis.dll",
     "Raven.CodeAnalysis.dll");
 
-var ravenCodeAnalysisPath = ResolveAndCopyLocalDependency(
+var ravenCodeAnalysisPath = !includeCompilerReferences ? null : ResolveAndCopyLocalDependency(
     "Raven.CodeAnalysis.dll",
     path => IsAssemblyCompatibleWithTargetFramework(path, version.Moniker),
     copyLocal: false,
@@ -1097,7 +1101,7 @@ var ravenMacrosCandidates = RepositoryDependencyCandidates.Create(
     "Raven.Macros.dll",
     "../../sdk/Raven.Macros.dll");
 
-var ravenMacrosPath = ResolveAndCopyLocalDependency(
+var ravenMacrosPath = !includeCompilerReferences ? null : ResolveAndCopyLocalDependency(
     "Raven.Macros.dll",
     path => IsAssemblyCompatibleWithTargetFramework(path, version.Moniker),
     copyLocal: false,
@@ -2807,6 +2811,7 @@ static void PrintHelp(bool compilerDriverOnly)
         Console.WriteLine("Compiler options:");
         Console.WriteLine("  --version          Print the Raven version");
         Console.WriteLine("  --framework <tfm>  Target framework (e.g. net10.0)");
+        Console.WriteLine("  --no-compiler-references  Omit implicit compiler and standard macro references.");
         Console.WriteLine("  --no-framework-references");
         Console.WriteLine("                     Do not add the default .NET targeting pack.");
         Console.WriteLine("  --target-core-library <path>");

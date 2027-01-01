@@ -11,6 +11,13 @@ namespace Raven.CompilerParity.Tests;
 public sealed class ImplementationIdentityTests
 {
     [Fact]
+    public void DotNet_CompilerAssemblyDoesNotReferenceTheOtherImplementation()
+    {
+        Assert.DoesNotContain(typeof(TextSpan).Assembly.GetReferencedAssemblies(),
+            reference => reference.Name is "Raven.CodeAnalysis" or "Raven.CodeAnalysis.Raven");
+    }
+
+    [Fact]
     public void DotNet_LoadsTheSelectedImplementation()
     {
         var expected = typeof(ImplementationIdentityTests).Assembly

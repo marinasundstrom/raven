@@ -9,6 +9,22 @@ rebuild itself on .NET 11. Maintain both versions until the explicit C#
 freeze. The driver, generators and test harness remain separate from the
 self-built compiler library.
 
+The Raven library passes `--no-compiler-references` to the .NET driver. This
+prevents an installed compiler or a previous build of the standard macros
+from contributing implicit references. Explicit project references and
+`--refs` still apply. The test harness may load both implementations for
+differential checks. Neither compiler library may reference the other.
+Check the assembly references before timing a self-build. For example, two
+types named `GreenNode` from different assemblies can make an override of
+`GetSlot` fail at type load even when compilation succeeds.
+
+The bootstrap performance goal is for the Raven-written compiler to rebuild
+the compiler library in about the same time as the C# seed. Use identical
+Raven sources, metadata references, options, analyzer policy and output
+requirements. Record compiler language and build configuration separately.
+Comparing a driver build with an in-memory emit measures different work.
+
+
 To repeat the check, run `scripts/test-compiler-self-build.sh` from the
 repository root. See the [build instructions](#rebuild-the-compiler-library-with-itself-net-only)
 and [report comparison](#compare-completed-parity-runs). For the timeline,
