@@ -97,7 +97,7 @@ internal static class MethodTypeInference {
 
         // Right-align explicit args to the last type parameters.
         let fixedArgs = TypeSymbol?[](arity)
-        let offset = arity - explicitTypeArguments.Length
+        let offset = AssociatedTypeBinding.ExplicitArgumentOffset(method, explicitTypeArguments.Length)
         for i in 0..explicitTypeArguments.Length {
             fixedArgs[offset + i] = OverloadInferenceTypes.NormalizeType(explicitTypeArguments[i])
         }
@@ -163,6 +163,10 @@ internal static class MethodTypeInference {
             if !TypeInferenceMatcher.TryInferFromTypes(compilation, parameterType, argumentType, substitutions, method, allowIdentityInference: true) {
                 return null
             }
+        }
+
+        if offset != arity - explicitTypeArguments.Length {
+            InferFromConstraintViews(method, substitutions, compilation, fixedArgs)
         }
 
         // Produce final type arguments array: fixed args win; otherwise take inferred.
@@ -245,12 +249,38 @@ internal static class MethodTypeInference {
             }
         }
 
+        InferFromConstraintViews(method, substitutions, compilation)
+
+        let inferredArguments = TypeSymbol[](method.TypeParameters.Length)
+        for i in 0..method.TypeParameters.Length {
+            compilation.ThrowIfCancellationRequested()
+            let typeParameter = method.TypeParameters[i]
+            if !OverloadInferenceTypes.TryGetInferredTypeArgument(typeParameter, substitutions, out let inferred) {
+                return null
+            }
+            inferredArguments[i] = OverloadInferenceTypes.NormalizeType(inferred!)
+        }
+        let immutableArguments = ImmutableArray.CreateRange(inferredArguments)
+        if !compilation.SatisfiesMethodConstraints(method, immutableArguments, out constraintFailure) {
+            return if retainConstraintFailureCandidate {
+                method.Construct(inferredArguments)
+            } else {
+                null
+            }
+        }
+        return method.Construct(inferredArguments)
+    }
+
+    private static func InferFromConstraintViews(method: MethodSymbol, substitutions: TypeInferenceBounds,
+        compilation: MethodTypeInferenceServices, fixedArgs: TypeSymbol?[]? = null) -> unit {
         // Only a unique invariant interface view fixes a missing method argument.
         var previousCount = -1
-        while previousCount != substitutions.Count && substitutions.Count < method.TypeParameters.Length {
+        while previousCount != substitutions.Count && (fixedArgs is not null || substitutions.Count < method.TypeParameters.Length) {
             previousCount = substitutions.Count
-            for parameter in method.TypeParameters {
-                if !substitutions.TryGetValue(parameter, out let actual) {
+            for index in 0..method.TypeParameters.Length {
+                let parameter = method.TypeParameters[index]
+                var actual: TypeSymbol? = fixedArgs?[index]
+                if actual is null && !substitutions.TryGetValue(parameter, out actual) {
                     continue
                 }
                 for bound in parameter.ConstraintTypes.OfType<NamedTypeSymbol>() {
@@ -280,24 +310,5 @@ internal static class MethodTypeInference {
                 }
             }
         }
-
-        let inferredArguments = TypeSymbol[](method.TypeParameters.Length)
-        for i in 0..method.TypeParameters.Length {
-            compilation.ThrowIfCancellationRequested()
-            let typeParameter = method.TypeParameters[i]
-            if !OverloadInferenceTypes.TryGetInferredTypeArgument(typeParameter, substitutions, out let inferred) {
-                return null
-            }
-            inferredArguments[i] = OverloadInferenceTypes.NormalizeType(inferred!)
-        }
-        let immutableArguments = ImmutableArray.CreateRange(inferredArguments)
-        if !compilation.SatisfiesMethodConstraints(method, immutableArguments, out constraintFailure) {
-            return if retainConstraintFailureCandidate {
-                method.Construct(inferredArguments)
-            } else {
-                null
-            }
-        }
-        return method.Construct(inferredArguments)
     }
 }

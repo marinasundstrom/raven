@@ -6,6 +6,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-12-30**.
 
 - The workspace opens TOML project manifests and exposes declared package versions. TOML projects can select linked sources, local project and compiler-plugin references, and compiled assemblies. TOML and MSBuild projects share native SDK and package resolution for neoCLR. [Project format and SDK selection](docs/compiler/project-system.md#opening-a-toml-project)
 
+### Compiler
+
+- The Raven-written compiler now infers associated types from explicitly supplied receiver types on neoCLR and emits constrained interface getter calls like the C# implementation.
+
 ### Compiler driver
 
 - MSBuild avoids recompiling projects that embed core types when only the unused Raven.Core path changes. Changes to `RavenBuildArgs` now trigger recompilation.

@@ -218,6 +218,20 @@ internal readonly struct LinearReceivers(private val source: MethodSymbol, priva
         if !members.SupportsPropertyCall(getter) {
             return emitter.RejectReceiver("lowered expression " + expression.GetType().Name, syntax)
         }
+        if types.Capabilities?.Allows(LinearInstructionKind.ConstrainedCall) == true &&
+            getter.IsAbstract && getter.ContainingType?.TypeKind == TypeKind.Interface &&
+            receiver?.Type is TypeParameterSymbol parameter {
+            if !getter.IsStatic && !Constrained<T>(ref emitter, receiver!, syntax) {
+                return false
+            }
+            let contract = if let projected: NativeSelfMethodSymbol = getter {
+                projected.AdapterMethod
+            } else {
+                getter
+            }
+            builder.Add(LinearInstruction(LinearInstructionKind.ConstrainedCall, syntax, Method: contract, Type: parameter))
+            return true
+        }
         if !Property<T>(ref emitter, receiver, getter, syntax) {
             return false
         }

@@ -141,9 +141,11 @@ internal static class TypeParameterInitializer {
             if name is not (IdentifierNameSyntax or QualifiedNameSyntax { Right: IdentifierNameSyntax }) {
                 continue
             }
-            let metadataName = string.Concat(name.DescendantTokens().Select(t => t.ValueText))
-            let owners = compilation.ReferencedAssemblySymbols.Prepend(compilation.Assembly)
-                .SelectMany(a => [a.GetTypeByMetadataName(metadataName + "`1"), a.GetTypeByMetadataName(metadataName + "`2")])
+            if MemberSignatureDeclarationPass.LookupConstraintType(compilation, name, receiver.ContainingNamespace, 0) is not null {
+                continue
+            }
+            let owners = Enumerable.Range(1, 2)
+                .Select(arity => MemberSignatureDeclarationPass.LookupConstraintType(compilation, name, receiver.ContainingNamespace, arity))
                 .OfType<NamedTypeSymbol>().Where(t => t.TypeKind == TypeKind.Interface &&
                     !AssociatedTypeBinding.DeclarationNames(t).IsEmpty).Take(2).ToArray()
             if owners.Length != 1 {
@@ -152,7 +154,7 @@ internal static class TypeParameterInitializer {
             let owner = owners[0]
             let witnesses = List<TypeSymbol>()
             for member in AssociatedTypeBinding.DeclarationNames(owner) {
-                var witnessName = "__${receiver.Name}_${parameters.Count}_${member}"
+                var witnessName = AssociatedTypeBinding.MethodWitnessName(receiver.Name, parameters.Count, member)
                 while parameters.Any(p => p.Name == witnessName) {
                     witnessName += "_"
                 }

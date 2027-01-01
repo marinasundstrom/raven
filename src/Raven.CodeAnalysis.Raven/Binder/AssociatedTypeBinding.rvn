@@ -42,6 +42,46 @@ internal static class AssociatedTypeBinding {
     internal static func Slot(view: NamedTypeSymbol, name: string) -> int =>
         DeclarationNames((NamedTypeSymbol)view.OriginalDefinition).IndexOf(name)
 
+    // Native signatures append method witnesses after the source parameters.
+    internal static func ExplicitArgumentOffset(method: MethodSymbol, supplied: int) -> int {
+        let parameters = method.TypeParameters
+        var count = parameters.Length
+        while count > supplied && IsMethodWitness(parameters[count - 1], count - 1, parameters) {
+            count -= 1
+        }
+        return count - supplied
+    }
+
+    private static func IsMethodWitness(candidate: TypeParameterSymbol, ordinal: int, parameters: ImmutableArray<TypeParameterSymbol>) -> bool {
+        if !candidate.Name.StartsWith("__", StringComparison.Ordinal) {
+            return false
+        }
+        for receiver in parameters {
+            for bound in receiver.ConstraintTypes.OfType<NamedTypeSymbol>() {
+                let names = DeclarationNames((NamedTypeSymbol)bound.OriginalDefinition)
+                for slot in 0..Math.Min(names.Length, bound.TypeArguments.Length) {
+                    if !SymbolEqualityComparer.Default.Equals(candidate, bound.TypeArguments[slot]) {
+                        continue
+                    }
+                    let prefix = MethodWitnessName(receiver.Name, ordinal, names[slot])
+                    if candidate.Name.StartsWith(prefix, StringComparison.Ordinal) {
+                        var index = prefix.Length
+                        while index < candidate.Name.Length && candidate.Name[index] == '_' {
+                            index += 1
+                        }
+                        if index == candidate.Name.Length {
+                            return true
+                        }
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    internal static func MethodWitnessName(receiver: string, ordinal: int, member: string) -> string =>
+        "__${receiver}_${ordinal}_${member}"
+
     internal static func DeclarationNames(definition: NamedTypeSymbol) -> ImmutableArray<string> {
         if let imported: IImportedAssociatedType = definition {
             return imported.AssociatedTypeNames

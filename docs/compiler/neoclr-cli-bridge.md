@@ -26047,6 +26047,15 @@ was trimmed. DAM2004 still warns about dynamic dispatch with roots enabled.
 
 On neoCLR a generic consumer can read a static interface getter through its constrained type parameter (`T.Info`) or an instance getter through its operand (`value.Info`). Both use constrained dispatch against the selected interface implementation. A call such as `Discover<Length>()` supplies the source-level receiver type. The compiler obtains the associated unit type from its unique matching interface conformance. The [cross-assembly regression](../../test/MetadataFixtures/AssociatedPropertyDispatch/check.sh) compiles the provider and consumer independently and executes both getter forms.
 
+Both compiler implementations align explicit type arguments with source
+parameters before inferring trailing associated-type witnesses. The witness
+must occupy the matching interface slot. A similar parameter name alone
+does not identify a witness. A complete list of ABI arguments still binds
+directly. The portable emitter uses the projected getter's adapter for
+constrained dispatch when the target supports it. The shared
+`ExplicitReceiverTypeSuppliesAssociatedPropertyResultType` test checks
+binding only. The cross-assembly fixture above exercises runtime dispatch.
+
 Match expressions keep a typed result store for calls returning the selected core’s `Never`. The native verifier models a fallthrough edge for a value-returning call. The bottom conversion supplies the result type on that edge. The Runtime Contract selection and the behavior of a faulting call are unchanged.
 
 ## Relocatable native application output (development)

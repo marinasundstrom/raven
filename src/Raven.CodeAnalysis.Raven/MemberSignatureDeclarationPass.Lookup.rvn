@@ -80,6 +80,20 @@ internal static partial class MemberSignatureDeclarationPass {
         return TypeLookupUtilities.SelectBestNamedTypeByArity(members.OfType<NamedTypeSymbol>(), arity)
     }
 
+    internal static func LookupConstraintType(compilation: Compilation, syntax: NameSyntax, scope: NamespaceSymbol?, arity: int) -> NamedTypeSymbol? {
+        let id: IdentifierNameSyntax = syntax else {
+            let name = NamedTypeLookup.WithArity(TypeNameSyntaxFacts.ImportMetadataName(syntax), arity)
+            return ResolveExactImportedSkeletonType(compilation, name, arity)
+        }
+        let simple = id.Identifier.ValueText
+        if scope is NamespaceSymbol { IsGlobalNamespace: false } current &&
+            InNamespace(compilation, current, simple, arity) is NamedTypeSymbol local {
+            return local
+        }
+        return (Imported(compilation, syntax, simple, arity) as NamedTypeSymbol) ??
+            (InNamespace(compilation, compilation.SourceGlobalNamespace, simple, arity) as NamedTypeSymbol)
+    }
+
     private static func InNamespace(compilation: Compilation, scope: NamespaceSymbol, name: string, arity: int) -> TypeSymbol? {
         let declared = if let source: SourceNamespaceSymbol = scope {
             source.LookupTypeDeclared(name)
