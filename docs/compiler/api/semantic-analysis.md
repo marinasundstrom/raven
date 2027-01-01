@@ -12,6 +12,12 @@ by `CompilationOptions.WithOverloadResolutionLogger`. Overload resolution
 reports to that same instance. Passing `null` in a new options snapshot
 disables logging for compilations created with that snapshot.
 
+When a collection literal targets a builder-backed collection without an
+insertion method, binding uses the builder's element type for each ordinary
+element. For example, in `let people: ImmutableList<Person> = [.("Ada")]`,
+the constructor shorthand binds to `Person`. Spread sources still bind as
+sequences without an expected element type.
+
 Namespace lookup uses the logical name of each identifier. For example,
 `module @match` contributes the name `match`. In neoCLR source-core builds,
 the compiler declares namespace values after it selects the source Object

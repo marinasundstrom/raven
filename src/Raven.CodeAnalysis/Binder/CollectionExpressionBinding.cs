@@ -138,6 +138,14 @@ internal static class CollectionExpressionBinding
             ? ReferenceEquals(selected?.Type, contract) ? selected?.Enumerable : ResolveEnumerable(services, contract)
             : null;
         var item = target is ArrayTypeSymbol vector ? vector.ElementType : span ?? insertion?.Parameters[0].Type ?? enumerableTarget?.Item;
+        // Builder-only collections have no Add parameter to target-type shorthand expressions.
+        if (item is null && target is NamedTypeSymbol candidate)
+        {
+            if (!ReferenceEquals(selected?.Type, candidate))
+                selected = new CollectionTarget(candidate, services.FindBuilder(candidate), insertion, enumerableTarget);
+            if (selected?.Factory is not null)
+                item = CollectionBuilderBinding.ElementType(candidate);
+        }
         var expressions = new List<BoundExpression>(elements.Count);
         var nodes = new List<SyntaxNode>(elements.Count);
         var hasSpread = false;

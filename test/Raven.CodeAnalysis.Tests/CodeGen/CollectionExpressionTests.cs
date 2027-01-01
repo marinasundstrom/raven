@@ -1311,6 +1311,25 @@ class Foo {
 
     [Fact]
     [Trait("Target", "DotNet")]
+    public void DotNet_ImmutableListBuilderTargetTypesConstructorShorthand()
+    {
+        var code = """
+            import System.Collections.Immutable.*
+
+            record Person(Name: string)
+
+            class Foo {
+                static func Read() -> string {
+                    let people: ImmutableList<Person> = [.("Ada"), .("Grace")]
+                    return people[1].Name
+                }
+            }
+            """;
+        Assert.Equal("Grace", RunCollection<string>(code));
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
     public void DotNet_DeconstructionWithoutRestBindsLeadingElementsInOrder()
     {
         var code = """

@@ -8,6 +8,24 @@ Behavior-focused timeline covering **2025-09-12** to **2026-12-30**.
 
 ### Compiler
 
+- Fixed constructor shorthand such as `[.("Ada")]` in a collection literal targeting `ImmutableList<Person>`. The compiler uses the builder's element type to resolve the constructor.
+
+- Invocation-only analyzer traversal skips semantic queries on imports and type annotations. Mixed operation registrations retain their existing coverage.
+
+- Repeated type lookups reuse reflection misses within each metadata module. Dynamic assemblies still support types added after a lookup.
+
+- Repeated semantic queries now reuse a per-model index of local type declarations, reducing full-file scans during unused-import analysis.
+
+- Made the compiler-generated fallback for closed-hierarchy metadata internal. C# projects can reference Raven.Core and Raven.CodeAnalysis together and use the public `ClosedHierarchyAttribute` without ambiguity.
+
+- Native neoCLR application project builds now stage private project and DLL references and emit a portable dependency manifest. Shared SDK assemblies remain in the framework. See [native project outputs](docs/compiler/neoclr-cli-bridge.md#relocatable-native-application-output-development).
+
+- Fixed .NET metadata import and completion for ordinary methods named with `get_`, `set_`, `add_`, `remove_` or `op_` prefixes. For example, an imported `get_Value(int)` can now be called alongside the `Value` property.
+
+- Preserve the typed result of a match arm that calls a method returning `Never`. Native verification now accepts the result join for methods such as HumanizedInstant.ToString. Shared lowering tests cover a wrapped call, an explicit transfer and the legacy Unit-returning fault intrinsic.
+
+- Fixed native dispatch of static and instance interface property getters on constrained type parameters. Explicit generic calls can infer associated unit types from the receiver’s interface conformance, including calls with no value arguments.
+
 - Both compilers skip name index construction for imported namespaces with one registered member and preallocate larger indexes.
 
 - Named lookups in imported namespaces now search only matching members, preserving registration order and current declaration visibility.
@@ -43,24 +61,6 @@ Behavior-focused timeline covering **2025-09-12** to **2026-12-30**.
 - RavenDoc highlights one topic at a time when several sidebar links point to headings on the same page. The highlight follows links and scrolling.
 
 - RavenDoc now gives inline code a subtle background and rounded border in both themes. Code samples use the same background. Linked identifiers are underlined, and long identifiers retain their outline when they wrap.
-
-### Compiler
-
-- Invocation-only analyzer traversal skips semantic queries on imports and type annotations. Mixed operation registrations retain their existing coverage.
-
-- Repeated type lookups reuse reflection misses within each metadata module. Dynamic assemblies still support types added after a lookup.
-
-- Repeated semantic queries now reuse a per-model index of local type declarations, reducing full-file scans during unused-import analysis.
-
-- Made the compiler-generated fallback for closed-hierarchy metadata internal. C# projects can reference Raven.Core and Raven.CodeAnalysis together and use the public `ClosedHierarchyAttribute` without ambiguity.
-
-- Native neoCLR application project builds now stage private project and DLL references and emit a portable dependency manifest. Shared SDK assemblies remain in the framework. See [native project outputs](docs/compiler/neoclr-cli-bridge.md#relocatable-native-application-output-development).
-
-- Fixed .NET metadata import and completion for ordinary methods named with `get_`, `set_`, `add_`, `remove_` or `op_` prefixes. For example, an imported `get_Value(int)` can now be called alongside the `Value` property.
-
-- Preserve the typed result of a match arm that calls a method returning `Never`. Native verification now accepts the result join for methods such as HumanizedInstant.ToString. Shared lowering tests cover a wrapped call, an explicit transfer and the legacy Unit-returning fault intrinsic.
-
-- Fixed native dispatch of static and instance interface property getters on constrained type parameters. Explicit generic calls can infer associated unit types from the receiver’s interface conformance, including calls with no value arguments.
 
 ### Breaking changes
 
