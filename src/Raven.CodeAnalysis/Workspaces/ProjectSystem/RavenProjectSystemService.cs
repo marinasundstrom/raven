@@ -142,7 +142,7 @@ public class RavenProjectSystemService : IProjectSystemService
             _resolvePackageReferences, _allowPackageRestore, _useHostFrameworkReferences,
             _compilerSupportReferencePaths, _projectReferenceLoadMode, raven.DefaultTargetFramework,
             raven.GetFrameworkReferences,
-            (path, owner, plugin) => string.Equals(Path.GetExtension(path), ".rvnproj", StringComparison.OrdinalIgnoreCase)
+            (path, owner, plugin) => TomlProjectReader.IsToml(path) || string.Equals(Path.GetExtension(path), ".rvnproj", StringComparison.OrdinalIgnoreCase)
                 ? MsBuildCompilerPluginBuilder.BuildRaven(path, plugin, owner.TargetFramework ?? raven.DefaultTargetFramework,
                     framework => OpenPluginProject(path, plugin, framework, owner.TargetFramework ?? raven.DefaultTargetFramework))
                 : MsBuildCompilerPluginBuilder.BuildManaged(path, plugin));

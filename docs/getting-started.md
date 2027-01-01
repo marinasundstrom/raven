@@ -145,3 +145,5 @@ for configuration and troubleshooting.
 - [Raven for C# developers](raven-for-csharp-developers.md): compare familiar idioms.
 - [Build an ASP.NET Core API](workloads/web-api.md): use a complete application.
 - [Compiler tools](tools/raven-compiler.md) for running files, building projects, and checking your installation.
+
+For neoCLR applications and tools that open workspace manifests, see the [TOML project format](tools/toml-projects.md).

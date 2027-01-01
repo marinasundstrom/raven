@@ -1,6 +1,8 @@
 using System.Collections.Immutable;
 using System.IO.Enumeration;
 
+using Raven.CodeAnalysis.Macros;
+
 using Tomlyn;
 using Tomlyn.Model;
 
@@ -51,7 +53,7 @@ internal static class TomlProjectReader
 
         ValidateKeys(root, "", "project", "dependencies", "build");
         var project = Section("project");
-        ValidateKeys(project, "project.", "name", "version", "type", "target");
+        ValidateKeys(project, "project.", "name", "version", "type", "target", "framework");
         string? Field(string key)
         {
             if (!project.TryGetValue(key, out var value))
@@ -75,8 +77,15 @@ internal static class TomlProjectReader
             "neoclr" => true,
             _ => throw Invalid("project.target")
         };
+        if (Field("framework") is { } declaredFramework)
+        {
+            if (native)
+                throw Invalid("project.framework");
+            framework ??= declaredFramework;
+        }
+
         var build = Section("build");
-        ValidateKeys(build, "build.", "optimize");
+        ValidateKeys(build, "build.", "optimize", "sources", "project-references", "references");
         var optimize = build.TryGetValue("optimize", out var setting)
             ? setting as bool? ?? throw Invalid("build.optimize") : false;
         var packages = Section("dependencies").Select(item =>
@@ -85,14 +94,30 @@ internal static class TomlProjectReader
                 ? new PackageReferenceInfo(item.Key, v) : throw Invalid("dependencies." + item.Key)).ToImmutableArray();
 
         var directory = Path.GetDirectoryName(path)!;
-        var files = new FileSystemEnumerable<string>(directory, (ref FileSystemEntry entry) => entry.ToFullPath(),
-            new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false })
+        ImmutableArray<string> Paths(string key)
         {
-            ShouldRecursePredicate = (ref FileSystemEntry entry) => !RavenProjectConventions.IsExcludedDirectory(entry.FileName),
-            ShouldIncludePredicate = (ref FileSystemEntry entry) => !entry.IsDirectory
-        };
-        var documents = files.Where(file => conventions.IsImplicitSourceFile(directory, file))
-            .Order(StringComparer.Ordinal).Select(ProjectFileEvaluation.ReadDocument).ToImmutableArray();
+            if (!build.TryGetValue(key, out var value))
+                return [];
+            if (value is not TomlArray array)
+                throw Invalid("build." + key);
+            return array.Select(item => item is string text && !string.IsNullOrWhiteSpace(text)
+                ? Path.GetFullPath(text, directory) : throw Invalid("build." + key)).ToImmutableArray();
+        }
+
+        var sources = build.ContainsKey("sources")
+            ? Paths("sources").SelectMany(pattern => ExpandSource(pattern, path))
+            : ImplicitSources(directory, conventions);
+        var documents = sources.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
+            .Select(ProjectFileEvaluation.ReadDocument).ToImmutableArray();
+        ImmutableArray<string> ReferencePaths(string key)
+        {
+            var paths = Paths(key).Distinct(StringComparer.Ordinal).ToImmutableArray();
+            foreach (var reference in paths)
+                if (!File.Exists(reference))
+                    throw new FileNotFoundException($"Missing '{key}' input '{reference}' from '{path}'.", reference);
+            return paths;
+        }
+
         var config = conventions.NormalizeConfiguration(configuration);
         var outputDirectory = Path.Combine(directory, "bin", native ? "neoclr" : config);
         var properties = ImmutableDictionary<string, string>.Empty;
@@ -102,13 +127,41 @@ internal static class TomlProjectReader
             .WithOutputKind(kind).WithOptimizationLevel(optimize ? OptimizationLevel.Release : OptimizationLevel.Debug);
         return new(Name: name, AssemblyName: name, TargetFramework: framework, Configuration: config,
             OutputDirectory: outputDirectory, OutputPath: Path.Combine(outputDirectory, name + ".dll"),
-            CompilationOptions: options, Documents: documents, EmbeddedResources: [], MetadataReferencePaths: [],
-            ProjectReferencePaths: [], AnalyzerReferencePaths: [], GeneratorReferencePaths: [], PackageReferences: packages,
+            CompilationOptions: options, Documents: documents, EmbeddedResources: [], MetadataReferencePaths: ReferencePaths("references"),
+            ProjectReferencePaths: ReferencePaths("project-references"), AnalyzerReferencePaths: [], GeneratorReferencePaths: [], PackageReferences: packages,
             FrameworkReferences: [], PreludeOptions: new(false, []),
             GeneratedSourceDirectory: conventions.GetGeneratedSourceDirectory(directory, config),
-            DocumentationOptions: new(), IsCompilerPlugin: false, ParseOptions: new() { EnableCharKeyword = !native },
+            DocumentationOptions: new(), IsCompilerPlugin: !native && documents.Any(document =>
+                LocalMacroSyntaxClassifier.IsCompilerPluginTree(SyntaxTree.ParseText(document.Text, path: document.FilePath!))), ParseOptions: new() { EnableCharKeyword = !native },
             HasNetCoreReference: false, UseHostFrameworkReferences: !native, EnableWindowsTargeting: false,
             EvaluationInputPaths: [path], CompilerGeneratedFilesOutputPath: null, TargetProperties: properties)
         { PackageVersion = version };
+    }
+
+    private static IEnumerable<string> ImplicitSources(string directory, RavenProjectConventions conventions)
+    {
+        var files = new FileSystemEnumerable<string>(directory, (ref FileSystemEntry entry) => entry.ToFullPath(),
+            new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false })
+        {
+            ShouldRecursePredicate = (ref FileSystemEntry entry) => !RavenProjectConventions.IsExcludedDirectory(entry.FileName),
+            ShouldIncludePredicate = (ref FileSystemEntry entry) => !entry.IsDirectory
+        };
+        return files.Where(file => conventions.IsImplicitSourceFile(directory, file));
+    }
+
+    private static IEnumerable<string> ExpandSource(string pattern, string manifest)
+    {
+        var directory = Path.GetDirectoryName(pattern)!;
+        var name = Path.GetFileName(pattern);
+        if (!RavenFileExtensions.HasRavenExtension(name) || directory.IndexOfAny(['*', '?']) >= 0)
+            throw new InvalidDataException($"Invalid source pattern '{pattern}' in '{manifest}'.");
+        if (name.IndexOfAny(['*', '?']) < 0)
+        {
+            if (!File.Exists(pattern))
+                throw new FileNotFoundException($"Source '{pattern}' from '{manifest}' was not found.", pattern);
+            return [pattern];
+        }
+
+        return Directory.GetFiles(directory, name);
     }
 }

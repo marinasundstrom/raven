@@ -51,3 +51,5 @@ dotnet publish HelloRaven.rvnproj -c Release
 
 Use the publish folder printed by the command. Copy the whole folder
 so the application can find its dependencies.
+
+For neoCLR applications and tools that open workspace manifests, see the [TOML project format](toml-projects.md).

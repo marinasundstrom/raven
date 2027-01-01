@@ -53,7 +53,7 @@ internal static class MsBuildCompilerPluginBuilder
     }
 
     internal static string GetOutputPath(string path, EvaluatedProject evaluation, string framework)
-        => evaluation.TargetFramework == framework ? evaluation.OutputPath
+        => TomlProjectReader.IsToml(path) || evaluation.TargetFramework == framework ? evaluation.OutputPath
             : MsBuildProjectOutputResolver.ResolveProjectOutputPath(path, framework, RavenProjectConventions.Default, evaluation.Configuration);
 
     internal static Project PrepareProject(Project project)

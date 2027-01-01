@@ -10,6 +10,8 @@
   href: browser-wasm.md
 - name: Create and build a project
   href: ../tools/project-system.md
+- name: TOML project format
+  href: ../tools/toml-projects.md
 - name: Extend a project
   href: extending-projects.md
 - name: Source generators

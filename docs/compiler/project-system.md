@@ -1,6 +1,6 @@
 # Raven Project System
 
-Raven supports compiling either individual `.rvn` files (with legacy `.rav` compatibility) or a project file (`.rvnproj`).
+Raven can compile individual `.rvn` files (with legacy `.rav` compatibility) or load a project from MSBuild XML (`.rvnproj`) or a [TOML manifest](../tools/toml-projects.md).
 
 You can scaffold a project in the current directory with:
 
@@ -40,6 +40,22 @@ versions through `Project.PackageVersion` and `Project.PackageReferences`.
 Resolved assemblies are available through `Project.MetadataReferences`.
 TOML support currently covers opening projects. Edit the manifest directly
 and use `SaveDocument` for source edits.
+
+### Linked sources and local dependencies
+
+Use `build.sources` to replace implicit discovery with specific files. Paths
+resolve relative to the manifest. A filename pattern such as `tests/*.rvn`
+selects files directly inside that directory. Use `build.project-references`
+for local projects and host compiler plugins, and `build.references` for prebuilt
+assemblies. A local project can use TOML or MSBuild. A .NET compiler-plugin
+project can declare `framework = "net10.0"` in its project table.
+
+```toml
+[build]
+sources = ["Main.rvn", "../shared/Shipment.rvn"]
+project-references = ["../ParcelTools/raven.toml"]
+references = ["lib/External.dll"]
+```
 
 ### neoCLR SDK resolution
 
