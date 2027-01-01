@@ -24,25 +24,33 @@ Use the two Debug parity binaries and one unchanged `inputs.json` from the
 Keep the checkout, generated files and targeting pack fixed. The manifest
 contains paths, so archiving it alone does not freeze its inputs.
 
+Set `run` to the self-build directory. Use Python 3.9 or later.
+
 ```bash
-set -eu
-project=test/CompilerParity/Bootstrap/Raven.CompilerBootstrap.csproj
-pair=$(mktemp -d)
-dotnet build "$project" -p:BenchmarkSeed=true -p:WarningLevel=0 -o "$pair/seed"
-dotnet build "$project" -p:WarningLevel=0 -o "$pair/port"
-for host in seed port; do
-    /usr/bin/time -l dotnet "$pair/$host/Raven.CompilerBootstrap.dll" \
-        "$run/inputs.json" "$pair/$host.dll"
-done
+python3 scripts/benchmark-compiler-self-build.py "$run/inputs.json" --rounds 2
 ```
 
-Set `run` to the self-build directory first. These commands use macOS
-`time`. Use `/usr/bin/time -v` on Linux. Each host runs in its own process
-and rejects the other compiler in its directory. Both use portable async,
-embed core types, include resources and emit to memory before writing a
-new file. For a release comparison repeat in reverse order on an idle
-machine and check the emitted libraries against the same tests. Record
-self-build time divided by seed time. A ratio of 1 means equal elapsed time.
+The default is one pair. Use `--raven-first` to start with Raven. Each round
+reverses the order. The script runs fresh processes sequentially, checks
+the compiler copies and verifies the input content hash after each run.
+Both hosts use portable async, embed core types, include resources and emit
+to memory before writing a new file. Use an idle machine for comparisons.
+
+Each directory under `artifacts/compiler-parity/benchmark.*` includes the
+manifest, environment and compiler hashes, emitted libraries and
+`summary.json`. The ratio divides median Raven process time by median C#
+process time. A ratio of 1 means equal elapsed time. The summary includes
+process startup, compiler-only elapsed and CPU seconds, managed bytes
+allocated across threads, peak working set and full binding passes.
+On macOS and Linux, child resource usage supplies peak RSS and separate
+user and system CPU time. Use the summary for these values because .NET
+can report zero peak working set on macOS.
+
+Parsing includes file reads. Setup includes creating references and the
+compilation. Binding and emission share one timer around `Emit` because
+binding is lazy. Output time includes writing and flushing the image.
+Keep the [incremental benchmark](../../../tools/IncrementalDiagnosticsProbe/README.md)
+and parity tests separate. Successful emission does not verify behavior.
 
 ## Named type lookups during analyzer runs
 

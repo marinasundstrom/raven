@@ -4,12 +4,15 @@ using System.Text.Json;
 using Raven.CodeAnalysis;
 using Raven.CodeAnalysis.Syntax;
 
-if (args.Length != 2)
+if (args.Length is < 2 or > 3)
 {
-    Console.Error.WriteLine("Expected the MSBuild input manifest and output assembly path.");
+    Console.Error.WriteLine("Expected the MSBuild input manifest, output assembly path and optional benchmark JSON path.");
     return 2;
 }
 
+using var process = Process.GetCurrentProcess();
+var startCpu = process.TotalProcessorTime;
+var startBytes = GC.GetTotalAllocatedBytes();
 var clock = Stopwatch.StartNew();
 using var manifest = JsonDocument.Parse(File.ReadAllBytes(args[0]));
 var properties = manifest.RootElement.GetProperty("Properties");
@@ -36,7 +39,9 @@ if (name != "Raven.CodeAnalysis.Raven" || compiler.GetName().Name != expectedHos
 var symbols = properties.GetProperty("DefineConstants").GetString()!.Split(';', StringSplitOptions.RemoveEmptyEntries);
 var parseOptions = new ParseOptions().WithPreprocessorSymbols(symbols);
 Console.WriteLine($"Parsing {sources.Length} sources with {compiler.Location}");
+var parseStart = clock.Elapsed;
 var trees = sources.Select(path => SyntaxTree.ParseText(File.ReadAllText(path), parseOptions, path: path)).ToArray();
+var parseEnd = clock.Elapsed;
 var metrics = new PerformanceInstrumentation();
 var options = new CompilationOptions(OutputKind.DynamicallyLinkedLibrary)
     .WithFrameworkProjectionMode(FrameworkProjectionMode.None)
@@ -58,7 +63,9 @@ using var progress = new Timer(_ =>
     Console.WriteLine($"{clock.Elapsed:g} completed {snapshot.FullPasses} full binding passes");
 }, null, interval, interval);
 using var image = new MemoryStream();
+var emitStart = clock.Elapsed;
 var result = compilation.Emit(image, null, new EmitOptions().WithManifestResources(resources));
+var emitEnd = clock.Elapsed;
 if (!result.Success)
 {
     foreach (var error in result.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error))
@@ -68,7 +75,31 @@ if (!result.Success)
 
 using var output = new FileStream(args[1], FileMode.CreateNew, FileAccess.Write);
 image.WriteTo(output);
+output.Flush();
+clock.Stop();
 Console.WriteLine($"{clock.Elapsed:g} emitted {output.Length} bytes");
+if (args.Length == 3)
+{
+    process.Refresh();
+    var measurement = new
+    {
+        host = expectedHost,
+        sources = sources.Length,
+        references = references.Length,
+        elapsedSeconds = clock.Elapsed.TotalSeconds,
+        parseSeconds = (parseEnd - parseStart).TotalSeconds,
+        setupSeconds = (emitStart - parseEnd).TotalSeconds,
+        bindAndEmitSeconds = (emitEnd - emitStart).TotalSeconds,
+        writeSeconds = (clock.Elapsed - emitEnd).TotalSeconds,
+        cpuSeconds = (process.TotalProcessorTime - startCpu).TotalSeconds,
+        peakWorkingSetBytes = process.PeakWorkingSet64,
+        allocatedBytes = GC.GetTotalAllocatedBytes() - startBytes,
+        fullBindingPasses = metrics.DiagnosticBinding.CaptureSnapshot().FullPasses,
+        outputBytes = output.Length
+    };
+    using var report = new FileStream(args[2], FileMode.CreateNew, FileAccess.Write);
+    JsonSerializer.Serialize(report, measurement);
+}
 return 0;
 
 string[] Paths(string key) => items.GetProperty(key).EnumerateArray()
