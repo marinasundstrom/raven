@@ -6,6 +6,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-12-30**.
 
 ### Documentation
 
+- RavenDoc recognizes native extension declarations whose operators carry the declared receiver in parameter metadata.
+
 - RavenDoc now uses the same constructor and operator names in lists and page headings. Type declarations show names such as `Object` and `Decimal`. Operators such as `==` and `!=` have separate pages. Links to hidden namespace containers open the namespace page. Imported C# extension groups show their declaring class and receiver.
 
 - RavenDoc now links getter, setter and event accessor IDs to their property, indexer or event pages. The website checks every cross-reference path, including entries that no article links to.

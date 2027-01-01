@@ -252,7 +252,8 @@ public static partial class DocumentationGenerator
     private static bool IsDocumentationExtension(Symbol member)
         => member.GetExtensionReceiverType() is not null &&
             (member is not MethodSymbol { MethodKind: MethodKind.UserDefinedOperator or MethodKind.Conversion } ||
-             member.ContainingType?.GetExtensionReceiverType() is not null);
+             member.ContainingType?.GetExtensionReceiverType() is not null ||
+             member is MethodSymbol { MethodKind: MethodKind.UserDefinedOperator } op && op.IsStaticExtensionMember);
 
     private static bool IsPubliclyVisible(Symbol symbol)
     {
