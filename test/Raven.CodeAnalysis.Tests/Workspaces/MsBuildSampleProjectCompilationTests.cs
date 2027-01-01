@@ -13,6 +13,47 @@ namespace Raven.CodeAnalysis.Tests.Workspaces;
 
 public sealed class MsBuildSampleProjectCompilationTests(ITestOutputHelper output)
 {
+    [Fact, Trait("Target", "DotNet")]
+    public void EmbeddedCoreBuildTracksEffectiveArgumentsAndIgnoresUnusedCorePath()
+    {
+        var repoRoot = GetRepositoryRoot();
+        var compiler = EnsureCompilerBuilt(repoRoot);
+        var root = CreateTempDirectory();
+        try
+        {
+            var project = Path.Combine(root, "Probe.rvnproj");
+            File.WriteAllText(project, $$"""
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <LanguageTargets>{{Path.Combine(repoRoot, "build", "Raven.Language.targets")}}</LanguageTargets>
+                    <RavenCompilerHost>{{compiler}}</RavenCompilerHost>
+                    <TargetFramework>net11.0</TargetFramework>
+                    <OutputType>Library</OutputType>
+                    <RavenGenerateDocumentation>false</RavenGenerateDocumentation>
+                    <RavenEmitCoreTypesOnly>true</RavenEmitCoreTypesOnly>
+                  </PropertyGroup>
+                </Project>
+                """);
+            File.WriteAllText(Path.Combine(root, "Marker.rvn"), "class Marker {}");
+
+            Assert.Contains("Raven CoreCompile:", Build("first"));
+            Assert.DoesNotContain("Raven CoreCompile:", Build("second"));
+            Assert.Contains("Raven CoreCompile:", Build("second", "--no-compiler-references"));
+            Assert.DoesNotContain("Raven CoreCompile:", Build("second", "--no-compiler-references"));
+
+            string Build(string name, string args = "")
+            {
+                var core = Path.Combine(root, name, "Raven.Core.dll");
+                var result = RunProcess("dotnet",
+                    $"build Probe.rvnproj -p:WarningLevel=0 -p:RavenCoreReferencePath=\"{core}\" -p:RavenBuildArgs=\"{args}\"",
+                    root, timeoutMilliseconds: 300_000);
+                Assert.True(result.ExitCode == 0, result.StdOut + Environment.NewLine + result.StdErr);
+                return result.StdOut;
+            }
+        }
+        finally { DeleteDirectoryIfExists(root); }
+    }
+
     [Theory]
     [Trait("Target", "DotNet")]
     [InlineData("net10.0")]

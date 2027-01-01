@@ -695,6 +695,18 @@ point in both representations. A source or public-API change in a referenced
 workspace project invalidates dependent compilations and their diagnostic
 caches transitively.
 
+## Incremental compiler inputs
+
+MSBuild records the effective core argument and `RavenBuildArgs` in the
+project's `.ravencompiler` file. With `RavenEmitCoreTypesOnly=true`, the
+compiler uses embedded core types. Discovering a local Raven.Core assembly
+partway through the build must leave that project's inputs unchanged.
+
+A three-build .NET 11 probe with embedded core types used core paths A, B,
+then B again. Before the fix it invoked the compiler twice. After the fix
+only the first build compiled. Changing `RavenBuildArgs` still triggers one
+new compile. The test also checks that repeating those arguments skips it.
+
 ## Remaining C# project-system parity work
 
 The `.rvnproj` authoring model now uses the same standard properties and items
