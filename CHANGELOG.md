@@ -8,6 +8,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-12-30**.
 
 ### Compiler
 
+- Both compilers skip name index construction for imported namespaces with one registered member and preallocate larger indexes.
+
 - Named lookups in imported namespaces now search only matching members, preserving registration order and current declaration visibility.
 
 - Both compilers reuse qualified metadata names on repeated namespace misses while checking for newly registered types.

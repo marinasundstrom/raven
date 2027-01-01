@@ -99,9 +99,14 @@ internal sealed partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INa
         if (_members.Count == 0)
             return null;
 
+        // A singleton already is its own name group. A later registration
+        // will cause the next query to index both members.
+        if (_members.Count == 1)
+            return _members[0].Name == name ? _members : null;
+
         if (_byName is null)
         {
-            var index = new Dictionary<string, List<Symbol>>(StringComparer.Ordinal);
+            var index = new Dictionary<string, List<Symbol>>(_members.Count, StringComparer.Ordinal);
             foreach (var member in _members)
                 IndexMember(index, member);
             _byName = index;

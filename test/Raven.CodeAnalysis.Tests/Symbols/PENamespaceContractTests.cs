@@ -86,6 +86,24 @@ public sealed class PENamespaceContractTests
     }
 
     [Fact]
+    public void SingletonLookupChecksCaseAndTransitionsToMultipleNames()
+    {
+        var fixture = new Fixture();
+        var scope = fixture.Namespace;
+        var widget = Assert.Single(scope.GetMembers("Widget"));
+        Assert.Empty(scope.GetMembers("widget"));
+        Assert.False(scope.IsMemberDefined("Other", out _));
+        Assert.Null(scope.LookupNamespace("Widget"));
+
+        var other = MetadataSymbolFixture.Named("Types", "Other");
+        scope.AddMember(other);
+        Assert.Same(other, scope.LookupType("Other"));
+        Assert.Same(widget, Assert.Single(scope.GetMembers("Widget")));
+        Assert.Empty(scope.GetMembers("widget"));
+        Assert.Equal(0, fixture.AllReads);
+    }
+
+    [Fact]
     public void NamedLookupLoadsOnceWithoutEnumeratingWholeNamespace()
     {
         var fixture = new Fixture();

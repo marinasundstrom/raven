@@ -144,7 +144,7 @@ is `1923de8ba` and `names` includes the qualified name change.
 
 ## Indexing PE namespace members
 
-After the first named query on a nonempty PE namespace, an ordinal index
+After the first named query with at least two registered members, an ordinal index
 maps each name to its members in registration order. Late registrations
 update the same index under the member lock. Types and namespaces register
 after initializing the fields used by `Name`. Whole-namespace enumeration
@@ -189,8 +189,43 @@ in edit latency is established.
 
 The unknown-name edit consistently allocated about 23 KB more in C# and
 28 KB more in Raven per edit, under 1% in both. The API rename added
-about 17 KB and 10 KB respectively. Measure how often small namespaces
-are indexed for a single query before changing the indexing threshold.
+about 17 KB and 10 KB respectively. The follow-up below measures index construction during these edits.
+
+### Namespace setup and release checkpoint
+
+Temporary instrumentation in the C# compiler at `33b5ba182` counted 580
+index constructions in the 32-file unknown-name replay including warmup.
+550 started with one registered member and 30 with two. The trivia replay
+created none. Both implementations now check the name directly when only
+one member is present. A later registration promotes the namespace on its
+next named lookup. Larger indexes start with capacity for the current
+members. Multiple arities can share a key, so capacity can exceed key count.
+
+In the [282-member scan](incremental-diagnostics/namespace-setup/scan.csv),
+first-round allocations for alternating misses fell from 87,648 to 73,672
+bytes in C# and from 129,320 to 78,504 in Raven. The first round includes
+warmup. The `indexed` rows use the previous implementation and `compact`
+uses the singleton check and initial capacity.
+
+For the 32-file edit probe, both [normal](incremental-diagnostics/namespace-setup/normal/rounds.csv)
+and [reverse](incremental-diagnostics/namespace-setup/reverse/rounds.csv)
+orders passed all 16 checks each. Median allocated bytes per unknown-name
+edit fell by 14,892 and 16,204 in C# and 14,336 and 15,312 in Raven.
+No general latency improvement is established. C# unknown-name latency
+rose from 9.91 to 10.41 ms and 10.37 to 12.40 ms. Raven measured 7.89 to
+7.58 ms and 7.27 to 8.06 ms. The machine was under memory pressure.
+In one Raven API rename run, 47.29 ms elapsed with 13.63 ms of CPU time.
+Recheck latency on an idle host before attributing these changes to index
+setup. The 603-test selection and a separate overlapping 124-test selection
+passed against both implementations on .NET 11.
+
+After release, profile repeated child traversal during documentation
+lookup and local macro classification. The baseline C# trivia trace
+(32 files, five rounds of 20 edits plus warmup) sampled child list items
+and arrays under `GetLeadingTrivia` and `GetTopLevelMacroDeclarations`.
+Check whether declarations without leading trivia can skip documentation
+traversal and whether unchanged syntax trees can reuse classification.
+Preserve documentation attachment and projection identity across edits.
 
 ## Reflection misses during binding
 

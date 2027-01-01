@@ -116,8 +116,13 @@ internal partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INamespace
         if _members.Count == 0 {
             return null
         }
+        // A singleton already is its own name group. A later registration
+        // will cause the next query to index both members.
+        if _members.Count == 1 {
+            return if _members[0].Name == name then _members else null
+        }
         if _byName is null {
-            let index = Dictionary<string, List<Symbol>>(StringComparer.Ordinal)
+            let index = Dictionary<string, List<Symbol>>(_members.Count, StringComparer.Ordinal)
             for member in _members {
                 IndexMember(index, member)
             }
