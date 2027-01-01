@@ -37,11 +37,17 @@ internal static class AnalyzerOperationEnumerator {
             return
         }
 
+        let invocationOnly = operationKinds.Count == 1 && operationKinds.Contains(OperationKind.Invocation)
         let visited = HashSet<OperationVisitKey>()
         let stack = Stack<Operation>()
         for node in root.DescendantNodesAndSelf() {
             cancellationToken.ThrowIfCancellationRequested()
             if node is not (StatementSyntax or ExpressionSyntax) || node.Parent is StatementSyntax or ExpressionSyntax {
+                continue
+            }
+
+            // Type and import names cannot contribute calls. Other registrations may need their invalid operations.
+            if invocationOnly && node.Parent is (ImportDirectiveSyntax or TypeAnnotationClauseSyntax or ArrowTypeClauseSyntax) {
                 continue
             }
 

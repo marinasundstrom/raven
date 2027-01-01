@@ -30,6 +30,33 @@ public sealed class AnalyzerOperationEnumeratorTests
             .Select(operation => operation.Syntax.Span));
     }
 
+    [Fact, Trait("Target", "Shared")]
+    public void InvocationOnlyTraversalPreservesCallsAndMixedTraversalKeepsInvalidRoots()
+    {
+        const string source = """
+            import System.*
+            class Reader {
+                func Read(value: String) -> String => value.Trim().Trim()
+            }
+            """;
+
+        Operation[] Collect(params OperationKind[] kinds)
+        {
+            var tree = SyntaxTree.ParseText(source);
+            var compilation = Compilation.Create("CallRoots", [tree], TestMetadataReferences.Default,
+                new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+            return AnalyzerOperationEnumerator.EnumerateOperations(tree, compilation.GetSemanticModel(tree),
+                kinds.ToImmutableHashSet(), default).ToArray();
+        }
+
+        var calls = Collect(OperationKind.Invocation);
+        var mixed = Collect(OperationKind.Invocation, OperationKind.Invalid);
+        Assert.Equal(["value.Trim().Trim()", "value.Trim()"], calls.Select(op => op.Syntax.ToString().Trim()));
+        Assert.Equal(calls.Select(op => op.Syntax.Span),
+            mixed.Where(op => op.Kind == OperationKind.Invocation).Select(op => op.Syntax.Span));
+        Assert.Contains(mixed, op => op.Kind == OperationKind.Invalid && op.Syntax.Parent is ImportDirectiveSyntax);
+    }
+
     [Theory]
     [InlineData(OperationKind.ExpressionStatement)]
     [InlineData(OperationKind.Invocation)]

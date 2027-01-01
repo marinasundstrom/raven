@@ -73,6 +73,41 @@ fell from 139.5 ms and 32.15 MB allocated to 23.8 ms and 2.80 MB. This
 measures repeated misses. Distinct misses retain a key per module for its
 lifetime, so measure retained memory separately on large compilations.
 
+## Invocation analyzer traversal
+
+When an analyzer registers only for invocation operations, the operation
+enumerator skips roots directly under import directives, type annotations
+and return type clauses. Asking for an operation on these names can trigger
+binding even though they cannot contribute a call. Mixed registrations still
+visit them, including requests for invalid operations. Executable expressions
+retain the same preorder traversal and duplicate checks.
+
+To measure the workspace case, use the .NET 11 setup above with just
+`import System.*` and 80 methods in the following form, numbered from zero.
+
+```raven
+func Read0(value: String, a: String, b: String, c: String) -> String => value.Trim().Trim()
+```
+
+For each fresh compilation, finish `GetDiagnostics()` before timing
+`new UnsafeUnwrapAnalyzer().Analyze(compilation, tree).ToArray()`. This matches
+the workspace's ordering. Both builds include the reflection miss cache.
+Run the old and new builds in order, then reverse the order. Each process
+warms up with three methods and measures three 80-method compilations.
+
+| Debug C# implementation | Median elapsed | Median allocated |
+| --- | ---: | ---: |
+| Before filtering roots | 13.7 ms | 8.03 MB |
+| After filtering roots | 7.8 ms | 3.65 MB |
+
+Both returned zero diagnostics. In a separate cold run with 60 single-parameter
+methods and no prior semantic diagnostics, allocations fell from 62.96 MB to
+61.57 MB while median time rose from 510 to 771 ms in three samples. Repeating
+the cold workload in both orders without a preceding metadata benchmark gave
+medians of 571 ms before and 577 ms after across six samples per version.
+The ranges overlapped substantially. These results establish no clear cold
+latency change. A full compiler rebuild remains unmeasured.
+
 ## Known method-group lookup
 
 Once binding identifies a method group, collecting its overloads skips the final

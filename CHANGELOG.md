@@ -28,6 +28,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-12-30**.
 
 ### Compiler
 
+- Invocation-only analyzer traversal skips semantic queries on imports and type annotations. Mixed operation registrations retain their existing coverage.
+
 - Repeated type lookups reuse reflection misses within each metadata module. Dynamic assemblies still support types added after a lookup.
 
 - Repeated semantic queries now reuse a per-model index of local type declarations, reducing full-file scans during unused-import analysis.

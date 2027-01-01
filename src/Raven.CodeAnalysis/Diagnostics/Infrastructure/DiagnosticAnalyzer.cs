@@ -713,12 +713,17 @@ internal static class AnalyzerOperationEnumerator
             yield break;
         }
 
+        var invocationOnly = operationKinds.Count == 1 && operationKinds.Contains(OperationKind.Invocation);
         var visited = new HashSet<OperationVisitKey>();
         var stack = new Stack<Operation>();
         foreach (var node in root.DescendantNodesAndSelf())
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (node is not (StatementSyntax or ExpressionSyntax) || node.Parent is StatementSyntax or ExpressionSyntax)
+                continue;
+
+            // Type and import names cannot contribute calls. Other registrations may need their invalid operations.
+            if (invocationOnly && node.Parent is ImportDirectiveSyntax or TypeAnnotationClauseSyntax or ArrowTypeClauseSyntax)
                 continue;
 
             if (TryGetOperation(semanticModel, node, cancellationToken) is not { } operation)
