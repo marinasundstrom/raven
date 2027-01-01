@@ -15,7 +15,7 @@ internal sealed partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INa
     private readonly ReflectionNamespaceModule? _module;
     private readonly List<Symbol> _members = new();
     private readonly object _membersGate = new();
-    private readonly HashSet<string> _memberNamesLoaded = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _loadedNames = new(StringComparer.Ordinal);
     private readonly HashSet<string> _memberNamesLoading = new(StringComparer.Ordinal);
     private readonly string _name;
     private readonly string _metadataName;
@@ -155,10 +155,27 @@ internal sealed partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INa
         if (type is not null)
             return type;
 
-        var namespaceName = MetadataName;
-        var fullName = string.IsNullOrEmpty(namespaceName) ? name : namespaceName + "." + name;
+        var fullName = GetFallbackName(name);
         var fallback = (ContainingAssembly as ReflectionAssemblySymbol)?.GetTypeByMetadataName(fullName);
         return fallback is not null && IsSelectedDeclaration(fallback) ? fallback : null;
+    }
+
+    // Cache the spelling only. Selection and registration can change after a miss.
+    private string GetFallbackName(string name)
+    {
+        if (IsGlobalNamespace)
+            return name;
+
+        lock (_membersGate)
+        {
+            if (_loadedNames.TryGetValue(name, out var cached))
+                return cached;
+
+            // Full namespace loads skip individual name registration.
+            var qualified = _metadataName + "." + name;
+            _loadedNames.Add(name, qualified);
+            return qualified;
+        }
     }
 
     public bool IsMemberDefined(string name, out Symbol? symbol)
@@ -278,13 +295,13 @@ internal sealed partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INa
             while (_membersLoading || _memberNamesLoading.Contains(name))
                 Monitor.Wait(_membersGate);
 
-            if (_membersLoaded || _memberNamesLoaded.Contains(name))
+            if (_membersLoaded || _loadedNames.ContainsKey(name))
                 return;
 
             _memberNamesLoading.Add(name);
         }
 
-        var loaded = false;
+        string? loadedName = null;
         try
         {
             var namespaceName = MetadataName;
@@ -299,14 +316,14 @@ internal sealed partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INa
 
             if (module.MetadataNamespaceExists(childNamespaceName))
                 _ = module.GetOrCreateNamespaceSymbol(childNamespaceName);
-            loaded = true;
+            loadedName = childNamespaceName;
         }
         finally
         {
             lock (_membersGate)
             {
-                if (loaded)
-                    _memberNamesLoaded.Add(name);
+                if (loadedName is not null)
+                    _loadedNames.Add(name, loadedName);
                 _memberNamesLoading.Remove(name);
                 Monitor.PulseAll(_membersGate);
             }

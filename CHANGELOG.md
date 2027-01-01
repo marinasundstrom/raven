@@ -8,6 +8,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-12-30**.
 
 ### Compiler
 
+- Both compilers reuse qualified metadata names on repeated namespace misses while checking for newly registered types.
+
 - Both compilers avoid building redundant candidate collections for metadata names with multiple generic arities, such as `System.Action`.
 
 - On .NET, matching an unconstrained `T?` against `T` now rejects null even when the inferred type argument is nullable. Exact generic union payload captures still preserve a present null.

@@ -126,6 +126,22 @@ allocations for single declarations and missing names. Machine load
 varied, so use allocation counts as the primary evidence. This probe
 does not measure whole-build savings or eliminate the namespace scan.
 
+## Repeated PE namespace misses
+
+A selective load already constructs the qualified name to probe for a
+child namespace. Both compilers now retain that spelling instead of just
+marking the simple name as loaded. After a full load, fallback names are
+created on demand. The namespace can retain an entry per distinct probe
+for its lifetime. Only the name is reused. Each lookup still checks for
+late registrations, current declaration selection and assembly fallback.
+A failed load remains retryable.
+
+Repeating the mixed-arity probe above on .NET 11, 20,000 warmed misses
+allocated 1,280,040 bytes before and 40 bytes after in C#, and 2,080,040
+bytes before and 40 bytes after in Raven. The timer accounts for 40 bytes.
+See [raw measurements](namespace-lookup-measurements.csv). The baseline
+is `1923de8ba` and `names` includes the qualified name change.
+
 ## Reflection misses during binding
 
 A PE module remembers an unsuccessful `Assembly.GetType` probe in its existing

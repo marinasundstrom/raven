@@ -33,6 +33,31 @@ public sealed class PENamespaceContractTests
         Assert.Equal(0, fixture.AllReads);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RepeatedMissesObserveFallbackSelectionAndLaterDeclarations(bool loadAll)
+    {
+        var fixture = new Fixture();
+        var scope = fixture.Namespace;
+        if (loadAll)
+            _ = scope.GetMembers();
+
+        fixture.Provider.Excluded = fixture.Type;
+        Assert.Null(scope.LookupType("Later"));
+        Assert.Equal("Example.Later", fixture.FallbackName);
+        Assert.Null(scope.LookupType("Other"));
+        Assert.Equal("Example.Other", fixture.FallbackName);
+        fixture.Provider.Excluded = null;
+        Assert.Same(fixture.Type, scope.LookupType("Later"));
+        Assert.Equal("Example.Later", fixture.FallbackName);
+
+        var declared = MetadataSymbolFixture.Named("Local", "Later");
+        scope.AddMember(declared);
+        Assert.Same(declared, scope.LookupType("Later"));
+        Assert.Equal(loadAll ? 0 : 2, fixture.NamedReads);
+    }
+
     [Fact]
     public void NamedLookupLoadsOnceWithoutEnumeratingWholeNamespace()
     {

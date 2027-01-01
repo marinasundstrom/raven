@@ -23,7 +23,7 @@ internal partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INamespace
 
     private readonly field _membersGate: object = object()
 
-    private readonly field _memberNamesLoaded: HashSet<string> = HashSet<string>(StringComparer.Ordinal)
+    private readonly field _loadedNames: Dictionary<string, string> = Dictionary<string, string>(StringComparer.Ordinal)
 
     private readonly field _memberNamesLoading: HashSet<string> = HashSet<string>(StringComparer.Ordinal)
 
@@ -175,12 +175,7 @@ internal partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INamespace
         if type is not null {
             return type
         }
-        let namespaceName = MetadataName
-        let fullName = if string.IsNullOrEmpty(namespaceName) {
-            name
-        } else {
-            namespaceName + "." + name
-        }
+        let fullName = GetFallbackName(name)
         let fallback = (ContainingAssembly as ReflectionAssemblySymbol)?.GetTypeByMetadataName(fullName)
         if let selected: NamedTypeSymbol = fallback {
             if IsSelectedDeclaration(selected) {
@@ -188,6 +183,22 @@ internal partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INamespace
             }
         }
         return null
+    }
+
+    // Cache the spelling only. Selection and registration can change after a miss.
+    private func GetFallbackName(name: string) -> string {
+        if IsGlobalNamespace {
+            return name
+        }
+        lock _membersGate {
+            if _loadedNames.TryGetValue(name, out let cached) {
+                return cached!
+            }
+            // Full namespace loads skip individual name registration.
+            let qualified = string.Concat(_metadataName, ".", name)
+            _loadedNames.Add(name, qualified)
+            return qualified
+        }
     }
 
     func IsMemberDefined(name: string, out symbol: Symbol?) -> bool {
@@ -291,12 +302,12 @@ internal partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INamespace
             while _membersLoading || _memberNamesLoading.Contains(name) {
                 Monitor.Wait(_membersGate)
             }
-            if _membersLoaded || _memberNamesLoaded.Contains(name) {
+            if _membersLoaded || _loadedNames.ContainsKey(name) {
                 return
             }
             _memberNamesLoading.Add(name)
         }
-        var loaded = false
+        var loadedName: string? = null
         try {
             let namespaceName = MetadataName
             let module = (ReflectionNamespaceModule)ContainingModule
@@ -306,16 +317,16 @@ internal partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INamespace
             let childNamespaceName = if string.IsNullOrEmpty(namespaceName) {
                 name
             } else {
-                namespaceName + "." + name
+                string.Concat(namespaceName, ".", name)
             }
             if module.MetadataNamespaceExists(childNamespaceName) {
                 _ = module.GetOrCreateNamespaceSymbol(childNamespaceName)
             }
-            loaded = true
+            loadedName = childNamespaceName
         } finally {
             lock _membersGate {
-                if loaded {
-                    _memberNamesLoaded.Add(name)
+                if let qualified: string = loadedName {
+                    _loadedNames.Add(name, qualified)
                 }
                 _memberNamesLoading.Remove(name)
                 Monitor.PulseAll(_membersGate)
