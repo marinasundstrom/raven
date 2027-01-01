@@ -28,9 +28,12 @@ let value = JsonObject([
 let json = JsonSerializer.Serialize(value, options)
 WriteLine(json)
 
-let roundTripped = JsonSerializer.Deserialize<JsonObject>(json, options)
-let propertyCount = roundTripped.Properties.Count
-WriteLine("Round-tripped property count: $propertyCount")
+if let roundTripped: JsonObject = JsonSerializer.Deserialize<JsonObject>(json, options) {
+    let propertyCount = roundTripped.Properties.Count
+    WriteLine("Round-tripped property count: $propertyCount")
+} else {
+    throw JsonException("Expected an object after round-tripping JSON.")
+}
 
 [JsonConverter(typeof(JsonValueConverter))]
 union JsonValue {
