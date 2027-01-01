@@ -139,11 +139,12 @@ internal static class CollectionExpressionBinding
             : null;
         var item = target is ArrayTypeSymbol vector ? vector.ElementType : span ?? insertion?.Parameters[0].Type ?? enumerableTarget?.Item;
         // Builder-only collections have no Add parameter to target-type shorthand expressions.
+        var builderTarget = selected;
         if (item is null && target is NamedTypeSymbol candidate)
         {
             if (!ReferenceEquals(selected?.Type, candidate))
-                selected = new CollectionTarget(candidate, services.FindBuilder(candidate), insertion, enumerableTarget);
-            if (selected?.Factory is not null)
+                builderTarget = new CollectionTarget(candidate, services.FindBuilder(candidate), insertion, enumerableTarget);
+            if (builderTarget?.Factory is not null)
                 item = CollectionBuilderBinding.ElementType(candidate);
         }
         var expressions = new List<BoundExpression>(elements.Count);
@@ -194,7 +195,7 @@ internal static class CollectionExpressionBinding
         {
             if (span is not null)
                 return new BoundCollectionExpression(target, ConvertItems(services, expressions, nodes, span, syntax));
-            if (CollectionBuilderBinding.Build(services, syntax, target, selected, expressions, nodes) is { } built)
+            if (CollectionBuilderBinding.Build(services, syntax, target, builderTarget, expressions, nodes) is { } built)
                 return built;
             if (target is NamedTypeSymbol collection)
             {
