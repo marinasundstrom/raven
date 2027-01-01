@@ -8,6 +8,95 @@ You can scaffold a project in the current directory with:
 rvn init
 ```
 
+## Opening a TOML project
+
+The shipped C# workspace accepts an explicit TOML manifest path through
+`RavenWorkspace.OpenProject`. TOML and MSBuild each have a reader. Both feed
+the same project loader, package declarations, target metadata provider and
+workspace snapshot. MSBuild evaluates XML imports, conditions and items.
+TOML is read directly. Other build systems can call the workspace API or
+invoke the native-enabled compiler driver.
+
+```toml
+[project]
+name = "Shipping"
+version = "0.1.0"
+type = "executable"
+target = "neoclr"
+
+[dependencies]
+"Neo.Web" = "0.1.0-preview.25"
+
+[build]
+optimize = true
+```
+
+`project.name` is required. The defaults are `type = "executable"`,
+`target = "dotnet"` and `optimize = false`. Use `type = "library"` for a
+library. The loader discovers `.rvn` files below the manifest directory,
+excluding hidden, `bin` and `obj` directories. Dependencies are keyed by
+package ID, with dotted IDs quoted as a single TOML key. Inspect declared
+versions through `Project.PackageVersion` and `Project.PackageReferences`.
+Resolved assemblies are available through `Project.MetadataReferences`.
+TOML support currently covers opening projects. Edit the manifest directly
+and use `SaveDocument` for source edits.
+
+### neoCLR SDK resolution
+
+A native host registers one target adapter for both formats.
+
+```csharp
+var provider = new NeoClrProjectMetadataProvider(bundleRoot, releaseManifest);
+var service = new RavenProjectSystemService(RavenProjectConventions.Default,
+    resolvePackageReferences: true, requestedConfiguration: null,
+    requestedTargetFramework: null, metadataProvider: provider);
+var workspace = RavenWorkspace.Create(projectSystemService: service);
+var id = workspace.OpenProject("raven.toml");
+var compilation = workspace.GetCompilation(id);
+```
+
+The native-enabled driver selects this adapter automatically. Set
+`NeoClrBundleRoot` to the SDK directory containing `lib/bundle.json`.
+Native source-core SDKs ship their framework modules as one versioned set.
+The resolver checks each exact dependency ID and version against that set,
+verifies the selected catalog's artifact digests, and loads the native core,
+runtime contracts, helper sources and reference modules. It reports an
+unavailable dependency before compilation. This resolver supports bundled
+modules. Remote package feeds and independent native package versions are
+outside its current scope.
+
+New catalogs may declare `packageVersion`. For Preview 25, set
+`NeoClrReleaseManifest` to the release's `release-manifest.json`. Its
+`frameworkCatalogSha256` must match the installed catalog. The optional
+second provider constructor argument selects the same manifest explicitly.
+
+```sh
+rvnc neoclr --project raven.toml --run "$NeoClrBundleRoot/bin/neoclr"
+```
+
+An XML project selects the same resolver with `RavenTargetPlatform=NeoCLR`,
+`RavenMetadataFormat=NeoCLR` and ordinary `PackageReference` items. Set
+`RavenUseProjectSdk=true` to request the SDK in an XML project with no
+declared packages. Projects with explicit native references may still load
+their existing configuration.
+
+An MSBuild target can build the TOML project directly. With `RVNC` set to the
+native-enabled compiler DLL, place this `Build.proj` beside `raven.toml` and
+run `dotnet msbuild Build.proj -t:Build`.
+
+```xml
+<Project>
+  <Target Name="Build">
+    <Exec Command="dotnet &quot;$(RVNC)&quot; neoclr --project &quot;$(MSBuildProjectDirectory)/raven.toml&quot;" />
+  </Target>
+</Project>
+```
+
+The [Shipping fixture](../../test/fixtures/project-system/shipping/) contains
+equivalent manifests and an executable that constructs a Neo.Web HTTP result.
+Run [the native check](../../scripts/test-shipping-manifest.sh) with the SDK
+variables above and `RVNC` set to the native-enabled `rvnc.dll`.
+
 ## Project file format
 
 `*.rvnproj` is now a real MSBuild project file. The primary format matches SDK-style `.csproj` structure and relies on evaluated MSBuild properties/items rather than Raven-specific XML attributes.

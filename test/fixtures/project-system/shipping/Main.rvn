@@ -1,0 +1,8 @@
+import System.*
+import Neo.Web.Http.*
+
+func Main() -> int {
+    let response = StatusCodeResult(201)
+    Console.WriteLine(response.StatusCode)
+    return 0
+}

@@ -18,7 +18,7 @@ public static class MsBuildProjectOutputResolver
         string? requestedConfiguration = null)
         => Evaluate(projectFilePath, requestedTargetFramework, conventions, requestedConfiguration).OutputDirectory;
 
-    private static MsBuildProjectEvaluationResult Evaluate(string projectFilePath, string? requestedTargetFramework,
+    private static EvaluatedProject Evaluate(string projectFilePath, string? requestedTargetFramework,
         RavenProjectConventions? conventions, string? requestedConfiguration)
     {
         if (string.IsNullOrWhiteSpace(projectFilePath))

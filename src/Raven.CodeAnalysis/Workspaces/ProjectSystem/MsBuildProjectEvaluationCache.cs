@@ -9,7 +9,8 @@ namespace Raven.CodeAnalysis;
 
 internal sealed class MsBuildProjectEvaluationCache(
     RavenProjectConventions conventions,
-    ProjectSystemPerformanceInstrumentation instrumentation)
+    ProjectSystemPerformanceInstrumentation instrumentation,
+    IProjectMetadataProvider? provider = null)
 {
     private readonly Dictionary<Key, Entry> _entries = [];
     private readonly object _gate = new();
@@ -20,7 +21,7 @@ internal sealed class MsBuildProjectEvaluationCache(
             _entries.Clear();
     }
 
-    internal MsBuildProjectEvaluationResult Evaluate(
+    internal EvaluatedProject Evaluate(
         string projectFilePath,
         string? requestedTargetFramework,
         string? requestedConfiguration)
@@ -48,12 +49,11 @@ internal sealed class MsBuildProjectEvaluationCache(
             var started = Stopwatch.GetTimestamp();
             try
             {
-                var evaluation = MsBuildProjectEvaluator.Evaluate(
-                    key.ProjectFilePath,
-                    conventions,
-                    requestedTargetFramework,
-                    requestedConfiguration);
-                CacheEvaluation(key, evaluation);
+                var evaluation = ProjectFileEvaluation.Read(key.ProjectFilePath, conventions,
+                    requestedTargetFramework, requestedConfiguration, provider);
+                // Implicit source discovery and the selected SDK can change between requests.
+                if (!TomlProjectReader.IsToml(key.ProjectFilePath) && !evaluation.SdkResolved)
+                    CacheEvaluation(key, evaluation);
                 return evaluation;
             }
             catch
@@ -72,7 +72,7 @@ internal sealed class MsBuildProjectEvaluationCache(
         string projectFilePath,
         string? requestedTargetFramework,
         string? requestedConfiguration,
-        MsBuildProjectEvaluationResult evaluation)
+        EvaluatedProject evaluation)
     {
         var key = Key.Create(
             projectFilePath,
@@ -82,7 +82,7 @@ internal sealed class MsBuildProjectEvaluationCache(
             CacheEvaluation(key, evaluation);
     }
 
-    private void CacheEvaluation(Key key, MsBuildProjectEvaluationResult evaluation)
+    private void CacheEvaluation(Key key, EvaluatedProject evaluation)
         => _entries[key] = new Entry(evaluation);
 
     private readonly record struct Key(
@@ -103,11 +103,11 @@ internal sealed class MsBuildProjectEvaluationCache(
             => string.IsNullOrWhiteSpace(value) ? null : value.Trim().ToUpperInvariant();
     }
 
-    private sealed class Entry(MsBuildProjectEvaluationResult evaluation)
+    private sealed class Entry(EvaluatedProject evaluation)
     {
         private readonly FileStamp[] _inputs = evaluation.EvaluationInputPaths.Select(FileStamp.Create).ToArray();
 
-        internal MsBuildProjectEvaluationResult Evaluation { get; } = evaluation;
+        internal EvaluatedProject Evaluation { get; } = evaluation;
 
         internal bool IsCurrent()
         {

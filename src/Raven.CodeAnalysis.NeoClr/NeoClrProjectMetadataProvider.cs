@@ -6,9 +6,24 @@ namespace Raven.CodeAnalysis.NeoClr;
 /// <remarks>Select RavenTargetPlatform=NeoCLR and RavenMetadataFormat=NeoCLR. This adapter supplies
 /// semantic references, not build/run orchestration or automatic reference refresh.
 /// During migration, RavenNeoClrOutputFormat selects Native (default) or ExtendedCli persistence.</remarks>
-public sealed class NeoClrProjectMetadataProvider : IProjectMetadataProvider
+public sealed class NeoClrProjectMetadataProvider : IProjectMetadataProvider, IProjectSdkResolver
 {
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, NeoClrProjectConfiguration> configurations = new(StringComparer.OrdinalIgnoreCase);
+
+    private readonly string? bundleRoot;
+    private readonly string? releaseManifest;
+
+    public NeoClrProjectMetadataProvider() { }
+
+    public NeoClrProjectMetadataProvider(string bundleRoot, string? releaseManifest = null)
+    {
+        this.bundleRoot = bundleRoot;
+        this.releaseManifest = releaseManifest;
+    }
+
+    public ProjectSdkInputs ResolveSdk(string projectFilePath, IReadOnlyList<PackageReferenceInfo> dependencies) =>
+        NeoClrProjectSdkResolver.Resolve(bundleRoot ?? Environment.GetEnvironmentVariable("NeoClrBundleRoot"),
+            releaseManifest ?? Environment.GetEnvironmentVariable("NeoClrReleaseManifest"), projectFilePath, dependencies);
 
     /// <summary>Gets the last successfully loaded immutable host configuration for a project.</summary>
     public NeoClrProjectConfiguration GetConfiguration(string projectFilePath) => configurations.TryGetValue(Path.GetFullPath(projectFilePath), out var configuration)

@@ -10,7 +10,7 @@ namespace Raven.CodeAnalysis;
 
 internal static class MsBuildCompilerPluginBuilder
 {
-    internal static string BuildRaven(string projectFilePath, MsBuildProjectEvaluationResult evaluation,
+    internal static string BuildRaven(string projectFilePath, EvaluatedProject evaluation,
         string defaultFramework, Func<string, Project> openProject)
     {
         var framework = evaluation.TargetFramework ?? defaultFramework;
@@ -52,7 +52,7 @@ internal static class MsBuildCompilerPluginBuilder
         return compilation.Emit(pe, pdb);
     }
 
-    internal static string GetOutputPath(string path, MsBuildProjectEvaluationResult evaluation, string framework)
+    internal static string GetOutputPath(string path, EvaluatedProject evaluation, string framework)
         => evaluation.TargetFramework == framework ? evaluation.OutputPath
             : MsBuildProjectOutputResolver.ResolveProjectOutputPath(path, framework, RavenProjectConventions.Default, evaluation.Configuration);
 
@@ -122,7 +122,7 @@ internal static class MsBuildCompilerPluginBuilder
 
     internal static string BuildManaged(
         string projectFilePath,
-        MsBuildProjectEvaluationResult evaluation)
+        EvaluatedProject evaluation)
     {
         var startInfo = new ProcessStartInfo
         {

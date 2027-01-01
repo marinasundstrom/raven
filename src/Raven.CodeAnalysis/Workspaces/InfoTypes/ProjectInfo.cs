@@ -43,6 +43,9 @@ public sealed class ProjectInfo
 
     private ProjectInfo(ProjectInfo source)
     {
+        SdkSourcePaths = source.SdkSourcePaths;
+        PackageVersion = source.PackageVersion;
+        PackageReferences = source.PackageReferences;
         Attributes = source.Attributes;
         EmbeddedResources = source.EmbeddedResources;
         Documents = source.Documents;
@@ -60,6 +63,14 @@ public sealed class ProjectInfo
         FilePath = source.FilePath;
         TargetFramework = source.TargetFramework;
     }
+
+    public string? PackageVersion { get; private init; }
+    public ImmutableArray<PackageReferenceInfo> PackageReferences { get; private init; } = [];
+
+    internal ImmutableArray<string> SdkSourcePaths { get; private init; } = [];
+
+    internal ProjectInfo WithProjectInputs(string? version, ImmutableArray<PackageReferenceInfo> references, ImmutableArray<string> sdkSources) =>
+        new ProjectInfo(this) { PackageVersion = version, PackageReferences = references, SdkSourcePaths = sdkSources };
 
     public ProjectAttributes Attributes { get; private init; }
     public ProjectId Id => Attributes.Id;

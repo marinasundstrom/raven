@@ -275,6 +275,9 @@ public sealed class Solution
         return WithProject(projInfo);
     }
 
+    internal Solution WithProjectInputs(ProjectId id, string? version, ImmutableArray<PackageReferenceInfo> references, ImmutableArray<string> sdkSources) =>
+        WithProject(_projectInfos[id].WithProjectInputs(version, references, sdkSources));
+
     private Solution WithProject(ProjectInfo project)
     {
         var updated = project.WithVersion(project.Version.GetNewerVersion());

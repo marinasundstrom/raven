@@ -52,10 +52,10 @@ internal static class NeoClrCommand
                 args = args.Where((argument, index) => index < 2 || argument != "--no-build-references").ToArray();
             }
             if (args.Length is not (2 or 4) || (args.Length == 4 && args[2] != "--run"))
-                throw new ArgumentException("Usage: rvnc neoclr --project App.rvnproj [--no-build-references] [--run /path/to/neoclr [--execution jit|interpreter] [-- <app-argument>...]]");
+                throw new ArgumentException("Usage: rvnc neoclr --project <App.rvnproj|raven.toml> [--no-build-references] [--run /path/to/neoclr [--execution jit|interpreter] [-- <app-argument>...]]");
             var projectPath = Path.GetFullPath(args[1]);
             var provider = new NeoClrProjectMetadataProvider();
-            var service = new MsBuildProjectSystemService(
+            var service = new RavenProjectSystemService(
                 RavenProjectConventions.Default, false, null, null, compilerSupportReferencePaths: [typeof(Compilation).Assembly.Location], metadataProvider: provider);
             if (buildReferences)
                 foreach (var dependency in service.GetMetadataProjectBuildOrder(projectPath).Where(path => path != projectPath))
@@ -192,7 +192,7 @@ internal static class NeoClrCommand
             Console.WriteLine("Legacy bridge: --system-symbols System.neox --system-method System.Math.Min/2 (repeat explicit selections).");
             Console.WriteLine("Static Int32 callable view only; not a complete core-library import. Run with the matching --system assembly.");
             Console.WriteLine("Native references require --core-reference; without references the legacy host primitive bootstrap remains available.");
-            Console.WriteLine("Native projects: rvnc neoclr --project App.rvnproj [--run /path/to/neoclr [-- <app-argument>...]]. No publish, PDB or managed execution support.");
+            Console.WriteLine("Native projects: rvnc neoclr --project <App.rvnproj|raven.toml> [--run /path/to/neoclr [-- <app-argument>...]]. No publish, PDB or managed execution support.");
             return 0;
         }
         string? projectionPath = null;

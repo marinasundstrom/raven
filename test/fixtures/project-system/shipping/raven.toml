@@ -1,0 +1,11 @@
+[project]
+name = "Shipping"
+version = "0.1.0"
+type = "executable"
+target = "neoclr"
+
+[dependencies]
+"Neo.Web" = "0.1.0-preview.25"
+
+[build]
+optimize = true

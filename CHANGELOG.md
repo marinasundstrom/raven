@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-12-30**.
 
 ## Unreleased
 
+- The workspace opens TOML project manifests and exposes declared package versions. TOML and MSBuild projects share native SDK and package resolution for neoCLR. [Project format and SDK selection](docs/compiler/project-system.md#opening-a-toml-project)
+
 ### Compiler driver
 
 - The neoCLR project runner forwards application arguments after `--` to the selected host, preserving empty and option-like arguments.

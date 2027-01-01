@@ -37,6 +37,10 @@ public sealed class Project
     /// <summary>The name of the project.</summary>
     public string Name => _info.Name;
 
+    public string? PackageVersion => _info.PackageVersion;
+
+    public IReadOnlyList<PackageReferenceInfo> PackageReferences => _info.PackageReferences;
+
     /// <summary>The current version of the project.</summary>
     public VersionStamp Version => _info.Version;
 

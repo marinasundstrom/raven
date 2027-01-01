@@ -133,7 +133,7 @@ public sealed class MsBuildCompilerPluginBuilderTests : IDisposable
         return path;
     }
 
-    private static MsBuildProjectEvaluationResult Evaluate(string path)
+    private static EvaluatedProject Evaluate(string path)
     {
         MsBuildLocatorRegistration.EnsureRegistered();
         return MsBuildProjectEvaluator.Evaluate(path, RavenProjectConventions.Default);

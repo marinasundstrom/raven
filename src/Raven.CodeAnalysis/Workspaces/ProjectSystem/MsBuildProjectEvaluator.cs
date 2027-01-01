@@ -16,7 +16,7 @@ namespace Raven.CodeAnalysis;
 
 internal static class MsBuildProjectEvaluator
 {
-    public static MsBuildProjectEvaluationResult Evaluate(
+    public static EvaluatedProject Evaluate(
         string projectFilePath,
         RavenProjectConventions conventions,
         string? requestedTargetFramework = null,
@@ -60,7 +60,7 @@ internal static class MsBuildProjectEvaluator
         return properties;
     }
 
-    private static MsBuildProjectEvaluationResult ReadProject(MSBuildProject project, string projectFilePath,
+    private static EvaluatedProject ReadProject(MSBuildProject project, string projectFilePath,
         RavenProjectConventions conventions, string configuration, string targetFramework)
     {
         var projectDirectory = Path.GetDirectoryName(projectFilePath) ?? Environment.CurrentDirectory;
@@ -297,7 +297,7 @@ internal static class MsBuildProjectEvaluator
                 properties[property.Name] = property.EvaluatedValue;
         }
 
-        return new MsBuildProjectEvaluationResult(
+        return new EvaluatedProject(
             name,
             assemblyName,
             targetFramework,
@@ -328,7 +328,8 @@ internal static class MsBuildProjectEvaluator
                 ? Path.GetFullPath(NormalizePathSeparators(GetOptionalProperty(project, "CompilerGeneratedFilesOutputPath")
                     ?? Path.Combine(intermediateOutputPath, "generated")), projectDirectory)
                 : null,
-            properties.ToImmutable());
+            properties.ToImmutable())
+        { PackageVersion = GetOptionalProperty(project, "Version") };
     }
 
     private static ImmutableArray<string> ExistingPaths(MSBuildProject project, string directory, string itemType)
@@ -701,31 +702,3 @@ internal static class MsBuildProjectEvaluator
         }
     }
 }
-
-internal readonly record struct MsBuildProjectEvaluationResult(
-    string Name,
-    string AssemblyName,
-    string? TargetFramework,
-    string Configuration,
-    string OutputDirectory,
-    string OutputPath,
-    CompilationOptions CompilationOptions,
-    ImmutableArray<DocumentInfo> Documents,
-    ImmutableArray<ProjectResourceInfo> EmbeddedResources,
-    ImmutableArray<string> MetadataReferencePaths,
-    ImmutableArray<string> ProjectReferencePaths,
-    ImmutableArray<string> AnalyzerReferencePaths,
-    ImmutableArray<string> GeneratorReferencePaths,
-    ImmutableArray<PackageReferenceInfo> PackageReferences,
-    ImmutableArray<FrameworkReferenceInfo> FrameworkReferences,
-    ProjectPreludeOptions PreludeOptions,
-    string GeneratedSourceDirectory,
-    ProjectDocumentationOptions DocumentationOptions,
-    bool IsCompilerPlugin,
-    ParseOptions ParseOptions,
-    bool HasNetCoreReference,
-    bool UseHostFrameworkReferences,
-    bool EnableWindowsTargeting,
-    ImmutableArray<string> EvaluationInputPaths,
-    string? CompilerGeneratedFilesOutputPath,
-    ImmutableDictionary<string, string> TargetProperties);

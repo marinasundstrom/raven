@@ -17,7 +17,7 @@ internal sealed class MsBuildMetadataProjectGraph(
         return Traverse(projectFilePath, root).Select(static node => node.Path).ToArray();
     }
 
-    internal string[] GetReferences(string projectFilePath, MsBuildProjectEvaluationResult root)
+    internal string[] GetReferences(string projectFilePath, EvaluatedProject root)
         => CollectReferences(Traverse(projectFilePath, root), validateArtifacts: true);
 
     internal IReadOnlyList<string> GetInputPaths(string projectFilePath)
@@ -34,6 +34,7 @@ internal sealed class MsBuildMetadataProjectGraph(
             {
                 inputs.AddRange(provider.GetInputPaths(node.Path, node.Evaluation.TargetProperties));
                 inputs.Add(node.Path);
+                inputs.AddRange(node.Evaluation.SdkInputPaths);
                 foreach (var plugin in node.Plugins)
                 {
                     inputs.AddRange(plugin.EvaluationInputPaths);
@@ -65,20 +66,19 @@ internal sealed class MsBuildMetadataProjectGraph(
         return inputs.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
-    private MsBuildProjectEvaluationResult EvaluateRoot(string path)
+    private EvaluatedProject EvaluateRoot(string path)
     {
-        MsBuildLocatorRegistration.EnsureRegistered();
         if (!File.Exists(path))
             throw new FileNotFoundException("Project file not found.", path);
 
         return cache.Evaluate(path, targetFramework, configuration);
     }
 
-    private static bool MatchesFormat(MsBuildProjectEvaluationResult evaluation, IProjectMetadataProvider provider)
+    private static bool MatchesFormat(EvaluatedProject evaluation, IProjectMetadataProvider provider)
         => string.Equals(evaluation.TargetProperties.GetValueOrDefault("RavenMetadataFormat"),
             provider.MetadataFormat, StringComparison.OrdinalIgnoreCase);
 
-    private List<Node> Traverse(string projectFilePath, MsBuildProjectEvaluationResult root)
+    private List<Node> Traverse(string projectFilePath, EvaluatedProject root)
     {
         var traversal = new Traversal(cache, provider, targetFramework, configuration, root.CompilationOptions.TargetPlatform);
         traversal.Visit(Path.GetFullPath(projectFilePath), root, isRoot: true);
@@ -108,11 +108,11 @@ internal sealed class MsBuildMetadataProjectGraph(
         return paths.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
-    private sealed class Node(string path, MsBuildProjectEvaluationResult evaluation)
+    private sealed class Node(string path, EvaluatedProject evaluation)
     {
         internal string Path { get; } = path;
-        internal MsBuildProjectEvaluationResult Evaluation { get; } = evaluation;
-        internal List<MsBuildProjectEvaluationResult> Plugins { get; } = [];
+        internal EvaluatedProject Evaluation { get; } = evaluation;
+        internal List<EvaluatedProject> Plugins { get; } = [];
     }
 
     // One traversal owns its snapshots. A later request rechecks the service cache.
@@ -125,10 +125,10 @@ internal sealed class MsBuildMetadataProjectGraph(
     {
         private readonly HashSet<string> _active = new(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _visited = new(StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<(string Path, string? Framework, string? Configuration), MsBuildProjectEvaluationResult> _evaluations = [];
+        private readonly Dictionary<(string Path, string? Framework, string? Configuration), EvaluatedProject> _evaluations = [];
         internal List<Node> Ordered { get; } = [];
 
-        private MsBuildProjectEvaluationResult Evaluate(string path, string? framework, string? config)
+        private EvaluatedProject Evaluate(string path, string? framework, string? config)
         {
             var key = (path, framework, config);
             if (!_evaluations.TryGetValue(key, out var result))
@@ -140,11 +140,11 @@ internal sealed class MsBuildMetadataProjectGraph(
             return result;
         }
 
-        internal void Visit(string path, MsBuildProjectEvaluationResult evaluation, bool isRoot)
+        internal void Visit(string path, EvaluatedProject evaluation, bool isRoot)
         {
             if (provider is null || !MatchesFormat(evaluation, provider) || evaluation.CompilationOptions.TargetPlatform != platform)
                 throw new NotSupportedException("Project reference requires the same explicit metadata target: " + path);
-            if (!evaluation.PackageReferences.IsEmpty || !evaluation.FrameworkReferences.IsEmpty)
+            if ((!evaluation.PackageReferences.IsEmpty && !evaluation.SdkResolved) || !evaluation.FrameworkReferences.IsEmpty)
                 throw new NotSupportedException("Explicit metadata projects do not support PackageReference or FrameworkReference: " + path);
             if (!isRoot && evaluation.CompilationOptions.OutputKind != OutputKind.DynamicallyLinkedLibrary)
                 throw new NotSupportedException("Project reference must produce a library: " + path);
@@ -176,7 +176,7 @@ internal sealed class MsBuildMetadataProjectGraph(
         }
     }
 
-    internal static IEnumerable<string> GetCompilerPluginRebuildInputs(MsBuildProjectEvaluationResult evaluation)
+    internal static IEnumerable<string> GetCompilerPluginRebuildInputs(EvaluatedProject evaluation)
     {
         foreach (var document in evaluation.Documents)
         {

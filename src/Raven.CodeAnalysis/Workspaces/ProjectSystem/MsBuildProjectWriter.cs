@@ -32,7 +32,7 @@ internal static class MsBuildProjectWriter
         var sources = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var source in project.Documents)
         {
-            if (!ShouldPersistDocument(source))
+            if (!ShouldPersistDocument(source) || project.Info.SdkSourcePaths.Contains(source.FilePath))
                 continue;
 
             var path = source.FilePath;

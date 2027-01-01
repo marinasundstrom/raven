@@ -38,14 +38,17 @@ public class RavenProjectConventions
                 return true;
 
             var segment = remaining.Slice(0, separator);
-            if (segment.StartsWith(".".AsSpan(), StringComparison.Ordinal) ||
-                segment.Equals("obj".AsSpan(), StringComparison.OrdinalIgnoreCase) ||
-                segment.Equals("bin".AsSpan(), StringComparison.OrdinalIgnoreCase))
+            if (IsExcludedDirectory(segment))
                 return false;
 
             remaining = remaining.Slice(separator + 1);
         }
     }
+
+    internal static bool IsExcludedDirectory(ReadOnlySpan<char> name) =>
+        name.StartsWith(".".AsSpan(), StringComparison.Ordinal) ||
+        name.Equals("obj".AsSpan(), StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("bin".AsSpan(), StringComparison.OrdinalIgnoreCase);
 
     public virtual string GetGeneratedSourceDirectory(string projectDirectory, string? configuration)
     {

@@ -19,7 +19,7 @@ internal sealed class MsBuildProjectLoader(
     ProjectReferenceLoadMode loadMode,
     string defaultFramework,
     Func<string, MetadataReference[]> frameworkReferences,
-    Func<string, MsBuildProjectEvaluationResult, MsBuildProjectEvaluationResult, string> buildPlugin)
+    Func<string, EvaluatedProject, EvaluatedProject, string> buildPlugin)
 {
     internal ProjectId Open(Workspace workspace, string projectFilePath, string? framework, string? configuration)
     {
@@ -36,7 +36,6 @@ internal sealed class MsBuildProjectLoader(
             if (state.Existing.TryGetValue(path, out var existing))
                 return existing;
 
-            MsBuildLocatorRegistration.EnsureRegistered();
             var id = Load(state, path, cache.Evaluate(path, framework, configuration));
             workspace.TryApplyChanges(state.Solution);
             return id;
@@ -55,13 +54,14 @@ internal sealed class MsBuildProjectLoader(
         internal HashSet<string> Active { get; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
-    private ProjectId Load(LoadState state, string path, MsBuildProjectEvaluationResult evaluation)
+    private ProjectId Load(LoadState state, string path, EvaluatedProject evaluation)
     {
         state.Active.Add(path);
         var target = LoadMetadata(path, evaluation);
         var id = ProjectId.CreateNew(state.Solution.Id);
         var solution = state.Solution.AddProject(id, evaluation.Name, path, evaluation.AssemblyName,
             target?.Options ?? evaluation.CompilationOptions, evaluation.DocumentationOptions, evaluation.ParseOptions);
+        solution = solution.WithProjectInputs(id, evaluation.PackageVersion, evaluation.PackageReferences, evaluation.SdkSourcePaths);
         solution = solution.WithEmbeddedResources(id, evaluation.EmbeddedResources);
         solution = solution.WithTargetFramework(id, evaluation.TargetFramework);
         solution = solution.WithCompilerGeneratedFilesOutputPath(id, evaluation.CompilerGeneratedFilesOutputPath);
@@ -110,7 +110,7 @@ internal sealed class MsBuildProjectLoader(
                 continue;
             }
 
-            var ravenProject = MsBuildProjectEvaluator.CanOpenProject(dependency);
+            var ravenProject = ProjectFileEvaluation.CanOpenProject(dependency);
             if (ravenProject && loadMode == ProjectReferenceLoadMode.Source)
             {
                 var childId = Load(state, dependency, child);
@@ -142,7 +142,7 @@ internal sealed class MsBuildProjectLoader(
         return id;
     }
 
-    private ProjectMetadataConfiguration? LoadMetadata(string path, MsBuildProjectEvaluationResult evaluation)
+    private ProjectMetadataConfiguration? LoadMetadata(string path, EvaluatedProject evaluation)
     {
         var format = evaluation.TargetProperties.GetValueOrDefault("RavenMetadataFormat");
         if (string.IsNullOrEmpty(format) || string.Equals(format, "CLI", StringComparison.OrdinalIgnoreCase))
@@ -156,7 +156,7 @@ internal sealed class MsBuildProjectLoader(
     }
 
     private void AddHostReferences(LoadState state, ProjectId id, string path,
-        MsBuildProjectEvaluationResult evaluation, List<MetadataReference> references)
+        EvaluatedProject evaluation, List<MetadataReference> references)
     {
         state.Solution = ProjectSystemGeneratedDocumentHelper.AddGeneratedTargetFrameworkAttributeDocumentIfNeeded(
             state.Solution, id, evaluation.GeneratedSourceDirectory,

@@ -21,7 +21,7 @@ public sealed class RavenWorkspace : Workspace
             new HostServices(
                 new SyntaxTreeProvider(),
                 new PersistenceService(),
-                projectSystemService ?? new MsBuildProjectSystemService(),
+                projectSystemService ?? new RavenProjectSystemService(),
                 workspaceEventSink))
     {
         _sdkVersion = sdkVersion;

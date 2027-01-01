@@ -41,7 +41,7 @@ internal static partial class NuGetPackageResolver
     {
         var projectDirectory = Path.GetDirectoryName(projectFilePath) ?? Environment.CurrentDirectory;
         var assetsPath = Path.Combine(projectDirectory, "obj", "project.assets.json");
-        if (File.Exists(assetsPath) && File.GetLastWriteTimeUtc(assetsPath) >= File.GetLastWriteTimeUtc(projectFilePath))
+        if (!TomlProjectReader.IsToml(projectFilePath) && File.Exists(assetsPath) && File.GetLastWriteTimeUtc(assetsPath) >= File.GetLastWriteTimeUtc(projectFilePath))
             return ResolveReferencesFromAssets(assetsPath, globalPackagesFolder, targetFramework);
 
         if (frameworkReferences.IsDefaultOrEmpty &&
