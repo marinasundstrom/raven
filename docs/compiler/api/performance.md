@@ -142,6 +142,56 @@ bytes before and 40 bytes after in Raven. The timer accounts for 40 bytes.
 See [raw measurements](namespace-lookup-measurements.csv). The baseline
 is `1923de8ba` and `names` includes the qualified name change.
 
+## Indexing PE namespace members
+
+After the first named query on a nonempty PE namespace, an ordinal index
+maps each name to its members in registration order. Late registrations
+update the same index under the member lock. Types and namespaces register
+after initializing the fields used by `Name`. Whole-namespace enumeration
+still uses the original ordered list. Named queries evaluate selection
+against the current provider, including when a type and child namespace
+share a name. The index retains an additional list per distinct member name.
+
+The `indexed` rows in the [lookup probe](namespace-lookup-measurements.csv)
+include this change. A second [scan probe](namespace-scan-measurements.csv)
+ran the indexed version first, then `162e787d9`, using the same 282-member
+namespace and the same round sizes. Each round checks the lookup result
+against the materialized members. Missing queries cycle through 32 names
+from `Absent0` to `Absent31`. Values are median milliseconds for 20,000
+queries after one warmup round.
+
+| Query | C# before | C# indexed | Raven before | Raven indexed |
+| --- | ---: | ---: | ---: | ---: |
+| `LookupType`, alternating misses | 71.01 | 9.87 | 18.48 | 11.49 |
+| `LookupType("String")` | 59.71 | 2.39 | 13.49 | 3.57 |
+| `LookupNamespace("Collections")` | 48.56 | 1.95 | 6.82 | 2.76 |
+| `IsMemberDefined("String")` | 1.52 | 2.21 | 1.99 | 2.64 |
+| `GetMembers`, alternating misses | 48.52 | 1.84 | 9.74 | 2.22 |
+
+The early-exit definition query was slower by about 35 ns per call.
+First-round allocations for alternating misses rose from 48,584 bytes
+to 125,384 in C# and 92,480 in Raven. Subsequent rounds for every query
+allocated only the 40-byte timer. The first round includes setup and
+cannot isolate retained index size. These results measure lookup cost
+and do not establish an end-to-end build speedup.
+
+### Incremental cross-check
+
+The 32-file incremental diagnostics probe compared `1923de8ba` with both
+changes applied. All 24 correctness checks passed in each run. See the
+[normal](incremental-diagnostics/namespace-lookup/normal/rounds.csv) and
+[reverse](incremental-diagnostics/namespace-lookup/reverse/rounds.csv)
+orders. The six cases include cached queries, syntax, trivia, method
+bodies, unresolved names and an API rename. Edit latency varied by run.
+For example, the C# body edit rose from 5.06 to 5.79 ms in the first
+run and from 5.04 to 5.09 ms in reverse order. No general improvement
+in edit latency is established.
+
+The unknown-name edit consistently allocated about 23 KB more in C# and
+28 KB more in Raven per edit, under 1% in both. The API rename added
+about 17 KB and 10 KB respectively. Measure how often small namespaces
+are indexed for a single query before changing the indexing threshold.
+
 ## Reflection misses during binding
 
 A PE module remembers an unsuccessful `Assembly.GetType` probe in its existing

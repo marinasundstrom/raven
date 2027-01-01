@@ -21,6 +21,8 @@ internal partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INamespace
 
     private readonly field _members: List<Symbol> = List<Symbol>()
 
+    private field _byName: Dictionary<string, List<Symbol>>? = null
+
     private readonly field _membersGate: object = object()
 
     private readonly field _loadedNames: Dictionary<string, string> = Dictionary<string, string>(StringComparer.Ordinal)
@@ -35,17 +37,19 @@ internal partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INamespace
 
     private field _membersLoaded: bool = false
 
-    init(reflectionTypeLoader: ReflectionNamespaceTypeProvider, name: string, containingSymbol: Symbol, containingNamespace: NamespaceSymbol?) : base(containingSymbol, null, containingNamespace, []) {
+    init(reflectionTypeLoader: ReflectionNamespaceTypeProvider, name: string, containingSymbol: Symbol, containingNamespace: NamespaceSymbol?) : base(containingSymbol, null, containingNamespace, [], addAsMember: false) {
         _reflectionTypeLoader = reflectionTypeLoader
         _name = name
         _metadataName = ComputeMetadataName()
+        AddAsMember(null, containingNamespace)
     }
 
-    init(reflectionTypeLoader: ReflectionNamespaceTypeProvider, containingModule: ReflectionNamespaceModule, name: string, containingSymbol: Symbol, containingNamespace: NamespaceSymbol?) : base(containingSymbol, null, containingNamespace, []) {
+    init(reflectionTypeLoader: ReflectionNamespaceTypeProvider, containingModule: ReflectionNamespaceModule, name: string, containingSymbol: Symbol, containingNamespace: NamespaceSymbol?) : base(containingSymbol, null, containingNamespace, [], addAsMember: false) {
         _reflectionTypeLoader = reflectionTypeLoader
         _module = containingModule
         _name = name
         _metadataName = ComputeMetadataName()
+        AddAsMember(null, containingNamespace)
     }
 
     override val ContainingAssembly: AssemblySymbol => ContainingModule!.ContainingAssembly!
@@ -83,6 +87,9 @@ internal partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INamespace
     internal func AddMember(member: Symbol) {
         lock _membersGate {
             _members.Add(member)
+            if let index: Dictionary<string, List<Symbol>> = _byName {
+                IndexMember(index, member)
+            }
         }
     }
 
@@ -95,38 +102,58 @@ internal partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INamespace
         }
     }
 
-    func GetMembers(name: string) -> ImmutableArray<Symbol> {
-        EnsureMemberWithNameLoaded(name)
-        lock _membersGate {
-            // Most probes miss or resolve one declaration. Keep the selection
-            // policy live even after the metadata name has been loaded.
-            var first: Symbol? = null
-            for member in _members {
-                if member.Name != name {
-                    continue
-                }
-                if first is not null {
-                    return GetOverloads(name)
-                }
-                first = member
-            }
-
-            if first is {} candidate && IsSelectedDeclaration(candidate) {
-                return [candidate]
-            }
-            return []
+    private static func IndexMember(index: Dictionary<string, List<Symbol>>, member: Symbol) -> unit {
+        let name = member.Name
+        if index.TryGetValue(name, out let group) {
+            group!.Add(member)
+        } else {
+            index[name] = [member]
         }
     }
 
-    private func GetOverloads(name: string) -> ImmutableArray<Symbol> =>
-        _members.Where(func(m) => m.Name == name && IsSelectedDeclaration(m)).ToImmutableArray()
+    // Called under _membersGate. Preserve registration order and apply selection at query time.
+    private func FindMembers(name: string) -> List<Symbol>? {
+        if _members.Count == 0 {
+            return null
+        }
+        if _byName is null {
+            let index = Dictionary<string, List<Symbol>>(StringComparer.Ordinal)
+            for member in _members {
+                IndexMember(index, member)
+            }
+            _byName = index
+        }
+        if _byName!.TryGetValue(name, out let group) {
+            return group
+        }
+        return null
+    }
+
+    func GetMembers(name: string) -> ImmutableArray<Symbol> {
+        EnsureMemberWithNameLoaded(name)
+        lock _membersGate {
+            let group: List<Symbol> = FindMembers(name) else {
+                return []
+            }
+            if group.Count == 1 {
+                let candidate = group[0]
+                if IsSelectedDeclaration(candidate) {
+                    return [candidate]
+                }
+                return []
+            }
+            return group.Where(IsSelectedDeclaration).ToImmutableArray()
+        }
+    }
 
     func LookupNamespace(name: string) -> NamespaceSymbol? {
         EnsureMemberWithNameLoaded(name)
         lock _membersGate {
-            for member in _members {
-                if member is NamespaceSymbol ns && ns.Name == name {
-                    return ns
+            if let group: List<Symbol> = FindMembers(name) {
+                for member in group {
+                    if let ns: NamespaceSymbol = member {
+                        return ns
+                    }
                 }
             }
         }
@@ -139,31 +166,33 @@ internal partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INamespace
         var multiple: List<TypeSymbol>? = null
         var mixedArity = false
         lock _membersGate {
-            for member in _members {
-                let candidate: NamedTypeSymbol = member else {
-                    continue
-                }
-                if candidate.Name != name || !IsSelectedDeclaration(candidate) {
-                    continue
-                }
-                // Once arities differ only zero-arity declarations can win.
-                // Keep same-arity ties for the ordinary ambiguity rules.
-                if !mixedArity && first is NamedTypeSymbol initial && initial.Arity != candidate.Arity {
-                    mixedArity = true
-                    if initial.Arity != 0 {
-                        first = null
-                        multiple = null
+            if let group: List<Symbol> = FindMembers(name) {
+                for member in group {
+                    let candidate: NamedTypeSymbol = member else {
+                        continue
                     }
-                }
-                if mixedArity && candidate.Arity != 0 {
-                    continue
-                }
+                    if !IsSelectedDeclaration(candidate) {
+                        continue
+                    }
+                    // Once arities differ only zero-arity declarations can win.
+                    // Keep same-arity ties for the ordinary ambiguity rules.
+                    if !mixedArity && first is NamedTypeSymbol initial && initial.Arity != candidate.Arity {
+                        mixedArity = true
+                        if initial.Arity != 0 {
+                            first = null
+                            multiple = null
+                        }
+                    }
+                    if mixedArity && candidate.Arity != 0 {
+                        continue
+                    }
 
-                if let existing: NamedTypeSymbol = first {
-                    multiple ??= [existing]
-                    multiple!.Add(candidate)
-                } else {
-                    first = candidate
+                    if let existing: NamedTypeSymbol = first {
+                        multiple ??= [existing]
+                        multiple!.Add(candidate)
+                    } else {
+                        first = candidate
+                    }
                 }
             }
         }
@@ -204,10 +233,12 @@ internal partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INamespace
     func IsMemberDefined(name: string, out symbol: Symbol?) -> bool {
         EnsureMemberWithNameLoaded(name)
         lock _membersGate {
-            for member in _members {
-                if member.Name == name && IsSelectedDeclaration(member) {
-                    symbol = member
-                    return true
+            if let group: List<Symbol> = FindMembers(name) {
+                for member in group {
+                    if IsSelectedDeclaration(member) {
+                        symbol = member
+                        return true
+                    }
                 }
             }
         }

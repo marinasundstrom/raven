@@ -14,6 +14,7 @@ internal sealed partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INa
     private readonly ReflectionNamespaceTypeProvider _reflectionTypeLoader;
     private readonly ReflectionNamespaceModule? _module;
     private readonly List<Symbol> _members = new();
+    private Dictionary<string, List<Symbol>>? _byName;
     private readonly object _membersGate = new();
     private readonly Dictionary<string, string> _loadedNames = new(StringComparer.Ordinal);
     private readonly HashSet<string> _memberNamesLoading = new(StringComparer.Ordinal);
@@ -23,20 +24,22 @@ internal sealed partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INa
     private bool _membersLoaded;
 
     public PENamespaceSymbol(ReflectionNamespaceTypeProvider reflectionTypeLoader, string name, Symbol containingSymbol, NamespaceSymbol? containingNamespace)
-        : base(containingSymbol, null, containingNamespace, [])
+        : base(containingSymbol, null, containingNamespace, [], addAsMember: false)
     {
         _reflectionTypeLoader = reflectionTypeLoader;
         _name = name;
         _metadataName = ComputeMetadataName();
+        AddAsMember(null, containingNamespace);
     }
 
     public PENamespaceSymbol(ReflectionNamespaceTypeProvider reflectionTypeLoader, ReflectionNamespaceModule containingModule, string name, Symbol containingSymbol, NamespaceSymbol? containingNamespace)
-        : base(containingSymbol, null, containingNamespace, [])
+        : base(containingSymbol, null, containingNamespace, [], addAsMember: false)
     {
         _reflectionTypeLoader = reflectionTypeLoader;
         _module = containingModule;
         _name = name;
         _metadataName = ComputeMetadataName();
+        AddAsMember(null, containingNamespace);
     }
 
     public override AssemblySymbol ContainingAssembly => ContainingModule!.ContainingAssembly!;
@@ -65,8 +68,11 @@ internal sealed partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INa
     internal void AddMember(Symbol member)
     {
         lock (_membersGate)
+        {
             _members.Add(member);
-
+            if (_byName is not null)
+                IndexMember(_byName, member);
+        }
     }
 
     private bool IsSelectedDeclaration(Symbol symbol) => _reflectionTypeLoader.IsSelectedDeclaration(symbol);
@@ -78,39 +84,58 @@ internal sealed partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INa
             return _members.Where(IsSelectedDeclaration).ToImmutableArray();
     }
 
+    private static void IndexMember(Dictionary<string, List<Symbol>> index, Symbol member)
+    {
+        var name = member.Name;
+        if (index.TryGetValue(name, out var group))
+            group.Add(member);
+        else
+            index[name] = [member];
+    }
+
+    // Called under _membersGate. Preserve registration order and apply selection at query time.
+    private List<Symbol>? FindMembers(string name)
+    {
+        if (_members.Count == 0)
+            return null;
+
+        if (_byName is null)
+        {
+            var index = new Dictionary<string, List<Symbol>>(StringComparer.Ordinal);
+            foreach (var member in _members)
+                IndexMember(index, member);
+            _byName = index;
+        }
+
+        return _byName.GetValueOrDefault(name);
+    }
+
     public ImmutableArray<Symbol> GetMembers(string name)
     {
         EnsureMemberWithNameLoaded(name);
         lock (_membersGate)
         {
-            // Most probes miss or resolve one declaration. Keep the selection
-            // policy live even after the metadata name has been loaded.
-            Symbol? first = null;
-            foreach (var member in _members)
-            {
-                if (member.Name != name)
-                    continue;
-                if (first is not null)
-                    return GetOverloads(name);
-                first = member;
-            }
-
-            return first is not null && IsSelectedDeclaration(first) ? [first] : [];
+            var group = FindMembers(name);
+            if (group is null)
+                return [];
+            if (group.Count == 1)
+                return IsSelectedDeclaration(group[0]) ? [group[0]] : [];
+            return group.Where(IsSelectedDeclaration).ToImmutableArray();
         }
     }
-
-    private ImmutableArray<Symbol> GetOverloads(string name)
-        => _members.Where(m => m.Name == name && IsSelectedDeclaration(m)).ToImmutableArray();
 
     public NamespaceSymbol? LookupNamespace(string name)
     {
         EnsureMemberWithNameLoaded(name);
         lock (_membersGate)
         {
-            foreach (var member in _members)
+            if (FindMembers(name) is { } group)
             {
-                if (member is NamespaceSymbol ns && ns.Name == name)
-                    return ns;
+                foreach (var member in group)
+                {
+                    if (member is NamespaceSymbol ns)
+                        return ns;
+                }
             }
         }
 
@@ -125,29 +150,32 @@ internal sealed partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INa
         var mixedArity = false;
         lock (_membersGate)
         {
-            foreach (var member in _members)
+            if (FindMembers(name) is { } group)
             {
-                if (member is not NamedTypeSymbol candidate || candidate.Name != name || !IsSelectedDeclaration(candidate))
-                    continue;
-
-                // Once arities differ only zero-arity declarations can win.
-                // Keep same-arity ties for the ordinary ambiguity rules.
-                if (!mixedArity && first is not null && first.Arity != candidate.Arity)
+                foreach (var member in group)
                 {
-                    mixedArity = true;
-                    if (first.Arity != 0)
-                    {
-                        first = null;
-                        multiple = null;
-                    }
-                }
-                if (mixedArity && candidate.Arity != 0)
-                    continue;
+                    if (member is not NamedTypeSymbol candidate || !IsSelectedDeclaration(candidate))
+                        continue;
 
-                if (first is null)
-                    first = candidate;
-                else
-                    (multiple ??= [first]).Add(candidate);
+                    // Once arities differ only zero-arity declarations can win.
+                    // Keep same-arity ties for the ordinary ambiguity rules.
+                    if (!mixedArity && first is not null && first.Arity != candidate.Arity)
+                    {
+                        mixedArity = true;
+                        if (first.Arity != 0)
+                        {
+                            first = null;
+                            multiple = null;
+                        }
+                    }
+                    if (mixedArity && candidate.Arity != 0)
+                        continue;
+
+                    if (first is null)
+                        first = candidate;
+                    else
+                        (multiple ??= [first]).Add(candidate);
+                }
             }
         }
 
@@ -183,12 +211,15 @@ internal sealed partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INa
         EnsureMemberWithNameLoaded(name);
         lock (_membersGate)
         {
-            foreach (var member in _members)
+            if (FindMembers(name) is { } group)
             {
-                if (member.Name == name && IsSelectedDeclaration(member))
+                foreach (var member in group)
                 {
-                    symbol = member;
-                    return true;
+                    if (IsSelectedDeclaration(member))
+                    {
+                        symbol = member;
+                        return true;
+                    }
                 }
             }
         }

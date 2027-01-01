@@ -59,6 +59,33 @@ public sealed class PENamespaceContractTests
     }
 
     [Fact]
+    public void NamedIndexKeepsLateNamespacesTypesAndCaseVariantsSeparate()
+    {
+        var fixture = new Fixture();
+        var scope = fixture.Namespace;
+        var type = MetadataSymbolFixture.Named("Types", "Inner");
+        var lower = MetadataSymbolFixture.Named("Types", "inner");
+        scope.AddMember(type);
+        Assert.Same(type, scope.LookupType("Inner"));
+        Assert.Null(scope.LookupNamespace("Inner"));
+
+        var child = new PENamespaceSymbol(fixture.Provider, "Inner", scope, scope);
+        scope.AddMember(lower);
+        Assert.Same(child, scope.LookupNamespace("Inner"));
+        Assert.Same(type, scope.LookupType("Inner"));
+        Assert.Same(lower, scope.LookupType("inner"));
+        Assert.Collection(scope.GetMembers("Inner"),
+            first => Assert.Same(type, first),
+            second => Assert.Same(child, second));
+
+        fixture.Provider.Excluded = type;
+        Assert.True(scope.IsMemberDefined("Inner", out var selected));
+        Assert.Same(child, selected);
+        Assert.Same(child, Assert.Single(scope.GetMembers("Inner")));
+        Assert.Equal(0, fixture.AllReads);
+    }
+
+    [Fact]
     public void NamedLookupLoadsOnceWithoutEnumeratingWholeNamespace()
     {
         var fixture = new Fixture();

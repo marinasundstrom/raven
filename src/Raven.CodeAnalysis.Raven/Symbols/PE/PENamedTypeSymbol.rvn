@@ -282,11 +282,15 @@ internal partial open class PENamedTypeSymbol : PESymbol, NamedTypeSymbol, ICliR
         containingNamespace: NamespaceSymbol?,
         locations: Location[],
         addAsMember: bool = true
-    ) : base(containingSymbol, containingType, containingNamespace, locations, addAsMember: addAsMember) {
+    ) : base(containingSymbol, containingType, containingNamespace, locations, addAsMember: false) {
         _reflectionTypeLoader = reflectionTypeLoader
         _typeInfo = typeInfo
         _metadataIdentity = PETypeIdentity(typeInfo.Assembly.GetName().Name ?? string.Empty, BuildMetadataName(typeInfo.AsType()))
         _isValueType = IsValueTypeLike(typeInfo)
+        // Namespace registration can read Name once the reflection type is available.
+        if addAsMember {
+            AddAsMember(containingType, containingNamespace)
+        }
         if typeInfo.Name == "Object" || TryGetBaseTypeName(typeInfo) == "Object" {
             TypeKind = TypeKind.Class
             (_constructedFrom, _originalDefinition) = ResolveGenericOrigins()

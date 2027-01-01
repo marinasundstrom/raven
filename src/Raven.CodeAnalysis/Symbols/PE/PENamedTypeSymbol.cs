@@ -330,7 +330,7 @@ internal partial class PENamedTypeSymbol : PESymbol, NamedTypeSymbol, ICliRuntim
     }
 
     public PENamedTypeSymbol(ReflectionNamedTypeProvider reflectionTypeLoader, System.Reflection.TypeInfo typeInfo, Symbol containingSymbol, NamedTypeSymbol? containingType, NamespaceSymbol? containingNamespace, Location[] locations, bool addAsMember = true)
-        : base(containingSymbol, containingType, containingNamespace, locations, addAsMember: addAsMember)
+        : base(containingSymbol, containingType, containingNamespace, locations, addAsMember: false)
     {
         _reflectionTypeLoader = reflectionTypeLoader;
         _typeInfo = typeInfo;
@@ -339,6 +339,9 @@ internal partial class PENamedTypeSymbol : PESymbol, NamedTypeSymbol, ICliRuntim
             BuildMetadataName(typeInfo.AsType()));
 
         _isValueType = IsValueTypeLike(typeInfo);
+        // Namespace registration can read Name once the reflection type is available.
+        if (addAsMember)
+            AddAsMember(containingType, containingNamespace);
 
         if (typeInfo.Name == "Object" || TryGetBaseTypeName(typeInfo) == "Object")
         {
