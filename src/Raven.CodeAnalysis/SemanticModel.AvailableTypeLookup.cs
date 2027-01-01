@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
 
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
@@ -8,6 +10,14 @@ namespace Raven.CodeAnalysis;
 
 public partial class SemanticModel
 {
+    // Index syntax only. Binding and arity selection still use the current declaration state.
+    private ILookup<string, BaseTypeDeclarationSyntax>? _localTypeDeclarations;
+
+    private ILookup<string, BaseTypeDeclarationSyntax> LocalTypeDeclarations =>
+        _localTypeDeclarations ?? LazyInitializer.EnsureInitialized(ref _localTypeDeclarations,
+            () => SyntaxTree.GetRoot().DescendantNodes().OfType<BaseTypeDeclarationSyntax>()
+                .ToLookup(static declaration => declaration.Identifier.ValueText, StringComparer.Ordinal));
+
     private bool TryLookupAvailableNamedType(string name, int arity, out NamedTypeSymbol? type)
     {
         type = null;
@@ -20,14 +30,8 @@ public partial class SemanticModel
             return true;
         }
 
-        var root = SyntaxTree.GetRoot();
-        // Union declarations also derive from BaseTypeDeclarationSyntax.
-        foreach (var node in root.DescendantNodes())
+        foreach (var declaration in LocalTypeDeclarations[name])
         {
-            if (node is not BaseTypeDeclarationSyntax declaration ||
-                !string.Equals(declaration.Identifier.ValueText, name, StringComparison.Ordinal))
-                continue;
-
             var candidate = TryDeclareAvailableSourceTypeSymbol(declaration, out var sourceType)
                 ? sourceType
                 : GetDeclaredSymbol(declaration) as NamedTypeSymbol;
@@ -52,7 +56,7 @@ public partial class SemanticModel
             }
         }
 
-        if (TryLookupImportedMetadataTypeFromSyntax(root, name, arity, out type))
+        if (TryLookupImportedMetadataTypeFromSyntax(SyntaxTree.GetRoot(), name, arity, out type))
             return true;
 
         if (!Compilation.SourceDeclarationsDeclared)

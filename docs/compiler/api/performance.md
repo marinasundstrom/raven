@@ -12,6 +12,51 @@ state, workspace analyzer scheduling, and language-server request lanes.
 This is especially important for code that runs repeatedly while the user types,
 or for generators and analyzers that visit many nodes.
 
+## Named type lookups during analyzer runs
+
+The Raven-written compiler took 8,688 seconds to compile in a Debug .NET 11
+parity run. Stack samples during unused-import analysis showed
+`GetSymbolInfo` walking the entire file in `TryLookupAvailableNamedType`
+and probing metadata through `PENamespaceSymbol.LookupType`. Later samples
+showed operation analysis and emission. These samples identify work to measure
+but cannot assign a fraction of the build time to any one phase.
+
+After a declared-symbol miss, each semantic model now indexes local type
+declarations by ordinal name on first use. Multiple candidates retain source
+order. Arity, binding and import fallback are evaluated for each query. The
+index contains syntax only, so a failed binding cannot poison a later query.
+A new model builds its own index. Analyzers continue to call `GetSymbolInfo`.
+
+### Focused measurement
+
+Use a fresh .NET 11 library compilation with targeting-pack references and
+one file importing `System.*` and `System.Text.*`. In a class named `Example`,
+repeat the following method with distinct names from `Read0` to `Read239`.
+
+```raven
+func Read0(value: String) -> String => String.Concat(value, value)
+```
+
+Measure each workload in a separate process with the Debug C# compiler.
+Warm up with five methods, then cycle through 40, 120 and 240 methods
+three times. Before measurement parse the tree and check syntax diagnostics.
+For the symbol workload, collect all `IdentifierNameSyntax` nodes spelled
+`String` before timing. Query each once. For the analyzer workload, materialize
+`new UnusedImportDirectiveAnalyzer().Analyze(compilation, tree)` without
+requesting semantic diagnostics first. Record elapsed time and the delta of
+`GC.GetTotalAllocatedBytes(true)`. The table shows medians at 240 methods
+against the pre-change compiler. MB uses decimal units.
+
+| Workload | Allocated before | Allocated after | Elapsed before | Elapsed after |
+| --- | ---: | ---: | ---: | ---: |
+| 720 symbol queries | 2,456 MB | 986 MB | 3.07 s | 1.80 s |
+| Unused imports | 2,304 MB | 1,569 MB | 4.77 s | 3.20 s |
+
+Both versions resolved all 720 identifiers and reported one unused import.
+Wall times varied substantially under concurrent builds. These results cover
+the synthetic workloads only. Measure repeated reflection misses and the
+operation traversal separately before estimating full bootstrap savings.
+
 ## Known method-group lookup
 
 Once binding identifies a method group, collecting its overloads skips the final

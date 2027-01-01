@@ -2,10 +2,20 @@ namespace Raven.CodeAnalysis
 
 import System.*
 import System.Collections.Generic.*
+import System.Linq.*
+import System.Threading.*
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
 public open partial class SemanticModel {
+    // Index syntax only. Binding and arity selection still use the current declaration state.
+    private field _localTypeDeclarations: ILookup<string, BaseTypeDeclarationSyntax>? = null
+
+    private val LocalTypeDeclarations: ILookup<string, BaseTypeDeclarationSyntax> =>
+        _localTypeDeclarations ?? LazyInitializer.EnsureInitialized(ref _localTypeDeclarations,
+            func() => SyntaxTree.GetRoot().DescendantNodes().OfType<BaseTypeDeclarationSyntax>()
+                .ToLookup(static func(declaration) => declaration.Identifier.ValueText, StringComparer.Ordinal))!
+
     private func TryLookupAvailableNamedType(name: string, arity: int, out type: NamedTypeSymbol?) -> bool {
         type = null
         if string.IsNullOrEmpty(name) {
@@ -17,16 +27,7 @@ public open partial class SemanticModel {
             return true
         }
 
-        let root = SyntaxTree.GetRoot()
-        // Union declarations also derive from BaseTypeDeclarationSyntax.
-        for node in root.DescendantNodes() {
-            let declaration: BaseTypeDeclarationSyntax = node else {
-                continue
-            }
-            if !string.Equals(declaration.Identifier.ValueText, name, StringComparison.Ordinal) {
-                continue
-            }
-
+        for declaration in LocalTypeDeclarations[name] {
             let candidate: NamedTypeSymbol? = if TryDeclareAvailableSourceTypeSymbol(declaration, out let sourceType) {
                 sourceType
             } else {
@@ -45,7 +46,7 @@ public open partial class SemanticModel {
             return true
         }
 
-        if TryLookupImportedMetadataTypeFromSyntax(root, name, arity, out type) {
+        if TryLookupImportedMetadataTypeFromSyntax(SyntaxTree.GetRoot(), name, arity, out type) {
             return true
         }
 

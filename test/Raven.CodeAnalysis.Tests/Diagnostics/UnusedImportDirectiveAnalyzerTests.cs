@@ -6,6 +6,33 @@ namespace Raven.CodeAnalysis.Tests.Diagnostics;
 
 public sealed class UnusedImportDirectiveAnalyzerTests : AnalyzerTestBase
 {
+    [Fact, Trait("Target", "Shared")]
+    public void RepeatedLocalTypeReferences_DoNotConsumeSameNamedImport()
+    {
+        const string code = """
+import System.Text.*
+import System.*
+
+class Consumer {
+    func First(value: StringBuilder) -> StringBuilder => value
+    func Second(value: StringBuilder) -> StringBuilder => value
+    func Third(value: String) -> String => value
+}
+
+class StringBuilder {}
+
+func Main() {}
+""";
+
+        CreateAnalyzerVerifier<UnusedImportDirectiveAnalyzer>(
+            code,
+            [
+                new DiagnosticResult(UnusedImportDirectiveAnalyzer.DiagnosticId)
+                    .WithLocation(1, 8)
+                    .WithArguments("System.Text")
+            ]).Verify();
+    }
+
     [Fact]
     public void ReportsCompilationUnitNamespaceImport_WhenNoMemberFromImportedNamespaceIsUsed()
     {
