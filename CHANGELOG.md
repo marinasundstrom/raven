@@ -8,6 +8,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-12-30**.
 
 ### Compiler
 
+- On .NET, matching an unconstrained `T?` against `T` now rejects null even when the inferred type argument is nullable. Exact generic union payload captures still preserve a present null.
+
 - The Raven-written compiler now infers associated types from explicitly supplied receiver types on neoCLR and emits constrained interface getter calls like the C# implementation.
 
 ### Compiler driver

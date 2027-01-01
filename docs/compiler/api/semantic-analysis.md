@@ -902,6 +902,10 @@ On .NET, a reference-constrained `T?` occupies the same generic slot as `T`.
 The emitter boxes the slot for the null test used by both `is null` and
 `??=`. A value-constrained `T?` still uses `Nullable<T>.HasValue`.
 
+An unconstrained `T?` also shares storage with `T`. A declaration pattern
+that narrows this input to `T` must test for null before assigning the
+capture. An exact `T` payload capture preserves a present null in a union.
+
 The emitter produces a `unit` value when a statement-only block is consumed as an
 expression, including nested guarded mutation blocks. Runtime regressions cover
 nullable reference/value locals, static fields, ref storage, arrays, properties,

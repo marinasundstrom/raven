@@ -17,6 +17,7 @@ public sealed class NullableGenericMetadataExecutionTests
                     return fallback
                 }
                 static func Run(value: int?) -> int? => Coalesce(value, 7)
+                static func Text(value: string?) -> string => Coalesce<string>(value, "missing")
             }
             """);
         var compilation = Compilation.Create("NullableInferenceExecution", [tree], TestMetadataReferences.Default,
@@ -29,6 +30,10 @@ public sealed class NullableGenericMetadataExecutionTests
         Assert.Equal(typeof(int?), method.ReturnType);
         Assert.Equal(7, method.Invoke(null, [null]));
         Assert.Equal(3, method.Invoke(null, [3]));
+
+        var text = loaded.Assembly.GetType("Probe")!.GetMethod("Text")!;
+        Assert.Equal("missing", text.Invoke(null, [null]));
+        Assert.Equal("present", text.Invoke(null, ["present"]));
     }
 
     [Fact]

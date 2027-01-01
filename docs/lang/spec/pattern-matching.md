@@ -139,6 +139,10 @@ including null when the caller supplies a nullable type argument. For example,
 `Some(let value)` matches a present null payload in `Optional<T>`. Only the
 `None` case denotes absence.
 
+When the input is annotated `T?`, a binding to `T` tests for presence.
+For example, `if let present: T = value` skips the body for a null
+`value: T?`, even when `T` itself is inferred as a nullable value type.
+
 In a binding-oriented construct, the leading keyword supplies the mode for bare
 captures and for an optional whole-pattern designation. Use `== name` to compare
 with an existing runtime value instead of capturing a new one.
