@@ -84,7 +84,7 @@ The first-generation suites ran on .NET 11. The C# run passed 21,375 of
 The Raven implementation passed 21,445 of 21,447 tests, including all 70
 differential checks. Comparing TRX names with multiplicities across the
 21,377 shared cases gave 21,375 common passes, one common failure and one
-difference. Full parity remains open.
+difference. Full parity remained open at measurement time.
 
 - Both returned null instead of 7 for the null input in
   `NullableGenericMetadataExecutionTests.InferredNullableValueArgumentPreservesNullAndFallbackAtRuntime`.
@@ -98,6 +98,14 @@ The direct API outputs from both the first and instrumented pairs each contained
 separate copies of the Raven parity runner. The same two tests above failed
 in each copy. Matching size and matching focused outcomes do not establish
 binary reproducibility or full second-generation parity.
+
+### Follow-up on the two failures
+
+Commits `2b4fe7ef5` and `36e250762` addressed the associated-type and
+nullable capture failures respectively. After rebuilding the Raven library,
+the same 205 focused .NET 11 tests passed against each implementation,
+including both failures and [mixed-arity lookup](performance.md#mixed-arities-in-metadata-namespaces).
+This follow-up did not rerun the entire suite or execute a neoCLR image.
 
 ## Editing the same project
 

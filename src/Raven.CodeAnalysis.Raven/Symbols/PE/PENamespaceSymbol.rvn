@@ -137,6 +137,7 @@ internal partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INamespace
         EnsureMemberWithNameLoaded(name)
         var first: NamedTypeSymbol? = null
         var multiple: List<TypeSymbol>? = null
+        var mixedArity = false
         lock _membersGate {
             for member in _members {
                 let candidate: NamedTypeSymbol = member else {
@@ -145,6 +146,19 @@ internal partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INamespace
                 if candidate.Name != name || !IsSelectedDeclaration(candidate) {
                     continue
                 }
+                // Once arities differ only zero-arity declarations can win.
+                // Keep same-arity ties for the ordinary ambiguity rules.
+                if !mixedArity && first is NamedTypeSymbol initial && initial.Arity != candidate.Arity {
+                    mixedArity = true
+                    if initial.Arity != 0 {
+                        first = null
+                        multiple = null
+                    }
+                }
+                if mixedArity && candidate.Arity != 0 {
+                    continue
+                }
+
                 if let existing: NamedTypeSymbol = first {
                     multiple ??= [existing]
                     multiple!.Add(candidate)

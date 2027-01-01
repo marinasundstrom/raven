@@ -5,6 +5,21 @@ namespace Raven.CodeAnalysis.Tests;
 
 public class ImportedTypeArityTests
 {
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void MixedGenericAritiesRequireANonGenericCandidateForSimpleLookup()
+    {
+        var compilation = Compilation.Create("MixedArities", [SyntaxTree.ParseText("class Probe {}")],
+            TestMetadataReferences.Default, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var action = compilation.GetTypeByMetadataName("System.Action")!;
+        var scope = action.ContainingNamespace!;
+        Assert.Same(action, scope.LookupType("Action"));
+        Assert.Null(scope.LookupType("Func"));
+        Assert.NotNull(compilation.GetTypeByMetadataName("System.Func`2"));
+        Assert.Null(scope.LookupType("Func"));
+        Assert.Same(action, scope.LookupType("Action"));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

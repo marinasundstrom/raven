@@ -122,11 +122,26 @@ internal sealed partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INa
         EnsureMemberWithNameLoaded(name);
         NamedTypeSymbol? first = null;
         List<TypeSymbol>? multiple = null;
+        var mixedArity = false;
         lock (_membersGate)
         {
             foreach (var member in _members)
             {
                 if (member is not NamedTypeSymbol candidate || candidate.Name != name || !IsSelectedDeclaration(candidate))
+                    continue;
+
+                // Once arities differ only zero-arity declarations can win.
+                // Keep same-arity ties for the ordinary ambiguity rules.
+                if (!mixedArity && first is not null && first.Arity != candidate.Arity)
+                {
+                    mixedArity = true;
+                    if (first.Arity != 0)
+                    {
+                        first = null;
+                        multiple = null;
+                    }
+                }
+                if (mixedArity && candidate.Arity != 0)
                     continue;
 
                 if (first is null)

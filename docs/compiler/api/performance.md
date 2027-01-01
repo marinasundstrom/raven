@@ -99,6 +99,33 @@ Wall times varied substantially under concurrent builds. These results cover
 the synthetic workloads only. Measure repeated reflection misses and the
 operation traversal separately before estimating full bootstrap savings.
 
+## Mixed arities in metadata namespaces
+
+A simple name such as `Action` may denote many declarations. Once two
+different arities are visible, only zero-arity types can win simple lookup.
+Both implementations discard nonzero arities at that point. Same-arity
+ties still go through candidate selection. Selection remains live for
+each lookup, including after late registrations. An explicit generic
+lookup still has access to every declaration.
+
+For the .NET 11 probe, resolve `System.String` in a library compilation
+with the targeting pack, take its containing PE namespace and materialize
+all 282 members. Call `LookupType` 20,000 times per round for each of
+`String`, `NotARealName` and `Action`, checking identity against the first
+lookup. Measure current-thread allocations and elapsed time. Discard round
+zero and report the median of the next five rounds in separate processes
+for each version. The 40-byte timer is included.
+
+| Action lookup | Before | After | Allocated before | Allocated after |
+| --- | ---: | ---: | ---: | ---: |
+| C# | 1,090.74 ms | 64.18 ms | 865,120,040 B | 40 B |
+| Raven | 542.17 ms | 38.32 ms | 863,360,040 B | 40 B |
+
+[Raw rounds](namespace-arity-measurements.csv) also show unchanged
+allocations for single declarations and missing names. Machine load
+varied, so use allocation counts as the primary evidence. This probe
+does not measure whole-build savings or eliminate the namespace scan.
+
 ## Reflection misses during binding
 
 A PE module remembers an unsuccessful `Assembly.GetType` probe in its existing
