@@ -56,12 +56,24 @@ internal sealed class CompilationTarget
 
     internal void BeginSetup() => _dotNet.BeginSetup();
 
+    private bool IsNativeSemanticInput(MetadataReference reference)
+    {
+        if (reference is ISemanticMetadataReference)
+            return true;
+        if (reference is not CompilationReference source)
+            return false;
+        var options = source.Compilation.Options;
+        return options.TargetPlatform == TargetPlatform.NeoCLR &&
+            options.MetadataImportOptions?.UseNativeMetadata == true &&
+            options.MetadataImportOptions.CoreAssemblyName == _services.Options.MetadataImportOptions?.CoreAssemblyName;
+    }
+
     internal ISemanticDataLoader InitializeSemanticData()
     {
         if (_usesNativeMetadata)
         {
             if (_services.Options.TargetPlatform != TargetPlatform.NeoCLR ||
-                _services.References.Any(reference => reference is not ISemanticMetadataReference))
+                _services.References.Any(reference => !IsNativeSemanticInput(reference)))
                 throw new TargetInitializationException("native metadata mode requires the NeoCLR target and semantic references exclusively");
             return new NativeSemanticDataLoader(_services.Owner);
         }

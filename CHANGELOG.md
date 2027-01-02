@@ -10,6 +10,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-12-30**.
 
 - The language server discovers and watches `raven.toml` in VS Code. TOML-only projects use the shared project evaluator for cross-file navigation and configuration reloads.
 
+- Packaged language servers can supply an SDK companion project when an opened file falls outside its declaring project. Native editor projects can consume source compilations targeting neoCLR with native metadata and a matching core identity. Added coverage for references from a different target, metadata mode or core assembly. Authored projects take precedence.
+
 - Hovering a function parameter now shows the name of its function instead of the enclosing module or namespace.
 
 - The neoCLR-enabled language server now uses the SDK selected by `neo sdk use` when VS Code starts without `NeoClrBundleRoot`. Linked files and package types resolve in both TOML and MSBuild projects.

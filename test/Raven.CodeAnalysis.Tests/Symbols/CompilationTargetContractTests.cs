@@ -111,6 +111,20 @@ public sealed class CompilationTargetContractTests
         Assert.Same(target.RuntimeCoreAssembly, target.EmitCoreAssembly);
     }
 
+    [Fact]
+    [Trait("Target", "NeoCLR")]
+    public void NativeWorkspaceSourceReferenceRequiresNativeMetadataAndTheSameCore()
+    {
+        CompilationTarget WithSource(CompilationOptions options) => new(new Services(NativeOptions,
+            [Compilation.Create("Library", options).ToMetadataReference()]));
+
+        Assert.IsType<NativeSemanticDataLoader>(WithSource(NativeOptions).InitializeSemanticData());
+        Assert.Throws<TargetInitializationException>(() => WithSource(new CompilationOptions()).InitializeSemanticData());
+        Assert.Throws<TargetInitializationException>(() => WithSource(CompilationOptions.NeoCLR).InitializeSemanticData());
+        var otherCore = NativeOptions.WithMetadataImportOptions(new MetadataImportOptions("Other").WithNativeMetadata());
+        Assert.Throws<TargetInitializationException>(() => WithSource(otherCore).InitializeSemanticData());
+    }
+
     [Theory]
     [Trait("Target", "Shared")]
     [InlineData(false)]
