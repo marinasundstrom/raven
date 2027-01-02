@@ -86,8 +86,11 @@ public open class RavenProjectSystemService : IProjectSystemService {
     func GetMetadataInputPaths(projectFilePath: string) -> IReadOnlyList<string> =>
         _metadataGraph.GetInputPaths(projectFilePath)
 
+    internal func GetEvaluatedProject(projectFilePath: string) -> EvaluatedProject =>
+        _evaluationCache.Evaluate(projectFilePath, _requestedTargetFramework, _requestedConfiguration)
+
     func GetProjectReferencePaths(projectFilePath: string) -> IReadOnlyList<string> {
-        return _evaluationCache.Evaluate(projectFilePath, _requestedTargetFramework, _requestedConfiguration).ProjectReferencePaths
+        return GetEvaluatedProject(projectFilePath).ProjectReferencePaths
     }
 
     func OpenProject(workspace: Workspace, projectFilePath: string) -> ProjectId {

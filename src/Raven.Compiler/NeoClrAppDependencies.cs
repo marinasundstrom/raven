@@ -9,7 +9,7 @@ internal static class NeoClrAppDependencies
 {
     // The target's catalogue owns framework names. A similarly named private
     // file must never shadow the installed framework.
-    public static IReadOnlyList<string> Stage(string output, NeoClrProjectConfiguration config)
+    public static IReadOnlyList<string> Resolve(string output, NeoClrProjectConfiguration config, bool stage)
     {
         var directory = Path.GetDirectoryName(output)!;
         var framework = config.SharedFrameworkPaths.ToHashSet(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
@@ -35,7 +35,7 @@ internal static class NeoClrAppDependencies
             if (config.ReferencePaths.Contains(destination, framework.Comparer))
                 throw new InvalidDataException("Staging would overwrite a compiler input: " + destination);
             // Stage the exact image used for binding, even if its source was rebuilt.
-            Replace(destination, temp => File.WriteAllBytes(temp, entry.Definition.Write()));
+            if (stage) Replace(destination, temp => File.WriteAllBytes(temp, entry.Definition.Write()));
         }
 
         var dependencies = privateFiles.Select(pair =>
@@ -47,7 +47,7 @@ internal static class NeoClrAppDependencies
                 path = pair.Key + ".dll"
             };
         });
-        Replace(Path.ChangeExtension(output, ".deps.json"), temp =>
+        if (stage) Replace(Path.ChangeExtension(output, ".deps.json"), temp =>
             File.WriteAllBytes(temp, JsonSerializer.SerializeToUtf8Bytes(new { version = 1, dependencies })));
         return config.ReferencePaths.Where(p => framework.Contains(p))
             .Concat(privateFiles.Keys.Select(name => Path.Combine(directory, name + ".dll"))).ToArray();

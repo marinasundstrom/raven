@@ -66,105 +66,45 @@ internal static class NeoClrCommand
             if (args.Length == 4 && project.CompilationOptions?.OutputKind == OutputKind.DynamicallyLinkedLibrary)
                 throw new InvalidDataException("Cannot run a library project.");
             var config = provider.GetConfiguration(projectPath);
-            var compilation = workspace.GetCompilation(id);
-            config.Validate(compilation);
-            // Bind complete method bodies before analyzers inspect individual operations.
-            var diagnostics = compilation.GetDiagnostics();
-            var unusedResults = new UnusedExpressionResultAnalyzer();
-            if (compilation.Options.RunAnalyzers &&
-                !AnalyzerOptionUtilities.IsAnalyzerDisabled(unusedResults.GetType(), compilation.Options.DisabledAnalyzers))
-            {
-                var hasErrors = false;
-                foreach (var diagnostic in unusedResults.Analyze(compilation))
-                {
-                    if (compilation.ApplyCompilationOptions(diagnostic, false) is not { } effective)
-                        continue;
-                    ReportDiagnostic(effective);
-                    hasErrors |= effective.Severity == DiagnosticSeverity.Error;
-                }
-                if (hasErrors)
-                    return 1;
-            }
-            using var image = new MemoryStream();
-            var result = compilation.Emit(image, null, diagnostics, new EmitOptions().WithBackend(config.CreateEmissionBackend(project.AssemblyName!))
-                .WithManifestResources(project.EmbeddedResources.Select(static resource => resource.ToResourceDescription())));
-            foreach (var diagnostic in result.Diagnostics)
-                ReportDiagnostic(diagnostic);
-            if (!result.Success) return 1;
             var output = provider.GetOutputPath(projectPath, project.AssemblyName!);
-            if (project.Documents.Any(d => string.Equals(d.FilePath, output, StringComparison.OrdinalIgnoreCase)) ||
-                workspace.Services.ProjectSystemService!.GetMetadataInputPaths(projectPath).Contains(output, StringComparer.OrdinalIgnoreCase))
-                throw new InvalidDataException("Native output must differ from project inputs.");
-            Directory.CreateDirectory(Path.GetDirectoryName(output)!);
-            var temporary = output + "." + Guid.NewGuid().ToString("N") + ".tmp";
             var xmlOutput = project.DocumentationOptions?.GenerateXmlDocumentation == true
                 ? Path.GetFullPath(project.DocumentationOptions.XmlDocumentationFile ?? Path.ChangeExtension(output, ".xml"), Path.GetDirectoryName(projectPath)!) : null;
-            var temporaryXml = temporary + ".xml";
             var markdownOutput = project.DocumentationOptions?.GenerateMarkdownDocumentation == true
                 ? Path.GetFullPath(project.DocumentationOptions.MarkdownDocumentationOutputPath ?? Path.ChangeExtension(output, ".docs"), Path.GetDirectoryName(projectPath)!) : null;
-            var temporaryMarkdown = temporary + ".docs";
-            var protectedPaths = workspace.Services.ProjectSystemService!.GetMetadataInputPaths(projectPath)
-                .Concat(project.Documents.Select(d => d.FilePath).OfType<string>())
-                .Append(projectPath).Append(output).ToArray();
-            if (xmlOutput is not null && protectedPaths.Contains(xmlOutput, StringComparer.OrdinalIgnoreCase))
-                throw new InvalidDataException("Documentation output must differ from native project inputs and assembly output.");
+            var metadataInputs = service.GetMetadataInputPaths(projectPath);
+            var stageDependencies = project.CompilationOptions?.OutputKind != OutputKind.DynamicallyLinkedLibrary &&
+                config.Catalog.NativeCore is not null && config.OutputFormat == NeoClrOutputFormat.Native;
             var runtimeReferences = config.ReferencePaths;
-            try
+            bool canReuse = true;
+            if (stageDependencies)
             {
-                if (xmlOutput is not null)
-                    DocumentationEmitter.WriteDocumentation(compilation, DocumentationFormat.Xml,
-                        temporaryXml, project.DocumentationOptions!.GenerateXmlDocumentationFromMarkdownComments);
-                if (markdownOutput is not null)
+                try { runtimeReferences = NeoClrAppDependencies.Resolve(output, config, stage: false); }
+                catch (InvalidDataException)
                 {
-                    if (!markdownOutput.EndsWith(".docs", StringComparison.OrdinalIgnoreCase) ||
-                        protectedPaths.Append(xmlOutput ?? output).Any(path =>
-                            string.Equals(path, markdownOutput, StringComparison.OrdinalIgnoreCase) ||
-                            path.StartsWith(markdownOutput + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
-                        throw new InvalidDataException("Native Markdown output must be a dedicated .docs directory outside source inputs.");
-                    DocumentationEmitter.WriteDocumentation(compilation, DocumentationFormat.Markdown, temporaryMarkdown);
-                    Raven.CodeAnalysis.Documentation.DocumentationDeclarationMap.Write(compilation, temporaryMarkdown, image.GetBuffer().AsSpan(0, checked((int)image.Length)));
+                    // Let emission report earlier source diagnostics before staging rejects this layout.
+                    canReuse = false;
                 }
-                File.WriteAllBytes(temporary, image.ToArray());
-                if (xmlOutput is not null)
-                {
-                    Directory.CreateDirectory(Path.GetDirectoryName(xmlOutput)!);
-                    File.Move(temporaryXml, xmlOutput, true);
-                }
-                if (markdownOutput is not null)
-                {
-                    Directory.CreateDirectory(Path.GetDirectoryName(markdownOutput)!);
-                    if (Directory.Exists(markdownOutput)) Directory.Delete(markdownOutput, true);
-                    Directory.Move(temporaryMarkdown, markdownOutput);
-                }
-                if (project.CompilationOptions?.OutputKind != OutputKind.DynamicallyLinkedLibrary &&
-                    config.Catalog.NativeCore is not null && config.OutputFormat == NeoClrOutputFormat.Native)
-                    runtimeReferences = NeoClrAppDependencies.Stage(output, config);
-                File.Move(temporary, output, true);
             }
-            finally
+            // Keep the output and its receipt paired across simultaneous builds. Release before launch.
+            using (var gate = new Mutex(false, NeoClrBuildReceipt.MutexName(output)))
             {
-                if (File.Exists(temporary)) File.Delete(temporary);
-                if (File.Exists(temporaryXml)) File.Delete(temporaryXml);
-                if (Directory.Exists(temporaryMarkdown)) Directory.Delete(temporaryMarkdown, true);
+                try { gate.WaitOne(); }
+                catch (AbandonedMutexException) { /* The output digests will be checked again. */ }
+                try
+                {
+                    var receipt = canReuse ? NeoClrBuildReceipt.Create(project, service, metadataInputs, config, output,
+                        runtimeReferences, stageDependencies, xmlOutput, markdownOutput) : null;
+                    if (receipt?.IsCurrent() != true)
+                    {
+                        if (EmitProject(workspace.GetCompilation(id), project, config, output, metadataInputs,
+                            stageDependencies, xmlOutput, markdownOutput) != 0) return 1;
+                        receipt?.Save();
+                    }
+                }
+                finally { gate.ReleaseMutex(); }
             }
             Console.WriteLine("Native build output: " + output);
-            if (args.Length == 2) return 0;
-            var start = new System.Diagnostics.ProcessStartInfo(Path.GetFullPath(args[3])) { UseShellExecute = false };
-            start.ArgumentList.Add("run"); start.ArgumentList.Add(output);
-            if (compilation.Options.TargetPlatform == TargetPlatform.NeoCLR)
-            { start.ArgumentList.Add("--execution"); start.ArgumentList.Add(execution); }
-            if (config.RuntimeSeedPath is { } seed) { start.ArgumentList.Add("--system"); start.ArgumentList.Add(seed); }
-            foreach (var path in runtimeReferences) { start.ArgumentList.Add("--module"); start.ArgumentList.Add(path); }
-            if (config.ObjectRootPath is { } objectRoot) { start.ArgumentList.Add("--object-root"); start.ArgumentList.Add(objectRoot); }
-            if (applicationArguments.Length > 0)
-            {
-                start.ArgumentList.Add("--");
-                foreach (var argument in applicationArguments)
-                    start.ArgumentList.Add(argument);
-            }
-            using var process = System.Diagnostics.Process.Start(start)!;
-            process.WaitForExit();
-            return process.ExitCode;
+            return args.Length == 2 ? 0 : Launch(args[3], output, execution, project, config, runtimeReferences, applicationArguments);
         }
         catch (Exception error) when (error is ArgumentException or IOException or InvalidDataException or
             UnauthorizedAccessException or BadImageFormatException or NotSupportedException or InvalidOperationException)
@@ -172,6 +112,105 @@ internal static class NeoClrCommand
             Console.Error.WriteLine("neoCLR project: " + error.Message);
             return 1;
         }
+    }
+
+    private static int EmitProject(Compilation compilation, Project project, NeoClrProjectConfiguration config,
+        string output, IReadOnlyList<string> metadataInputs, bool stageDependencies, string? xmlOutput, string? markdownOutput)
+    {
+        config.Validate(compilation);
+        // Bind complete method bodies before analyzers inspect individual operations.
+        var diagnostics = compilation.GetDiagnostics();
+        var unusedResults = new UnusedExpressionResultAnalyzer();
+        if (compilation.Options.RunAnalyzers &&
+            !AnalyzerOptionUtilities.IsAnalyzerDisabled(unusedResults.GetType(), compilation.Options.DisabledAnalyzers))
+        {
+            var hasErrors = false;
+            foreach (var diagnostic in unusedResults.Analyze(compilation))
+            {
+                if (compilation.ApplyCompilationOptions(diagnostic, false) is not { } effective)
+                    continue;
+                ReportDiagnostic(effective);
+                hasErrors |= effective.Severity == DiagnosticSeverity.Error;
+            }
+            if (hasErrors)
+                return 1;
+        }
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image, null, diagnostics, new EmitOptions().WithBackend(config.CreateEmissionBackend(project.AssemblyName!))
+            .WithManifestResources(project.EmbeddedResources.Select(static resource => resource.ToResourceDescription())));
+        foreach (var diagnostic in result.Diagnostics)
+            ReportDiagnostic(diagnostic);
+        if (!result.Success) return 1;
+        if (project.Documents.Any(d => string.Equals(d.FilePath, output, StringComparison.OrdinalIgnoreCase)) ||
+            metadataInputs.Contains(output, StringComparer.OrdinalIgnoreCase))
+            throw new InvalidDataException("Native output must differ from project inputs.");
+        Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+        var temporary = output + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var temporaryXml = temporary + ".xml";
+        var temporaryMarkdown = temporary + ".docs";
+        var protectedPaths = metadataInputs
+            .Concat(project.Documents.Select(d => d.FilePath).OfType<string>())
+            .Append(project.FilePath!).Append(output).ToArray();
+        if (xmlOutput is not null && protectedPaths.Contains(xmlOutput, StringComparer.OrdinalIgnoreCase))
+            throw new InvalidDataException("Documentation output must differ from native project inputs and assembly output.");
+        try
+        {
+            if (xmlOutput is not null)
+                DocumentationEmitter.WriteDocumentation(compilation, DocumentationFormat.Xml,
+                    temporaryXml, project.DocumentationOptions!.GenerateXmlDocumentationFromMarkdownComments);
+            if (markdownOutput is not null)
+            {
+                if (!markdownOutput.EndsWith(".docs", StringComparison.OrdinalIgnoreCase) ||
+                    protectedPaths.Append(xmlOutput ?? output).Any(path =>
+                        string.Equals(path, markdownOutput, StringComparison.OrdinalIgnoreCase) ||
+                        path.StartsWith(markdownOutput + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidDataException("Native Markdown output must be a dedicated .docs directory outside source inputs.");
+                DocumentationEmitter.WriteDocumentation(compilation, DocumentationFormat.Markdown, temporaryMarkdown);
+                Raven.CodeAnalysis.Documentation.DocumentationDeclarationMap.Write(compilation, temporaryMarkdown, image.GetBuffer().AsSpan(0, checked((int)image.Length)));
+            }
+            File.WriteAllBytes(temporary, image.ToArray());
+            if (xmlOutput is not null)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(xmlOutput)!);
+                File.Move(temporaryXml, xmlOutput, true);
+            }
+            if (markdownOutput is not null)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(markdownOutput)!);
+                if (Directory.Exists(markdownOutput)) Directory.Delete(markdownOutput, true);
+                Directory.Move(temporaryMarkdown, markdownOutput);
+            }
+            if (stageDependencies) NeoClrAppDependencies.Resolve(output, config, stage: true);
+            File.Move(temporary, output, true);
+        }
+        finally
+        {
+            if (File.Exists(temporary)) File.Delete(temporary);
+            if (File.Exists(temporaryXml)) File.Delete(temporaryXml);
+            if (Directory.Exists(temporaryMarkdown)) Directory.Delete(temporaryMarkdown, true);
+        }
+        return 0;
+    }
+
+    private static int Launch(string host, string output, string execution, Project project,
+        NeoClrProjectConfiguration config, IReadOnlyList<string> runtimeReferences, string[] applicationArguments)
+    {
+        var start = new System.Diagnostics.ProcessStartInfo(Path.GetFullPath(host)) { UseShellExecute = false };
+        start.ArgumentList.Add("run"); start.ArgumentList.Add(output);
+        if (project.CompilationOptions?.TargetPlatform == TargetPlatform.NeoCLR)
+        { start.ArgumentList.Add("--execution"); start.ArgumentList.Add(execution); }
+        if (config.RuntimeSeedPath is { } seed) { start.ArgumentList.Add("--system"); start.ArgumentList.Add(seed); }
+        foreach (var path in runtimeReferences) { start.ArgumentList.Add("--module"); start.ArgumentList.Add(path); }
+        if (config.ObjectRootPath is { } objectRoot) { start.ArgumentList.Add("--object-root"); start.ArgumentList.Add(objectRoot); }
+        if (applicationArguments.Length > 0)
+        {
+            start.ArgumentList.Add("--");
+            foreach (var argument in applicationArguments)
+                start.ArgumentList.Add(argument);
+        }
+        using var process = System.Diagnostics.Process.Start(start)!;
+        process.WaitForExit();
+        return process.ExitCode;
     }
 
     internal static int Run(string[] args)

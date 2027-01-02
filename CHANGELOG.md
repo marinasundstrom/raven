@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-12-30**.
 
 ## Unreleased
 
+- The neoCLR project driver can reuse verified build outputs for TOML and XML projects. Source additions, edits and removals, changed dependencies and missing outputs trigger rebuilding. [Project build behavior](docs/compiler/project-system.md#incremental-neoclr-project-builds)
+
 [Release preview and compiler benchmark comparisons](docs/release-notes/unreleased.md)
 
 - Both compiler workspaces open TOML project manifests and expose declared package versions. TOML projects can select linked sources, local project and compiler-plugin references, and compiled assemblies. TOML and MSBuild projects share native SDK and package resolution for neoCLR. [Project format and SDK selection](docs/compiler/project-system.md#opening-a-toml-project)

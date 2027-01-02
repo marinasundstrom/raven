@@ -881,3 +881,11 @@ The other short names are `raven-classlib`, `raven-web`, `raven-browser`, and
 
 For otherwise unowned documents inside an open project, the packaged language server can supply an SDK companion project. It uses the same workspace project-reference loader as authored projects, including source navigation before compilation.
 The native semantic target accepts workspace source references when both projects use native metadata and name the same core assembly. Compiled native project references still go through artifact validation when building.
+
+## Incremental neoCLR project builds
+
+For a project build or run, the Raven driver visits project references in dependency order, evaluates each TOML or XML project, and checks its last successful build. It records a digest under `obj/neo/build/` after writing the managed assembly and staged outputs. Changes to evaluated source membership, source contents, referenced artifacts, build settings or the compiler invalidate the record. Missing or modified outputs also trigger a build. A change to a dependency that produces identical artifacts lets the parent reuse its assembly.
+
+A project run always waits for a successful build or a matching record before it starts the runtime. Guest arguments do not affect compilation. The record is disposable. Removing it forces the next invocation to emit again. The check still evaluates projects and loads metadata on every invocation. Projects with compiler plugins or explicit generated-file output, and legacy metadata configurations, follow the full build path.
+
+From a neoCLR SDK equipped with the development compiler, run `python3 scripts/test-neoclr-project-freshness.py /path/to/sdk` to exercise build, run, project references and failed builds.

@@ -127,9 +127,12 @@ public class RavenProjectSystemService : IProjectSystemService
     public IReadOnlyList<string> GetMetadataInputPaths(string projectFilePath)
         => _metadataGraph.GetInputPaths(projectFilePath);
 
+    internal EvaluatedProject GetEvaluatedProject(string projectFilePath)
+        => _evaluationCache.Evaluate(projectFilePath, _requestedTargetFramework, _requestedConfiguration);
+
     public IReadOnlyList<string> GetProjectReferencePaths(string projectFilePath)
     {
-        return _evaluationCache.Evaluate(projectFilePath, _requestedTargetFramework, _requestedConfiguration).ProjectReferencePaths;
+        return GetEvaluatedProject(projectFilePath).ProjectReferencePaths;
     }
 
     public ProjectId OpenProject(Workspace workspace, string projectFilePath)
