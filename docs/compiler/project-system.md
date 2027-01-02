@@ -882,6 +882,12 @@ The other short names are `raven-classlib`, `raven-web`, `raven-browser`, and
 For otherwise unowned documents inside an open project, the packaged language server can supply an SDK companion project. It uses the same workspace project-reference loader as authored projects, including source navigation before compilation.
 The native semantic target accepts workspace source references when both projects use native metadata and name the same core assembly. Compiled native project references still go through artifact validation when building.
 
+## neoCLR build terminology
+
+Raven emits a managed assembly containing neoIL and neoCLR metadata. The JIT compiles methods to machine code during execution. Native compilation during publishing produces a target-specific executable ahead of time. Historical uses of “native” for Raven’s emitter refer to neoCLR’s own assembly format.
+
+Interactive project builds print `Build output:` and the output path. SDK front ends can request this label for redirected output with `NEO_BUILD_OUTPUT_LABEL=managed`. Older tools that capture the compiler’s output continue to receive their existing `Native build output:` prefix.
+
 ## Incremental neoCLR project builds
 
 For a project build or run, the Raven driver visits project references in dependency order, evaluates each TOML or XML project, and checks its last successful build. It records a digest under `obj/neo/build/` after writing the managed assembly and staged outputs. Changes to evaluated source membership, source contents, referenced artifacts, build settings or the compiler invalidate the record. Missing or modified outputs also trigger a build. A change to a dependency that produces identical artifacts lets the parent reuse its assembly.

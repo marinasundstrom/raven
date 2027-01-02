@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-12-30**.
 
 ## Unreleased
 
+- Identify the neoCLR project output as a managed assembly in the terminal. Preserve the output-path prefix consumed by earlier SDKs.
+
 - The neoCLR project driver can reuse verified build outputs for TOML and XML projects. Source additions, edits and removals, changed dependencies and missing outputs trigger rebuilding. [Project build behavior](docs/compiler/project-system.md#incremental-neoclr-project-builds)
 
 [Release preview and compiler benchmark comparisons](docs/release-notes/unreleased.md)

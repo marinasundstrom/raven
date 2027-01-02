@@ -103,7 +103,10 @@ internal static class NeoClrCommand
                 }
                 finally { gate.ReleaseMutex(); }
             }
-            Console.WriteLine("Native build output: " + output);
+            // Older SDKs parse the redirected line to find the assembly.
+            var managedLabel = !Console.IsOutputRedirected ||
+                Environment.GetEnvironmentVariable("NEO_BUILD_OUTPUT_LABEL") == "managed";
+            Console.WriteLine((managedLabel ? "Build output: " : "Native build output: ") + output);
             return args.Length == 2 ? 0 : Launch(args[3], output, execution, project, config, runtimeReferences, applicationArguments);
         }
         catch (Exception error) when (error is ArgumentException or IOException or InvalidDataException or
@@ -222,12 +225,12 @@ internal static class NeoClrCommand
             Console.WriteLine("Optional --native-core-reference Core.dll selects native-only core semantics instead of --core-reference; runtime seeds remain execution inputs. Project mode selects it with RavenNeoClrNativeCoreReference.");
             Console.WriteLine("Optional --runtime-seed System.neox binds the explicitly selected CLI core bootstrap to retained runtime services; it imports no additional symbols.");
             Console.WriteLine("Experimental --runtime-async-poc <helper-type> lowers async methods to retained bodies; interpreter POC only, with an explicit matched provider.");
-            Console.WriteLine("Optional --async-library <assembly-name> selects native Task/builder symbols from an explicit --reference. Native async emission is experimental.");
-            Console.WriteLine("Optional --source-object-root selects this library's System.Object; requires --library and --core-reference. Use --object-library for an explicitly referenced root; native emission remains capability-checked.");
+            Console.WriteLine("Optional --async-library <assembly-name> selects neoCLR Task/builder symbols from an explicit --reference. Async neoIL emission is experimental.");
+            Console.WriteLine("Optional --source-object-root selects this library's System.Object; requires --library and --core-reference. Use --object-library for an explicitly referenced root; neoIL emission remains capability-checked.");
             Console.WriteLine("Optional --bootstrap-intrinsics authorizes checked storage from the explicitly selected --core-reference.");
             Console.WriteLine("Optional --bootstrap-ownership manifest.json selects source-library ownership and iteration contracts.");
             Console.WriteLine("Optional --extended-cli selects bounded CLI-authoritative persistence for direct source compilation; unsupported metadata fails without output.");
-            Console.WriteLine("Experimental PE/#Neo output. References are imported directly from supported native metadata.");
+            Console.WriteLine("Experimental PE/#Neo output. References are imported directly from supported neoCLR metadata.");
             Console.WriteLine("Legacy bridge: --system-symbols System.neox --system-method System.Math.Min/2 (repeat explicit selections).");
             Console.WriteLine("Static Int32 callable view only; not a complete core-library import. Run with the matching --system assembly.");
             Console.WriteLine("Native references require --core-reference; without references the legacy host primitive bootstrap remains available.");
