@@ -880,3 +880,4 @@ The other short names are `raven-classlib`, `raven-web`, `raven-browser`, and
 `raven-nano`.
 
 For otherwise unowned documents inside an open project, the packaged language server can supply an SDK companion project. It uses the same workspace project-reference loader as authored projects, including source navigation before compilation.
+The native semantic target accepts workspace source references when both projects use native metadata and name the same core assembly. Compiled native project references still go through artifact validation when building.
