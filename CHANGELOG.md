@@ -8,6 +8,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-12-30**.
 
 - Both compiler workspaces open TOML project manifests and expose declared package versions. TOML projects can select linked sources, local project and compiler-plugin references, and compiled assemblies. TOML and MSBuild projects share native SDK and package resolution for neoCLR. [Project format and SDK selection](docs/compiler/project-system.md#opening-a-toml-project)
 
+- The language server discovers and watches `raven.toml` in VS Code. TOML-only projects use the shared project evaluator for cross-file navigation and configuration reloads.
+
 ### Compiler
 
 - Fixed constructor shorthand such as `[.("Ada")]` in a collection literal targeting `ImmutableList<Person>`. The compiler uses the builder's element type to resolve the constructor.

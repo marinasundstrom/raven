@@ -45,8 +45,7 @@ settings or emitted metadata.
 
 ## Project and file-application contexts
 
-The language server uses evaluated `.rvnproj` membership when an opened source
-file belongs to a Raven project. Cross-file lookup, diagnostics, navigation,
+The language server discovers `raven.toml` and MSBuild projects in an opened folder. Editing a manifest reloads the project. Each format supplies the shared project system with source membership, references and compiler settings. A TOML-only project can provide navigation before its first build. Cross-file lookup, diagnostics, navigation,
 and other semantic features then use that project snapshot.
 
 When an opened workspace folder contains one or more standard `.sln` or XML

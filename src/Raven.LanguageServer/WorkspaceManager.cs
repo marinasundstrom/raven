@@ -823,6 +823,13 @@ internal sealed class WorkspaceManager
             .ToArray();
     }
 
+    private static string[] FindProjectCandidatesInDirectory(string directory)
+    {
+        var projects = Directory.GetFiles(directory, "*.*proj", SearchOption.TopDirectoryOnly);
+        var manifest = Path.Combine(directory, "raven.toml");
+        return File.Exists(manifest) ? [.. projects, manifest] : projects;
+    }
+
     private static string[] FindWorkspaceProjectFilesByDirectory(string root, IProjectSystemService projectSystem)
     {
         var candidates = new List<string>();
@@ -837,7 +844,7 @@ internal sealed class WorkspaceManager
 
             try
             {
-                files = Directory.GetFiles(directory, "*.*proj", SearchOption.TopDirectoryOnly);
+                files = FindProjectCandidatesInDirectory(directory);
                 directories = Directory.GetDirectories(directory, "*", SearchOption.TopDirectoryOnly);
             }
             catch (IOException)
@@ -894,7 +901,8 @@ internal sealed class WorkspaceManager
             return false;
 
         var extension = Path.GetExtension(path);
-        return string.Equals(extension, ".rvnproj", StringComparison.OrdinalIgnoreCase) ||
+        return string.Equals(Path.GetFileName(path), "raven.toml", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(extension, ".rvnproj", StringComparison.OrdinalIgnoreCase) ||
                string.Equals(extension, ".csproj", StringComparison.OrdinalIgnoreCase) ||
                string.Equals(extension, ".fsproj", StringComparison.OrdinalIgnoreCase) ||
                string.Equals(extension, ".sln", StringComparison.OrdinalIgnoreCase) ||
@@ -2542,7 +2550,7 @@ internal sealed class WorkspaceManager
             string[] candidates;
             try
             {
-                candidates = Directory.GetFiles(directory, "*.*proj", SearchOption.TopDirectoryOnly);
+                candidates = FindProjectCandidatesInDirectory(directory);
             }
             catch (IOException)
             {

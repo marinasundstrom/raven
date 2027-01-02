@@ -338,6 +338,68 @@ func Main() {
     }
 
     [Fact]
+    public async Task TomlWorkspace_NavigatesToReferencedSourceBeforeBuildAndReloadsManifest()
+    {
+        var app = Path.Combine(_tempRoot, "App");
+        var library = Path.Combine(_tempRoot, "Library");
+        Directory.CreateDirectory(app);
+        Directory.CreateDirectory(library);
+        var manifest = Path.Combine(app, "raven.toml");
+        var appManifest = """
+            [project]
+            name = "App"
+            framework = "net10.0"
+            [build]
+            project-references = ["../Library/raven.toml"]
+            sources = ["Main.rvn"]
+            """;
+        File.WriteAllText(manifest, appManifest);
+        File.WriteAllText(Path.Combine(library, "raven.toml"), """
+            [project]
+            name = "Numbers"
+            type = "library"
+            framework = "net10.0"
+            """);
+        var declaration = Path.Combine(library, "Counter.rvn");
+        WriteRavenFile(declaration, "public class Counter { }");
+        var source = "func Read(value: Counter) -> int => 1";
+        var file = Path.Combine(app, "Main.rvn");
+        WriteRavenFile(file, source);
+        var extra = Path.Combine(app, "Extra.rvn");
+        WriteRavenFile(extra, "class Extra { }");
+        var workspace = RavenWorkspace.Create(targetFramework: "net10.0");
+        var manager = new WorkspaceManager(workspace, NullLogger<WorkspaceManager>.Instance);
+        manager.Initialize(new InitializeParams
+        {
+            WorkspaceFolders = new Container<WorkspaceFolder>(new WorkspaceFolder
+            {
+                Name = "App", Uri = DocumentUri.FromFileSystemPath(app)
+            })
+        });
+        var store = new DocumentStore(manager, NullLogger<DocumentStore>.Instance);
+        var uri = DocumentUri.FromFileSystemPath(file);
+        var document = await store.UpsertDocumentAsync(uri, source);
+        document.Project.FilePath.ShouldBe(manifest);
+        var result = await new DefinitionHandler(store, NullLogger<DefinitionHandler>.Instance).Handle(
+            new DefinitionParams
+            {
+                TextDocument = new TextDocumentIdentifier(uri),
+                Position = PositionHelper.ToRange(SourceText.From(source),
+                    new TextSpan(source.IndexOf("Counter", StringComparison.Ordinal) + 1, 0)).Start
+            }, CancellationToken.None);
+        result.ShouldNotBeNull();
+        result!.Single().LocationLink!.TargetUri.ShouldBe(DocumentUri.FromFileSystemPath(declaration));
+
+        File.WriteAllText(manifest, appManifest.Replace("\"Main.rvn\"", "\"Main.rvn\", \"Extra.rvn\""));
+        await manager.ReloadForWatchedFilesAsync([new FileEvent
+        {
+            Uri = DocumentUri.FromFileSystemPath(manifest), Type = FileChangeType.Changed
+        }]);
+        workspace.CurrentSolution.Projects.Single(p => p.FilePath == manifest)
+            .Documents.Select(d => d.FilePath).ShouldContain(extra);
+    }
+
+    [Fact]
     public void FindWorkspaceProjectFiles_RecursesIntoNestedProjects()
     {
         Directory.CreateDirectory(_tempRoot);
