@@ -15,7 +15,7 @@ internal class MsBuildMetadataProjectGraph(
         return Traverse(projectFilePath, root).Select(static func(node) => node.Path).ToArray()
     }
 
-    internal func GetReferences(projectFilePath: string, root: MsBuildProjectEvaluationResult) -> string[] =>
+    internal func GetReferences(projectFilePath: string, root: EvaluatedProject) -> string[] =>
         CollectReferences(Traverse(projectFilePath, root), validateArtifacts: true)
 
     internal func GetInputPaths(projectFilePath: string) -> IReadOnlyList<string> {
@@ -31,6 +31,7 @@ internal class MsBuildMetadataProjectGraph(
             let paths = CollectReferences(nodes, validateArtifacts: false)
             inputs.AddRange(paths)
             for node in nodes {
+                inputs.AddRange(node.Evaluation.SdkInputPaths)
                 inputs.AddRange(adapter.GetInputPaths(node.Path, node.Evaluation.TargetProperties))
                 inputs.Add(node.Path)
                 for plugin in node.Plugins {
@@ -72,8 +73,7 @@ internal class MsBuildMetadataProjectGraph(
         return inputs.Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
     }
 
-    private func EvaluateRoot(path: string) -> MsBuildProjectEvaluationResult {
-        MsBuildLocatorRegistration.EnsureRegistered()
+    private func EvaluateRoot(path: string) -> EvaluatedProject {
         if !File.Exists(path) {
             throw FileNotFoundException("Project file not found.", path)
         }
@@ -81,11 +81,11 @@ internal class MsBuildMetadataProjectGraph(
         return cache.Evaluate(path, targetFramework, configuration)
     }
 
-    private static func MatchesFormat(evaluation: MsBuildProjectEvaluationResult, adapter: IProjectMetadataProvider) -> bool =>
+    private static func MatchesFormat(evaluation: EvaluatedProject, adapter: IProjectMetadataProvider) -> bool =>
         string.Equals(evaluation.TargetProperties.GetValueOrDefault("RavenMetadataFormat"),
             adapter.MetadataFormat, StringComparison.OrdinalIgnoreCase)
 
-    private func Traverse(projectFilePath: string, root: MsBuildProjectEvaluationResult) -> List<Node> {
+    private func Traverse(projectFilePath: string, root: EvaluatedProject) -> List<Node> {
         let traversal = Traversal(cache, provider, targetFramework, configuration, root.CompilationOptions.TargetPlatform)
         traversal.Visit(Path.GetFullPath(projectFilePath), root, isRoot: true)
         return traversal.Ordered
@@ -120,8 +120,8 @@ internal class MsBuildMetadataProjectGraph(
         return paths.Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
     }
 
-    private class Node(val Path: string, val Evaluation: MsBuildProjectEvaluationResult) {
-        val Plugins: List<MsBuildProjectEvaluationResult> { get; } = List<MsBuildProjectEvaluationResult>()
+    private class Node(val Path: string, val Evaluation: EvaluatedProject) {
+        val Plugins: List<EvaluatedProject> { get; } = List<EvaluatedProject>()
     }
 
     // One traversal owns its snapshots. A later request rechecks the service cache.
@@ -135,11 +135,11 @@ internal class MsBuildMetadataProjectGraph(
 
         private readonly field _visited = HashSet<string>(StringComparer.OrdinalIgnoreCase)
 
-        private readonly field _evaluations = Dictionary<(string, string?, string?), MsBuildProjectEvaluationResult>()
+        private readonly field _evaluations = Dictionary<(string, string?, string?), EvaluatedProject>()
 
         val Ordered: List<Node> { get; } = List<Node>()
 
-        private func Evaluate(path: string, framework: string?, config: string?) -> MsBuildProjectEvaluationResult {
+        private func Evaluate(path: string, framework: string?, config: string?) -> EvaluatedProject {
             let key = (path, framework, config)
             if _evaluations.TryGetValue(key, out var cached) {
                 return cached
@@ -150,7 +150,7 @@ internal class MsBuildMetadataProjectGraph(
             return result
         }
 
-        func Visit(path: string, evaluation: MsBuildProjectEvaluationResult, isRoot: bool) {
+        func Visit(path: string, evaluation: EvaluatedProject, isRoot: bool) {
             let adapter: IProjectMetadataProvider = provider else {
                 throw NotSupportedException("Project reference requires the same explicit metadata target: " + path)
             }
@@ -159,7 +159,7 @@ internal class MsBuildMetadataProjectGraph(
                 throw NotSupportedException("Project reference requires the same explicit metadata target: " + path)
             }
 
-            if !evaluation.PackageReferences.IsEmpty || !evaluation.FrameworkReferences.IsEmpty {
+            if (!evaluation.PackageReferences.IsEmpty && !evaluation.SdkResolved) || !evaluation.FrameworkReferences.IsEmpty {
                 throw NotSupportedException("Explicit metadata projects do not support PackageReference or FrameworkReference: " + path)
             }
 
@@ -196,7 +196,7 @@ internal class MsBuildMetadataProjectGraph(
         }
     }
 
-    internal static func GetCompilerPluginRebuildInputs(evaluation: MsBuildProjectEvaluationResult) -> IEnumerable<string> {
+    internal static func GetCompilerPluginRebuildInputs(evaluation: EvaluatedProject) -> IEnumerable<string> {
         for document in evaluation.Documents {
             if let path: string = document.FilePath {
                 if !string.IsNullOrWhiteSpace(path) {

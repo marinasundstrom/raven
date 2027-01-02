@@ -1,0 +1,206 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.IO.*
+import System.Linq.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Syntax.*
+import Tomlyn.*
+import Tomlyn.Model.*
+
+internal static class TomlProjectReader {
+    internal static func IsToml(path: string?) -> bool =>
+        string.Equals(Path.GetExtension(path), ".toml", StringComparison.OrdinalIgnoreCase)
+
+    internal static func CanOpen(path: string) -> bool {
+        try {
+            return ReadTable(path).TryGetValue("project", out let value) && value is TomlTable
+        } catch (Exception ex) when ex is IOException or InvalidDataException or UnauthorizedAccessException {
+            return false
+        }
+    }
+
+    private static func ReadTable(path: string) -> TomlTable {
+        try {
+            return TomlSerializer.Deserialize<TomlTable>(File.ReadAllText(path)) ?? TomlTable()
+        } catch (TomlException ex) {
+            throw InvalidDataException("Invalid TOML in '$path': ${ex.Message}", ex)
+        }
+    }
+
+    internal static func Read(path: string, conventions: RavenProjectConventions,
+        framework: string?, configuration: string?) -> EvaluatedProject {
+        let root = ReadTable(path)
+
+        func Invalid(key: string) -> InvalidDataException =>
+            InvalidDataException("Invalid or missing '$key' in '$path'.")
+
+        func Section(key: string) -> TomlTable {
+            if !root.TryGetValue(key, out let value) {
+                return TomlTable()
+            }
+            let table: TomlTable = value else {
+                throw Invalid(key)
+            }
+            return table
+        }
+
+        func ValidateKeys(table: TomlTable, prefix: string, keys: string[]) -> () {
+            for key in table.Keys {
+                if !keys.Contains(key, StringComparer.Ordinal) {
+                    throw InvalidDataException("Unknown key '${prefix}${key}' in '$path'.")
+                }
+            }
+        }
+
+        ValidateKeys(root, "", ["project", "dependencies", "build"])
+        let project = Section("project")
+        ValidateKeys(project, "project.", ["name", "version", "type", "target", "framework"])
+
+        func Field(key: string) -> string? {
+            if !project.TryGetValue(key, out let value) {
+                return null
+            }
+            if value is string text && !string.IsNullOrWhiteSpace(text) {
+                return text
+            }
+            throw Invalid("project." + key)
+        }
+
+        let name: string = Field("name") else {
+            throw Invalid("project.name")
+        }
+        if name == "." || name == ".." || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.Contains("\\") || name.Contains("/") {
+            throw Invalid("project.name")
+        }
+        let version = Field("version")
+        let kind = Field("type") match {
+            null or "executable" => OutputKind.ConsoleApplication
+            "library" => OutputKind.DynamicallyLinkedLibrary
+            _ => throw Invalid("project.type")
+        }
+        let native = Field("target") match {
+            null or "dotnet" => false
+            "neoclr" => true
+            _ => throw Invalid("project.target")
+        }
+        let declaredFramework = Field("framework")
+        if native && declaredFramework is not null {
+            throw Invalid("project.framework")
+        }
+
+        let build = Section("build")
+        ValidateKeys(build, "build.", ["optimize", "sources", "project-references", "references"])
+        var optimize = false
+        if build.TryGetValue("optimize", out let setting) {
+            let enabled: bool = setting else {
+                throw Invalid("build.optimize")
+            }
+            optimize = enabled
+        }
+        let packages = ImmutableArray.CreateBuilder<PackageReferenceInfo>()
+        for item in Section("dependencies") {
+            let key = item.Key
+            if item.Value is not string v || string.IsNullOrWhiteSpace(v) || key.Length == 0 ||
+                !key.All(func(c) => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-') || key == "." || key == ".." {
+                throw Invalid("dependencies." + key)
+            }
+            packages.Add(PackageReferenceInfo(key, v))
+        }
+
+        let directory = Path.GetDirectoryName(path)!
+
+        func Paths(key: string) -> ImmutableArray<string> {
+            if !build.TryGetValue(key, out let value) {
+                return ImmutableArray<string>.Empty
+            }
+            let array: TomlArray = value else {
+                throw Invalid("build." + key)
+            }
+            let paths = ImmutableArray.CreateBuilder<string>()
+            for item in array {
+                if item is not string text || string.IsNullOrWhiteSpace(text) {
+                    throw Invalid("build." + key)
+                }
+                paths.Add(Path.GetFullPath(text, directory))
+            }
+            return paths.ToImmutable()
+        }
+
+        let sources = if build.ContainsKey("sources") {
+            Paths("sources").SelectMany(func(pattern) => ExpandSource(pattern, path))
+        } else {
+            ImplicitSources(directory, conventions)
+        }
+        let documents = sources.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
+            .Select(ProjectFileEvaluation.ReadDocument).ToImmutableArray()
+
+        func ReferencePaths(key: string) -> ImmutableArray<string> {
+            let paths = Paths(key).Distinct(StringComparer.Ordinal).ToImmutableArray()
+            for reference in paths {
+                if !File.Exists(reference) {
+                    throw FileNotFoundException("Missing '$key' input '$reference' from '$path'.", reference)
+                }
+            }
+            return paths
+        }
+
+        let config = conventions.NormalizeConfiguration(configuration)
+        let outputDirectory = Path.Combine(directory, "bin", if native then "neoclr" else config)
+        var properties = ImmutableDictionary<string, string>.Empty
+        if native {
+            properties = properties.Add("RavenMetadataFormat", "NeoCLR").Add("RavenUseProjectSdk", "true")
+        }
+        let defaults = if native then CompilationOptions.NeoCLR else CompilationOptions()
+        let options = defaults.WithOutputKind(kind).WithOptimizationLevel(if optimize then OptimizationLevel.Release else OptimizationLevel.Debug)
+        let plugin = !native && documents.Any(func(document) =>
+            LocalMacroSyntaxClassifier.IsCompilerPluginTree(SyntaxTree.ParseText(document.Text, path: document.FilePath!)))
+        return EvaluatedProject(name, name, framework ?? declaredFramework, config,
+            outputDirectory, Path.Combine(outputDirectory, name + ".dll"), options, documents,
+            ImmutableArray<ProjectResourceInfo>.Empty, ReferencePaths("references"), ReferencePaths("project-references"),
+            ImmutableArray<string>.Empty, ImmutableArray<string>.Empty, packages.ToImmutable(),
+            ImmutableArray<FrameworkReferenceInfo>.Empty, ProjectPreludeOptions(false, ImmutableArray<ProjectPreludeImportInfo>.Empty),
+            conventions.GetGeneratedSourceDirectory(directory, config), ProjectDocumentationOptions(), plugin,
+            ParseOptions() { EnableCharKeyword = !native }, false, !native, false,
+            ImmutableArray.Create<string>(path), null, properties) { PackageVersion = version }
+    }
+
+    private static func ImplicitSources(directory: string, conventions: RavenProjectConventions) -> IEnumerable<string> {
+        let pending = Stack<string>()
+        pending.Push(directory)
+        let options = EnumerationOptions() { AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false }
+        let sources = List<string>()
+        while pending.Count > 0 {
+            let current = pending.Pop()
+            for child in Directory.EnumerateDirectories(current, "*", options) {
+                if !RavenProjectConventions.IsExcludedDirectory(Path.GetFileName(child)!.AsSpan()) {
+                    pending.Push(child)
+                }
+            }
+            for file in Directory.EnumerateFiles(current, "*", options) {
+                if conventions.IsImplicitSourceFile(directory, file) {
+                    sources.Add(file)
+                }
+            }
+        }
+        return sources
+    }
+
+    private static func ExpandSource(pattern: string, manifest: string) -> IEnumerable<string> {
+        let directory = Path.GetDirectoryName(pattern)!
+        let name = Path.GetFileName(pattern)!
+        let wildcards: char[] = ['*', '?']
+        if !RavenFileExtensions.HasRavenExtension(name) || directory.IndexOfAny(wildcards) >= 0 {
+            throw InvalidDataException("Invalid source pattern '$pattern' in '$manifest'.")
+        }
+        if name.IndexOfAny(wildcards) < 0 {
+            if !File.Exists(pattern) {
+                throw FileNotFoundException("Source '$pattern' from '$manifest' was not found.", pattern)
+            }
+            return [pattern]
+        }
+        return Directory.GetFiles(directory, name)
+    }
+}

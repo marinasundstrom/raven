@@ -1,0 +1,73 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.IO.*
+import System.Linq.*
+import Raven.CodeAnalysis.Text.*
+
+public interface IProjectSdkResolver {
+    func ResolveSdk(projectFilePath: string, dependencies: IReadOnlyList<PackageReferenceInfo>) -> ProjectSdkInputs
+}
+
+public record ProjectSdkInputs(Properties: ImmutableDictionary<string, string>,
+    References: ImmutableArray<string>, Sources: ImmutableArray<string>, ConfigurationFiles: ImmutableArray<string>)
+
+internal static class ProjectFileEvaluation {
+    internal static func CanOpenProject(path: string) -> bool =>
+        if TomlProjectReader.IsToml(path) then TomlProjectReader.CanOpen(path) else MsBuildProjectEvaluator.CanOpenProject(path)
+
+    internal static func Read(path: string, conventions: RavenProjectConventions,
+        framework: string?, configuration: string?, provider: IProjectMetadataProvider?) -> EvaluatedProject {
+        let project = if TomlProjectReader.IsToml(path) {
+            TomlProjectReader.Read(path, conventions, framework, configuration)
+        } else {
+            MsBuildLocatorRegistration.EnsureRegistered()
+            MsBuildProjectEvaluator.Evaluate(path, conventions, framework, configuration)
+        }
+
+        let format = project.TargetProperties.GetValueOrDefault("RavenMetadataFormat")
+        let useSdk = bool.TryParse(project.TargetProperties.GetValueOrDefault("RavenUseProjectSdk"), out let enabled) && enabled
+        if !useSdk && (string.IsNullOrEmpty(format) || string.Equals(format, "CLI", StringComparison.OrdinalIgnoreCase) || project.PackageReferences.IsEmpty) {
+            return project
+        }
+
+        if provider is not IProjectSdkResolver resolver || !string.Equals(format, provider?.MetadataFormat, StringComparison.OrdinalIgnoreCase) {
+            throw NotSupportedException("Project '$path' requires a $format SDK resolver for its dependencies.")
+        }
+
+        let sdk = resolver.ResolveSdk(path, project.PackageReferences)
+        let directory = Path.GetDirectoryName(path)!
+        for pair in sdk.Properties {
+            let key = pair.Key
+            let value = pair.Value
+            if project.TargetProperties.TryGetValue(key, out let existing) && existing != value &&
+                !(Path.IsPathFullyQualified(value) && Path.GetFullPath(existing, directory) == value) {
+                throw InvalidDataException("Project '$path' conflicts with the selected SDK for $key.")
+            }
+        }
+
+        let documents = project.Documents.ToBuilder()
+        let paths = project.Documents.Select(func(document) => document.FilePath).ToHashSet(StringComparer.Ordinal)
+        for source in sdk.Sources {
+            if paths.Add(source) {
+                documents.Add(ReadDocument(source))
+            }
+        }
+
+        return project with {
+            Documents = documents.ToImmutable(),
+            TargetProperties = project.TargetProperties.SetItems(sdk.Properties),
+            MetadataReferencePaths = project.MetadataReferencePaths.AddRange(sdk.References.Except(project.MetadataReferencePaths)),
+            SdkResolved = true,
+            SdkSourcePaths = sdk.Sources,
+            SdkInputPaths = sdk.ConfigurationFiles.AddRange(sdk.Sources)
+        }
+    }
+
+    internal static func ReadDocument(path: string) -> DocumentInfo {
+        let id = DocumentId.CreateNew(ProjectId.CreateNew(SolutionId.CreateNew()))
+        return DocumentInfo.Create(id, Path.GetFileName(path) ?? path, SourceText.From(File.ReadAllText(path)), path)
+    }
+}

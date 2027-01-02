@@ -18,7 +18,7 @@ internal class MsBuildProjectLoader(
     loadMode: ProjectReferenceLoadMode,
     defaultFramework: string,
     frameworkReferences: (string) -> MetadataReference[],
-    buildPlugin: (string, MsBuildProjectEvaluationResult, MsBuildProjectEvaluationResult) -> string) {
+    buildPlugin: (string, EvaluatedProject, EvaluatedProject) -> string) {
     internal func Open(workspace: Workspace, projectFilePath: string, framework: string?, configuration: string?) -> ProjectId {
         try {
             let state = LoadState(workspace.CurrentSolution)
@@ -35,7 +35,6 @@ internal class MsBuildProjectLoader(
                 return existing
             }
 
-            MsBuildLocatorRegistration.EnsureRegistered()
             let id = Load(state, path, cache.Evaluate(path, framework, configuration))
             workspace.TryApplyChanges(state.Solution)
             return id
@@ -52,13 +51,14 @@ internal class MsBuildProjectLoader(
         val Active: HashSet<string> { get; } = HashSet<string>(StringComparer.OrdinalIgnoreCase)
     }
 
-    private func Load(state: LoadState, path: string, evaluation: MsBuildProjectEvaluationResult) -> ProjectId {
+    private func Load(state: LoadState, path: string, evaluation: EvaluatedProject) -> ProjectId {
         state.Active.Add(path)
         let target = LoadMetadata(path, evaluation)
         let id = ProjectId.CreateNew(state.Solution.Id)
         var solution = state.Solution.AddProject(id, evaluation.Name, path, evaluation.AssemblyName,
             target?.Options ?? evaluation.CompilationOptions, evaluation.DocumentationOptions, evaluation.ParseOptions)
         solution = solution.WithEmbeddedResources(id, evaluation.EmbeddedResources)
+        solution = solution.WithProjectInputs(id, evaluation.PackageVersion, evaluation.PackageReferences, evaluation.SdkSourcePaths)
         solution = solution.WithTargetFramework(id, evaluation.TargetFramework)
         solution = solution.WithCompilerGeneratedFilesOutputPath(id, evaluation.CompilerGeneratedFilesOutputPath)
         for document in evaluation.Documents {
@@ -108,7 +108,7 @@ internal class MsBuildProjectLoader(
                 continue
             }
 
-            let ravenProject = MsBuildProjectEvaluator.CanOpenProject(dependency)
+            let ravenProject = ProjectFileEvaluation.CanOpenProject(dependency)
             if ravenProject && loadMode == ProjectReferenceLoadMode.Source {
                 let childId = Load(state, dependency, child)
                 state.Solution = state.Solution.AddProjectReference(id, ProjectReference(childId))
@@ -152,7 +152,7 @@ internal class MsBuildProjectLoader(
         return id
     }
 
-    private func LoadMetadata(path: string, evaluation: MsBuildProjectEvaluationResult) -> ProjectMetadataConfiguration? {
+    private func LoadMetadata(path: string, evaluation: EvaluatedProject) -> ProjectMetadataConfiguration? {
         let format = evaluation.TargetProperties.GetValueOrDefault("RavenMetadataFormat")
         if string.IsNullOrEmpty(format) || string.Equals(format, "CLI", StringComparison.OrdinalIgnoreCase) {
             return null
@@ -169,7 +169,7 @@ internal class MsBuildProjectLoader(
     }
 
     private func AddHostReferences(state: LoadState, id: ProjectId, path: string,
-        evaluation: MsBuildProjectEvaluationResult, references: List<MetadataReference>) {
+        evaluation: EvaluatedProject, references: List<MetadataReference>) {
         state.Solution = ProjectSystemGeneratedDocumentHelper.AddGeneratedTargetFrameworkAttributeDocumentIfNeeded(
             state.Solution, id, evaluation.GeneratedSourceDirectory,
             conventions.GetTargetFrameworkAttributeFileName(evaluation.Name), evaluation.TargetFramework)

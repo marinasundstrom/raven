@@ -10,7 +10,7 @@ rvn init
 
 ## Opening a TOML project
 
-The shipped C# workspace accepts an explicit TOML manifest path through
+Both the C# and Raven workspace implementations accept an explicit TOML manifest path through
 `RavenWorkspace.OpenProject`. TOML and MSBuild each have a reader. Both feed
 the same project loader, package declarations, target metadata provider and
 workspace snapshot. MSBuild evaluates XML imports, conditions and items.

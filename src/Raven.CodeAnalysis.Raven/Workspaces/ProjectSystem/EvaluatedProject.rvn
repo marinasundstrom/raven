@@ -1,0 +1,39 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+
+internal readonly record struct EvaluatedProject(
+    Name: string,
+    AssemblyName: string,
+    TargetFramework: string?,
+    Configuration: string,
+    OutputDirectory: string,
+    OutputPath: string,
+    CompilationOptions: CompilationOptions,
+    Documents: ImmutableArray<DocumentInfo>,
+    EmbeddedResources: ImmutableArray<ProjectResourceInfo>,
+    MetadataReferencePaths: ImmutableArray<string>,
+    ProjectReferencePaths: ImmutableArray<string>,
+    AnalyzerReferencePaths: ImmutableArray<string>,
+    GeneratorReferencePaths: ImmutableArray<string>,
+    PackageReferences: ImmutableArray<PackageReferenceInfo>,
+    FrameworkReferences: ImmutableArray<FrameworkReferenceInfo>,
+    PreludeOptions: ProjectPreludeOptions,
+    GeneratedSourceDirectory: string,
+    DocumentationOptions: ProjectDocumentationOptions,
+    IsCompilerPlugin: bool,
+    ParseOptions: ParseOptions,
+    HasNetCoreReference: bool,
+    UseHostFrameworkReferences: bool,
+    EnableWindowsTargeting: bool,
+    EvaluationInputPaths: ImmutableArray<string>,
+    CompilerGeneratedFilesOutputPath: string?,
+    TargetProperties: ImmutableDictionary<string, string>) {
+    internal val SdkResolved: bool { get; init; } = false
+
+    internal val PackageVersion: string? { get; init; } = null
+
+    internal val SdkSourcePaths: ImmutableArray<string> { get; init; } = ImmutableArray<string>.Empty
+
+    internal val SdkInputPaths: ImmutableArray<string> { get; init; } = ImmutableArray<string>.Empty
+}

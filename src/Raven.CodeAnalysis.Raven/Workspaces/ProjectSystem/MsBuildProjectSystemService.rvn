@@ -1,136 +1,21 @@
 namespace Raven.CodeAnalysis
 
-import System.*
 import System.Collections.Generic.*
-import System.IO.*
-import System.Linq.*
 
-public class MsBuildProjectSystemService : IProjectSystemService {
-    private readonly field _conventions: RavenProjectConventions
+public class MsBuildProjectSystemService : RavenProjectSystemService {
+    init() : base() {}
 
-    private readonly field _metadataProvider: IProjectMetadataProvider?
+    init(conventions: RavenProjectConventions) : base(conventions) {}
 
-    private readonly field _resolvePackageReferences: bool
-
-    private readonly field _allowPackageRestore: bool
-
-    private readonly field _requestedConfiguration: string?
-
-    private readonly field _requestedTargetFramework: string?
-
-    private readonly field _useHostFrameworkReferences: bool?
-
-    private readonly field _projectReferenceLoadMode: ProjectReferenceLoadMode
-
-    private readonly field _compilerSupportReferencePaths: string[]
-
-    private readonly field _evaluationCache: MsBuildProjectEvaluationCache
-
-    private readonly field _metadataGraph: MsBuildMetadataProjectGraph
-
-    init() : self(RavenProjectConventions.Default, true) {}
-
-    init(conventions: RavenProjectConventions) : self(conventions, true) {}
-
-    init(conventions: RavenProjectConventions, resolvePackageReferences: bool)
-        : self(conventions, resolvePackageReferences, null, null, null, null, true,
-            ProjectReferenceLoadMode.Source, ProjectSystemPerformanceInstrumentation(), null) {}
+    init(conventions: RavenProjectConventions, resolvePackageReferences: bool) : base(conventions, resolvePackageReferences) {}
 
     init(conventions: RavenProjectConventions, resolvePackageReferences: bool,
-        performanceInstrumentation: ProjectSystemPerformanceInstrumentation)
-        : self(conventions, resolvePackageReferences, null, null, null, null, true,
-            ProjectReferenceLoadMode.Source, performanceInstrumentation, null) {}
+        performanceInstrumentation: ProjectSystemPerformanceInstrumentation) : base(conventions, resolvePackageReferences, performanceInstrumentation) {}
 
     init(conventions: RavenProjectConventions, resolvePackageReferences: bool, requestedConfiguration: string?,
         requestedTargetFramework: string?, useHostFrameworkReferences: bool? = null,
         compilerSupportReferencePaths: IEnumerable<string>? = null, allowPackageRestore: bool = true,
         projectReferenceLoadMode: ProjectReferenceLoadMode = ProjectReferenceLoadMode.Source,
-        metadataProvider: IProjectMetadataProvider? = null)
-        : self(conventions, resolvePackageReferences, requestedConfiguration, requestedTargetFramework,
-            useHostFrameworkReferences, compilerSupportReferencePaths, allowPackageRestore, projectReferenceLoadMode,
-            ProjectSystemPerformanceInstrumentation(), metadataProvider) {}
-
-    private init(conventions: RavenProjectConventions, resolvePackageReferences: bool, requestedConfiguration: string?,
-        requestedTargetFramework: string?, useHostFrameworkReferences: bool?,
-        compilerSupportReferencePaths: IEnumerable<string>?, allowPackageRestore: bool,
-        projectReferenceLoadMode: ProjectReferenceLoadMode, performanceInstrumentation: ProjectSystemPerformanceInstrumentation,
-        metadataProvider: IProjectMetadataProvider?) {
-        ArgumentNullException.ThrowIfNull(conventions, nameof(conventions))
-        _metadataProvider = metadataProvider
-        _conventions = conventions
-        _resolvePackageReferences = resolvePackageReferences
-        _allowPackageRestore = allowPackageRestore
-        _requestedConfiguration = requestedConfiguration
-        _requestedTargetFramework = requestedTargetFramework
-        _useHostFrameworkReferences = useHostFrameworkReferences
-        _projectReferenceLoadMode = projectReferenceLoadMode
-        PerformanceInstrumentation = performanceInstrumentation
-        _evaluationCache = MsBuildProjectEvaluationCache(conventions, performanceInstrumentation)
-        _metadataGraph = MsBuildMetadataProjectGraph(_evaluationCache, metadataProvider, requestedTargetFramework, requestedConfiguration)
-        _compilerSupportReferencePaths = if let paths: IEnumerable<string> = compilerSupportReferencePaths {
-            paths.Where(static func(path) => !string.IsNullOrWhiteSpace(path))
-                .Select(Path.GetFullPath).Where(File.Exists)
-                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
-        } else {
-            Array.Empty<string>()
-        }
-    }
-
-    val PerformanceInstrumentation: ProjectSystemPerformanceInstrumentation { get; }
-
-    func CanOpenProject(projectFilePath: string) -> bool => MsBuildProjectEvaluator.CanOpenProject(projectFilePath)
-
-    func GetMetadataProjectBuildOrder(projectFilePath: string) -> IReadOnlyList<string> =>
-        _metadataGraph.GetBuildOrder(projectFilePath)
-
-    func GetMetadataInputPaths(projectFilePath: string) -> IReadOnlyList<string> =>
-        _metadataGraph.GetInputPaths(projectFilePath)
-
-    func GetProjectReferencePaths(projectFilePath: string) -> IReadOnlyList<string> {
-        MsBuildLocatorRegistration.EnsureRegistered()
-        return _evaluationCache.Evaluate(projectFilePath, _requestedTargetFramework, _requestedConfiguration).ProjectReferencePaths
-    }
-
-    func OpenProject(workspace: Workspace, projectFilePath: string) -> ProjectId {
-        let raven: RavenWorkspace = workspace else {
-            throw NotSupportedException("Project persistence requires a RavenWorkspace.")
-        }
-
-        let loader = MsBuildProjectLoader(_conventions, _evaluationCache, _metadataGraph, _metadataProvider,
-            _resolvePackageReferences, _allowPackageRestore, _useHostFrameworkReferences,
-            _compilerSupportReferencePaths, _projectReferenceLoadMode, raven.DefaultTargetFramework,
-            raven.GetFrameworkReferences, func(path, owner, plugin) => {
-                if string.Equals(Path.GetExtension(path), ".rvnproj", StringComparison.OrdinalIgnoreCase) {
-                    let framework = owner.TargetFramework ?? raven.DefaultTargetFramework
-                    return MsBuildCompilerPluginBuilder.BuildRaven(path, plugin, framework,
-                        func(target) => OpenPluginProject(path, plugin, target, framework))
-                }
-
-                return MsBuildCompilerPluginBuilder.BuildManaged(path, plugin)
-            })
-        return loader.Open(workspace, projectFilePath, _requestedTargetFramework, _requestedConfiguration)
-    }
-
-    func SaveProject(project: Project, filePath: string) {
-        ArgumentNullException.ThrowIfNull(project, nameof(project))
-        var preserveReferences = _projectReferenceLoadMode == ProjectReferenceLoadMode.Metadata
-        if !preserveReferences && _metadataProvider is not null && File.Exists(project.FilePath) {
-            MsBuildLocatorRegistration.EnsureRegistered()
-            let evaluation = _evaluationCache.Evaluate(project.FilePath!, _requestedTargetFramework, _requestedConfiguration)
-            preserveReferences = string.Equals(evaluation.TargetProperties.GetValueOrDefault("RavenMetadataFormat"),
-                _metadataProvider!.MetadataFormat, StringComparison.OrdinalIgnoreCase)
-        }
-
-        MsBuildProjectWriter.Save(project, filePath, preserveReferences)
-    }
-
-    private func OpenPluginProject(path: string, evaluation: MsBuildProjectEvaluationResult,
-        framework: string, defaultFramework: string) -> Project {
-        let service = MsBuildProjectSystemService(_conventions, true, evaluation.Configuration,
-            framework, null, _compilerSupportReferencePaths, true, ProjectReferenceLoadMode.Source, PerformanceInstrumentation, null)
-        service._evaluationCache.Seed(path, evaluation.TargetFramework, evaluation.Configuration, evaluation)
-        let workspace = RavenWorkspace.Create(targetFramework: defaultFramework, projectSystemService: service)
-        let id = service.OpenProject(workspace, path)
-        return workspace.CurrentSolution.GetProject(id)!
-    }
+        metadataProvider: IProjectMetadataProvider? = null) : base(conventions, resolvePackageReferences, requestedConfiguration, requestedTargetFramework,
+            useHostFrameworkReferences, compilerSupportReferencePaths, allowPackageRestore, projectReferenceLoadMode, metadataProvider) {}
 }

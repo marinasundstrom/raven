@@ -44,6 +44,10 @@ public class Project {
     val Version: VersionStamp => _info.Version
 
     /// <summary>The path to the project file on disk.</summary>
+    val PackageVersion: string? => _info.PackageVersion
+
+    val PackageReferences: IReadOnlyList<PackageReferenceInfo> => _info.PackageReferences
+
     val FilePath: string? => _info.FilePath
 
     /// <summary>The target framework for this project, if any.</summary>

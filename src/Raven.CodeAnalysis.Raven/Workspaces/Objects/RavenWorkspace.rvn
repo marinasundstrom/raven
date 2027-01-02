@@ -11,7 +11,7 @@ public class RavenWorkspace : Workspace {
     private init(sdkVersion: string, defaultTargetFramework: string,
         projectSystemService: IProjectSystemService?, workspaceEventSink: IWorkspaceEventSink?)
         : base("Raven", HostServices(SyntaxTreeProvider(), PersistenceService(),
-            projectSystemService ?? MsBuildProjectSystemService(), workspaceEventSink)) {
+            projectSystemService ?? RavenProjectSystemService(), workspaceEventSink)) {
         _sdkVersion = sdkVersion
         DefaultTargetFramework = defaultTargetFramework
     }

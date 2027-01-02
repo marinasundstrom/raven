@@ -18,7 +18,7 @@ alias CSharpCompilationUnit = Microsoft.CodeAnalysis.CSharp.Syntax.CompilationUn
 
 internal static class MsBuildProjectEvaluator {
     static func Evaluate(projectFilePath: string, conventions: RavenProjectConventions,
-        requestedTargetFramework: string? = null, requestedConfiguration: string? = null) -> MsBuildProjectEvaluationResult {
+        requestedTargetFramework: string? = null, requestedConfiguration: string? = null) -> EvaluatedProject {
         let path = Path.GetFullPath(projectFilePath)
         var configuration = requestedConfiguration ?? ""
         var targetFramework = requestedTargetFramework ?? ""
@@ -58,7 +58,7 @@ internal static class MsBuildProjectEvaluator {
     }
 
     private static func ReadProject(project: MSBuildProject, projectFilePath: string, conventions: RavenProjectConventions,
-        configuration: string, targetFramework: string) -> MsBuildProjectEvaluationResult {
+        configuration: string, targetFramework: string) -> EvaluatedProject {
         let projectDirectory = Path.GetDirectoryName(projectFilePath) ?? Environment.CurrentDirectory
         let sources = ExistingPaths(project, projectDirectory, "Compile")
         let documents = sources.Where(static func(path) => RavenFileExtensions.HasRavenExtension(path))
@@ -230,13 +230,13 @@ internal static class MsBuildProjectEvaluator {
             }
         }
 
-        return MsBuildProjectEvaluationResult(name, assemblyName, targetFramework, configuration,
+        return EvaluatedProject(name, assemblyName, targetFramework, configuration,
             Path.GetDirectoryName(outputPath) ?? projectDirectory, outputPath, compilationOptions,
             documents, embeddedResources, metadataReferencePaths, projectReferencePaths,
             analyzerReferencePaths, generatorReferencePaths, packageReferences, frameworkReferences,
             ProjectPreludeOptions(implicitImports && !sdkProvidesImplicitImports, preludeImports),
             generatedSourceDirectory, documentationOptions, isCompilerPlugin, parseOptions,
-            hasNetCoreReference, useHostFrameworkReferences, GetBooleanProperty(project, "EnableWindowsTargeting") ?? false, inputs, generatedOutput, properties.ToImmutable())
+            hasNetCoreReference, useHostFrameworkReferences, GetBooleanProperty(project, "EnableWindowsTargeting") ?? false, inputs, generatedOutput, properties.ToImmutable()) { PackageVersion = GetOptionalProperty(project, "Version") }
     }
 
     private static func ApplyRuntimeContracts(project: MSBuildProject, options: CompilationOptions,
@@ -582,31 +582,3 @@ internal static class MsBuildProjectEvaluator {
         }
     }
 }
-
-internal readonly record struct MsBuildProjectEvaluationResult(
-    Name: string,
-    AssemblyName: string,
-    TargetFramework: string?,
-    Configuration: string,
-    OutputDirectory: string,
-    OutputPath: string,
-    CompilationOptions: CompilationOptions,
-    Documents: ImmutableArray<DocumentInfo>,
-    EmbeddedResources: ImmutableArray<ProjectResourceInfo>,
-    MetadataReferencePaths: ImmutableArray<string>,
-    ProjectReferencePaths: ImmutableArray<string>,
-    AnalyzerReferencePaths: ImmutableArray<string>,
-    GeneratorReferencePaths: ImmutableArray<string>,
-    PackageReferences: ImmutableArray<PackageReferenceInfo>,
-    FrameworkReferences: ImmutableArray<FrameworkReferenceInfo>,
-    PreludeOptions: ProjectPreludeOptions,
-    GeneratedSourceDirectory: string,
-    DocumentationOptions: ProjectDocumentationOptions,
-    IsCompilerPlugin: bool,
-    ParseOptions: ParseOptions,
-    HasNetCoreReference: bool,
-    UseHostFrameworkReferences: bool,
-    EnableWindowsTargeting: bool,
-    EvaluationInputPaths: ImmutableArray<string>,
-    CompilerGeneratedFilesOutputPath: string?,
-    TargetProperties: ImmutableDictionary<string, string>)

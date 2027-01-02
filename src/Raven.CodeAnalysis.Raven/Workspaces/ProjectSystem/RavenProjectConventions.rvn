@@ -42,9 +42,7 @@ public open class RavenProjectConventions {
             }
 
             let segment = remaining.Slice(0, separator)
-            if segment.StartsWith(".".AsSpan(), StringComparison.Ordinal) ||
-                segment.Equals("obj".AsSpan(), StringComparison.OrdinalIgnoreCase) ||
-                segment.Equals("bin".AsSpan(), StringComparison.OrdinalIgnoreCase) {
+            if IsExcludedDirectory(segment) {
                 return false
             }
 
@@ -62,4 +60,9 @@ public open class RavenProjectConventions {
 
     virtual func GetPreludeFileName(projectName: string) -> string =>
         "${projectName}.Prelude.g${RavenFileExtensions.Raven}"
+
+    internal static func IsExcludedDirectory(name: ReadOnlySpan<char>) -> bool =>
+        name.StartsWith(".".AsSpan(), StringComparison.Ordinal) ||
+        name.Equals("obj".AsSpan(), StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("bin".AsSpan(), StringComparison.OrdinalIgnoreCase)
 }

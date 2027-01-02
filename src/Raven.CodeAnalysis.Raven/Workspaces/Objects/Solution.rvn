@@ -196,6 +196,9 @@ public class Solution {
         return WithProject(projInfo.WithCompilerGeneratedFilesOutputPath(path))
     }
 
+    internal func WithProjectInputs(id: ProjectId, version: string?, references: ImmutableArray<PackageReferenceInfo>, sdkSources: ImmutableArray<string>) -> Solution =>
+        WithProject(_projectInfos[id].WithProjectInputs(version, references, sdkSources))
+
     func WithEmbeddedResources(projectId: ProjectId, resources: IEnumerable<ProjectResourceInfo>) -> Solution {
         if !_projectInfos.TryGetValue(projectId, out var projInfo) {
             throw InvalidOperationException("Project not found")

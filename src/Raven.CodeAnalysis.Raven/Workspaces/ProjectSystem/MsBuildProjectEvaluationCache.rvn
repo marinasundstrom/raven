@@ -9,7 +9,8 @@ import System.Security.Cryptography.*
 
 internal class MsBuildProjectEvaluationCache(
     conventions: RavenProjectConventions,
-    instrumentation: ProjectSystemPerformanceInstrumentation) {
+    instrumentation: ProjectSystemPerformanceInstrumentation,
+    provider: IProjectMetadataProvider? = null) {
     private readonly field _entries: Dictionary<Key, Entry> = Dictionary<Key, Entry>()
 
     private readonly field _gate: object = object()
@@ -23,7 +24,7 @@ internal class MsBuildProjectEvaluationCache(
     internal func Evaluate(
         projectFilePath: string,
         requestedTargetFramework: string?,
-        requestedConfiguration: string?) -> MsBuildProjectEvaluationResult {
+        requestedConfiguration: string?) -> EvaluatedProject {
         let key = Key.Create(projectFilePath, requestedTargetFramework, requestedConfiguration)
         instrumentation.RecordEvaluationRequest()
 
@@ -40,12 +41,15 @@ internal class MsBuildProjectEvaluationCache(
 
             let started = Stopwatch.GetTimestamp()
             try {
-                let evaluation = MsBuildProjectEvaluator.Evaluate(
+                let evaluation = ProjectFileEvaluation.Read(
                     key.ProjectFilePath,
                     conventions,
                     requestedTargetFramework,
-                    requestedConfiguration)
-                CacheEvaluation(key, evaluation)
+                    requestedConfiguration,
+                    provider)
+                if !TomlProjectReader.IsToml(key.ProjectFilePath) && !evaluation.SdkResolved {
+                    CacheEvaluation(key, evaluation)
+                }
                 return evaluation
             } catch {
                 instrumentation.RecordEvaluationFailure()
@@ -60,14 +64,14 @@ internal class MsBuildProjectEvaluationCache(
         projectFilePath: string,
         requestedTargetFramework: string?,
         requestedConfiguration: string?,
-        evaluation: MsBuildProjectEvaluationResult) {
+        evaluation: EvaluatedProject) {
         let key = Key.Create(projectFilePath, requestedTargetFramework, requestedConfiguration)
         lock _gate {
             CacheEvaluation(key, evaluation)
         }
     }
 
-    private func CacheEvaluation(key: Key, evaluation: MsBuildProjectEvaluationResult) {
+    private func CacheEvaluation(key: Key, evaluation: EvaluatedProject) {
         _entries[key] = Entry(evaluation)
     }
 
@@ -82,7 +86,7 @@ internal class MsBuildProjectEvaluationCache(
             if string.IsNullOrWhiteSpace(value) { null } else { value?.Trim()?.ToUpperInvariant() }
     }
 
-    private class Entry(val Evaluation: MsBuildProjectEvaluationResult) {
+    private class Entry(val Evaluation: EvaluatedProject) {
         private readonly field _inputs: FileStamp[] = Evaluation.EvaluationInputPaths.Select(FileStamp.Create).ToArray()
 
         func IsCurrent() -> bool {

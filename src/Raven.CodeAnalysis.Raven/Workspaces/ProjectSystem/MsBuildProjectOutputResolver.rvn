@@ -14,7 +14,7 @@ public static class MsBuildProjectOutputResolver {
     }
 
     private static func Evaluate(projectFilePath: string, requestedTargetFramework: string?,
-        conventions: RavenProjectConventions?, requestedConfiguration: string?) -> MsBuildProjectEvaluationResult {
+        conventions: RavenProjectConventions?, requestedConfiguration: string?) -> EvaluatedProject {
         if string.IsNullOrWhiteSpace(projectFilePath) {
             throw ArgumentException("Project file path is required.", nameof(projectFilePath))
         }

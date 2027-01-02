@@ -9,7 +9,7 @@ import Raven.CodeAnalysis.Macros.*
 import Raven.CodeAnalysis.Syntax.*
 
 internal static class MsBuildCompilerPluginBuilder {
-    internal static func BuildRaven(projectFilePath: string, evaluation: MsBuildProjectEvaluationResult,
+    internal static func BuildRaven(projectFilePath: string, evaluation: EvaluatedProject,
         defaultFramework: string, openProject: (string) -> Project) -> string {
         let framework = evaluation.TargetFramework ?? defaultFramework
         let outputPath = GetOutputPath(projectFilePath, evaluation, framework)
@@ -46,8 +46,8 @@ internal static class MsBuildCompilerPluginBuilder {
         return compilation.Emit(pe, pdb)
     }
 
-    internal static func GetOutputPath(path: string, evaluation: MsBuildProjectEvaluationResult, framework: string) -> string {
-        return if evaluation.TargetFramework == framework {
+    internal static func GetOutputPath(path: string, evaluation: EvaluatedProject, framework: string) -> string {
+        return if TomlProjectReader.IsToml(path) || evaluation.TargetFramework == framework {
             evaluation.OutputPath
         } else {
             MsBuildProjectOutputResolver.ResolveProjectOutputPath(path, framework, RavenProjectConventions.Default, evaluation.Configuration)
@@ -129,7 +129,7 @@ internal static class MsBuildCompilerPluginBuilder {
         return false
     }
 
-    internal static func BuildManaged(projectFilePath: string, evaluation: MsBuildProjectEvaluationResult) -> string {
+    internal static func BuildManaged(projectFilePath: string, evaluation: EvaluatedProject) -> string {
         let startInfo = ProcessStartInfo()
         startInfo.FileName = "dotnet"
         startInfo.RedirectStandardError = true

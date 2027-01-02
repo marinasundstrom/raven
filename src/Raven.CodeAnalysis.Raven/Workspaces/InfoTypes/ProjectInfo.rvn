@@ -41,6 +41,9 @@ public class ProjectInfo {
     }
 
     private init(source: ProjectInfo) {
+        PackageVersion = source.PackageVersion
+        PackageReferences = source.PackageReferences
+        SdkSourcePaths = source.SdkSourcePaths
         Attributes = source.Attributes
         EmbeddedResources = source.EmbeddedResources
         Documents = source.Documents
@@ -58,6 +61,15 @@ public class ProjectInfo {
         FilePath = source.FilePath
         TargetFramework = source.TargetFramework
     }
+
+    val PackageVersion: string? { get; private init; } = null
+
+    val PackageReferences: ImmutableArray<PackageReferenceInfo> { get; private init; } = ImmutableArray<PackageReferenceInfo>.Empty
+
+    internal val SdkSourcePaths: ImmutableArray<string> { get; private init; } = ImmutableArray<string>.Empty
+
+    internal func WithProjectInputs(version: string?, references: ImmutableArray<PackageReferenceInfo>, sdkSources: ImmutableArray<string>) -> ProjectInfo =>
+        ProjectInfo(self) { PackageVersion = version, PackageReferences = references, SdkSourcePaths = sdkSources }
 
     val Attributes: ProjectAttributes { get; private init; }
 

@@ -5,6 +5,6 @@ public enum ProjectReferenceLoadMode {
     Metadata
 }
 
-internal record class PackageReferenceInfo(Id: string, Version: string)
+public record class PackageReferenceInfo(Id: string, Version: string)
 
 internal record class FrameworkReferenceInfo(Name: string)

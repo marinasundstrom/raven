@@ -32,7 +32,7 @@ internal static class MsBuildProjectWriter {
         let explicitItems = UsesExplicitCompileItems(root)
         let sources = HashSet<string>(StringComparer.OrdinalIgnoreCase)
         for source in project.Documents {
-            if !ShouldPersistDocument(source) {
+            if !ShouldPersistDocument(source) || project.Info.SdkSourcePaths.Contains(source.FilePath!) {
                 continue
             }
 
