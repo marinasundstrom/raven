@@ -70,6 +70,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-12-30**.
 
 ### Fixes
 
+- Go to Definition on a type argument in a generic member call opens the type declaration. Selecting the method name still opens the method.
+
 - Fixed invalid .NET code when an array combines a leading local value with
   a comprehension that disposes its enumerator.
 

@@ -185,6 +185,43 @@ func Main() -> () {
         links[0].LocationLink!.TargetUri.ShouldBe(DocumentUri.FromFileSystemPath(Path.Combine(fixture.Root, "lib", "src", "Greeter.rvn")));
     }
 
+    [Theory]
+    [InlineData("registry.Register<QuoteViews>()", "QuoteViews", 0)]
+    [InlineData("registry.Register<Box<QuoteViews>>()", "QuoteViews", 0)]
+    [InlineData("registry.Register<Box<QuoteViews>>()", "Box", 1)]
+    [InlineData("registry.Register<QuoteViews>()", "Register", 3)]
+    [InlineData("registry?.Register<QuoteViews>()", "QuoteViews", 0)]
+    public async Task GenericMemberInvocation_NavigatesToSelectedDeclaration(string call, string marker, int declarationLine)
+    {
+        using var fixture = new DefinitionWorkspaceFixture();
+        fixture.WriteProject(fixture.Root, "App", """
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+  <ItemGroup><Compile Include="src/**/*.rvn" /></ItemGroup>
+</Project>
+""");
+        var typesPath = Path.Combine(fixture.Root, "src", "Types.rvn");
+        fixture.WriteRavenFile(typesPath, """
+class QuoteViews {}
+class Box<T> {}
+class Registry {
+    func Register<T>() -> int => 1
+}
+""");
+        var appPath = Path.Combine(fixture.Root, "src", "Main.rvn");
+        fixture.WriteRavenFile(appPath, $$"""
+func Main() -> () {
+    let registry = Registry()
+    let result = {{call}}
+}
+""");
+
+        var result = await fixture.GetDefinitionAsync(appPath, marker);
+        var link = Assert.Single(result!).LocationLink!;
+        link.TargetUri.ShouldBe(DocumentUri.FromFileSystemPath(typesPath));
+        link.TargetSelectionRange.Start.Line.ShouldBe(declarationLine);
+    }
+
     [Fact]
     public async Task DefinitionHandler_MacroAttribute_ResolvesToMacroDeclarationProject()
     {

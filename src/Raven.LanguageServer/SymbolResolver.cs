@@ -190,7 +190,7 @@ internal static partial class SymbolResolver
             var memberAccess = token.Parent?
                 .AncestorsAndSelf()
                 .OfType<MemberAccessExpressionSyntax>()
-                .FirstOrDefault(access => access.Name.Span.Contains(normalizedOffset));
+                .FirstOrDefault(access => access.Name.Identifier.Span.Contains(normalizedOffset));
 
             if (memberAccess is null)
                 continue;
@@ -260,7 +260,7 @@ internal static partial class SymbolResolver
             var memberBinding = token.Parent?
                 .AncestorsAndSelf()
                 .OfType<MemberBindingExpressionSyntax>()
-                .FirstOrDefault(binding => binding.Name.Span.Contains(normalizedOffset));
+                .FirstOrDefault(binding => binding.Name.Identifier.Span.Contains(normalizedOffset));
             if (memberBinding is null)
                 continue;
 
