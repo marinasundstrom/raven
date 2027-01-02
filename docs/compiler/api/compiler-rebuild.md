@@ -79,6 +79,8 @@ The combined timer cannot distinguish binding from code generation.
 
 ## Correctness
 
+The [release qualification](#release-qualification-2-january-2027) below supersedes these initial test results.
+
 The first-generation suites ran on .NET 11. The C# run passed 21,375 of
 21,376 tests. Its new assembly identity check ran separately and passed.
 The Raven implementation passed 21,445 of 21,447 tests, including all 70
@@ -136,3 +138,75 @@ through member access and import lookup. Measure its locked linear member
 scan and reflection fallback separately. Check overloaded names, arities and
 late registrations before changing lookup. For interactive latency, isolate
 why trivia edits still allocate over 1 MB even when diagnostics stay unchanged.
+
+## Release qualification, 2 January 2027
+
+The release run used an Apple M1 with 16 GB of RAM, macOS 27.0.1 arm64
+and .NET SDK 11.0.100. The parity harness built a **Debug C# seed** and
+a Debug Raven library with embedded core types, normal analyzers and no
+documentation generation. The driver reports compiler elapsed time below.
+These are single observations on a working machine. The 42 minute rebuild
+above used a **Release C# seed**. Compare like configurations across releases.
+
+| Raven sources | Compiler seconds | Warnings | Outcome |
+| --- | ---: | ---: | --- |
+| `ad88e0158` | 3,593.8 | 4,262 | Emitted library. Shared test project failed to compile against missing workspace APIs. |
+| `53f221ef0` | 3,760.8 | 4,269 | Emitted library and compiled the shared test project. |
+
+The second build includes TOML project evaluation, SDK resolution and package
+metadata in the Raven workspace. The C# sources, shared test sources and
+seed binary hashes were unchanged. We retained the C# TRX from the first run
+and reran the Raven project after the workspace port. Neither the 167-second
+difference nor the warning count establishes the cost of TOML support.
+The original benchmark failures above have focused regression coverage for
+nullable generic matching and neoCLR associated-property inference.
+
+| .NET 11 test run | Passed | Failed | Skipped | Test duration |
+| --- | ---: | ---: | ---: | ---: |
+| C# at `ad88e0158` | 21,391 | 0 | 0 | 33 min 13 s |
+| Raven at `53f221ef0` | 21,461 | 0 | 0 | 28 min 54 s |
+
+The TRX comparison matched 21,391 shared test names with multiplicities
+and identified 70 Raven-only cases. Test times exclude compilation and
+cover different test counts. Use the [machine-readable record](self-build/2027-01-02/qualification.json)
+for exact revisions, report hashes and compiler identities.
+
+The C# driver also passed the .NET 10 EF Core and .NET 11 ASP.NET Core
+sample checks and the managed debugger breakpoint check. A native-enabled
+C# driver built the two assemblies in `test/MetadataFixtures/AssociatedPropertyDispatch`.
+The neoCLR interpreter and JIT both executed the consumer successfully.
+The JIT reported DAM2004 about reflection retention in dynamic dispatch.
+This smoke test used a local runtime. The neoCLR release still needs its own
+compiler build from the integrated Raven revision and SDK qualification.
+
+### Repeating the measurements
+
+From a fresh checkout with prerequisites installed, run the following in Bash.
+Keep the log and both TRX files together. Record the driver's build duration
+and warnings for `Raven.CodeAnalysis.Raven.rvnproj` separately from test
+execution time. An up-to-date build that skips compilation has no rebuild time.
+
+```bash
+set -eo pipefail
+export RAVEN_PARITY_RESULTS_DIR="$PWD/artifacts/compiler-parity/$(git rev-parse --short HEAD)"
+mkdir -p "$RAVEN_PARITY_RESULTS_DIR"
+scripts/test-compiler-parity.sh 2>&1 | tee "$RAVEN_PARITY_RESULTS_DIR/run.log"
+dotnet run --project test/CompilerParity/CompareResults/CompareResults.csproj \
+  -p:WarningLevel=0 -- "$RAVEN_PARITY_RESULTS_DIR/CSharp/results.trx" \
+  "$RAVEN_PARITY_RESULTS_DIR/Raven/results.trx"
+```
+
+For the Release-seed build, use a separate checkout with generated sources
+and no previously built Raven compiler library.
+
+```bash
+dotnet build src/Raven.Compiler/Raven.Compiler.csproj -c Release -f net11.0 -m:1 \
+  -p:WarningLevel=0 -p:UseRavenCoreReference=false
+dotnet build src/Raven.CodeAnalysis.Raven/Raven.CodeAnalysis.Raven.rvnproj -c Debug -m:1 \
+  -p:WarningLevel=0 -p:RavenGenerateDocumentation=false \
+  -p:RavenCompilerHost="$PWD/src/Raven.Compiler/bin/Release/net11.0/rvnc.dll"
+```
+
+For equivalent-work comparisons of CPU, elapsed time, managed allocations and
+peak memory, use the [paired API benchmark](performance.md#comparing-the-compiler-implementations).
+The parity harness does not collect those resource measurements.

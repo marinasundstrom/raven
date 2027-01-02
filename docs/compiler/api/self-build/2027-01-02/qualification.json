@@ -1,0 +1,41 @@
+{
+  "sdk": "11.0.100",
+  "platform": "macOS 27.0.1 arm64 Apple M1 16 GB",
+  "configuration": "Debug",
+  "seedSha256": "9d8c6c10f8ab8dba1100e9a3e553a4f5fd9d07c2925bac82763fad2e2684f58d",
+  "ravenLibraryBuilds": [
+    {
+      "revision": "ad88e0158",
+      "compilerSeconds": 3593.8,
+      "warnings": 4262,
+      "testProjectBuilt": false
+    },
+    {
+      "revision": "53f221ef0",
+      "compilerSeconds": 3760.8,
+      "warnings": 4269,
+      "testProjectBuilt": true
+    }
+  ],
+  "tests": {
+    "CSharp": {
+      "revision": "ad88e01588c6e3ab610a513bba9b7797eb1a3e89",
+      "passed": 21391,
+      "skipped": 0,
+      "failed": 0,
+      "reportedDurationSeconds": 1993,
+      "librarySha256": "58e8aa5f1f5ed2067047ab121e50f77a54f65eb7785e445c3216c9237282d12e",
+      "trxSha256": "1c37a1bdbdc69e0a92d194d0d203119f680e652ac5f4a95fbbc513ef5c2f8ffb"
+    },
+    "Raven": {
+      "revision": "53f221ef0d305c035f349657472e316a133023bb",
+      "passed": 21461,
+      "skipped": 0,
+      "failed": 0,
+      "reportedDurationSeconds": 1734,
+      "librarySha256": "a88cd8f590631c7ac3ecd45ab1dec7c5868fd0cde44be74f394f50f676b0d3e2",
+      "trxSha256": "b02cd632fd68e0530f7e06a7000ba5945a60c8e315cfe728c5bd8345fb3c9d8d"
+    }
+  },
+  "comparison": "Matched 21391 shared cases and found 70 Raven-only cases."
+}
