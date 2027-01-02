@@ -26,6 +26,10 @@ internal static class Program
 
     static async Task Main(string[] args)
     {
+#if NEOCLR_METADATA
+        // MSBuild snapshots environment properties on first use. Configure both project readers first.
+        NeoClrSdkSelection.Configure(Environment.GetEnvironmentVariable, Environment.SetEnvironmentVariable);
+#endif
         var logPath = ResolveLogPath();
         var performanceReportPath = Path.Combine(Path.GetDirectoryName(logPath) ?? Directory.GetCurrentDirectory(), "raven-lsp-performance.txt");
         LanguageServerPerformanceInstrumentation.ConfigureReportPath(performanceReportPath);

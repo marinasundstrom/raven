@@ -49,6 +49,14 @@ settings or emitted metadata.
 The language server discovers `raven.toml` and MSBuild projects in an opened folder. Editing a manifest reloads the project. Each format supplies the shared project system with source membership, references and compiler settings. A TOML-only project can provide navigation before its first build. Cross-file lookup, diagnostics, navigation,
 and other semantic features then use that project snapshot.
 
+The neoCLR-enabled language server reads the SDK selected by `neo sdk use`
+at startup. It checks `$NEO_CLI_HOME/sdk-root` or, by default,
+`~/.neo/sdk-root`. This lets desktop editors load MSBuild imports and TOML
+dependencies using the same SDK. Explicit `NeoClrBundleRoot` and
+`NeoClrReleaseManifest` settings take precedence. When present, the selected
+bundle's `manifest.json` supplies the default release manifest. Restart the
+language server after changing the selected SDK.
+
 When an opened workspace folder contains one or more standard `.sln` or XML
 `.slnx` files, the Raven projects listed by those solutions form the workspace
 project group. Relative solution paths may point outside the opened folder.
