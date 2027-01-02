@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-12-30**.
 
 ## Unreleased
 
+- Let neoCLR test builds reuse validated outputs before opening the compiler workspace for eligible projects. Honor the application manifest when building its separate test library. Unknown generators still run live. [Test build behavior](docs/compiler/project-system.md#checking-a-test-build-before-opening-the-workspace)
+
 - Identify the neoCLR project output as a managed assembly in the terminal. Preserve the output-path prefix consumed by earlier SDKs.
 
 - The neoCLR project driver runs live source generators and reuses an existing assembly when their output and other build inputs match. Generator diagnostics still reach the caller on repeated builds.

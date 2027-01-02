@@ -53,6 +53,24 @@ public sealed class Discovery : ISourceGenerator {
         else:
             assert result.returncode == 0 and result.stdout.splitlines()[-1] == str(value), result
 
+    # Build-only is the early check used by neo test. A generator can observe
+    # values outside the workspace and must be run even on an unchanged build.
+    def test_build(value, error=False):
+        env = dict(os.environ, NeoClrBundleRoot=str(sdk), NEO_TEST_BUILD="1",
+                   NEO_TRACE_BUILD="1", FRESHNESS_VALUE=str(value), FRESHNESS_ERROR=str(int(error)))
+        result = subprocess.run(["dotnet", compiler, "neoclr", "--project", root / "Example.rvnproj"],
+                                env=env, capture_output=True, text=True, timeout=180)
+        assert "before opening workspace" not in result.stderr, result
+        if error:
+            assert result.returncode and "TEST001" in result.stderr, result
+        else:
+            assert result.returncode == 0, result
+            run = subprocess.run([host, "run", output], env=env, capture_output=True, text=True, check=True)
+            assert run.stdout.strip() == str(value), run
+
+    test_build(8)
+    test_build(8, error=True)
+    test_build(9)
     launch(12)
     os.utime(output, (1000000000, 1000000000))
     stamp = output.stat().st_mtime_ns

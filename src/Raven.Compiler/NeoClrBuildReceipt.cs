@@ -34,17 +34,7 @@ internal sealed record NeoClrBuildReceipt(string PathName, string Inputs, string
         var inputs = new
         {
             project.AssemblyName, project.TargetFramework, output, config.ObjectRootPath, config.RuntimeSeedPath,
-            options.OutputKind, options.OptimizationLevel, options.AllowUnsafe, options.AllowGlobalStatements,
-            options.AllowNamespaceMembers, options.AllowNamespaceMemberImports, options.RunAnalyzers,
-            options.EnableIsNotNullNarrowing, options.FrameworkProjectionMode, options.ReturnedValueHandlingMode,
-            options.SynthesizeStructuralToString, options.EmbedCoreTypes,
-            Disabled = options.DisabledAnalyzers.Order(StringComparer.Ordinal),
-            Enabled = options.EnabledAnalyzers.Order(StringComparer.Ordinal),
-            Diagnostics = options.SpecificDiagnosticOptions.OrderBy(p => p.Key, StringComparer.Ordinal),
-            Constants = options.ExternalConstantValues.OrderBy(p => p.Key, StringComparer.Ordinal),
-            parse.EnableCharKeyword, parse.Kind, parse.DocumentationMode, parse.DocumentationFormat,
-            Features = parse.Features.OrderBy(p => p.Key, StringComparer.Ordinal),
-            Symbols = parse.PreprocessorSymbolNames.Order(StringComparer.Ordinal),
+            Settings = EffectiveOptions(options, parse),
             Properties = evaluation.TargetProperties.OrderBy(p => p.Key, StringComparer.Ordinal),
             Documents = project.Documents.Select(d => new { d.Name, d.FilePath, Text = Convert.ToHexString(d.Text.GetChecksum().AsSpan()) }),
             // The workspace has already run external generators. Include their actual
@@ -67,14 +57,37 @@ internal sealed record NeoClrBuildReceipt(string PathName, string Inputs, string
             outputs.AddRange(runtimeReferences.Except(config.SharedFrameworkPaths, StringComparer.Ordinal));
         }
         var digest = Digest(JsonSerializer.Serialize(inputs));
-        var receipt = Path.Combine(Path.GetDirectoryName(path)!, "obj", "neo", "build",
-            Path.GetFileName(path) + ".sha256");
+        var receipt = ReceiptPath(path, output);
         return new(receipt, digest, outputs.ToArray());
+    }
+
+    // Both checks must distinguish the same evaluated compiler and parser settings.
+    internal static object EffectiveOptions(CompilationOptions options, ParseOptions parse) => new
+    {
+        options.OutputKind, options.OptimizationLevel, options.AllowUnsafe, options.AllowNullableValueTypes, options.AllowGlobalStatements,
+        options.AllowNamespaceMembers, options.AllowNamespaceMemberImports, options.RunAnalyzers,
+        options.EnableIsNotNullNarrowing, options.FrameworkProjectionMode, options.ReturnedValueHandlingMode,
+        options.SynthesizeStructuralToString, options.EmbedCoreTypes,
+        Disabled = options.DisabledAnalyzers.Order(StringComparer.Ordinal),
+        Enabled = options.EnabledAnalyzers.Order(StringComparer.Ordinal),
+        Diagnostics = options.SpecificDiagnosticOptions.OrderBy(p => p.Key, StringComparer.Ordinal),
+        Constants = options.ExternalConstantValues.OrderBy(p => p.Key, StringComparer.Ordinal),
+        parse.EnableCharKeyword, parse.Kind, parse.DocumentationMode, parse.DocumentationFormat,
+        Features = parse.Features.OrderBy(p => p.Key, StringComparer.Ordinal),
+        Symbols = parse.PreprocessorSymbolNames.Order(StringComparer.Ordinal),
+    };
+
+    internal static string ReceiptPath(string project, string output)
+    {
+        var standard = Path.Combine(Path.GetDirectoryName(project)!, "bin", "neoclr");
+        var suffix = Path.GetDirectoryName(output) == standard ? "" : "." + Digest(output);
+        return Path.Combine(Path.GetDirectoryName(project)!, "obj", "neo", "build",
+            Path.GetFileName(project) + suffix + ".sha256");
     }
 
     private static string Digest(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
-    private static string? FileHash(string path)
+    internal static string? FileHash(string path)
     {
         if (!File.Exists(path)) return null;
         using var stream = File.OpenRead(path);
@@ -84,7 +97,7 @@ internal sealed record NeoClrBuildReceipt(string PathName, string Inputs, string
     internal static string MutexName(string output) =>
         "raven-build-" + Digest(OperatingSystem.IsWindows() ? output.ToUpperInvariant() : output);
 
-    private static string? ContentHash(string path)
+    internal static string? ContentHash(string path)
     {
         if (!Directory.Exists(path)) return FileHash(path);
         var files = Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories)

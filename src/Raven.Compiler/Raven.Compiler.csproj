@@ -14,6 +14,7 @@
     <DefineConstants>$(DefineConstants);NEOCLR_METADATA</DefineConstants>
   </PropertyGroup>
   <ItemGroup Condition="'$(NeoClrMetadataProject)' != ''">
+    <None Update="neoclr-test-project-v1" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="$(NeoClrMetadataProject)" />
     <ProjectReference Include="../Raven.CodeAnalysis.NeoClr/Raven.CodeAnalysis.NeoClr.csproj" />
   </ItemGroup>

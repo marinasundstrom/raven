@@ -44,6 +44,15 @@ internal static class NeoClrCommand
                 execution = args[executionIndex + 1];
                 args = args.Take(executionIndex).Concat(args.Skip(executionIndex + 2)).ToArray();
             }
+            string? libraryDirectory = null;
+            var libraryIndex = Array.IndexOf(args, "--suite-library", 2);
+            if (libraryIndex >= 0)
+            {
+                if (args.Length != 4 || libraryIndex != 2)
+                    throw new ArgumentException("--suite-library requires a dedicated build directory.");
+                libraryDirectory = Path.GetFullPath(args[3]);
+                args = args[..2];
+            }
             var prebuiltCount = args.Skip(2).Count(argument => argument == "--no-build-references");
             if (prebuiltCount > 1) throw new ArgumentException("Specify --no-build-references once.");
             if (prebuiltCount == 1)
@@ -60,56 +69,89 @@ internal static class NeoClrCommand
             if (buildReferences)
                 foreach (var dependency in service.GetMetadataProjectBuildOrder(projectPath).Where(path => path != projectPath))
                     if (RunProject(["--project", dependency], buildReferences: false) != 0) return 1;
-            var workspace = RavenWorkspace.Create(projectSystemService: service);
-            var id = workspace.OpenProject(projectPath);
-            var project = workspace.CurrentSolution.GetProject(id)!;
-            if (args.Length == 4 && project.CompilationOptions?.OutputKind == OutputKind.DynamicallyLinkedLibrary)
-                throw new InvalidDataException("Cannot run a library project.");
-            var config = provider.GetConfiguration(projectPath);
-            var output = provider.GetOutputPath(projectPath, project.AssemblyName!);
-            var xmlOutput = project.DocumentationOptions?.GenerateXmlDocumentation == true
-                ? Path.GetFullPath(project.DocumentationOptions.XmlDocumentationFile ?? Path.ChangeExtension(output, ".xml"), Path.GetDirectoryName(projectPath)!) : null;
-            var markdownOutput = project.DocumentationOptions?.GenerateMarkdownDocumentation == true
-                ? Path.GetFullPath(project.DocumentationOptions.MarkdownDocumentationOutputPath ?? Path.ChangeExtension(output, ".docs"), Path.GetDirectoryName(projectPath)!) : null;
-            var metadataInputs = service.GetMetadataInputPaths(projectPath);
-            var stageDependencies = project.CompilationOptions?.OutputKind != OutputKind.DynamicallyLinkedLibrary &&
-                config.Catalog.NativeCore is not null && config.OutputFormat == NeoClrOutputFormat.Native;
-            var runtimeReferences = config.ReferencePaths;
-            bool canReuse = true;
-            if (stageDependencies)
+            // The test runner builds before launching its own host. Direct --run
+            // also needs validated launch configuration, so it takes the full path.
+            (RavenWorkspace Workspace, Project Project) OpenProject()
             {
-                try { runtimeReferences = NeoClrAppDependencies.Resolve(output, config, stage: false); }
-                catch (InvalidDataException)
-                {
-                    // Let emission report earlier source diagnostics before staging rejects this layout.
-                    canReuse = false;
-                }
+                var workspace = RavenWorkspace.Create(projectSystemService: service);
+                var id = workspace.OpenProject(projectPath);
+                return (workspace, workspace.CurrentSolution.GetProject(id)!);
             }
-            // Keep the output and its receipt paired across simultaneous builds. Release before launch.
-            using (var gate = new Mutex(false, NeoClrBuildReceipt.MutexName(output)))
+
+            var testBuild = args.Length == 2 && Environment.GetEnvironmentVariable("NEO_TEST_BUILD") == "1";
+            (RavenWorkspace Workspace, Project Project)? loaded = testBuild ? null : OpenProject();
+            var name = loaded?.Project.AssemblyName ?? service.GetEvaluatedProject(projectPath).AssemblyName;
+            var normalOutput = provider.GetOutputPath(projectPath, name);
+            var expectedOutput = libraryDirectory is null ? normalOutput : Path.Combine(libraryDirectory, name + ".dll");
+            if (libraryDirectory is not null && string.Equals(expectedOutput, normalOutput,
+                    OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                throw new ArgumentException("The test library needs a separate output directory.");
+            Func<int>? launch = null;
+            using var buildGate = new Mutex(false, NeoClrBuildReceipt.MutexName(expectedOutput));
+            try { buildGate.WaitOne(); }
+            catch (AbandonedMutexException) { }
+            try
             {
-                try { gate.WaitOne(); }
-                catch (AbandonedMutexException) { /* The output digests will be checked again. */ }
-                try
+                var preflight = testBuild ? NeoClrProjectPreflight.TryPrepare(service, projectPath, expectedOutput) : null;
+                if (preflight?.IsCurrent() == true)
                 {
-                    var generatedCompilation = project.GeneratorReferences.Count == 0 ? null : workspace.GetCompilation(id);
-                    var receipt = canReuse ? NeoClrBuildReceipt.Create(project, service, metadataInputs, config, output,
-                        runtimeReferences, stageDependencies, xmlOutput, markdownOutput, generatedCompilation) : null;
-                    if (receipt?.IsCurrent() != true)
+                    if (Environment.GetEnvironmentVariable("NEO_TRACE_BUILD") == "1")
+                        Console.Error.WriteLine("Reused verified test build before opening workspace.");
+                    WriteBuildOutput(expectedOutput);
+                    return 0;
+                }
+                var (workspace, project) = loaded ?? OpenProject();
+                if (libraryDirectory is not null)
+                    project = project.WithCompilationOptions(project.CompilationOptions!.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+                if (args.Length == 4 && project.CompilationOptions?.OutputKind == OutputKind.DynamicallyLinkedLibrary)
+                    throw new InvalidDataException("Cannot run a library project.");
+                var config = provider.GetConfiguration(projectPath);
+                var output = libraryDirectory is null ? provider.GetOutputPath(projectPath, project.AssemblyName!)
+                    : Path.Combine(libraryDirectory, project.AssemblyName! + ".dll");
+                if (output != expectedOutput) throw new IOException("Project output changed during build. Retry the build.");
+                var xmlOutput = project.DocumentationOptions?.GenerateXmlDocumentation == true
+                    ? Path.GetFullPath((libraryDirectory is null ? project.DocumentationOptions.XmlDocumentationFile : null) ?? Path.ChangeExtension(output, ".xml"), Path.GetDirectoryName(projectPath)!) : null;
+                var markdownOutput = project.DocumentationOptions?.GenerateMarkdownDocumentation == true
+                    ? Path.GetFullPath((libraryDirectory is null ? project.DocumentationOptions.MarkdownDocumentationOutputPath : null) ?? Path.ChangeExtension(output, ".docs"), Path.GetDirectoryName(projectPath)!) : null;
+                var metadataInputs = service.GetMetadataInputPaths(projectPath);
+                var stageDependencies = (libraryDirectory is not null || project.CompilationOptions?.OutputKind != OutputKind.DynamicallyLinkedLibrary) &&
+                    config.Catalog.NativeCore is not null && config.OutputFormat == NeoClrOutputFormat.Native;
+                var runtimeReferences = config.ReferencePaths;
+                bool canReuse = true;
+                if (stageDependencies)
+                {
+                    try { runtimeReferences = NeoClrAppDependencies.Resolve(output, config, stage: false); }
+                    catch (InvalidDataException)
                     {
-                        if (EmitProject(generatedCompilation ?? workspace.GetCompilation(id), project, config, output, metadataInputs,
-                            stageDependencies, xmlOutput, markdownOutput, out var reportedDiagnostics) != 0) return 1;
-                        if (generatedCompilation is null || !reportedDiagnostics)
-                            receipt?.Save();
+                        // Let emission report earlier source diagnostics before staging rejects this layout.
+                        canReuse = false;
                     }
                 }
-                finally { gate.ReleaseMutex(); }
+                var generatedCompilation = project.GeneratorReferences.Count == 0 ? null : workspace.GetCompilation(project);
+                var receipt = canReuse ? NeoClrBuildReceipt.Create(project, service, metadataInputs, config, output,
+                    runtimeReferences, stageDependencies, xmlOutput, markdownOutput, generatedCompilation) : null;
+                if (receipt?.IsCurrent() != true)
+                {
+                    if (EmitProject(generatedCompilation ?? workspace.GetCompilation(project), project, config, output, metadataInputs,
+                        stageDependencies, xmlOutput, markdownOutput, out var reportedDiagnostics) != 0) return 1;
+                    if (generatedCompilation is null || !reportedDiagnostics)
+                        receipt?.Save();
+                }
+                if (preflight is not null && receipt?.IsCurrent() == true)
+                {
+                    var current = NeoClrProjectPreflight.TryPrepare(service, projectPath, output);
+                    if (current?.Inputs == preflight.Inputs && NeoClrProjectPreflight.MatchesBoundInputs(project, config))
+                        current.Save();
+                }
+                WriteBuildOutput(output);
+                if (args.Length != 2)
+                    launch = () => Launch(args[3], output, execution, project, config, runtimeReferences, applicationArguments);
             }
-            // Older SDKs parse the redirected line to find the assembly.
-            var managedLabel = !Console.IsOutputRedirected ||
-                Environment.GetEnvironmentVariable("NEO_BUILD_OUTPUT_LABEL") == "managed";
-            Console.WriteLine((managedLabel ? "Build output: " : "Native build output: ") + output);
-            return args.Length == 2 ? 0 : Launch(args[3], output, execution, project, config, runtimeReferences, applicationArguments);
+            finally
+            {
+                buildGate.ReleaseMutex();
+            }
+            return launch?.Invoke() ?? 0;
         }
         catch (Exception error) when (error is ArgumentException or IOException or InvalidDataException or
             UnauthorizedAccessException or BadImageFormatException or NotSupportedException or InvalidOperationException)
@@ -117,6 +159,13 @@ internal static class NeoClrCommand
             Console.Error.WriteLine("neoCLR project: " + error.Message);
             return 1;
         }
+    }
+
+    private static void WriteBuildOutput(string output)
+    {
+        var managedLabel = !Console.IsOutputRedirected ||
+            Environment.GetEnvironmentVariable("NEO_BUILD_OUTPUT_LABEL") == "managed";
+        Console.WriteLine((managedLabel ? "Build output: " : "Native build output: ") + output);
     }
 
     private static int EmitProject(Compilation compilation, Project project, NeoClrProjectConfiguration config,
