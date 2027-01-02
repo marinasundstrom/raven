@@ -12,10 +12,10 @@ internal sealed record NeoClrBuildReceipt(string PathName, string Inputs, string
 {
     internal static NeoClrBuildReceipt? Create(Project project, RavenProjectSystemService service, IReadOnlyList<string> metadata,
         NeoClrProjectConfiguration config, string output, IReadOnlyList<string> runtimeReferences, bool stage,
-        string? xml, string? markdown)
+        string? xml, string? markdown, Compilation? generatedCompilation)
     {
         if (config.Catalog.NativeCore is null || config.OutputFormat != NeoClrOutputFormat.Native ||
-            project.GeneratorReferences.Count != 0 || project.MacroReferences.Count != 0 ||
+            generatedCompilation?.GeneratorDiagnostics.IsEmpty == false || project.MacroReferences.Count != 0 ||
             project.AnalyzerReferences.Count != 0 || project.CompilerGeneratedFilesOutputPath is not null)
             return null;
 
@@ -47,6 +47,11 @@ internal sealed record NeoClrBuildReceipt(string PathName, string Inputs, string
             Symbols = parse.PreprocessorSymbolNames.Order(StringComparer.Ordinal),
             Properties = evaluation.TargetProperties.OrderBy(p => p.Key, StringComparer.Ordinal),
             Documents = project.Documents.Select(d => new { d.Name, d.FilePath, Text = Convert.ToHexString(d.Text.GetChecksum().AsSpan()) }),
+            // The workspace has already run external generators. Include their actual
+            // output, even when it depends on inputs outside the project graph.
+            Generators = evaluation.GeneratorReferencePaths.Select(p => new { Path = p, Hash = FileHash(p) }),
+            CompilationTrees = generatedCompilation?.SyntaxTrees
+                .Select(tree => new { tree.FilePath, Text = Convert.ToHexString(tree.GetText().GetChecksum().AsSpan()) }),
             Resources = project.EmbeddedResources,
             Documentation = project.DocumentationOptions,
             References = config.ReferencePaths.Select(path => new { path, Hash = references[path] }),

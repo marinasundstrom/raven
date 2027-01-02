@@ -92,13 +92,15 @@ internal static class NeoClrCommand
                 catch (AbandonedMutexException) { /* The output digests will be checked again. */ }
                 try
                 {
+                    var generatedCompilation = project.GeneratorReferences.Count == 0 ? null : workspace.GetCompilation(id);
                     var receipt = canReuse ? NeoClrBuildReceipt.Create(project, service, metadataInputs, config, output,
-                        runtimeReferences, stageDependencies, xmlOutput, markdownOutput) : null;
+                        runtimeReferences, stageDependencies, xmlOutput, markdownOutput, generatedCompilation) : null;
                     if (receipt?.IsCurrent() != true)
                     {
-                        if (EmitProject(workspace.GetCompilation(id), project, config, output, metadataInputs,
-                            stageDependencies, xmlOutput, markdownOutput) != 0) return 1;
-                        receipt?.Save();
+                        if (EmitProject(generatedCompilation ?? workspace.GetCompilation(id), project, config, output, metadataInputs,
+                            stageDependencies, xmlOutput, markdownOutput, out var reportedDiagnostics) != 0) return 1;
+                        if (generatedCompilation is null || !reportedDiagnostics)
+                            receipt?.Save();
                     }
                 }
                 finally { gate.ReleaseMutex(); }
@@ -118,8 +120,10 @@ internal static class NeoClrCommand
     }
 
     private static int EmitProject(Compilation compilation, Project project, NeoClrProjectConfiguration config,
-        string output, IReadOnlyList<string> metadataInputs, bool stageDependencies, string? xmlOutput, string? markdownOutput)
+        string output, IReadOnlyList<string> metadataInputs, bool stageDependencies, string? xmlOutput, string? markdownOutput,
+        out bool reportedDiagnostics)
     {
+        reportedDiagnostics = false;
         config.Validate(compilation);
         // Bind complete method bodies before analyzers inspect individual operations.
         var diagnostics = compilation.GetDiagnostics();
@@ -132,6 +136,7 @@ internal static class NeoClrCommand
             {
                 if (compilation.ApplyCompilationOptions(diagnostic, false) is not { } effective)
                     continue;
+                reportedDiagnostics = true;
                 ReportDiagnostic(effective);
                 hasErrors |= effective.Severity == DiagnosticSeverity.Error;
             }
@@ -142,7 +147,10 @@ internal static class NeoClrCommand
         var result = compilation.Emit(image, null, diagnostics, new EmitOptions().WithBackend(config.CreateEmissionBackend(project.AssemblyName!))
             .WithManifestResources(project.EmbeddedResources.Select(static resource => resource.ToResourceDescription())));
         foreach (var diagnostic in result.Diagnostics)
+        {
+            reportedDiagnostics = true;
             ReportDiagnostic(diagnostic);
+        }
         if (!result.Success) return 1;
         if (project.Documents.Any(d => string.Equals(d.FilePath, output, StringComparison.OrdinalIgnoreCase)) ||
             metadataInputs.Contains(output, StringComparer.OrdinalIgnoreCase))
