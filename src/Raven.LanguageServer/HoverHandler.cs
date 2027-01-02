@@ -4454,6 +4454,18 @@ internal sealed class HoverHandler : IHoverHandler
         if (TryGetLambdaContainingDisplay(symbol, semanticModel, out var lambdaContaining))
             return lambdaContaining;
 
+        if (symbol is ParameterSymbol { ContainingSymbol: MethodSymbol owner })
+        {
+            foreach (var reference in owner.DeclaringSyntaxReferences)
+            {
+                if (reference.GetSyntax() is FunctionStatementSyntax { SyntaxTree: { } tree } function &&
+                    TryBuildFunctionStatementSyntaxSignature(tree.GetText(), function, out var signature))
+                {
+                    return signature;
+                }
+            }
+        }
+
         if (symbol is LocalSymbol &&
             GetUserFacingContainingSymbol(symbol) is MethodSymbol localContainingMethod)
         {

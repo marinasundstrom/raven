@@ -13,6 +13,7 @@ The Raven language server provides Language Server Protocol (LSP) support for `.
   expression positions offer freestanding and token-tree macros, while
   declaration attributes offer attached macros.
 - **Hover symbol projection:** Hover on member-access segments resolves the member symbol for both identifier and access operators (for example `.Name` and `?.Name`), including carrier/conditional-access chains.
+- Hovering a parameter at its declaration or a use inside a top-level function shows its owning function, for example `Parameter in func ShipmentPreview(grams: int) -> int`. Hovering the function itself still shows its module or namespace.
 - **Hover capture annotations:** Hover on lambdas and nested `func` statements includes captured-symbol lists. Hover on captured locals/parameters marks them as captured variables.
 - **Inlay hints:** The server provides inferred type annotation hints and invocation parameter-name hints. Both kinds include source edits where the hint can be applied directly.
 - **Document outline:** Namespace-scoped functions, types, constants, and

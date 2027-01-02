@@ -1802,6 +1802,33 @@ public func Run() -> int => AddOne(1)
         ((string?)buildContainingDisplay.Invoke(null, [symbol, semanticModel])).ShouldBe("namespace Utilities");
     }
 
+    [Theory]
+    [InlineData(TargetPlatform.DotNet)]
+    [InlineData(TargetPlatform.NeoCLR)]
+    public void TopLevelParameterHover_ShowsOwningFunctionAtDeclarationAndUses(TargetPlatform target)
+    {
+        const string code = """
+func ShipmentPreview(grams: int) -> int {
+    if grams < 1 || grams > 1000000 { return 0 }
+    return grams
+}
+""";
+        var tree = SyntaxTree.ParseText(code, path: "/workspace/ShippingApi.rvn");
+        var options = new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithTargetPlatform(target);
+        var compilation = Compilation.Create("Shipping", [tree], [.. LanguageServerTestReferences.Default], options);
+        var model = compilation.GetSemanticModel(tree);
+        var root = tree.GetRoot();
+        var parameter = root.DescendantNodes().OfType<ParameterSyntax>().Single();
+        var declaration = model.GetDeclaredSymbol(parameter).ShouldBeAssignableTo<ParameterSymbol>();
+        declaration.ContainingSymbol.ShouldBeAssignableTo<MethodSymbol>().Name.ShouldBe("ShipmentPreview");
+        var containing = typeof(HoverHandler).GetMethod("BuildContainingDisplay", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var uses = root.DescendantNodes().OfType<IdentifierNameSyntax>()
+            .Where(id => id.Identifier.ValueText == "grams").ToArray();
+        uses.Length.ShouldBe(3);
+        foreach (var symbol in uses.Select(id => model.GetSymbolInfo(id).Symbol.ShouldBeAssignableTo<ParameterSymbol>()).Prepend(declaration))
+            containing.Invoke(null, [symbol, model]).ShouldBe("func ShipmentPreview(grams: int) -> int");
+    }
+
     [Fact]
     public void LocalHover_InTopLevelFunction_ShowsContainingFunction()
     {

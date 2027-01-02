@@ -10,6 +10,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-12-30**.
 
 - The language server discovers and watches `raven.toml` in VS Code. TOML-only projects use the shared project evaluator for cross-file navigation and configuration reloads.
 
+- Hovering a function parameter now shows the name of its function instead of the enclosing module or namespace.
+
 ### Compiler
 
 - Fixed constructor shorthand such as `[.("Ada")]` in a collection literal targeting `ImmutableList<Person>`. The compiler uses the builder's element type to resolve the constructor.
