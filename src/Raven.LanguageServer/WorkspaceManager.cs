@@ -25,7 +25,7 @@ using CodeFixAction = Raven.CodeAnalysis.CodeAction;
 
 namespace Raven.LanguageServer;
 
-internal sealed class WorkspaceManager
+internal sealed partial class WorkspaceManager
 {
     private const int MacroConsumerRefreshDelayMilliseconds = 750;
 
@@ -2583,8 +2583,37 @@ internal sealed class WorkspaceManager
             }
         }
 
+        foreach (var ownerPath in loadedProjects.Keys.OrderByDescending(path => path.Length).ToArray())
+        {
+            if (!IsWithinRoot(documentPath, Path.GetDirectoryName(ownerPath)!))
+                continue;
+
+            string? companion = null;
+            try
+            {
+                FindSdkCompanionProject(_workspace.CurrentSolution.GetProject(loadedProjects[ownerPath])!,
+                    documentPath, ref companion);
+                if (companion is null || ShouldSkipProjectOpen(companion))
+                    continue;
+
+                _ = OpenProjectWithReferences(companion, projectSystem, loadedProjects,
+                    new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+                if (TryFindProjectDocument(documentPath, out projectId))
+                    return true;
+            }
+            catch (Exception ex)
+            {
+                if (companion is not null)
+                    RecordProjectOpenFailure(companion, ex);
+                _logger.LogWarning(ex, "Failed to open SDK companion project for '{DocumentPath}'.", documentPath);
+            }
+        }
+
         return false;
     }
+
+    // A packaged SDK can supply its conventional suite project for an otherwise unowned file.
+    partial void FindSdkCompanionProject(Project owner, string documentPath, ref string? companion);
 
     private bool TryFindProjectDocument(string normalizedPath, out ProjectId projectId)
     {
